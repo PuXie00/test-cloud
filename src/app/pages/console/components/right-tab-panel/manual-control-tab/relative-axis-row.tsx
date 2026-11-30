@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useState } from "react";
 import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
 import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { resolveFieldEditKey } from "@/app/components/ui/field-edit";
@@ -24,23 +24,27 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
 }) {
   const display = useSessionDisplayLengthUnit();
   const readOnly = useReadOnlyScope();
-  const draft = useRef<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [draft, setDraft] = useState<string | null>(null);
   const length = unit !== undefined && isLengthFamilyUnit(unit);
   const precision = length ? resolveDisplayPrecision(AXIS_PRECISION, display) : AXIS_PRECISION;
-  const toCanonical = (value: number) => length ? toCanonicalLengthValue(value, display) : value;
+  const displayOffset = length ? toDisplayLengthValue(offset, display) : offset;
 
-  const commit = (direction = 0) => {
-    const typed = draft.current === null ? null : parseNumericInput(draft.current);
-    draft.current = null;
-    if (disabled || readOnly || (typed === null && direction === 0)) return;
-    const offset = roundToInputPrecision(toCanonical(typed ?? 0) + direction * step, AXIS_PRECISION);
-    if (Number.isFinite(offset) && offset !== 0) onCommit(offset);
+  const commit = () => {
+    const typed = draft === null ? displayOffset : parseNumericInput(draft);
+    setDraft(null);
+    if (disabled || readOnly || typed === null) return;
+    const canonical = length ? toCanonicalLengthValue(typed, display) : typed;
+    const next = roundToInputPrecision(canonical, AXIS_PRECISION);
+    if (!Number.isFinite(next)) return;
+    setOffset(next);
+    if (next !== 0) onCommit(next);
   };
 
   return (
     <div role="group" aria-label={`${label} 相对控制`} className="flex items-center gap-2"
       onMouseDown={(event) => {
-        // 步进时保留输入焦点，让草稿和步长合成一次提交。
+        // 微调时保留输入焦点，避免失焦提交增量草稿。
         if (event.button === 0 && event.target instanceof Element && event.target.closest("button")) {
           event.preventDefault();
         }
@@ -54,19 +58,21 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
         unit={length ? getDisplayLengthFamilyUnit(unit, display) : unit}
         precision={precision}
         step={length ? toDisplayLengthValue(step, display) : step}
-        value={(0).toFixed(precision)}
+        value={draft ?? displayOffset.toFixed(precision)}
         disabled={disabled}
         readOnly={readOnly}
-        onChange={(event) => { draft.current = event.currentTarget.value; }}
-        onBlur={() => commit()}
-        onStep={commit}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={() => {
+          if (draft !== null) commit();
+        }}
+        onStep={(direction) => onCommit(direction * step)}
         onKeyDown={(event) => {
           const key = resolveFieldEditKey(event);
           if (key === "commit") {
             event.preventDefault();
             commit();
           } else if (key === "cancel") {
-            draft.current = null;
+            setDraft(null);
           }
         }}
         className="font-mono text-mono-sm tabular-nums"

@@ -1,0 +1,205 @@
+// @vitest-environment jsdom
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
+import { Viz3DEngine } from "@/app/viz3d";
+import { selectionFromBlockIds, type SequenceSelection } from "../components/action-builder/sequence-selection";
+import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
+import { GoReadyProvider, useGoReady } from "../hooks/go-ready-provider";
+import { Viz3DGoShadowSync } from "./Viz3DGoShadowSync";
+import { Viz3DPoseHandleSync } from "./Viz3DPoseHandleSync";
+
+const state = vi.hoisted(() => ({
+  nav: "control",
+  mode: "rehearsal",
+  manualPanelVisible: true,
+  canManual: true,
+  liveMode: false,
+  previewId: null as number | null,
+  sequence: null as ActionSequenceConfig | null,
+  selection: null as SequenceSelection,
+  selectionIds: [1, 2],
+  snapshots: [] as ControlledObjectSnapshot[],
+  poseStart: vi.fn(() => true),
+  poseUpdate: vi.fn(),
+  poseEnd: vi.fn(),
+}));
+
+const engine = new Viz3DEngine();
+const setShadows = vi.spyOn(engine, "setGoShadows");
+const setHandles = vi.spyOn(engine, "setPoseHandles");
+vi.spyOn(engine, "resolveObjectId").mockImplementation((id) => `engine-${id}`);
+vi.spyOn(engine, "resolveSnapshotId").mockImplementation((id) => id.replace("engine-", ""));
+
+const objects = [1, 2].map((id) => ({
+  id,
+  name: `Lift ${id}`,
+  controlType: "singlePointMove" as const,
+  enabledAxes: ["v1"],
+  motionParams: { h: { minAngle: 0, maxAngle: 200 } },
+}));
+
+const snapshot = (id: number): ControlledObjectSnapshot => ({
+  descriptor: {
+    id, name: `Lift ${id}`, type: "mover", status: "ready",
+    dimensions: [{ key: "height", label: "升降", unit: "mm" }],
+  },
+  values: {}, targets: {}, speed: 0, torquePercent: 0, temperatureC: 0, history: [], live: true,
+  positions: { h: 100 }, modelStatus: null,
+});
+
+vi.mock("./Viz3DProvider", () => ({ useViz3DContext: () => engine }));
+vi.mock("./use-action-preview-poses", () => ({ useActionPreviewPoses: () => new Map() }));
+vi.mock("../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: state.nav }) }));
+vi.mock("../hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: state.mode, isLocked: false }) }));
+vi.mock("../hooks/use-control-layout", () => ({ useControlLayout: () => ({ manualPanelVisible: state.manualPanelVisible }) }));
+vi.mock("../hooks/use-sequence-preview", () => ({ useSequencePreview: () => ({ sequenceId: state.previewId }) }));
+vi.mock("../hooks/use-selection", () => ({ useSelection: () => ({ selectedId: 1, multiSelectedIds: [] }) }));
+vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects }) }));
+vi.mock("../hooks/use-controlled-objects", () => ({
+  useControlledObjects: () => ({
+    snapshots: state.snapshots,
+    getById: (id: number) => state.snapshots.find((item) => item.descriptor.id === id),
+  }),
+}));
+vi.mock("@/app/auth/permissions", () => ({
+  usePermissions: () => ({ can: (permission: string) => permission === "action.edit" || state.canManual }),
+}));
+vi.mock("../components/action-builder/use-action-builder", () => ({
+  useActionBuilder: () => ({
+    sequence: state.sequence,
+    selection: state.selection,
+    selectedObjectIds: state.selectionIds,
+    cursorMs: 0,
+    liveMode: state.liveMode,
+    timelinePlaying: false,
+    getTimelineObject: (id: number) => objects.find((item) => item.id === id),
+    getLivePose: () => null,
+    handlePoseHandleDragStart: state.poseStart,
+    handlePoseHandleDrag: state.poseUpdate,
+    handlePoseHandleDragEnd: state.poseEnd,
+  }),
+}));
+
+let go: ReturnType<typeof useGoReady>;
+const Readiness = () => {
+  go = useGoReady();
+  return null;
+};
+
+const scene = () => (
+  <DisplayLengthUnitProvider initialUnit="mm">
+    <GoReadyProvider>
+      <Viz3DPoseHandleSync />
+      <Viz3DGoShadowSync />
+      <Readiness />
+    </GoReadyProvider>
+  </DisplayLengthUnitProvider>
+);
+
+const start = () => act(() => engine.events.emit("poseHandleDragStart", {
+  objectId: "engine-1", objectIds: ["engine-1"], kind: "lift",
+}));
+const move = (v1: number) => act(() => engine.events.emit("poseHandleDrag", {
+  objectId: "engine-1", kind: "lift", updates: [{ objectId: "engine-1", values: { v1 } }],
+}));
+const finish = (cancelled: boolean) => act(() => engine.events.emit("poseHandleDragEnd", { cancelled }));
+const shadow = (v1: number) => [{ objectId: "engine-1", target: { v1 } }];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  state.nav = "control";
+  state.mode = "rehearsal";
+  state.manualPanelVisible = true;
+  state.canManual = true;
+  state.liveMode = false;
+  state.previewId = null;
+  state.sequence = null;
+  state.selection = null;
+  state.snapshots = [snapshot(1), snapshot(2)];
+});
+afterEach(cleanup);
+
+describe("3D manual GO axis handles", () => {
+  it("previews a clamped shadow from the live position and queues it only when released", () => {
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({
+      objectId: "engine-1", values: { v1: 100 }, kinds: ["lift"],
+    })]);
+    start();
+    move(230);
+    expect(setShadows).toHaveBeenLastCalledWith(shadow(200));
+    expect(go.state.phase).toBe("idle");
+    finish(false);
+    expect(go.state.entries).toEqual([expect.objectContaining({ objectId: "1", target: { v1: 200 } })]);
+    expect(go.state.phase).toBe("armed");
+    expect(setShadows).toHaveBeenLastCalledWith(shadow(200));
+  });
+
+  it("restores the earlier target when a drag is cancelled", () => {
+    render(scene());
+    act(() => go.arm([{ objectId: "1", current: { v1: 100 }, target: { v1: 130 } }], "abs"));
+    start();
+    move(180);
+    expect(setShadows).toHaveBeenLastCalledWith(shadow(180));
+    expect(go.state.entries[0]?.target).toEqual({ v1: 130 });
+    finish(true);
+    expect(go.state.entries[0]?.target).toEqual({ v1: 130 });
+    expect(setShadows).toHaveBeenLastCalledWith(shadow(130));
+  });
+
+  it("preserves a newer panel target entered before the drag is released", () => {
+    render(scene());
+    start();
+    move(180);
+    act(() => go.arm([{ objectId: "1", current: { v1: 100 }, target: { v1: 150 } }], "abs"));
+    finish(false);
+    expect(go.state.entries[0]?.target).toEqual({ v1: 150 });
+    expect(setShadows).toHaveBeenLastCalledWith(shadow(150));
+  });
+
+  it("stages a manual target on the action page when no pose is selected", () => {
+    state.nav = "sequences";
+    state.liveMode = true;
+    state.sequence = { blocks: [], segments: [] } as unknown as ActionSequenceConfig;
+    render(scene());
+    start();
+    move(170);
+    finish(false);
+    expect(go.state.entries[0]?.target).toEqual({ v1: 170 });
+    expect(state.poseStart).not.toHaveBeenCalled();
+  });
+
+  it("routes a live drag only to the selected pose when the action panel is editing a pose", () => {
+    state.nav = "sequences";
+    state.liveMode = true;
+    state.sequence = {
+      blocks: [{ id: "selected", kind: "pose", atMs: 0, objectId: 1, pose: { v1: 115 } }],
+      segments: [],
+    } as unknown as ActionSequenceConfig;
+    state.selection = selectionFromBlockIds(["selected"]);
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+    start();
+    move(190);
+    finish(false);
+    expect(state.poseStart).toHaveBeenCalledWith([{ objectId: 1, blockId: "selected", atMs: 0 }]);
+    expect(state.poseUpdate).toHaveBeenCalledWith([{ objectId: 1, values: { v1: 190 } }]);
+    expect(state.poseEnd).toHaveBeenCalledWith(true);
+    expect(go.state.phase).toBe("idle");
+  });
+
+  it.each([
+    ["hidden dimension panel", () => { state.manualPanelVisible = false; }],
+    ["show mode", () => { state.mode = "show"; }],
+    ["permission missing", () => { state.canManual = false; }],
+    ["active program preview", () => { state.previewId = 7; }],
+    ["offline device", () => { state.snapshots[0]!.descriptor.status = "offline"; }],
+  ] as const)("withholds manual handles with %s", (_name, block) => {
+    block();
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(go.state.phase).toBe("idle");
+  });
+});

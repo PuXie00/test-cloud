@@ -7,7 +7,14 @@ import type { ModelPose, PoseBlock } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { PoseFormationEvent } from "@/app/viz3d/pose-handles/pose-formation";
-import { poseHandleAxisOf, type PoseHandleTarget } from "@/app/viz3d/pose-handles/pose-handle-types";
+import {
+  poseHandleAxisOf,
+  type PoseHandleDragEndEvent,
+  type PoseHandleDragEvent,
+  type PoseHandleDragStartEvent,
+  type PoseHandleTarget,
+} from "@/app/viz3d/pose-handles/pose-handle-types";
+import { resolveLivePoseSelection } from "../components/action-builder/live-pose-edit";
 import {
   poseHandleStartValues,
   resolvePoseHandleEditTargets,
@@ -19,9 +26,12 @@ import {
   getVirtualAxisMeta,
 } from "../components/action-builder/virtual-axis-display";
 import { useGoReady } from "../hooks/go-ready-provider";
+import { useConsoleMode } from "../hooks/use-console-mode";
 import { useConsoleNav } from "../hooks/use-console-nav";
+import { useControlLayout } from "../hooks/use-control-layout";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { useActionPreviewPoses } from "./use-action-preview-poses";
+import { useManualGoHandles } from "./use-manual-go-handles";
 import { useViz3DContext } from "./Viz3DProvider";
 import { toProjectObjectIds } from "./viz3d-selection-sync";
 
@@ -38,12 +48,13 @@ const evaluateAt = (
 };
 
 /**
- * 动作页 3D 位姿手柄：选中的物体（和选中位姿的物体）上出手柄，拖手柄直接改位姿；
- * 3D 里点物体选它游标处的位姿，双击跳到它最近的位姿。只改位姿，从不直接动设备。
+ * 动作页手柄编辑位姿。手动控制没选位姿时，手柄改的是 GO 准备的影子目标。
  */
 export const Viz3DPoseHandleSync = () => {
   const engine = useViz3DContext();
   const { activeNav } = useConsoleNav();
+  const { mode, isLocked } = useConsoleMode();
+  const { manualPanelVisible } = useControlLayout();
   const { sequenceId: programPreviewId } = useSequencePreview();
   const builder = useActionBuilder();
   const {
@@ -56,14 +67,36 @@ export const Viz3DPoseHandleSync = () => {
     getTimelineObject,
     getLivePose,
   } = builder;
-  const canEdit = usePermissions().can("action.edit");
+  const { can } = usePermissions();
+  const canEdit = can("action.edit");
   const display = useSessionDisplayLengthUnit();
   const shown = useActionPreviewPoses();
   const { state: goState } = useGoReady();
 
+  const canManual = can("control.manual");
+  const actionManualPanel = activeNav === "sequences" && liveMode && canManual;
+  const controlManualPanel = activeNav === "control" && manualPanelVisible && canManual;
+  const manualPanel = actionManualPanel || controlManualPanel;
+  const liveSelection = useMemo(
+    () => actionManualPanel ? resolveLivePoseSelection(sequence, selection) : { kind: "none" as const },
+    [actionManualPanel, sequence, selection],
+  );
+  const livePoseIds = useMemo(
+    () => liveSelection.kind === "poses" ? liveSelection.poses.map((block) => block.objectId) : undefined,
+    [liveSelection],
+  );
+  const manual = useManualGoHandles(
+    engine,
+    manualPanel && mode !== "show" && !isLocked && programPreviewId === null &&
+      (!actionManualPanel || !timelinePlaying) && liveSelection.kind !== "conflict",
+    livePoseIds,
+  );
+  const manualGoRoute = manualPanel && liveSelection.kind === "none";
+
   // 3D 里点选在动作页、打开了序列、不在预览节目时都管；手柄还要能编辑、时间轴没在播放
   const pickActive = activeNav === "sequences" && programPreviewId === null && sequence !== null;
-  const handlesActive = pickActive && canEdit && !timelinePlaying;
+  const handlesActive = pickActive && canEdit && !timelinePlaying &&
+    (!manualPanel || (liveSelection.kind === "poses" && manual.available));
 
   const editTargets = useMemo(
     (): PoseHandleEditTarget[] =>
@@ -71,16 +104,16 @@ export const Viz3DPoseHandleSync = () => {
         ? resolvePoseHandleEditTargets({
             sequence,
             selection,
-            selectedObjectIds,
+            selectedObjectIds: livePoseIds ?? selectedObjectIds,
             cursorMs,
             liveMode,
             objectInfo: (objectId) => {
               const object = getTimelineObject(objectId);
               return object ? { controlType: object.controlType, enabledAxes: object.enabledAxes } : undefined;
             },
-          })
+          }).filter((target) => livePoseIds === undefined || target.blockId !== null)
         : [],
-    [handlesActive, sequence, selection, selectedObjectIds, cursorMs, liveMode, getTimelineObject],
+    [handlesActive, sequence, selection, livePoseIds, selectedObjectIds, cursorMs, liveMode, getTimelineObject],
   );
 
   const resolved = useMemo(() => {
@@ -142,45 +175,67 @@ export const Viz3DPoseHandleSync = () => {
     });
   }, [editTargets, sequence, resolved, liveMode, shadowTargets, shown, getLivePose, getTimelineObject, display, engine]);
 
+  const visibleTargets = manualGoRoute ? manual.targets : engineTargets;
   useEffect(() => {
-    engine.setPoseHandles(engineTargets);
-  }, [engine, engineTargets]);
+    engine.setPoseHandles(visibleTargets);
+  }, [engine, visibleTargets]);
 
   useEffect(() => () => engine.setPoseHandles([]), [engine]);
 
-  // 播放开始、离开动作页时手里还拖着就放弃
+  const route = manualGoRoute && manual.available ? "manual" : handlesActive ? "pose" : "inactive";
+  // 播放、换页或切换手柄作用时，放弃还没松手的拖动。
+  useEffect(() => () => {
+    engine.cancelPoseHandleDrag();
+  }, [engine, route]);
+
+  const latestRef = useRef({ builder, editTargets, pickActive, route, manual });
+  latestRef.current = { builder, editTargets, pickActive, route, manual };
+
   useEffect(() => {
-    if (!handlesActive) engine.cancelPoseHandleDrag();
-  }, [engine, handlesActive]);
+    const toProjectKey = (id: string) => engine.resolveSnapshotId(id) ?? id;
+    const toProjectId = (id: string) => Number(toProjectKey(id));
+    let dragRoute: "manual" | "pose" | null = null;
 
-  const latestRef = useRef({ builder, editTargets, pickActive });
-  latestRef.current = { builder, editTargets, pickActive };
-
-  useEffect(() => {
-    const toProjectId = (id: string) => Number(engine.resolveSnapshotId(id) ?? id);
-
-    const onDragStart = ({ objectIds }: { objectIds: string[] }) => {
-      const { builder: current, editTargets: targets } = latestRef.current;
+    const onDragStart = ({ objectIds, kind }: PoseHandleDragStartEvent) => {
+      const { builder: current, editTargets: targets, route: currentRoute, manual: currentManual } = latestRef.current;
+      if (currentRoute === "manual") {
+        if (currentManual.start(objectIds.map(toProjectKey), poseHandleAxisOf(kind))) dragRoute = "manual";
+        else engine.cancelPoseHandleDrag();
+        return;
+      }
+      if (currentRoute !== "pose") {
+        engine.cancelPoseHandleDrag();
+        return;
+      }
       const picked = objectIds.flatMap((id) => {
         const target = targets.find((entry) => entry.objectId === toProjectId(id));
         return target ? [{ objectId: target.objectId, blockId: target.blockId, atMs: target.atMs }] : [];
       });
-      if (!current.handlePoseHandleDragStart(picked)) engine.cancelPoseHandleDrag();
+      if (current.handlePoseHandleDragStart(picked)) dragRoute = "pose";
+      else engine.cancelPoseHandleDrag();
     };
-    const onDrag = ({ updates }: { updates: Array<{ objectId: string; values: Partial<Record<VirtualAxisId, number>> }> }) => {
-      latestRef.current.builder.handlePoseHandleDrag(
-        updates.map((update) => ({ objectId: toProjectId(update.objectId), values: update.values })),
-      );
+    const onDrag = ({ updates }: PoseHandleDragEvent) => {
+      const { builder: current, manual: currentManual } = latestRef.current;
+      if (dragRoute === "manual") {
+        currentManual.update(updates.map(({ objectId, values }) => ({ objectId: toProjectKey(objectId), values })));
+      } else if (dragRoute === "pose") {
+        current.handlePoseHandleDrag(updates.map(({ objectId, values }) => ({ objectId: toProjectId(objectId), values })));
+      }
     };
-    const onDragEnd = ({ cancelled }: { cancelled: boolean }) => {
-      latestRef.current.builder.handlePoseHandleDragEnd(!cancelled);
+    const onDragEnd = ({ cancelled }: PoseHandleDragEndEvent) => {
+      const { builder: current, manual: currentManual } = latestRef.current;
+      const finishedRoute = dragRoute;
+      dragRoute = null;
+      if (finishedRoute === "manual") currentManual.finish(cancelled);
+      else if (finishedRoute === "pose") current.handlePoseHandleDragEnd(!cancelled);
     };
     const onBlocked = ({ reason }: { reason: string }) => {
       toast.info(reason, { id: "pose-handle-blocked" });
     };
     // 右键队形：像拖手柄一样写进各台游标处的位姿（没有就加），一步撤销
     const onFormation = (event: PoseFormationEvent) => {
-      const { builder: current, editTargets: targets } = latestRef.current;
+      const { builder: current, editTargets: targets, route: currentRoute } = latestRef.current;
+      if (currentRoute !== "pose") return;
       const nameOf = (id: string) => {
         const objectId = toProjectId(id);
         return current.getTimelineObject(objectId)?.name ?? `物体 ${objectId}`;

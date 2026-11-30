@@ -78,6 +78,7 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
           program.chapters.map((chapter) => (
             <ChapterSection
               key={chapter.id}
+              programId={program.id}
               chapter={chapter}
               isCurrent={chapter.id === currentChapterId}
               currentPageIndex={currentPageIndex}

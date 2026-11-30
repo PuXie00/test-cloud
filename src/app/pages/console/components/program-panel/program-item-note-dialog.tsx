@@ -10,16 +10,28 @@ import {
 import { Textarea } from "@/app/components/ui/textarea";
 
 type ProgramItemNoteDialogProps = {
-  name: string;
+  title: string;
   note?: string;
-  onSave: (text: string) => boolean;
+  itemChanged: boolean;
+  onSave: (text: string) => boolean | "item-changed";
   onClose: () => void;
   trigger: HTMLButtonElement | null;
 };
 
-export const ProgramItemNoteDialog = ({ name, note, onSave, onClose, trigger }: ProgramItemNoteDialogProps) => {
+export const ProgramItemNoteDialog = ({
+  title,
+  note,
+  itemChanged,
+  onSave,
+  onClose,
+  trigger,
+}: ProgramItemNoteDialogProps) => {
   const [draft, setDraft] = useState(note ?? "");
-  const [failed, setFailed] = useState(false);
+  const [saveError, setSaveError] = useState<false | "item-changed" | null>(null);
+  const stale = itemChanged || saveError === "item-changed";
+  const errorMessage = stale
+    ? "动作条目已变更，请重新打开要编辑的条目。"
+    : saveError === false ? "动作备注保存失败" : null;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -32,14 +44,16 @@ export const ProgramItemNoteDialog = ({ name, note, onSave, onClose, trigger }: 
         }}
       >
         <DialogHeader>
-          <DialogTitle>动作备注 · {name}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (onSave(draft)) onClose();
-            else setFailed(true);
+            if (stale) return;
+            const result = onSave(draft);
+            if (result === true) onClose();
+            else setSaveError(result);
           }}
         >
           <Textarea
@@ -50,13 +64,13 @@ export const ProgramItemNoteDialog = ({ name, note, onSave, onClose, trigger }: 
             value={draft}
             onChange={(event) => {
               setDraft(event.target.value);
-              setFailed(false);
+              if (saveError === false) setSaveError(null);
             }}
           />
-          {failed && <p role="alert" className="text-body-sm text-destructive">动作备注保存失败</p>}
+          {errorMessage && <p role="alert" className="text-body-sm text-destructive">{errorMessage}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose}>取消</Button>
-            <Button type="submit">保存备注</Button>
+            <Button type="submit" disabled={stale}>保存备注</Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -1,9 +1,11 @@
 import { GripVertical, NotebookPen, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
+import type { ProgramItemRef } from "@/app/project/project-document-types";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
 import { LoopBadge } from "../loop-badge";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
+import type { ReadProgramNoteItem } from "./use-program-note-item";
 import {
   NEAREST_LABEL,
   NearestBadge,
@@ -18,9 +20,12 @@ const LONG_PRESS_MOVE_PX = 8;
 
 export type ProgramSequenceRowProps = {
   name: string;
+  sequenceId: number;
   note?: string;
+  chapterName: string;
+  itemIndex: number;
+  readNoteItem?: ReadProgramNoteItem;
   onSaveNote?: (text: string) => boolean;
-  indexLabel?: string;
   durationLabel?: string | null;
   repairMessage?: string | null;
   forced?: boolean;
@@ -47,9 +52,12 @@ export type ProgramSequenceRowProps = {
 
 export const ProgramSequenceRow = ({
   name,
+  sequenceId,
   note,
+  chapterName,
+  itemIndex,
+  readNoteItem,
   onSaveNote,
-  indexLabel,
   durationLabel,
   repairMessage,
   forced = false,
@@ -72,9 +80,11 @@ export const ProgramSequenceRow = ({
   onPreviewHoldEnd,
   onRemove,
 }: ProgramSequenceRowProps) => {
-  const [editingNote, setEditingNote] = useState(false);
+  const [editingNote, setEditingNote] = useState<{ item?: ProgramItemRef; note?: string }>();
   const noteButton = useRef<HTMLButtonElement>(null);
   const noteId = useId();
+  const itemNumber = itemIndex + 1;
+  const noteLocation = `${chapterName} · 第 ${itemNumber} 项`;
   const warning = repairMessage ?? undefined;
   const accessibleLabel = [
     name,
@@ -182,11 +192,9 @@ export const ProgramSequenceRow = ({
         ) : (
           <span className="w-7 shrink-0" aria-hidden />
         )}
-        {indexLabel ? (
-          <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-            {indexLabel}
-          </span>
-        ) : null}
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+          {itemNumber}
+        </span>
       </span>
       <div className="min-w-0 flex-1 py-1">
         <div className="truncate text-body-sm text-foreground">{name}</div>
@@ -207,17 +215,23 @@ export const ProgramSequenceRow = ({
           {durationLabel}
         </span>
       ) : null}
-      {onSaveNote && (
+      {onSaveNote && readNoteItem && (
         <button
           ref={noteButton}
           type="button"
           data-row-chrome=""
-          aria-label={`编辑动作备注 ${name}`}
+          aria-label={`编辑动作备注 ${name}（${noteLocation}）`}
           aria-haspopup="dialog"
           title="编辑动作备注"
           onClick={(event) => {
             event.stopPropagation();
-            setEditingNote(true);
+            // 工程和列表可能先后刷新，先确认工程条目与点击的行一致。
+            const item = readNoteItem(itemIndex, "rendered");
+            const matchesRow = item?.refId === sequenceId && item.note === note
+              && (item.runOptions?.safeGroup === true) === safeGroup
+              && (item.runOptions?.nearest === true) === nearest
+              && (item.runOptions?.reverse === true) === reverse;
+            setEditingNote({ item: matchesRow ? item : undefined, note });
           }}
           onDoubleClick={(event) => event.stopPropagation()}
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -246,12 +260,15 @@ export const ProgramSequenceRow = ({
   return (
     <>
       {row}
-      {editingNote && onSaveNote && (
+      {editingNote && onSaveNote && readNoteItem && (
         <ProgramItemNoteDialog
-          name={name}
-          note={note}
-          onSave={onSaveNote}
-          onClose={() => setEditingNote(false)}
+          title={`动作备注 · ${noteLocation} · ${name}`}
+          note={editingNote.note}
+          itemChanged={!editingNote.item || editingNote.item !== readNoteItem(itemIndex, "rendered")}
+          onSave={(text) => editingNote.item && editingNote.item === readNoteItem(itemIndex, "current")
+            ? onSaveNote(text)
+            : "item-changed"}
+          onClose={() => setEditingNote(undefined)}
           trigger={noteButton.current}
         />
       )}

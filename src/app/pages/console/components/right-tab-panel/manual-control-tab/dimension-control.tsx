@@ -84,7 +84,8 @@ export const DimensionControl = ({
     state.entries.map((entry) => [entry.objectId, entry.target]),
   );
 
-  // 切模式 / 换选择 / 所选物体的 GO 目标变了（写入、取消、到位）时清掉输入框里的草稿。
+  const selectedObjectIds = participants.map((item) => item.objectId);
+  // 切模式 / 换选择 / 所选物体的 GO 目标变了（写入、取消、到位）时清掉绝对输入框里的草稿。
   // 遥测每帧都会刷新，所以不能依赖 snapshots 的引用。
   const resetKey = [
     mode,
@@ -123,7 +124,6 @@ export const DimensionControl = ({
     arm(entries, mode);
   };
 
-  const selectedObjectIds = participants.map((item) => item.objectId);
   const selectedEntries = goEntriesForObjectIds(state.entries, selectedObjectIds);
   const canGoSelected = pendingGoEntries(selectedEntries).length > 0;
   const canCancelSelected = selectedEntries.length > 0 || onClear !== undefined;
@@ -188,7 +188,7 @@ export const DimensionControl = ({
                 <div key={axis} className="space-y-1">
                   {mode === "rel" ? (
                     <RelativeAxisRow
-                      key={`${resetKey}:${display}`}
+                      key={`${selectedObjectIds.join(",")}:${display}`}
                       label={label}
                       unit={unit}
                       step={step}

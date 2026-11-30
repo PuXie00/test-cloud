@@ -6,9 +6,12 @@ import { useConsoleMode } from "../../hooks/use-console-mode";
 import type { ChapterItem } from "./program-data";
 import { ChapterItemRow } from "./chapter-item-row";
 import { ProgramPageHeader } from "./program-page-header";
+import type { ReadProgramNoteItem } from "./use-program-note-item";
 
 type PageSectionProps = {
   chapterId: string;
+  chapterName: string;
+  readNoteItem?: ReadProgramNoteItem;
   pageIndex: number;
   pageTotal: number;
   isCurrent: boolean;
@@ -30,6 +33,8 @@ type PageSectionProps = {
 
 export const PageSection = ({
   chapterId,
+  chapterName,
+  readNoteItem,
   pageIndex,
   pageTotal,
   isCurrent,
@@ -83,6 +88,9 @@ export const PageSection = ({
               <ChapterItemRow
                 key={`${index}:${item.sequence.id}`}
                 item={item}
+                chapterName={chapterName}
+                itemIndex={index}
+                readNoteItem={readNoteItem}
                 onSaveNote={canEdit && onSaveItemNote
                   ? (text) => onSaveItemNote(index, item.sequence.id, text)
                   : undefined}

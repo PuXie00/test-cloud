@@ -469,7 +469,7 @@ export class PoseHandleController {
     const members: DragMember[] = [];
     const blocked: PoseFormationBlocked[] = [];
     for (const target of this.targets) {
-      if (!target.kinds.includes("lift")) continue;
+      if (target.manualGo || !target.kinds.includes("lift")) continue;
       if (target.blockedReason) {
         blocked.push({ objectId: target.objectId, reason: target.blockedReason });
         continue;

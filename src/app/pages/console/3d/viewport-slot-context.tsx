@@ -124,6 +124,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     useConfirmedBinding();
   const { replaceSelection, setTreeFocus, clearSelection } = useSelection();
   const buildMode = activeNav === "devices";
+  const controlNav = activeNav === "control";
   // 动作页：双击物体跳到它最近的位姿
   const sequencesNav = activeNav === "sequences";
 
@@ -132,7 +133,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const dragRef = useRef<DragState | null>(null);
   /** 测量模式下正在画 / 拖标尺的指针 */
   const measurePointerRef = useRef<number | null>(null);
-  /** 按在动作页位姿手柄上的指针 */
+  /** 按在位姿或 GO 目标手柄上的指针 */
   const poseHandlePointerRef = useRef<number | null>(null);
   /** 光标在画布上的位置（画布坐标）；离开画布为 null，快捷键作用于光标所在格 */
   const pointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -326,9 +327,9 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         return;
       }
 
-      // 动作页：主键盘数字 1/2/3 换 3D 手柄的虚轴（小键盘数字留给视角）；手柄里没有这根轴时不拦
+      // 主键盘数字 1/2/3 换 3D 手柄的虚轴（小键盘数字留给视角）；没有这根轴时不拦
       if (
-        sequencesNav &&
+        (sequencesNav || (controlNav && (pointerRef.current !== null || document.activeElement === el))) &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.altKey &&
@@ -385,7 +386,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [buildMode, sequencesNav, copySelection, pasteClipboard, requestDeleteSelection, engine]);
+  }, [buildMode, controlNav, sequencesNav, copySelection, pasteClipboard, requestDeleteSelection, engine]);
 
   // 换页时收起右键菜单（搭建页、动作页各有各的菜单）
   const menuNavRef = useRef(activeNav);
@@ -442,7 +443,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     }
 
     if (!event.altKey) {
-      // 动作页位姿手柄：按在手柄上就归手柄（拖位姿），不框选、不点选
+      // 按在位姿或 GO 目标手柄上时不框选、不点选
       if (engine.poseHandlePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, event.pointerId)) {
         poseHandlePointerRef.current = event.pointerId;
         event.currentTarget.setPointerCapture(event.pointerId);
