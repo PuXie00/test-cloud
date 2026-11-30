@@ -1,8 +1,9 @@
-import { GripVertical, X } from "lucide-react";
-import { useEffect, useRef, type DragEvent, type PointerEvent } from "react";
+import { GripVertical, NotebookPen, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
 import { LoopBadge } from "../loop-badge";
+import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import {
   NEAREST_LABEL,
   NearestBadge,
@@ -17,6 +18,8 @@ const LONG_PRESS_MOVE_PX = 8;
 
 export type ProgramSequenceRowProps = {
   name: string;
+  note?: string;
+  onSaveNote?: (text: string) => boolean;
   indexLabel?: string;
   durationLabel?: string | null;
   repairMessage?: string | null;
@@ -44,6 +47,8 @@ export type ProgramSequenceRowProps = {
 
 export const ProgramSequenceRow = ({
   name,
+  note,
+  onSaveNote,
   indexLabel,
   durationLabel,
   repairMessage,
@@ -67,6 +72,9 @@ export const ProgramSequenceRow = ({
   onPreviewHoldEnd,
   onRemove,
 }: ProgramSequenceRowProps) => {
+  const [editingNote, setEditingNote] = useState(false);
+  const noteButton = useRef<HTMLButtonElement>(null);
+  const noteId = useId();
   const warning = repairMessage ?? undefined;
   const accessibleLabel = [
     name,
@@ -131,11 +139,12 @@ export const ProgramSequenceRow = ({
     onClick?.();
   };
 
-  return (
+  const row = (
     <div
       role={role}
       aria-selected={ariaSelected ? true : undefined}
       aria-label={accessibleLabel}
+      aria-describedby={note ? noteId : undefined}
       title={warning}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -179,7 +188,12 @@ export const ProgramSequenceRow = ({
           </span>
         ) : null}
       </span>
-      <span className="min-w-0 flex-1 truncate text-body-sm text-foreground">{name}</span>
+      <div className="min-w-0 flex-1 py-1">
+        <div className="truncate text-body-sm text-foreground">{name}</div>
+        {note && (
+          <p id={noteId} className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</p>
+        )}
+      </div>
       {forced ? <ForcedTrajectoryBadge /> : null}
       {loop ? <LoopBadge /> : null}
       {safeGroup ? <SafeGroupBadge /> : null}
@@ -193,6 +207,24 @@ export const ProgramSequenceRow = ({
           {durationLabel}
         </span>
       ) : null}
+      {onSaveNote && (
+        <button
+          ref={noteButton}
+          type="button"
+          data-row-chrome=""
+          aria-label={`编辑动作备注 ${name}`}
+          aria-haspopup="dialog"
+          title="编辑动作备注"
+          onClick={(event) => {
+            event.stopPropagation();
+            setEditingNote(true);
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <NotebookPen className="size-3.5" aria-hidden />
+        </button>
+      )}
       {onRemove ? (
         <button
           data-guide="console-action-remove"
@@ -209,5 +241,20 @@ export const ProgramSequenceRow = ({
         </button>
       ) : null}
     </div>
+  );
+
+  return (
+    <>
+      {row}
+      {editingNote && onSaveNote && (
+        <ProgramItemNoteDialog
+          name={name}
+          note={note}
+          onSave={onSaveNote}
+          onClose={() => setEditingNote(false)}
+          trigger={noteButton.current}
+        />
+      )}
+    </>
   );
 };

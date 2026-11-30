@@ -40,14 +40,14 @@ afterEach(() => {
 
 const openSubmenu = async () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "视图菜单" }), { key: "ArrowDown" });
-  fireEvent.keyDown(screen.getByRole("menuitem", { name: "已保存视口" }), { key: "ArrowRight" });
-  return screen.findByRole("menuitem", { name: "保存当前视口…" });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "已保存视角" }), { key: "ArrowRight" });
+  return screen.findByRole("menuitem", { name: "保存当前视角" });
 };
 
-it("按工程保存命名视口，重新打开菜单可恢复各格相机、分隔及最大化", async () => {
+it("按工程保存命名视角，重新打开菜单可恢复各格相机、分隔及最大化", async () => {
   const first = render(<ViewMenu projectId="a" />);
   fireEvent.click(await openSubmenu());
-  fireEvent.change(screen.getByRole("textbox", { name: "视口名称" }), { target: { value: "舞台总览" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "视角名称" }), { target: { value: "舞台总览" } });
   fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
   expect(readViewportBookmarks("a")[0]).toMatchObject({
     name: "舞台总览", view,

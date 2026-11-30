@@ -477,29 +477,39 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     expect(result.current.program.lastPersistError).toMatch(/活动事务/);
   });
 
-  it("保存并重开工程后，两页仍显示编排页填写的节目备注和控制页修改的章节名", async () => {
+  it("同一动作的两次出场各有备注，跨页编辑、换序和重开工程后仍对应各自的条目", async () => {
     const { result } = renderBuilderProjectAndStore();
     await openFixtureProject(result);
-    const { id: programId, chapters } = result.current.program.program;
+    const { id: programId, chapters, note: programNote } = result.current.program.program;
     const chapterId = chapters[0]!.id;
-    const note = "第二幕换景\n等候场务确认";
-    const name = "换景准备";
+    act(() => result.current.builder.handleCreateSequence([]));
+    const refId = result.current.builder.selectedSequenceId!;
+    act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }, 0));
+    act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }, 1));
+    const firstNote = "第一次出场";
+    const secondNote = "返场\n等场务确认";
+    const controlChapter = () => result.current.program.program.chapters.find((ch) => ch.id === chapterId)!;
+    const builderChapter = () => result.current.builder.programs.find((p) => p.id === programId)!
+      .children!.find((ch) => ch.id === chapterId)!;
 
-    act(() => { result.current.builder.handleProgramNoteChange(programId, note); });
-    expect(result.current.program.program.note).toBe(note);
-    act(() => { result.current.program.renameChapter(chapterId, name); });
-    const builderProgram = () => result.current.builder.programs.find((p) => p.id === programId);
-    expect(builderProgram()?.children?.find((ch) => ch.id === chapterId)?.name).toBe(name);
+    act(() => { result.current.builder.handleProgramItemNoteChange(programId, chapterId, 0, refId, firstNote); });
+    expect(controlChapter().items.slice(0, 2).map((item) => item.note)).toEqual([firstNote, undefined]);
+    act(() => { result.current.program.setProgramItemNote(programId, chapterId, 1, refId, secondNote); });
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([firstNote, secondNote]);
+    act(() => result.current.builder.handleProgramItemMove(chapterId, 1, 0));
+    act(() => { result.current.program.renameChapter(chapterId, "换景准备"); });
 
     await act(async () => { await result.current.project.saveCurrentProject(); });
     await act(async () => { await result.current.project.closeProject(); });
-    expect(result.current.project.currentProject).toBeNull();
     await openFixtureProject(result);
 
-    expect(result.current.program.program).toMatchObject({ id: programId, note });
-    expect(result.current.program.program.chapters.find((ch) => ch.id === chapterId)?.name).toBe(name);
-    expect(builderProgram()?.note).toBe(note);
-    expect(builderProgram()?.children?.find((ch) => ch.id === chapterId)?.name).toBe(name);
+    expect(controlChapter().name).toBe("换景准备");
+    expect(controlChapter().items.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);
+    act(() => { result.current.program.setProgramItemNote(programId, chapterId, 0, refId, ""); });
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([undefined, firstNote]);
+    expect(result.current.program.program.note).toBe(programNote);
+    expect(result.current.builder.sequences.find((seq) => seq.id === refId)?.note).toBeUndefined();
   });
 
   it("Program addSequence persists ActionSequenceConfig and a program ref", async () => {

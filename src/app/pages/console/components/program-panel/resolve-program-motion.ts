@@ -10,7 +10,9 @@ import type { Chapter, ChapterItem, Program } from "./program-data";
 
 export type ResolvedChapterItem = {
   kind: "sequence";
+  sourceIndex: number;
   sequence: ActionSequenceConfig;
+  note?: string;
   runOptions?: ProgramItemRunOptions;
 };
 
@@ -19,14 +21,16 @@ export const resolveProgramChapterItems = (
   items: ProgramItemRef[],
 ): ResolvedChapterItem[] => {
   const seqById = new Map(motion.actionSequences.map((s) => [s.id, s]));
-  return items.flatMap((item): ResolvedChapterItem[] => {
+  return items.flatMap((item, sourceIndex): ResolvedChapterItem[] => {
     if (!isSequenceProgramItemRef(item)) return [];
     const sequence = seqById.get(item.refId);
     if (!sequence) return [];
     return [
       {
         kind: "sequence" as const,
+        sourceIndex,
         sequence,
+        ...(item.note !== undefined ? { note: item.note } : {}),
         ...(item.runOptions ? { runOptions: item.runOptions } : {}),
       },
     ];
@@ -44,6 +48,7 @@ const sequenceDisplayDurationMs = (sequence: ActionSequenceConfig): number => {
 const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] =>
   resolved.map((item) => ({
     kind: "sequence",
+    ...(item.note !== undefined ? { note: item.note } : {}),
     sequence: {
       id: item.sequence.id,
       name: item.sequence.name,

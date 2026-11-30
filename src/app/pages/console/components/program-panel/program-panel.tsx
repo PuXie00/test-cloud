@@ -19,7 +19,7 @@ type ProgramPanelProps = {
 const ControlProgramPanel = ({ className }: { className?: string }) => {
   const {
     program,
-    setProgramNote,
+    setProgramItemNote,
     currentChapterId,
     currentPageIndex,
     setCurrentChapter,
@@ -69,9 +69,6 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
         programNote={program.note}
         repairWarning={programRepairWarning}
         onAddChapter={addChapter}
-        onSaveNote={document?.motion.programs.some((item) => item.id === program.id)
-          ? (text) => setProgramNote(program.id, text)
-          : undefined}
         showChapterActions={!isProgramEmpty}
       />
       <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
@@ -86,6 +83,9 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
               currentPageIndex={currentPageIndex}
               onLoadChapter={() => setCurrentChapter(chapter.id)}
               onRename={(name) => renameChapter(chapter.id, name)}
+              onSaveItemNote={(index, sequenceId, text) =>
+                setProgramItemNote(program.id, chapter.id, index, sequenceId, text)
+              }
               onSelectPage={handleSelectPage}
               onItemDragStart={handleItemDragStart}
               onClickItem={(item) => togglePreview(item.sequence.id)}

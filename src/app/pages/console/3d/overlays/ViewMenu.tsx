@@ -305,7 +305,7 @@ export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, projectId, c
         {projectId ? (
           <DropdownMenuSub onOpenChange={(open) => { if (open) setOpenFlyout(null); }}>
             <DropdownMenuSubTrigger className={MENU_ITEM_CLASS} onPointerDown={onPointerGuard}>
-              已保存视口
+              已保存视角
             </DropdownMenuSubTrigger>
             <DropdownMenuPortal>
               <DropdownMenuSubContent
@@ -327,7 +327,7 @@ export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, projectId, c
                     if (draft) setBookmarkDraft(draft);
                     else toast.error("视口尚未就绪，请稍后再试");
                   }}>
-                  保存当前视口…
+                  保存当前视角
                 </DropdownMenuItem>
               </DropdownMenuSubContent>
             </DropdownMenuPortal>

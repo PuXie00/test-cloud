@@ -1,14 +1,12 @@
 import { Plus } from "lucide-react";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { usePermissions } from "@/app/auth/permissions";
-import { ProgramNoteEditor } from "./program-note-editor";
 
 type ProgramHeaderProps = {
   programName: string;
   programNote?: string;
   repairWarning?: string | null;
   onAddChapter: () => void;
-  onSaveNote?: (text: string) => boolean;
   showChapterActions?: boolean;
 };
 
@@ -17,7 +15,6 @@ export const ProgramHeader = ({
   programNote,
   repairWarning,
   onAddChapter,
-  onSaveNote,
   showChapterActions = true,
 }: ProgramHeaderProps) => {
   const { mode } = useConsoleMode();
@@ -44,9 +41,6 @@ export const ProgramHeader = ({
           >
             <Plus className="h-3 w-3" /> 章节
           </button>
-        )}
-        {mode === "rehearsal" && canEdit && onSaveNote && (
-          <ProgramNoteEditor name={programName} note={programNote} onSave={onSaveNote} />
         )}
       </div>
       {programNote && (

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button } from "@/app/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import { Input } from "@/app/components/ui/input";
 import { VIEWPORT_NAME_LIMIT, writeViewportBookmarks, type ViewportBookmark } from "./viewport-bookmarks";
 
@@ -42,19 +42,17 @@ export function ViewportBookmarksDialog({ projectId, draft, bookmarks, onChange,
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="z-[220] sm:max-w-md">
+      <DialogContent className="z-[220] sm:max-w-md" aria-describedby={undefined}>
         <form onSubmit={save} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>保存当前视口</DialogTitle>
-            <DialogDescription>命名后可从「视图 → 已保存视口」切换。本机按工程保存。</DialogDescription>
+            <DialogTitle>保存当前视角</DialogTitle>
           </DialogHeader>
           <label className="grid gap-2 text-body-sm">
-            视口名称
-            <Input value={name} maxLength={VIEWPORT_NAME_LIMIT} placeholder="例如：舞台总览"
+            <Input value={name} aria-label="视角名称" maxLength={VIEWPORT_NAME_LIMIT} placeholder="例如：舞台总览"
               onChange={(event) => { setName(event.target.value); setError(""); }} />
           </label>
           {bookmarks.length > 0 && (
-            <ul aria-label="已保存视口" className="max-h-48 divide-y divide-border overflow-auto rounded-md border border-border">
+            <ul aria-label="已保存视角" className="max-h-48 divide-y divide-border overflow-auto rounded-md border border-border">
               {bookmarks.map((bookmark) => (
                 <li key={bookmark.name} className="flex min-w-0 items-center gap-2 px-3 py-1">
                   <span className="min-w-0 flex-1 truncate text-body-sm" title={bookmark.name}>{bookmark.name}</span>
@@ -66,7 +64,7 @@ export function ViewportBookmarksDialog({ projectId, draft, bookmarks, onChange,
                       }}>确认删除</Button>
                     </>
                   ) : (
-                    <Button type="button" variant="ghost" size="sm" aria-label={`删除视口 ${bookmark.name}`}
+                    <Button type="button" variant="ghost" size="sm" aria-label={`删除视角 ${bookmark.name}`}
                       onClick={() => setDeleting(bookmark.name)}>删除</Button>
                   )}
                 </li>

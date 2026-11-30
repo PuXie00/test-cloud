@@ -58,8 +58,8 @@ export const ChapterRenameButton = ({ name, onRename }: ChapterRenameButtonProps
         </DialogHeader>
         <form className="grid gap-4" onSubmit={handleSubmit}>
           <label className="grid gap-1 text-body-sm">
-            章节名称
             <Input
+              aria-label="章节名称"
               value={draft}
               onChange={(event) => {
                 setDraft(event.target.value);

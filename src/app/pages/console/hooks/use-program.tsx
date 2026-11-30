@@ -12,7 +12,7 @@ import type {
 } from "@/app/project/project-document-types";
 import { legacyProgramToMotion } from "@/app/project/motion-persist";
 import { useProject } from "@/app/project/use-project";
-import { motionProgramToLegacyProgram } from "../components/program-panel/resolve-program-motion";
+import { motionProgramToLegacyProgram, resolveProgramChapterItems } from "../components/program-panel/resolve-program-motion";
 import { isControlProgramEmpty, programPageCount, sliceProgramPage } from "../components/program-panel/program-utils";
 import {
   PROGRAM_SLOTS_PER_PAGE,
@@ -170,9 +170,9 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     [commitProgramProjection],
   );
 
-  // 控制页只投影能解析的序列。改节目备注或章节名时，直接保留工程里的完整条目。
+  // 控制页只投影能解析的序列。改动作备注或章节名时，保留工程里的完整条目。
   const updateProgramMetadata = useCallback(
-    (programId: string, update: (program: ProgramConfig) => ProgramConfig): boolean => {
+    (programId: string, update: (program: ProgramConfig, motion: ProjectMotion) => ProgramConfig): boolean => {
       if (!can("program.edit") || hydratingRef.current || programId !== programRef.current.id) {
         return false;
       }
@@ -180,7 +180,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       const result = updateCurrentDocument((doc) => {
         const program = doc.motion.programs.find((item) => item.id === programId);
         if (!program) throw new Error("未找到节目");
-        const next = update(program);
+        const next = update(program, doc.motion);
         if (next === program) return doc;
         nextMotion = {
           ...doc.motion,
@@ -203,12 +203,23 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     [can, updateCurrentDocument],
   );
 
-  const setProgramNote = useCallback(
-    (programId: string, text: string) => {
+  const setProgramItemNote = useCallback(
+    (programId: string, chapterId: string, index: number, refId: number, text: string) => {
       const note = text.trim() || undefined;
-      return updateProgramMetadata(programId, (program) =>
-        program.note === note ? program : { ...program, note },
-      );
+      return updateProgramMetadata(programId, (program, motion) => {
+        const chapter = program.chapters.find((candidate) => candidate.id === chapterId);
+        if (!chapter) throw new Error("未找到章节");
+        const row = resolveProgramChapterItems(motion, chapter.items)[index];
+        if (!row || row.sequence.id !== refId) throw new Error("动作条目已变更");
+        const item = chapter.items[row.sourceIndex]!;
+        if (item.note === note) return program;
+        const items = chapter.items.slice();
+        items[row.sourceIndex] = { ...item, note };
+        return {
+          ...program,
+          chapters: program.chapters.map((candidate) => candidate === chapter ? { ...chapter, items } : candidate),
+        };
+      });
     },
     [updateProgramMetadata],
   );
@@ -498,7 +509,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       currentPageIndex,
       totalPages,
       pageItems,
-      setProgramNote,
+      setProgramItemNote,
       setCurrentChapter,
       nextPage,
       prevPage,
@@ -521,7 +532,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       currentPageIndex,
       totalPages,
       pageItems,
-      setProgramNote,
+      setProgramItemNote,
       setCurrentChapter,
       nextPage,
       prevPage,

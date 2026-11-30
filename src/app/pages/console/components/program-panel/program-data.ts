@@ -18,6 +18,7 @@ export type ActionSequence = {
 export type ChapterItem = {
   kind: "sequence";
   sequence: ActionSequence;
+  note?: string;
   /** 推子槽运行选项，随条目保存与移动 */
   runOptions?: ProgramItemRunOptions;
 };

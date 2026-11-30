@@ -2206,15 +2206,26 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setTimelinePxPerSecond(clampTimelinePxPerSecond(pxPerSecond));
   }, []);
 
-  const handleProgramNoteChange = useCallback((programId: string, text: string) => {
-    const program = motionRef.current.programs.find((item) => item.id === programId);
-    if (!program) return false;
-    const note = text.trim() || undefined;
-    if (program.note === note) return true;
-    return updatePrograms((programs) => programs.map((item) =>
-      item.id === programId ? { ...item, note } : item,
-    ));
-  }, [updatePrograms]);
+  const handleProgramItemNoteChange = useCallback(
+    (programId: string, chapterId: string, index: number, refId: number, text: string) => {
+      const program = motionRef.current.programs.find((node) => node.id === programId);
+      const chapters = program?.children ?? [];
+      const chapter = chapters.find((node) => node.type === "chapter" && node.id === chapterId);
+      const items = chapter?.children ?? [];
+      const item = items[index];
+      if (!program || !chapter || !item || item.type !== "sequence" || item.id !== String(refId)) return false;
+      const note = text.trim() || undefined;
+      if (item.note === note) return true;
+
+      const nextItems = items.slice();
+      nextItems[index] = { ...item, note };
+      const nextChapters = chapters.map((node) => node === chapter ? { ...chapter, children: nextItems } : node);
+      return updatePrograms((programs) => programs.map((node) =>
+        node === program ? { ...program, children: nextChapters } : node,
+      ));
+    },
+    [updatePrograms],
+  );
 
   const handleChapterAdd = useCallback(() => {
     updatePrograms((current) => {
@@ -2584,7 +2595,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
       handleProgramNodeSelect: setSelectedProgramNodeId,
-      handleProgramNoteChange,
+      handleProgramItemNoteChange,
       handleChapterAdd,
       handleChapterRename,
       handleProgramItemInsert,
@@ -2697,7 +2708,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleDeleteSequence,
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
-      handleProgramNoteChange,
+      handleProgramItemNoteChange,
       handleChapterAdd,
       handleChapterRename,
       handleProgramItemInsert,

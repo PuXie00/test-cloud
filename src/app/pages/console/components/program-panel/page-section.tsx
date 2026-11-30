@@ -13,6 +13,7 @@ type PageSectionProps = {
   pageTotal: number;
   isCurrent: boolean;
   sequences: ChapterItem[];
+  onSaveItemNote?: (index: number, sequenceId: number, text: string) => boolean;
   onClickHeader: () => void;
   onItemDragStart: (
     chapterId: string,
@@ -33,6 +34,7 @@ export const PageSection = ({
   pageTotal,
   isCurrent,
   sequences,
+  onSaveItemNote,
   onClickHeader,
   onItemDragStart,
   onDoubleClickItem,
@@ -43,8 +45,7 @@ export const PageSection = ({
   itemIndexOffset,
 }: PageSectionProps) => {
   const { mode } = useConsoleMode();
-  // 拖到推子槽 = 把序列放进章节，要「节目编排」
-  const canDrag = usePermissions().can("program.edit");
+  const canEdit = usePermissions().can("program.edit") && mode === "rehearsal";
   const { currentProject } = useProject();
   const document = currentProject?.document;
   const [expanded, setExpanded] = useState(isCurrent);
@@ -76,17 +77,21 @@ export const PageSection = ({
       {expanded && (
         <div className="flex flex-col">
           {sequences.map((item, idx) => {
+            const index = itemIndexOffset + idx;
             const issue = resolveItemWarning(item);
             return (
               <ChapterItemRow
-                key={item.sequence.id}
+                key={`${index}:${item.sequence.id}`}
                 item={item}
+                onSaveNote={canEdit && onSaveItemNote
+                  ? (text) => onSaveItemNote(index, item.sequence.id, text)
+                  : undefined}
                 isActive={item.sequence.id === activeSequenceId}
                 hasWarning={Boolean(issue)}
                 warningMessage={issue?.message}
-                draggable={mode === "rehearsal" && canDrag}
+                draggable={canEdit}
                 striped={idx % 2 !== 0}
-                onDragStart={onItemDragStart(chapterId, item, itemIndexOffset + idx)}
+                onDragStart={onItemDragStart(chapterId, item, index)}
                 onClick={() => onClickItem?.(item)}
                 onDoubleClick={() => onDoubleClickItem?.(item)}
                 onPreviewHoldStart={

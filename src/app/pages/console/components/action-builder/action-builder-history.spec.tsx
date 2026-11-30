@@ -89,18 +89,26 @@ describe("action editor undo / redo", () => {
     delete window.csocketApi;
   });
 
-  it("undoes and redoes program note edits and clears an existing note", async () => {
+  it("undoes, redoes and clears the note on only the target occurrence of a sequence", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
-    const { id, note } = document(result).motion.programs[0]!;
-    act(() => { result.current.builder.handleProgramNoteChange(id, "  开场\n倒计时  "); });
-    expect(document(result).motion.programs[0]!.note).toBe("开场\n倒计时");
+    const program = document(result).motion.programs[0]!;
+    const chapterId = program.chapters[0]!.id;
+    const refId = createSequence(result);
+    for (let i = 0; i < 2; i++) {
+      act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }));
+    }
+    const notes = () => document(result).motion.programs[0]!.chapters[0]!.items.map((item) => item.note);
+    const write = (text: string) => result.current.builder.handleProgramItemNoteChange(program.id, chapterId, 1, refId, text);
+    act(() => { expect(write("  开场\n倒计时  ")).toBe(true); });
+    expect(notes()).toEqual([undefined, "开场\n倒计时"]);
     undo(result);
-    expect(document(result).motion.programs[0]!.note).toBe(note);
+    expect(notes()).toEqual([undefined, undefined]);
     redo(result);
-    expect(document(result).motion.programs[0]!.note).toBe("开场\n倒计时");
-    act(() => { result.current.builder.handleProgramNoteChange(id, " "); });
-    expect(document(result).motion.programs[0]!.note).toBeUndefined();
+    expect(notes()).toEqual([undefined, "开场\n倒计时"]);
+    act(() => { expect(write(" ")).toBe(true); });
+    expect(notes()).toEqual([undefined, undefined]);
+    expect(document(result).motion.programs[0]!.note).toBe(program.note);
   });
 
   it("undoes and redoes content edits one action at a time", async () => {

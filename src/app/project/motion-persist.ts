@@ -17,7 +17,12 @@ const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => ({
       const refId = Number(child.id);
       if (!Number.isInteger(refId)) return [];
       return [
-        { kind: "sequence", refId, ...(child.runOptions ? { runOptions: child.runOptions } : {}) },
+        {
+          kind: "sequence",
+          refId,
+          ...(child.note !== undefined ? { note: child.note } : {}),
+          ...(child.runOptions ? { runOptions: child.runOptions } : {}),
+        },
       ];
     }
     return [];
@@ -44,6 +49,7 @@ const programToConfig = (program: Program): ProgramConfig => ({
     items: ch.items.map((item): ProgramItemRef => ({
       kind: "sequence",
       refId: item.sequence.id,
+      ...(item.note !== undefined ? { note: item.note } : {}),
       ...(item.runOptions ? { runOptions: item.runOptions } : {}),
     })),
   })),

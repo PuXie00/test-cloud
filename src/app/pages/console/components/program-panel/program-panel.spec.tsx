@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
-import { ConsoleModeProvider } from "../../hooks/use-console-mode";
-import { ConsoleNavProvider } from "../../hooks/use-console-nav";
+import { ConsoleModeProvider, useConsoleMode } from "../../hooks/use-console-mode";
 import type { Program } from "./program-data";
 import { ProgramPanel } from "./program-panel";
 
@@ -27,7 +26,7 @@ const okSequence: ActionSequenceConfig = {
 
 const { programState, programActions, actionBuilderState, documentRef } = vi.hoisted(() => ({
   programActions: {
-    setProgramNote: vi.fn(() => true),
+    setProgramItemNote: vi.fn(() => true),
     setCurrentChapter: vi.fn(),
     renameChapter: vi.fn(() => true),
     nextPage: vi.fn(),
@@ -52,10 +51,10 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
           id: string;
           name: string;
           type: "chapter";
-          children: Array<{ id: string; name: string; type: "sequence" }>;
+          children: Array<{ id: string; name: string; type: "sequence"; note?: string }>;
         }>;
       }>,
-      handleProgramNoteChange: vi.fn(() => true),
+      handleProgramItemNoteChange: vi.fn(() => true),
       handleChapterAdd: vi.fn(),
       handleChapterRename: vi.fn(() => true),
       handleProgramItemInsert: vi.fn(),
@@ -71,7 +70,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
 vi.mock("../../hooks/use-program", () => ({
   useProgram: () => ({
     program: programState.current,
-    setProgramNote: programActions.setProgramNote,
+    setProgramItemNote: programActions.setProgramItemNote,
     currentChapterId: programState.current.chapters[0]?.id ?? "ch-1",
     currentPageIndex: 0,
     setCurrentChapter: programActions.setCurrentChapter,
@@ -140,8 +139,8 @@ const makeChapterItems = (count: number) =>
 
 afterEach(() => {
   cleanup();
-  programActions.setProgramNote.mockClear();
-  actionBuilderState.current.handleProgramNoteChange.mockClear();
+  programActions.setProgramItemNote.mockClear();
+  actionBuilderState.current.handleProgramItemNoteChange.mockClear();
   programActions.setCurrentChapter.mockClear();
   programActions.renameChapter.mockClear();
   actionBuilderState.current.handleChapterRename.mockClear();
@@ -158,53 +157,81 @@ afterEach(() => {
 });
 
 describe("ProgramPanel variants", () => {
-  it("opens the selected program's note in the authoring list and saves multiline text", () => {
+  it("编排页给同一序列的第二个条目单独填写多行备注", () => {
+    const item = { id: "15", type: "sequence" as const, name: okSequence.name };
+    actionBuilderState.current.sequences = [okSequence];
     actionBuilderState.current.programs = [
       { id: "a", type: "program", name: "上半场", children: [] },
-      { id: "b", type: "program", name: "下半场", note: "候场", children: [] },
+      { id: "b", type: "program", name: "下半场", children: [
+        { id: "chapter", type: "chapter", name: "谢幕", children: [{ ...item, note: "先升幕" }, item] },
+      ] },
     ];
     render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
-    expect(screen.getByText("候场")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "编辑节目备注 下半场" }));
-    const field = screen.getByRole("textbox", { name: "节目备注" }) as HTMLTextAreaElement;
-    expect(field.value).toBe("候场");
+    expect(screen.getByText("先升幕")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "编辑动作备注 正常序列" })[1]!);
+    const field = screen.getByRole("textbox", { name: "动作备注" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("");
     fireEvent.change(field, { target: { value: "候场\n等音乐" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
-    expect(actionBuilderState.current.handleProgramNoteChange).toHaveBeenCalledWith("b", "候场\n等音乐");
+    expect(actionBuilderState.current.handleProgramItemNoteChange)
+      .toHaveBeenCalledWith("b", "chapter", 1, 15, "候场\n等音乐");
+    expect(togglePreviewMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("can cancel or clear a control program's note before its first chapter is added", () => {
-    programState.current = { id: "program-a", name: "节目 A", note: "开场倒计时", chapters: [] };
-    documentRef.current = createEmptyDocument({ id: "test", name: "测试", author: "编导" });
-    documentRef.current.motion.programs = [{ ...programState.current, chapters: [] }];
-    render(<ConsoleNavProvider activeNav="control" navigate={vi.fn()}>
-      <ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>
-    </ConsoleNavProvider>);
-    const edit = screen.getByRole("button", { name: "编辑节目备注 节目 A" });
+  it("控制页第二页的动作可取消编辑或清空备注，备注按钮和弹窗均不触发动作预览", () => {
+    const items = makeChapterItems(12);
+    programState.current.chapters = [{
+      id: "ch-1", name: "开场", items: [...items, { ...items[0]!, note: "开场倒计时" }],
+    }];
+    render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "页 2/2" }));
+    const edit = screen.getAllByRole("button", { name: "编辑动作备注 S1" })[1]!;
+    vi.useFakeTimers();
+    fireEvent.pointerDown(edit, { button: 0, clientX: 4, clientY: 4 });
+    vi.advanceTimersByTime(450);
+    fireEvent.pointerUp(edit);
+    vi.useRealTimers();
+    expect(startPreviewMock).not.toHaveBeenCalled();
     fireEvent.click(edit);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "彩排" } });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(programActions.setProgramNote).not.toHaveBeenCalled();
+    expect(programActions.setProgramItemNote).not.toHaveBeenCalled();
     fireEvent.click(edit);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("开场倒计时");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
-    expect(programActions.setProgramNote).toHaveBeenCalledWith("program-a", "");
+    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "ch-1", 12, 1, "");
+    expect(togglePreviewMock).not.toHaveBeenCalled();
   });
 
   it.each(["authoring", "control"] as const)("shows %s notes read-only without program.edit", (variant) => {
-    programState.current = { id: "p", name: "晚会", note: "开场", chapters: [] };
-    actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", note: "开场", children: [] }];
-    documentRef.current = createEmptyDocument({ id: "test", name: "测试", author: "编导" });
-    documentRef.current.motion.programs = [{ ...programState.current, chapters: [] }];
-    render(<ConsoleNavProvider activeNav="control" navigate={vi.fn()}>
+    programState.current = { id: "p", name: "晚会", note: "原节目说明", chapters: [{
+      id: "c", name: "第一章", items: [{ ...makeChapterItems(1)[0]!, note: "等待追光" }],
+    }] };
+    actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", note: "原节目说明", children: [{
+      id: "c", name: "第一章", type: "chapter",
+      children: [{ id: "1", name: "S1", type: "sequence", note: "等待追光" }],
+    }] }];
+    render(
       <TestPermissionsProvider permissions={[]}>
         <ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>
-      </TestPermissionsProvider>
-    </ConsoleNavProvider>);
-    expect(screen.getByText("开场")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /编辑节目备注/ })).toBeNull();
+      </TestPermissionsProvider>,
+    );
+    expect(screen.getByText("等待追光")).toBeTruthy();
+    expect(screen.getByText("原节目说明")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /编辑.*备注/ })).toBeNull();
+  });
+
+  it("演出时仍可在动作行查看备注", () => {
+    programState.current.chapters = [{
+      id: "c", name: "开场", items: [{ ...makeChapterItems(1)[0]!, note: "等待幕布落下" }],
+    }];
+    const EnterShow = () => <button onClick={useConsoleMode().enterShow}>进入演出</button>;
+    render(<ConsoleModeProvider><EnterShow /><ProgramPanel variant="control" /></ConsoleModeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "进入演出" }));
+    expect(screen.getByRole("treeitem", { name: "S1", description: "等待幕布落下" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /编辑动作备注/ })).toBeNull();
   });
 
   it("control variant shows current chapter and current page", () => {

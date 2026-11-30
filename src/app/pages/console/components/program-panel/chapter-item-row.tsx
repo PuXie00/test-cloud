@@ -5,6 +5,7 @@ import { isForcedTrajectory } from "../forced-trajectory-badge";
 
 type ChapterItemRowProps = {
   item: ChapterItem;
+  onSaveNote?: (text: string) => boolean;
   isActive?: boolean;
   hasWarning?: boolean;
   warningMessage?: string;
@@ -19,6 +20,7 @@ type ChapterItemRowProps = {
 
 export const ChapterItemRow = ({
   item,
+  onSaveNote,
   isActive,
   hasWarning,
   warningMessage,
@@ -38,6 +40,8 @@ export const ChapterItemRow = ({
     <ProgramSequenceRow
       role="treeitem"
       name={name}
+      note={item.note}
+      onSaveNote={onSaveNote}
       durationLabel={formatDurationSeconds(durationMs)}
       repairMessage={repairMessage}
       forced={isForcedTrajectory(item.sequence.trajectoryMode)}

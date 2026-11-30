@@ -16,6 +16,7 @@ type ChapterSectionProps = {
   /** 点「加载」才选中章节；点章节名只展开 / 收起 */
   onLoadChapter: () => void;
   onRename: (name: string) => boolean;
+  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
   onSelectPage: (pageIndex: number) => void;
   onItemDragStart: (
     chapterId: string,
@@ -35,6 +36,7 @@ export const ChapterSection = ({
   currentPageIndex,
   onLoadChapter,
   onRename,
+  onSaveItemNote,
   onSelectPage,
   onItemDragStart,
   onDoubleClickItem,
@@ -115,6 +117,7 @@ export const ChapterSection = ({
               pageTotal={pages.length}
               isCurrent={isCurrent && currentPageIndex === pageIndex}
               sequences={sequences}
+              onSaveItemNote={onSaveItemNote}
               // 没加载的章节只能看，不能切页；加载后才能选页
               onClickHeader={() => {
                 if (isCurrent) onSelectPage(pageIndex);

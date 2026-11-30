@@ -254,6 +254,8 @@ export type ProgramItemRunOptions = {
 export type ProgramItemRef = {
   kind: "sequence";
   refId: number;
+  /** 这一次编排的备注，同一序列的多次引用可分别填写。 */
+  note?: string;
   runOptions?: ProgramItemRunOptions;
 };
 

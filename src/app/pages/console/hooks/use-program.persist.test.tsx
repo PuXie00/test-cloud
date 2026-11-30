@@ -74,6 +74,28 @@ describe("ProgramProvider document persist", () => {
     expect(result.current.program).not.toHaveProperty("addCue");
   });
 
+  it("moving an annotated item across chapters and changing its run options preserves its note", async () => {
+    const { result } = renderHook(() => ({ program: useProgram(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+
+    const { id, chapters } = result.current.program.program;
+    const source = chapters[0]!.id;
+    const destination = chapters[1]!.id;
+    act(() => result.current.program.addSequence(source));
+    const refId = result.current.program.program.chapters[0]!.items[0]!.sequence.id;
+    act(() => {
+      expect(result.current.program.setProgramItemNote(id, source, 0, refId + 1, "过期动作")).toBe(false);
+      expect(result.current.program.setProgramItemNote(id, source, 0, refId, "等灯光")).toBe(true);
+    });
+    act(() => result.current.program.moveItemAcrossChapter(source, 0, destination, 0));
+    act(() => result.current.program.setItemRunOptions(destination, 0, { reverse: true }));
+
+    const stored = result.current.project.currentProject!.document!.motion.programs[0]!.chapters;
+    expect(stored[0]!.items).toEqual([]);
+    expect(stored[1]!.items).toEqual([{ kind: "sequence", refId, note: "等灯光", runOptions: { reverse: true } }]);
+  });
+
   it("addCapturedPoseSequence appends a t=0 pose sequence to the current chapter", async () => {
     const { result } = renderHook(
       () => ({ program: useProgram(), project: useProject() }),

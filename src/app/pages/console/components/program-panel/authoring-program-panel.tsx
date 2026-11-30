@@ -21,7 +21,6 @@ import { useActionBuilder } from "../action-builder/use-action-builder";
 import { isForcedTrajectory } from "../forced-trajectory-badge";
 import { PROGRAM_SLOTS_PER_PAGE } from "./program-data";
 import { ProgramPageHeader } from "./program-page-header";
-import { ProgramNoteEditor } from "./program-note-editor";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { ChapterRenameButton } from "./chapter-rename-button";
 import { programPageCount } from "./program-utils";
@@ -38,6 +37,7 @@ type ItemMeta = {
 type AuthoredChapterSectionProps = {
   chapter: ProgramNode;
   onRename: (name: string) => boolean;
+  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
   itemMetaById: Map<string, ItemMeta>;
   onInsert: (chapterId: string, item: ProgramItemInput, index?: number) => void;
   onRemove: (chapterId: string, index: number) => void;
@@ -63,6 +63,7 @@ const AuthoredPageSection = ({
   onPreview,
   onPreviewHoldStart,
   onPreviewHoldEnd,
+  onSaveItemNote,
   onRemove,
 }: {
   chapterId: string;
@@ -79,6 +80,7 @@ const AuthoredPageSection = ({
   onPreview: (sequenceId: number) => void;
   onPreviewHoldStart: (sequenceId: number) => void;
   onPreviewHoldEnd: () => void;
+  onSaveItemNote: AuthoredChapterSectionProps["onSaveItemNote"];
   onRemove: (chapterId: string, index: number) => void;
 }) => {
   const [expanded, setExpanded] = useState(true);
@@ -106,6 +108,8 @@ const AuthoredPageSection = ({
             <ProgramSequenceRow
               key={`${chapterId}:${index}:${item.id}`}
               name={name}
+              note={item.note}
+              onSaveNote={canEdit ? (text) => onSaveItemNote(index, Number(item.id), text) : undefined}
               indexLabel={String(index + 1)}
               durationLabel={
                 meta && meta.durationMs !== null ? formatDurationSeconds(meta.durationMs) : null
@@ -145,6 +149,7 @@ const AuthoredPageSection = ({
 const AuthoredChapterSection = ({
   chapter,
   onRename,
+  onSaveItemNote,
   itemMetaById,
   onInsert,
   onRemove,
@@ -240,6 +245,7 @@ const AuthoredChapterSection = ({
               onPreview={onPreview}
               onPreviewHoldStart={onPreviewHoldStart}
               onPreviewHoldEnd={onPreviewHoldEnd}
+              onSaveItemNote={onSaveItemNote}
               onRemove={onRemove}
             />
           ))}
@@ -275,7 +281,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
   const {
     programs,
     sequences,
-    handleProgramNoteChange,
+    handleProgramItemNoteChange,
     handleChapterAdd,
     handleChapterRename,
     handleProgramItemInsert,
@@ -365,15 +371,6 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                     待修复
                   </span>
                 ) : null}
-                {canEdit && (
-                  <div className="ml-auto">
-                    <ProgramNoteEditor
-                      name={program.name}
-                      note={program.note}
-                      onSave={(text) => handleProgramNoteChange(program.id, text)}
-                    />
-                  </div>
-                )}
               </div>
               {program.note && (
                 <p className="whitespace-pre-wrap break-words px-1 pb-2 text-body-sm text-muted-foreground">
@@ -387,6 +384,9 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                     key={chapter.id}
                     chapter={chapter}
                     onRename={(name) => handleChapterRename(program.id, chapter.id, name)}
+                    onSaveItemNote={(index, sequenceId, text) =>
+                      handleProgramItemNoteChange(program.id, chapter.id, index, sequenceId, text)
+                    }
                     itemMetaById={itemMetaById}
                     onInsert={handleProgramItemInsert}
                     onRemove={handleProgramItemRemove}

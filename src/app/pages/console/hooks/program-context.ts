@@ -17,7 +17,7 @@ export type ProgramContextValue = {
   currentPageIndex: number;
   totalPages: number;
   pageItems: PageItems;
-  setProgramNote: (programId: string, text: string) => boolean;
+  setProgramItemNote: (programId: string, chapterId: string, index: number, refId: number, text: string) => boolean;
   setCurrentChapter: (chapterId: string) => void;
   nextPage: () => void;
   prevPage: () => void;

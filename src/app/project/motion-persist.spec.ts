@@ -130,7 +130,7 @@ describe("motion-persist authored sequences", () => {
     expect(hydrated.sequences[0]).not.toHaveProperty("tracks");
   });
 
-  it("action builder round trip keeps program/chapter notes and item run options", () => {
+  it("both program projections preserve independent occurrence notes, program metadata and run options", () => {
     const motion: ProjectMotion = {
       actionSequences: [{ id: 1, name: "Seq", trajectoryMode: false, blocks: [], segments: [] }],
       programs: [
@@ -143,7 +143,10 @@ describe("motion-persist authored sequences", () => {
               id: "ch",
               name: "Ch",
               note: "开场",
-              items: [{ kind: "sequence", refId: 1, runOptions: { reverse: true } }],
+              items: [
+                { kind: "sequence", refId: 1, runOptions: { reverse: true }, note: "第一遍" },
+                { kind: "sequence", refId: 1, note: "第二遍" },
+              ],
             },
             { id: "ch-2", name: "Ch2", items: [{ kind: "sequence", refId: 1 }] },
           ],
@@ -153,6 +156,9 @@ describe("motion-persist authored sequences", () => {
     const { sequences, programs } = hydrateMotionForActionBuilder(motion, { 7: "Obj" });
     const persisted = actionBuilderStateToMotion({ sequences, programs }, motion);
     expect(persisted.programs).toStrictEqual(motion.programs);
+    const controlProgram = motionProgramToLegacyProgram(motion)!;
+    const fromControl = legacyProgramToMotion(controlProgram, motion);
+    expect(fromControl.programs[0]?.chapters[0]?.items).toStrictEqual(motion.programs[0]?.chapters[0]?.items);
   });
 
   it("legacy program persist clones existing sequences and does not synthesize tracks", () => {

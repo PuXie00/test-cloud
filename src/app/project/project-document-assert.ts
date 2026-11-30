@@ -774,6 +774,7 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
       const reference = a.record(chapterItem, itemPath);
       a.enum(reference.kind, ["sequence"], `${itemPath}.kind`);
       validateSetupEntityId(reference.refId, `${itemPath}.refId`, a);
+      a.optionalString(reference.note, `${itemPath}.note`);
       if (reference.runOptions !== undefined) {
         const runOptionsPath = `${itemPath}.runOptions`;
         const runOptions = a.record(reference.runOptions, runOptionsPath);
