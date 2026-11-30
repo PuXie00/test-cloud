@@ -80,6 +80,16 @@ const waitQuietly = (ms: number) => {
   });
 };
 
+it("retains the last known position of each axis when re-arming from partial telemetry", () => {
+  const { result } = renderHook(() => useGoReady(), { wrapper });
+  act(() => result.current.arm([{ objectId: "1", target: { v1: 400, v2: 20 }, current: { v1: 100, v2: 10 } }], "abs"));
+  act(() => result.current.arm([{ objectId: "1", target: { v2: 25 }, current: { v1: 120 } }], "rel"));
+  expect(result.current.state.entries[0]).toMatchObject({
+    current: { v1: 120, v2: 10 },
+    target: { v1: 400, v2: 25 },
+  });
+});
+
 describe("GO bound to selected poses", () => {
   it("keeps the shadow on the pose after arriving at a hand-set target", async () => {
     const { result, rerender } = renderHook(() => useGoReady(), { wrapper });

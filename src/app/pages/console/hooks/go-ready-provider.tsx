@@ -151,7 +151,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
         const prev = byId.get(entry.objectId);
         byId.set(entry.objectId, {
           objectId: entry.objectId,
-          current: entry.current,
+          current: { ...prev?.current, ...entry.current },
           target: prev ? { ...prev.target, ...entry.target } : entry.target,
           dispatched: false,
           // 维度控制改过的就是手动目标（改的是位姿时由位姿重新绑上，不走这里）

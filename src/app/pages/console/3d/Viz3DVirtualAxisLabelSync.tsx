@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
-import { formatVirtualAxesCompact } from "../components/action-builder/virtual-axis-display";
+import { useGoReady } from "../hooks/go-ready-provider";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
@@ -14,10 +14,17 @@ import { resolveMemberObjectIds } from "./membership-dim";
 import { useActionPreviewPoses } from "./use-action-preview-poses";
 import { useViz3DContext } from "./Viz3DProvider";
 import { useViz3DReadyVersion } from "./use-viz3d-ready-version";
-import { resolveVirtualAxisLabelValues } from "./virtual-axis-label-values";
+import { formatDimensionAxisLabel, resolveVirtualAxisLabelValues } from "./virtual-axis-label-values";
+import { useManualGoDraftTargets } from "./manual-go-draft";
 
 export const Viz3DVirtualAxisLabelSync = () => {
   const engine = useViz3DContext();
+  const draftTargets = useManualGoDraftTargets(engine);
+  const { state: goState } = useGoReady();
+  const goTargets = useMemo(
+    () => new Map(goState.entries.map((entry) => [entry.objectId, entry.target])),
+    [goState.entries],
+  );
   const engineReadyVersion = useViz3DReadyVersion(engine);
   const { activeNav } = useConsoleNav();
   const { dockMode, sequence, liveMode } = useActionBuilder();
@@ -93,7 +100,8 @@ export const Viz3DVirtualAxisLabelSync = () => {
             mode: "current",
             positions: positionsById.get(object.id) ?? null,
           });
-      const text = formatVirtualAxesCompact(axes, values, display, undefined, object.controlType);
+      const target = sequenceId === null ? draftTargets.get(id) ?? goTargets.get(id) : undefined;
+      const text = formatDimensionAxisLabel(object.controlType, display, values, target);
       next.set(id, text || null);
     }
     applyLabels(next);
@@ -108,6 +116,9 @@ export const Viz3DVirtualAxisLabelSync = () => {
     poses,
     memberIds,
     controlPreviewPoses,
+    sequenceId,
+    draftTargets,
+    goTargets,
   ]);
 
   useEffect(() => {

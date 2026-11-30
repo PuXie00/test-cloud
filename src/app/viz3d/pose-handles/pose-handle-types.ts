@@ -57,6 +57,8 @@ export type PoseHandleTarget = {
   ranges?: Partial<Record<VirtualAxisId, PoseHandleAxisRange>>;
   /** 联机：手柄挂在 GO 影子上（父物体也有影子时按父物体的影子算） */
   onShadow?: boolean;
+  /** 手动 GO 目标手柄不参与动作页的位姿队形工具。 */
+  manualGo?: boolean;
   /** 拖不了的原因：手柄画成虚的，按下时提示 */
   blockedReason?: string | null;
   describe?: PoseHandleDescribe;

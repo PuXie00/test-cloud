@@ -245,7 +245,7 @@ describe("DimensionControl 写入", () => {
     ]);
   });
 
-  it("相对模式：已设了 GO 目标也按当前实际位置加增量", () => {
+  it("相对模式：微调步长在各物体的现有目标上累加", () => {
     selectLiftAndSwing();
     hookState.goState = {
       phase: "armed",
@@ -258,7 +258,8 @@ describe("DimensionControl 写入", () => {
     const [entries] = hookState.arm.mock.calls[0] as [
       { objectId: string; target: Record<string, number> }[],
     ];
-    expect(entries.find((entry) => entry.objectId === "1")?.target.v1).toBe(101);
+    expect(entries.find((entry) => entry.objectId === "1")?.target.v1).toBe(401);
+    expect(entries.find((entry) => entry.objectId === "2")?.target.v1).toBe(101);
   });
 
   it("相对模式：选择微调步长后，输入框的正负按钮共用该步长", () => {
@@ -284,9 +285,9 @@ describe("DimensionControl 写入", () => {
     expect(hookState.go).not.toHaveBeenCalled();
   });
 
-  it("相对模式：仍可直接输入增量，提交后回到零", () => {
+  it("相对模式：保留已输入的增量，每次回车叠加到上一次目标", () => {
     selectLiftAndSwing();
-    renderControl();
+    const { rerender } = renderControl();
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
     fireEvent.click(screen.getByRole("button", { name: "5" }));
     const field = relativeInput("虚轴1");
@@ -296,11 +297,20 @@ describe("DimensionControl 写入", () => {
       expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 87.7 } })]),
       "rel",
     );
-    expect(field.value).toBe("0.0");
+    hookState.goState = { phase: "armed", mode: "rel", entries: hookState.arm.mock.calls[0]![0] };
+    rerender(controlElement());
+    expect(relativeInput("虚轴1").value).toBe("-12.3");
+    fireEvent.keyDown(relativeInput("虚轴1"), { key: "Enter" });
+    fireEvent.blur(relativeInput("虚轴1"));
+    expect(hookState.arm).toHaveBeenCalledTimes(2);
+    expect(hookState.arm).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 75.4 } })]),
+      "rel",
+    );
     expect(hookState.go).not.toHaveBeenCalled();
   });
 
-  it("相对模式：有输入草稿时按步进，只提交一次合计增量", () => {
+  it("相对模式：微调只应用步长并保留未确认的输入", () => {
     selectLiftAndSwing();
     renderControl();
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
@@ -310,13 +320,12 @@ describe("DimensionControl 写入", () => {
     const increase = relativeStep("虚轴1");
     expect(fireEvent.mouseDown(increase, { button: 0 })).toBe(false);
     fireEvent.click(increase);
-    fireEvent.blur(field);
     expect(hookState.arm).toHaveBeenCalledTimes(1);
     expect(hookState.arm).toHaveBeenCalledWith(
-      expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 102.8 } })]),
+      expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 100.5 } })]),
       "rel",
     );
-    expect(field.value).toBe("0.0");
+    expect(field.value).toBe("2.3");
     expect(hookState.go).not.toHaveBeenCalled();
   });
 
