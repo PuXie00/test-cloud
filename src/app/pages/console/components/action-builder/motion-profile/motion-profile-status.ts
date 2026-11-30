@@ -69,7 +69,7 @@ export const tryKinematics = (
 /** 加减速度上限 = 最大速度 / 最短加减速时间，和序列校验、下发 PLC 一致 */
 export const maxAccelerationOf = (
   axis: VirtualAxisId,
-  axisContext: MotionProfileAxisContext,
+  axisContext: Pick<MotionProfileAxisContext, "maxSpeedByAxis" | "minAccelTimeByAxis">,
 ): number | undefined => {
   const speed = axisContext.maxSpeedByAxis?.[axis];
   const sec = axisContext.minAccelTimeByAxis?.[axis];

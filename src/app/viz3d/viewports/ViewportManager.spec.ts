@@ -251,6 +251,17 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(manager.getCell("quadBottomLeft").getPreset()).toBe("front");
   });
 
+  it("恢复手动切换的正交投影与缩放", () => {
+    manager.setCellOrthographic("main", true);
+    const saved: SavedView = { ...manager.getSavedView(), gridSize: 20 };
+    expect(saved.preset).toBe("persp");
+    expect(saved.orthographic).toBe(true);
+    manager.setCellOrthographic("main", false);
+    manager.applySavedView(saved);
+    expect(manager.getCell("main").isOrthographic()).toBe(true);
+    expect(manager.getSavedView().orthoHalfHeight).toBeCloseTo(saved.orthoHalfHeight);
+  });
+
   it("保存后再套同一份视图不打断最大化", () => {
     manager.setLayout("quad");
     manager.toggleMaximize("quadTopRight");

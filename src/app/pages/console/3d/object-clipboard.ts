@@ -100,13 +100,22 @@ const COPY_SUFFIX_RE = /\s+副本(?:\s+\d+)?$/;
 export const allocateCopyName = (
   sourceName: string,
   existingNames: Iterable<string>,
-): string => {
+): string => createCopyNameAllocator(existingNames)(sourceName);
+
+/** 同一次复制中重用名称索引，各源名称只向前寻找下一处空位。 */
+export function createCopyNameAllocator(existingNames: Iterable<string>): (sourceName: string) => string {
   const names = new Set(existingNames);
-  const base = sourceName.replace(COPY_SUFFIX_RE, "");
-  let n = 1;
-  for (;;) {
-    const candidate = n === 1 ? `${base} 副本` : `${base} 副本 ${n}`;
-    if (!names.has(candidate)) return candidate;
-    n += 1;
-  }
-};
+  const nextByBase = new Map<string, number>();
+  return (sourceName) => {
+    const base = sourceName.replace(COPY_SUFFIX_RE, "");
+    let n = nextByBase.get(base) ?? 1;
+    for (;;) {
+      const candidate = n === 1 ? `${base} 副本` : `${base} 副本 ${n}`;
+      n += 1;
+      if (names.has(candidate)) continue;
+      names.add(candidate);
+      nextByBase.set(base, n);
+      return candidate;
+    }
+  };
+}

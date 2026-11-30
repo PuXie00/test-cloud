@@ -10,7 +10,7 @@ import { useViz3DContext } from "../Viz3DProvider";
 const toolbarButton = "inline-flex h-7 shrink-0 items-center gap-1 rounded-sm px-1 text-body-sm hover:bg-accent disabled:opacity-50 [&_svg]:size-4";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export const ViewportRecordingControls = ({ onPointerGuard, showMotionPaths }: ViewMenuProps) => {
+export const ViewportRecordingControls = ({ onPointerGuard, showMotionPaths, projectId }: ViewMenuProps) => {
   const engine = useViz3DContext();
   const [recording, setRecording] = useState(() => engine.isRecording());
   const [busy, setBusy] = useState(false);
@@ -59,7 +59,7 @@ export const ViewportRecordingControls = ({ onPointerGuard, showMotionPaths }: V
 
   return (
     <>
-      <ViewMenu onPointerGuard={onPointerGuard} showMotionPaths={showMotionPaths}>
+      <ViewMenu onPointerGuard={onPointerGuard} showMotionPaths={showMotionPaths} projectId={projectId}>
         <DropdownMenuSeparator />
         <DropdownMenuItem className={MENU_ITEM_CLASS} disabled={recording || busy} onSelect={startRecording}>
           <Video aria-hidden />开始录制

@@ -2,7 +2,6 @@ import { cn } from "@/app/components/ui/utils";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useProgram } from "../../hooks/use-program";
-import { useSelection } from "../../hooks/use-selection";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { AuthoringProgramPanel } from "./authoring-program-panel";
 import type { ChapterItem } from "./program-data";
@@ -20,15 +19,16 @@ type ProgramPanelProps = {
 const ControlProgramPanel = ({ className }: { className?: string }) => {
   const {
     program,
+    setProgramItemNote,
     currentChapterId,
     currentPageIndex,
     setCurrentChapter,
+    renameChapter,
     nextPage,
     prevPage,
     addChapter,
     isProgramEmpty,
   } = useProgram();
-  const { clearSelection } = useSelection();
   const { currentProject } = useProject();
   const { sequenceId: previewSequenceId, togglePreview, startPreview, stopPreview } =
     useSequencePreview();
@@ -59,13 +59,16 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
   };
 
   return (
-    <div data-guide="console-control-program-panel" className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}>
+    <div
+      key={JSON.stringify([currentProject?.id, program.id])}
+      data-guide="console-control-program-panel"
+      className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", className)}
+    >
       <ProgramHeader
         programName={program.name}
         programNote={program.note}
         repairWarning={programRepairWarning}
         onAddChapter={addChapter}
-        onProgramSettings={() => clearSelection()}
         showChapterActions={!isProgramEmpty}
       />
       <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
@@ -79,6 +82,10 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
               isCurrent={chapter.id === currentChapterId}
               currentPageIndex={currentPageIndex}
               onLoadChapter={() => setCurrentChapter(chapter.id)}
+              onRename={(name) => renameChapter(chapter.id, name)}
+              onSaveItemNote={(index, sequenceId, text) =>
+                setProgramItemNote(program.id, chapter.id, index, sequenceId, text)
+              }
               onSelectPage={handleSelectPage}
               onItemDragStart={handleItemDragStart}
               onClickItem={(item) => togglePreview(item.sequence.id)}

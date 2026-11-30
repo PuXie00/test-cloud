@@ -44,6 +44,8 @@ import {
   resolveMotionLaunchBlock,
 } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
+import { PlcRuntimeProvider } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { ConsoleNavProvider } from "@/app/pages/console/hooks/use-console-nav";
 import { ActionBuilderProvider } from "@/app/pages/console/components/action-builder/action-builder-context";
 import { useActionBuilder } from "@/app/pages/console/components/action-builder/use-action-builder";
 import { ProgramProvider, useProgram } from "@/app/pages/console/hooks/use-program";
@@ -486,6 +488,32 @@ describe("project configuration history integration", () => {
     delete window.csocketApi;
   });
 
+  it("persists a whole model array as one undoable configuration change", async () => {
+    const { result } = renderIntegration();
+    await openFixture(result);
+    act(() => {
+      result.current.store.addObjectFromShape("cube", { x: 250, y: 3000, z: 5 }, { controlType: "staticProp" });
+    });
+    const original = result.current.store.objects.at(-1)!;
+    const beforeCount = result.current.store.objects.length;
+    const zero = { x: 0, y: 0, z: 0 };
+    act(() => {
+      const generated = result.current.store.createModelArray([original.id], {
+        copies: 3, translation: { x: 200, y: 0, z: 0 }, rotation: zero, pivot: zero,
+      });
+      expect(generated.ok && generated.objectIds.length).toBe(3);
+    });
+    const added = result.current.project.currentProject?.document?.setup.controlledObjects.slice(beforeCount);
+    expect(added?.map(({ position }) => position)).toEqual([
+      { x: 450, y: 3000, z: 5 }, { x: 650, y: 3000, z: 5 }, { x: 850, y: 3000, z: 5 },
+    ]);
+    expect(result.current.project.undoLabel).toBe("生成模型阵列");
+    act(() => { result.current.project.undoProjectConfiguration(); });
+    expect(result.current.store.objects.length).toBe(beforeCount);
+    act(() => { result.current.project.redoProjectConfiguration(); });
+    expect(result.current.store.objects.length).toBe(beforeCount + 3);
+  });
+
   it("tracks setup edits with dirty/canUndo/canRedo/labels through undo and redo", async () => {
     const { result } = renderIntegration();
     await openFixture(result);
@@ -839,7 +867,13 @@ describe("project configuration history integration", () => {
         hostApi = { project, store };
       });
       if (!project.currentProject?.document) return null;
-      return createElement(TopBar, { onStop: () => undefined });
+      return (
+        <PlcRuntimeProvider>
+          <ConsoleNavProvider activeNav="devices" navigate={() => undefined}>
+            <TopBar onStop={() => undefined} />
+          </ConsoleNavProvider>
+        </PlcRuntimeProvider>
+      );
     };
 
     render(createElement(wrapper, null, createElement(Host)));
@@ -882,7 +916,9 @@ describe("project configuration history integration", () => {
 
     let objectId = 0;
     act(() => {
-      const created = result.current.store.addObjectFromShape("cube");
+      const created = result.current.store.addObjectFromShape("cube", undefined, {
+        controlType: "singlePointMove",
+      });
       expect(created).toBeTruthy();
       expect(created!.controlType).toBe("singlePointMove");
       objectId = created!.id;

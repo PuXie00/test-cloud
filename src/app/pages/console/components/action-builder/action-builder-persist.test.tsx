@@ -212,6 +212,31 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     );
   });
 
+  it("renames only the chapter in the requested program when two programs reuse a chapter ID", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const initial = result.current.project.currentProject!.document!.motion.programs[0]!;
+    const chapter = initial.chapters[0]!;
+    act(() => {
+      result.current.project.updateCurrentDocument((document) => ({
+        ...document,
+        motion: {
+          ...document.motion,
+          programs: [...document.motion.programs, { ...initial, id: "encore", name: "返场" }],
+        },
+      }), "program");
+    });
+    act(() => {
+      expect(result.current.builder.handleChapterRename("encore", chapter.id, "  返场第一章 ")).toBe(true);
+    });
+    const programs = result.current.project.currentProject!.document!.motion.programs;
+    expect(programs.find((program) => program.id === initial.id)?.chapters[0]).toEqual(chapter);
+    expect(programs.find((program) => program.id === "encore")?.chapters[0]).toEqual({
+      ...chapter,
+      name: "返场第一章",
+    });
+  });
+
   it("rehydrates ActionBuilder when Program writes motion with program origin", async () => {
     const { result } = renderBuilderProjectAndStore();
     await openFixtureProject(result);
@@ -450,6 +475,41 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     });
     expect(result.current.program.program.chapters[0]!.name).toBe(chapterName);
     expect(result.current.program.lastPersistError).toMatch(/活动事务/);
+  });
+
+  it("同一动作的两次出场各有备注，跨页编辑、换序和重开工程后仍对应各自的条目", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const { id: programId, chapters, note: programNote } = result.current.program.program;
+    const chapterId = chapters[0]!.id;
+    act(() => result.current.builder.handleCreateSequence([]));
+    const refId = result.current.builder.selectedSequenceId!;
+    act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }, 0));
+    act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }, 1));
+    const firstNote = "第一次出场";
+    const secondNote = "返场\n等场务确认";
+    const controlChapter = () => result.current.program.program.chapters.find((ch) => ch.id === chapterId)!;
+    const builderChapter = () => result.current.builder.programs.find((p) => p.id === programId)!
+      .children!.find((ch) => ch.id === chapterId)!;
+
+    act(() => { result.current.builder.handleProgramItemNoteChange(programId, chapterId, 0, refId, firstNote); });
+    expect(controlChapter().items.slice(0, 2).map((item) => item.note)).toEqual([firstNote, undefined]);
+    act(() => { result.current.program.setProgramItemNote(programId, chapterId, 1, refId, secondNote); });
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([firstNote, secondNote]);
+    act(() => result.current.builder.handleProgramItemMove(chapterId, 1, 0));
+    act(() => { result.current.program.renameChapter(chapterId, "换景准备"); });
+
+    await act(async () => { await result.current.project.saveCurrentProject(); });
+    await act(async () => { await result.current.project.closeProject(); });
+    await openFixtureProject(result);
+
+    expect(controlChapter().name).toBe("换景准备");
+    expect(controlChapter().items.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);
+    act(() => { result.current.program.setProgramItemNote(programId, chapterId, 0, refId, ""); });
+    expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([undefined, firstNote]);
+    expect(result.current.program.program.note).toBe(programNote);
+    expect(result.current.builder.sequences.find((seq) => seq.id === refId)?.note).toBeUndefined();
   });
 
   it("Program addSequence persists ActionSequenceConfig and a program ref", async () => {

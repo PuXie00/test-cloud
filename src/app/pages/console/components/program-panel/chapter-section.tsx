@@ -5,6 +5,8 @@ import { cn } from "@/app/components/ui/utils";
 import { PROGRAM_SLOTS_PER_PAGE, type Chapter, type ChapterItem } from "./program-data";
 import { programPageCount, sliceProgramPage } from "./program-utils";
 import { PageSection } from "./page-section";
+import { ChapterRenameButton } from "./chapter-rename-button";
+import { useConsoleMode } from "../../hooks/use-console-mode";
 
 type ChapterSectionProps = {
   chapter: Chapter;
@@ -13,6 +15,8 @@ type ChapterSectionProps = {
   currentPageIndex: number;
   /** 点「加载」才选中章节；点章节名只展开 / 收起 */
   onLoadChapter: () => void;
+  onRename: (name: string) => boolean;
+  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
   onSelectPage: (pageIndex: number) => void;
   onItemDragStart: (
     chapterId: string,
@@ -31,6 +35,8 @@ export const ChapterSection = ({
   isCurrent,
   currentPageIndex,
   onLoadChapter,
+  onRename,
+  onSaveItemNote,
   onSelectPage,
   onItemDragStart,
   onDoubleClickItem,
@@ -41,7 +47,9 @@ export const ChapterSection = ({
 }: ChapterSectionProps) => {
   const [expanded, setExpanded] = useState(isCurrent);
   // 加载章节会换掉推子上的序列，属于「运行动作」
-  const canLoad = usePermissions().can("control.run");
+  const { can } = usePermissions();
+  const canLoad = can("control.run");
+  const canRename = useConsoleMode().mode === "rehearsal" && can("program.edit");
   const totalPages = programPageCount(chapter.items);
   const pages = Array.from({ length: totalPages }, (_, pageIndex) =>
     sliceProgramPage(chapter.items, pageIndex),
@@ -70,6 +78,7 @@ export const ChapterSection = ({
           </span>
           <span className="min-w-0 flex-1 truncate text-body-md font-medium">{chapter.name}</span>
         </button>
+        {canRename && <ChapterRenameButton name={chapter.name} onRename={onRename} />}
         {isCurrent ? (
           <span className="shrink-0 rounded-sm bg-primary/20 px-1.5 py-0.5 text-label-caps text-primary">
             当前
@@ -108,6 +117,7 @@ export const ChapterSection = ({
               pageTotal={pages.length}
               isCurrent={isCurrent && currentPageIndex === pageIndex}
               sequences={sequences}
+              onSaveItemNote={onSaveItemNote}
               // 没加载的章节只能看，不能切页；加载后才能选页
               onClickHeader={() => {
                 if (isCurrent) onSelectPage(pageIndex);

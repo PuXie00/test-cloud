@@ -53,6 +53,7 @@ import { pxPerSecondFromZoomSlider, ZOOM_SLIDER_STEPS, zoomSliderValue } from ".
 import { formatProjectHistoryShortcutHint } from "@/app/project/project-history-shortcuts";
 
 type TimelineToolbarProps = {
+  onOpenMotionReport?: () => void;
   canExportVideo?: boolean;
   onExportVideo?: () => void;
   /** 没有编辑权限：不显示删除、保存，开关只读 */
@@ -140,6 +141,7 @@ const viewMenuItemClass = "[@media(pointer:coarse)]:py-2.5";
 const keepMenuOpen = (event: Event) => event.preventDefault();
 
 export const TimelineToolbar = ({
+  onOpenMotionReport,
   canExportVideo = false,
   onExportVideo,
   trajectoryMode,
@@ -196,6 +198,10 @@ export const TimelineToolbar = ({
 
   return (
     <div className="flex h-9 shrink-0 items-center gap-0.5 bg-muted px-2">
+
+    {onOpenMotionReport && <button type="button" className={menuButtonClass + " shrink-0"} onClick={onOpenMotionReport}>
+      整体校验
+    </button>}
 
     {viewMode !== undefined && onViewModeChange ? (
       <DropdownMenu modal={false}>

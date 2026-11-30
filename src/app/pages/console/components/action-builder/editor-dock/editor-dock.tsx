@@ -46,6 +46,8 @@ import {
 } from "../timeline/timeline-keyframes";
 import { TimelineEditor } from "../timeline/timeline-editor";
 import { SequenceVideoExport } from "./sequence-video-export";
+import { SequenceMotionReportDialog } from "./sequence-motion-report-dialog";
+import type { ReportLocation } from "./sequence-motion-report";
 import { TimelineToolbar } from "../timeline/timeline-toolbar";
 import { MarkerRenameDialog } from "./marker-rename-dialog";
 import { SecondsPromptDialog, type SecondsPrompt } from "./seconds-prompt-dialog";
@@ -173,6 +175,9 @@ const SequenceEditor = () => {
   const rootRef = useRef<HTMLDivElement>(null);
   const exportVideo = useRef<(() => void) | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [reportScope, setReportScope] = useState<{ sequence: ActionSequenceConfig; ids: number[] } | null>(null);
+  const [reportLocation, setReportLocation] = useState<(ReportLocation & { sequence: ActionSequenceConfig }) | null>(null);
+  const reportOpen = reportScope !== null && reportScope.sequence === sequence;
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [fitRequestId, setFitRequestId] = useState(0);
   const [revealCursorRequestId, setRevealCursorRequestId] = useState(0);
@@ -193,12 +198,12 @@ const SequenceEditor = () => {
     [sequences],
   );
 
-  const resolved = useMemo(() => {
-    if (!sequence) return null;
+  const { resolved, resolveError } = useMemo(() => {
+    if (!sequence) return { resolved: null, resolveError: null };
     try {
-      return resolveActionSequence(sequence);
-    } catch {
-      return null;
+      return { resolved: resolveActionSequence(sequence), resolveError: null };
+    } catch (error) {
+      return { resolved: null, resolveError: error instanceof Error ? error.message : String(error) };
     }
   }, [sequence]);
 
@@ -245,6 +250,19 @@ const SequenceEditor = () => {
   const videoCapture = useSequenceVideoCapture({
     sequence, totalMs, cursorMs, onCursorMs: handlePlaybackCursorChange, pause, liveMode, setLiveMode,
   });
+  const locateMotion = (location: ReportLocation) => {
+    if (!sequence) return;
+    pause();
+    if (viewMode === "curves") setViewMode("tracks");
+    handlePlaybackCursorChange(location.atMs);
+    setReportLocation({ ...location, sequence });
+    setRevealCursorRequestId(id => id + 1);
+  };
+  useEffect(() => {
+    if (reportLocation && (reportLocation.sequence !== sequence || reportLocation.atMs !== cursorMs)) {
+      setReportLocation(null);
+    }
+  }, [cursorMs, sequence, reportLocation]);
   useLayoutEffect(() => {
     if (inspectingCollision) pause();
   }, [inspectingCollision, cursorRevealRequestId, pause]);
@@ -272,6 +290,7 @@ const SequenceEditor = () => {
 
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (reportOpen) return;
       if (isEditableTarget(event.target)) return;
       // Ctrl/⌘+C / V 只作用于时间轴动作块，焦点在哪都一样；动作序列只能用序列库的右键菜单复制粘贴
       const shortcut = event.defaultPrevented ? null : clipboardShortcutOf(event);
@@ -342,6 +361,7 @@ const SequenceEditor = () => {
     window.addEventListener("keydown", onWindowKeyDown);
     return () => window.removeEventListener("keydown", onWindowKeyDown);
   }, [
+    reportOpen,
     canEdit,
     canPlay,
     handleBlockCopy,
@@ -516,6 +536,9 @@ const SequenceEditor = () => {
     >
       <SequenceVideoExport key={sequence.id} ref={exportVideo} name={sequence.name} captureState={videoCapture} />
       <TimelineToolbar
+        onOpenMotionReport={() => setReportScope({
+          sequence, ids: multiSelectedIds.length ? [...multiSelectedIds] : selectedId == null ? [] : [selectedId],
+        })}
         onExportVideo={() => exportVideo.current?.()}
         canExportVideo={canPlay}
         readOnly={!canEdit}
@@ -567,6 +590,8 @@ const SequenceEditor = () => {
         onCurveAxisChange={setCurveAxis}
       />
       <SequenceDeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} />
+      {reportOpen && <SequenceMotionReportDialog sequence={sequence} resolved={resolved} error={resolveError}
+        objects={timelineObjects} selectedIds={reportScope.ids} onClose={() => setReportScope(null)} onLocate={locateMotion} />}
       <MarkerRenameDialog marker={renamingMarker} onClose={() => setRenamingMarkerId(null)} />
       <SecondsPromptDialog prompt={secondsPrompt} onClose={() => setSecondsPrompt(null)} />
       <ScalePromptDialog prompt={scalePrompt} onClose={() => setScalePrompt(null)} />
@@ -612,6 +637,7 @@ const SequenceEditor = () => {
             snapEnabled={snapEnabled}
             fitRequestId={fitRequestId}
             revealCursorRequestId={revealCursorRequestId + (cursorRevealRequestId ?? 0)}
+            reportLocation={reportLocation?.sequence === sequence ? reportLocation : null}
             onMarkersShift={canEdit ? handleShiftMarkers : undefined}
             onMarkersShiftEnd={canEdit ? handleShiftMarkersEnd : undefined}
             onMarkerRename={canEdit ? (marker) => setRenamingMarkerId(marker.id) : undefined}

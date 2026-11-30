@@ -276,7 +276,12 @@ export const ViewportOverlay = () => {
         }}
       >
         <div className="flex items-center gap-1">
-          <ViewportRecordingControls key={currentProject?.id} onPointerGuard={stopPointer} showMotionPaths={isSequences} />
+          <ViewportRecordingControls
+            key={currentProject?.id}
+            projectId={currentProject?.id}
+            onPointerGuard={stopPointer}
+            showMotionPaths={isSequences}
+          />
           <QuickGroupMenu canEdit={canEdit} />
         </div>
         {isControl ? (

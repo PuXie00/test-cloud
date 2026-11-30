@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu";
 import { cn } from "@/app/components/ui/utils";
@@ -20,6 +27,13 @@ import {
 import { GRID_SIZE_PRESETS, isGridSizeM } from "@/app/viz3d/helpers/grid-config";
 import { useViz3DContext } from "../Viz3DProvider";
 import { LAYOUT_OPTIONS } from "./viewport-cell-labels";
+import { ViewportBookmarksDialog } from "./ViewportBookmarksDialog";
+import {
+  applyViewportBookmark,
+  captureViewportBookmark,
+  readViewportBookmarks,
+  type ViewportBookmark,
+} from "./viewport-bookmarks";
 
 export const MENU_CONTENT_CLASS =
   "z-[200] min-w-[11rem] overflow-visible border border-border bg-card p-1 text-foreground shadow-[0_4px_24px_rgba(0,0,0,0.4)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-100 data-[state=open]:duration-75 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-100 data-[state=closed]:duration-75 data-[side=bottom]:slide-in-from-top-0 data-[side=left]:slide-in-from-right-0 data-[side=right]:slide-in-from-left-0 data-[side=top]:slide-in-from-bottom-0";
@@ -122,19 +136,22 @@ export type ViewMenuProps = {
   onPointerGuard?: (event: { stopPropagation(): void }) => void;
   /** 动作页：多一项「轨迹」（选中的 / 全部 / 关） */
   showMotionPaths?: boolean;
+  projectId?: string;
 };
 
 /**
  * 顶栏「视图」：只放整块区域的设置（分区布局、网格、标签；动作页多一项轨迹）。
  * 视角、透视 / 正交、聚焦、跟随是每格自己的，在各格左上角的格名菜单里。
  */
-export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, children }: ViewMenuProps & { children?: ReactNode }) => {
+export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, projectId, children }: ViewMenuProps & { children?: ReactNode }) => {
   const engine = useViz3DContext();
   const [pathMode, setPathMode] = useState<MotionPathMode>(() => engine.getMotionPathMode());
   const [layout, setLayout] = useState<ViewportLayout>(() => engine.getLayout());
   const [gridSize, setGridSize] = useState<GridSizeM>(() => engine.getGridSize());
   const [labelMode, setLabelMode] = useState<HoistLabelMode>(() => engine.getHoistLabelMode());
   const [openFlyout, setOpenFlyout] = useState<FlyoutId | null>(null);
+  const [bookmarks, setBookmarks] = useState<ViewportBookmark[]>([]);
+  const [bookmarkDraft, setBookmarkDraft] = useState<Omit<ViewportBookmark, "name"> | null>(null);
 
   useEffect(() => {
     const handleLayout = (next: ViewportLayout) => setLayout(next);
@@ -165,6 +182,7 @@ export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, children }: 
 
   const handleOpenChange = (next: boolean) => {
     if (!next) setOpenFlyout(null);
+    if (next && projectId) setBookmarks(readViewportBookmarks(projectId));
     engine.setOrbitEnabled(!next);
   };
 
@@ -195,7 +213,7 @@ export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, children }: 
 
   const openFlyoutId = (id: FlyoutId) => () => setOpenFlyout(id);
 
-  return (
+  const menu = (
     <DropdownMenu modal={false} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger asChild>
         <button
@@ -284,8 +302,54 @@ export const ViewMenu = ({ onPointerGuard, showMotionPaths = false, children }: 
             </DropdownMenuRadioGroup>
           </ViewMenuFlyout>
         ) : null}
+        {projectId ? (
+          <DropdownMenuSub onOpenChange={(open) => { if (open) setOpenFlyout(null); }}>
+            <DropdownMenuSubTrigger className={MENU_ITEM_CLASS} onPointerDown={onPointerGuard}>
+              已保存视角
+            </DropdownMenuSubTrigger>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent
+                className={cn(MENU_CONTENT_CLASS, "z-[201] max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] max-w-72 overflow-y-auto")}
+                onPointerDown={onPointerGuard}
+                onClick={onPointerGuard}
+              >
+                {bookmarks.map((bookmark) => (
+                  <DropdownMenuItem key={bookmark.name} className={MENU_ITEM_CLASS}
+                    onSelect={() => applyViewportBookmark(engine, bookmark)}>
+                    <Bookmark aria-hidden />
+                    <span className="truncate">{bookmark.name}</span>
+                  </DropdownMenuItem>
+                ))}
+                {bookmarks.length > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuItem className={MENU_ITEM_CLASS}
+                  onSelect={() => {
+                    const draft = captureViewportBookmark(engine);
+                    if (draft) setBookmarkDraft(draft);
+                    else toast.error("视口尚未就绪，请稍后再试");
+                  }}>
+                  保存当前视角
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
+          </DropdownMenuSub>
+        ) : null}
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+
+  return (
+    <>
+      {menu}
+      {projectId && bookmarkDraft ? (
+        <ViewportBookmarksDialog
+          projectId={projectId}
+          draft={bookmarkDraft}
+          bookmarks={bookmarks}
+          onChange={setBookmarks}
+          onClose={() => setBookmarkDraft(null)}
+        />
+      ) : null}
+    </>
   );
 };

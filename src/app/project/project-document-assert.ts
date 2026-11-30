@@ -774,6 +774,7 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
       const reference = a.record(chapterItem, itemPath);
       a.enum(reference.kind, ["sequence"], `${itemPath}.kind`);
       validateSetupEntityId(reference.refId, `${itemPath}.refId`, a);
+      a.optionalString(reference.note, `${itemPath}.note`);
       if (reference.runOptions !== undefined) {
         const runOptionsPath = `${itemPath}.runOptions`;
         const runOptions = a.record(reference.runOptions, runOptionsPath);
@@ -845,6 +846,9 @@ const validateSavedCameraView = (
   a.finite(view.orthoHalfHeight, `${path}.orthoHalfHeight`);
   a.enum(view.preset, VIEW_PRESETS, `${path}.preset`);
   a.finite(view.focalLengthMm, `${path}.focalLengthMm`);
+  if (view.orthographic !== undefined) {
+    a.boolean(view.orthographic, `${path}.orthographic`);
+  }
 };
 
 const validateSavedView = (value: unknown, path: string, a: StructuralAssertions): void => {

@@ -24,8 +24,8 @@ const motion: ProjectMotion = {
           id: "ch",
           name: "Ch",
           items: [
-            { kind: "sequence", refId: 1 },
             { kind: "sequence", refId: 99 },
+            { kind: "sequence", refId: 1, note: "等待音乐" },
           ] as unknown as ProgramItemRef[],
         },
       ],
@@ -40,13 +40,14 @@ describe("resolve-program-motion", () => {
       motion.programs[0]!.chapters[0]!.items,
     );
     expect(resolved).toEqual([
-      { kind: "sequence", sequence: motion.actionSequences[0] },
+      { kind: "sequence", sequence: motion.actionSequences[0], sourceIndex: 1, note: "等待音乐" },
     ]);
 
     const program = motionProgramToLegacyProgram(motion);
     expect(program?.chapters[0]?.items).toHaveLength(1);
     expect(program?.chapters[0]?.items[0]).toMatchObject({
       kind: "sequence",
+      note: "等待音乐",
       sequence: { id: 1, name: "Seq", trajectoryMode: false },
     });
   });

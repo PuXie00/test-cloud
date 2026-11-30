@@ -120,7 +120,7 @@ export type VirtualAxisKinematics = {
   betaInit: number;
 };
 
-export type SelectionMode = "single" | "toggle";
+export type SelectionMode = "single" | "toggle" | "deselect";
 
 /** 3D 点选 / 框选对象：物体，或吊点电机（搭建调试） */
 export type PickMode = "object" | "motor";
@@ -140,6 +140,8 @@ export type SavedCameraView = {
   orthoHalfHeight: number;
   preset: ViewPreset;
   focalLengthMm: number;
+  /** 旧视图未指定时，由 preset 推断投影方式。 */
+  orthographic?: boolean;
 };
 
 export type ViewportLayout = "single" | "dual" | "quad";

@@ -77,7 +77,10 @@ import type {
 } from "../components/right-sidebar/config-wizard/config-wizard-types";
 
 import {
+  allocateSetupEntityIds,
   allocateSetupEntityIdsInProject,
+  collectUsedSetupEntityIds,
+  SETUP_ENTITY_ID_MAX,
   toSetupEntityIdSource,
 } from "./setup-entity-id";
 import {
@@ -116,7 +119,9 @@ import { applyReconciliation, type ReconciliationPatch } from "./plc-reconciliat
 import type { DiscoveredMotor, ScannedAxis } from "./plc-runtime-types";
 import { cloneObjectsAt as cloneObjectsAtPure } from "./clone-objects";
 import { applyObjectMount } from "./mount-objects";
+import { createModelArray as createModelArrayCopies, modelArrayInputError, type ModelArrayOptions } from "../3d/model-array";
 import type { Vec3Mm } from "../3d/object-clipboard";
+import { buildObjectClipboardSnapshots } from "../3d/scene-object-edit";
 
 const resolveMasterTypeId = (masterTypeId: string) => resolvePlcMasterTypeId(masterTypeId);
 
@@ -270,6 +275,8 @@ export type ProjectStoreContextValue = {
     snapshots: readonly ControlledObject[],
     positions: readonly Vec3Mm[],
   ) => ControlledObject[];
+  createModelArray: (sourceIds: readonly number[], options: ModelArrayOptions) =>
+    { ok: true; objectIds: number[] } | { ok: false; reason: string };
   removeObject: (id: number) => void;
   removeObjects: (objectIds: readonly number[]) => ProjectUpdateResult;
   updateObject: (id: number, patch: Partial<ControlledObject>) => void;
@@ -584,6 +591,28 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         return { ...prev, objects: [...prev.objects, ...created] };
       });
       return result.ok ? created : [];
+    },
+    [patchSetup],
+  );
+
+  const createModelArray = useCallback(
+    (sourceIds: readonly number[], options: ModelArrayOptions) => {
+      let objectIds: number[] = [];
+      const result = patchSetup("生成模型阵列", (prev) => {
+        const snapshots = buildObjectClipboardSnapshots(prev.objects, sourceIds);
+        if (!sourceIds.every((id) => snapshots.some((snapshot) => snapshot.id === id))) {
+          throw new Error("阵列源模型已被删除，请重新选择");
+        }
+        const usedIds = collectUsedSetupEntityIds(toSetupEntityIdSource(prev));
+        const error = modelArrayInputError(options, snapshots.length, SETUP_ENTITY_ID_MAX - usedIds.size);
+        if (error) throw new Error(error);
+        const ids = allocateSetupEntityIds(usedIds, options.copies * snapshots.length);
+        let nextId = 0;
+        const copies = createModelArrayCopies(snapshots, prev.objects, options, () => ids[nextId++]!);
+        objectIds = copies.map(({ id }) => id);
+        return { ...prev, objects: [...prev.objects, ...copies] };
+      });
+      return result.ok ? { ok: true as const, objectIds } : result;
     },
     [patchSetup],
   );
@@ -1446,6 +1475,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       addObjectFromShape,
       addImportedObject,
       cloneObjectsAt,
+      createModelArray,
       removeObject,
       removeObjects,
       updateObject,
@@ -1498,6 +1528,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       addObjectFromShape,
       addImportedObject,
       cloneObjectsAt,
+      createModelArray,
       removeObject,
       removeObjects,
       updateObject,

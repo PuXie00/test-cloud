@@ -62,6 +62,25 @@ describe("timeline object list", () => {
     expect(onObjectClick).toHaveBeenCalledWith(7, expect.objectContaining({ ctrlKey: true }), [7, 8]);
   });
 
+  it("reveals a reported model even when another selected row is visible, including a second visit", () => {
+    const draft: ActionSequenceConfig = { ...sequence, blocks: [1, 2, 3, 4, 5].map(id => ({
+      id: "pose" + id, kind: "pose", objectId: id, atMs: 6725, pose: { v1: 10 },
+    })) };
+    const props = { ...createTimelineProps(draft), cursorMs: 6725, selectedObjectIds: [1, 5] };
+    const target = { objectId: 5, atMs: 6725, sourceId: "pose5", metricLabel: "升降最大位置" };
+    const { rerender } = render(<TimelineEditor {...props} />);
+    const labels = screen.getByRole("button", { name: "模型 5" }).parentElement!;
+    Object.defineProperty(labels, "clientHeight", { value: 72 });
+    const scroll = screen.getByTestId("timeline-scroll");
+    rerender(<TimelineEditor {...props} reportLocation={target} />);
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    expect(screen.getByRole("status").textContent).toContain("6.725");
+    scroll.scrollTop = 0;
+    rerender(<TimelineEditor {...props} reportLocation={{ ...target }} />);
+    expect(scroll.scrollTop).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "模型 1" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("adds a pose for the row's object where an empty spot is double-clicked", () => {
     const onCreatePoseAt = vi.fn();
     render(<TimelineEditor {...createTimelineProps(sequence)} onCreatePoseAt={onCreatePoseAt} />);

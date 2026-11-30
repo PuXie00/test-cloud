@@ -22,6 +22,7 @@ import { isForcedTrajectory } from "../forced-trajectory-badge";
 import { PROGRAM_SLOTS_PER_PAGE } from "./program-data";
 import { ProgramPageHeader } from "./program-page-header";
 import { ProgramSequenceRow } from "./program-sequence-row";
+import { ChapterRenameButton } from "./chapter-rename-button";
 import { programPageCount } from "./program-utils";
 
 type ItemMeta = {
@@ -35,6 +36,8 @@ type ItemMeta = {
 
 type AuthoredChapterSectionProps = {
   chapter: ProgramNode;
+  onRename: (name: string) => boolean;
+  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
   itemMetaById: Map<string, ItemMeta>;
   onInsert: (chapterId: string, item: ProgramItemInput, index?: number) => void;
   onRemove: (chapterId: string, index: number) => void;
@@ -60,6 +63,7 @@ const AuthoredPageSection = ({
   onPreview,
   onPreviewHoldStart,
   onPreviewHoldEnd,
+  onSaveItemNote,
   onRemove,
 }: {
   chapterId: string;
@@ -76,6 +80,7 @@ const AuthoredPageSection = ({
   onPreview: (sequenceId: number) => void;
   onPreviewHoldStart: (sequenceId: number) => void;
   onPreviewHoldEnd: () => void;
+  onSaveItemNote: AuthoredChapterSectionProps["onSaveItemNote"];
   onRemove: (chapterId: string, index: number) => void;
 }) => {
   const [expanded, setExpanded] = useState(true);
@@ -103,6 +108,8 @@ const AuthoredPageSection = ({
             <ProgramSequenceRow
               key={`${chapterId}:${index}:${item.id}`}
               name={name}
+              note={item.note}
+              onSaveNote={canEdit ? (text) => onSaveItemNote(index, Number(item.id), text) : undefined}
               indexLabel={String(index + 1)}
               durationLabel={
                 meta && meta.durationMs !== null ? formatDurationSeconds(meta.durationMs) : null
@@ -141,6 +148,8 @@ const AuthoredPageSection = ({
 
 const AuthoredChapterSection = ({
   chapter,
+  onRename,
+  onSaveItemNote,
   itemMetaById,
   onInsert,
   onRemove,
@@ -187,32 +196,35 @@ const AuthoredChapterSection = ({
 
   return (
     <div className="mb-1 rounded-md bg-muted/60">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(true)}
-        className="flex h-9 w-full items-center gap-1.5 px-2 text-left text-foreground transition-colors hover:bg-muted"
-      >
-        <span
-          onClick={(event) => {
-            event.stopPropagation();
-            setExpanded((current) => !current);
-          }}
-          className="flex h-4 w-4 items-center justify-center"
+      <div className="flex h-9 w-full items-center gap-1.5 pr-2 text-foreground transition-colors hover:bg-muted">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(true)}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left"
         >
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-          )}
-        </span>
-        <span className="min-w-0 flex-1 truncate text-body-md font-medium text-foreground">
-          {chapter.name}
-        </span>
+          <span
+            onClick={(event) => {
+              event.stopPropagation();
+              setExpanded((current) => !current);
+            }}
+            className="flex h-4 w-4 items-center justify-center"
+          >
+            {expanded ? (
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-body-md font-medium text-foreground">
+            {chapter.name}
+          </span>
+        </button>
+        {canEdit && <ChapterRenameButton name={chapter.name} onRename={onRename} />}
         <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
           {pages.length}页·{items.length}项
         </span>
-      </button>
+      </div>
 
       {expanded && (
         <div className="flex flex-col pb-1">
@@ -233,6 +245,7 @@ const AuthoredChapterSection = ({
               onPreview={onPreview}
               onPreviewHoldStart={onPreviewHoldStart}
               onPreviewHoldEnd={onPreviewHoldEnd}
+              onSaveItemNote={onSaveItemNote}
               onRemove={onRemove}
             />
           ))}
@@ -268,7 +281,9 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
   const {
     programs,
     sequences,
+    handleProgramItemNoteChange,
     handleChapterAdd,
+    handleChapterRename,
     handleProgramItemInsert,
     handleProgramItemRemove,
     handleProgramItemMove,
@@ -301,7 +316,11 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
   }, [sequences]);
 
   return (
-    <div data-guide="console-authoring-program" className={cn("flex min-h-0 flex-1 flex-col", className)}>
+    <div
+      key={currentProject?.id}
+      data-guide="console-authoring-program"
+      className={cn("flex min-h-0 flex-1 flex-col", className)}
+    >
       <PanelHeader
         title="节目管理"
         extra={
@@ -341,7 +360,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
           const programIssues = document ? getProgramRepairIssues(document, program.id) : [];
           return (
             <div key={program.id} className="mb-2">
-              <p className="flex items-center gap-2 px-1 pb-1 text-label-caps text-muted-foreground">
+              <div className="flex items-center gap-2 px-1 pb-1 text-label-caps text-muted-foreground">
                 <span className="min-w-0 truncate">{program.name}</span>
                 {programIssues.length > 0 ? (
                   <span
@@ -352,13 +371,22 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                     待修复
                   </span>
                 ) : null}
-              </p>
+              </div>
+              {program.note && (
+                <p className="whitespace-pre-wrap break-words px-1 pb-2 text-body-sm text-muted-foreground">
+                  {program.note}
+                </p>
+              )}
               {(program.children ?? [])
                 .filter((node) => node.type === "chapter")
                 .map((chapter) => (
                   <AuthoredChapterSection
                     key={chapter.id}
                     chapter={chapter}
+                    onRename={(name) => handleChapterRename(program.id, chapter.id, name)}
+                    onSaveItemNote={(index, sequenceId, text) =>
+                      handleProgramItemNoteChange(program.id, chapter.id, index, sequenceId, text)
+                    }
                     itemMetaById={itemMetaById}
                     onInsert={handleProgramItemInsert}
                     onRemove={handleProgramItemRemove}

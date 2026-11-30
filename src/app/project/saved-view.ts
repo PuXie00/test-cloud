@@ -70,6 +70,7 @@ const pickCameraView = (v: SavedCameraView): SavedCameraView => ({
   orthoHalfHeight: v.orthoHalfHeight,
   preset: v.preset,
   focalLengthMm: v.focalLengthMm,
+  ...(typeof v.orthographic === "boolean" ? { orthographic: v.orthographic } : {}),
 });
 
 /** 其余格相机：不合法的格丢掉（回到该格默认视角） */

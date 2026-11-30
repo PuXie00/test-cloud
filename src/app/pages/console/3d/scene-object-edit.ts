@@ -37,7 +37,7 @@ export const buildObjectClipboardSnapshots = (
   const selected = pickObjectsInSelectionOrder(objects, ids);
   const selectedIds = new Set(selected.map((object) => object.id));
   const descendants = mountDescendantIds(objects, selectedIds);
-  const descendantObjects = orderByMountTree(objects)
+  const descendantObjects = descendants.size === 0 ? [] : orderByMountTree(objects)
     .map(({ object }) => object)
     .filter((object) => descendants.has(object.id));
   const copied = [...selected, ...descendantObjects];

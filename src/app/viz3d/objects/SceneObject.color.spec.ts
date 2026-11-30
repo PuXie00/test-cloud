@@ -8,7 +8,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Scene } from "@babylonjs/core/scene";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { THEME_FALLBACK } from "../engine/ThemeBridge";
 import type { SceneObjectConfig } from "../types";
 import { SceneObject } from "./SceneObject";
@@ -154,6 +154,24 @@ describe("SceneObject 颜色", () => {
       object.setStatus("ready");
       expect(meshOf(object, "plain-a").material).toBe(copy);
       expect(hexOf(copy.diffuseColor)).toBe("#00ff00");
+    });
+
+    it("连续预览复用染色材质和网格绑定，退出后恢复配置", () => {
+      const object = create(modelConfig({ color: "#00ff00" }));
+      const mesh = meshOf(object, "plain-a");
+      const getChildMeshes = vi.spyOn(object.getVisualRoot(), "getChildMeshes");
+
+      object.previewColor("#0000ff");
+      const copy = mesh.material as StandardMaterial;
+      object.previewColor("#ffff00");
+      expect(getChildMeshes).toHaveBeenCalledTimes(1);
+      expect(mesh.material).toBe(copy);
+      expect(hexOf(copy.diffuseColor)).toBe("#ffff00");
+      expect(object.getConfig()).toMatchObject({ color: "#00ff00" });
+      expect(object.getConfig().tintModel).toBeUndefined();
+
+      object.previewColor(null);
+      expect(mesh.material).toBe(plain);
     });
 
     it("两个物体共用一个模型，各染各的", () => {

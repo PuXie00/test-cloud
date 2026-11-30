@@ -2206,6 +2206,27 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setTimelinePxPerSecond(clampTimelinePxPerSecond(pxPerSecond));
   }, []);
 
+  const handleProgramItemNoteChange = useCallback(
+    (programId: string, chapterId: string, index: number, refId: number, text: string) => {
+      const program = motionRef.current.programs.find((node) => node.id === programId);
+      const chapters = program?.children ?? [];
+      const chapter = chapters.find((node) => node.type === "chapter" && node.id === chapterId);
+      const items = chapter?.children ?? [];
+      const item = items[index];
+      if (!program || !chapter || !item || item.type !== "sequence" || item.id !== String(refId)) return false;
+      const note = text.trim() || undefined;
+      if (item.note === note) return true;
+
+      const nextItems = items.slice();
+      nextItems[index] = { ...item, note };
+      const nextChapters = chapters.map((node) => node === chapter ? { ...chapter, children: nextItems } : node);
+      return updatePrograms((programs) => programs.map((node) =>
+        node === program ? { ...program, children: nextChapters } : node,
+      ));
+    },
+    [updatePrograms],
+  );
+
   const handleChapterAdd = useCallback(() => {
     updatePrograms((current) => {
       const chapter: ProgramNode = {
@@ -2224,6 +2245,26 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       );
     });
   }, [updatePrograms]);
+
+  const handleChapterRename = useCallback(
+    (programId: string, chapterId: string, name: string) => {
+      const nextName = name.trim();
+      const targetProgram = motionRef.current.programs.find((program) => program.id === programId);
+      const targetChapter = targetProgram?.children?.find((chapter) => chapter.id === chapterId);
+      if (!nextName || !targetChapter || targetChapter.type !== "chapter") return false;
+      if (targetChapter.name === nextName) return true;
+      return updatePrograms((current) => current.map((program) => {
+        if (program !== targetProgram) return program;
+        return {
+          ...program,
+          children: program.children?.map((chapter) =>
+            chapter === targetChapter ? { ...chapter, name: nextName } : chapter
+          ),
+        };
+      }));
+    },
+    [updatePrograms],
+  );
 
   const handleProgramItemInsert = useCallback(
     (chapterId: string, item: ProgramItemInput, index?: number) => {
@@ -2554,7 +2595,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
       handleProgramNodeSelect: setSelectedProgramNodeId,
+      handleProgramItemNoteChange,
       handleChapterAdd,
+      handleChapterRename,
       handleProgramItemInsert,
       handleProgramItemRemove,
       handleProgramItemMove,
@@ -2665,7 +2708,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleDeleteSequence,
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
+      handleProgramItemNoteChange,
       handleChapterAdd,
+      handleChapterRename,
       handleProgramItemInsert,
       handleProgramItemRemove,
       handleProgramItemMove,

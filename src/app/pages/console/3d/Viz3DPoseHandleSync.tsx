@@ -218,10 +218,10 @@ export const Viz3DPoseHandleSync = () => {
         selectionChanged = false;
       });
     };
-    const onPick = () => {
+    const onPick = ({ mode }: { mode: string }) => {
       const changed = selectionChanged;
       selectionChanged = false;
-      if (!latestRef.current.pickActive) return;
+      if (!latestRef.current.pickActive || (mode === "deselect" && !changed)) return;
       const ids = toProjectObjectIds(engine.getSelection(), (id) => engine.resolveSnapshotId(id));
       latestRef.current.builder.handleViewportObjectsPick(ids, changed);
     };
