@@ -109,7 +109,8 @@ export function SequenceMotionReportDialog({ sequence, resolved, error, objects,
                   axis.rows.map((row, index) => <tr key={row.key} className={row.exceeded ? "bg-warning-surface text-warning" : ""}>
                     {index === 0 && <th rowSpan={axis.rows.length} className={cell + " align-top font-medium"}>{axis.label}</th>}
                     <th scope="row" className={cell + " font-normal"}>{row.label}</th>
-                    <td className={cell}>{row.value === null ? "—" : quantity(row.value, row, display)}{row.exceeded && " · 超限"}</td>
+                    <td className={cell}>{row.value === null ? "—" :
+                      (axis.status === "incomplete" ? "已知 " : "") + quantity(row.value, row, display)}{row.exceeded && " · 超限"}</td>
                     <td className={cell}>
                       {axis.status === "single-pose" && row.value === null ? "无运动区间" :
                         <Times times={row.times} whole={row.value === 0 && row.key === "speed" && row.times.length === 1 &&

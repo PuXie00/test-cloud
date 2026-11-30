@@ -35,4 +35,33 @@ describe("buildSequenceMotionReport", () => {
     expect(report.leaders).toHaveLength(2);
     expect(report.models[2]!.axes[0]!.rows.find(row => row.key === "speed")).toMatchObject({ limit: null, exceeded: false });
   });
+  it("retains a known out-of-range position even when the segment's speed cannot be calculated", () => {
+    const bad: ActionSequenceConfig = { ...draft, blocks: [
+      { id: "a", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 0 } },
+      { id: "b", kind: "pose", objectId: 1, atMs: 300, pose: { v1: 120 } },
+    ], segments: [{ fromRef: "a", toRef: "b", settings: { profiles: {
+      v1: { kind: "trapezoid", params: { accelMs: 200, decelMs: 200 } }, v2: { kind: "idle" }, v3: { kind: "idle" },
+    } } }] };
+    const [model] = objects;
+    const report = buildSequenceMotionReport(bad, resolveActionSequence(bad),
+      [{ ...model!, rangeByAxis: { v1: { min: 0, max: 100 } } }], null);
+    const axis = report.models[0]!.axes[0]!;
+    expect(axis.rows.find(row => row.key === "max")).toMatchObject({
+      value: 120, exceeded: true, times: [{ startMs: 300, endMs: 300 }],
+    });
+    expect(axis.rows.find(row => row.key === "speed")?.value).toBeNull();
+    expect(report.leaders[0]?.incomplete).toBe(true);
+  });
+  it("uses the earliest model for mathematically equal speeds from different durations", () => {
+    const equal: ActionSequenceConfig = { ...draft, blocks: [], segments: [] };
+    for (const [id, start, duration, travel] of [[1, 0, 400, 30], [2, 1000, 1200, 110]]) {
+      const a = id + "a", b = id + "b";
+      equal.blocks.push({ id: a, kind: "pose", objectId: id, atMs: start, pose: { v1: 0 } },
+        { id: b, kind: "pose", objectId: id, atMs: start + duration, pose: { v1: travel } });
+      equal.segments.push({ fromRef: a, toRef: b, settings: { profiles: {
+        v1: { kind: "trapezoid", params: { accelMs: 100, decelMs: 100 } }, v2: { kind: "idle" }, v3: { kind: "idle" },
+      } } });
+    }
+    expect(buildSequenceMotionReport(equal, resolveActionSequence(equal), objects, null).leaders[0]?.objectId).toBe(1);
+  });
 });

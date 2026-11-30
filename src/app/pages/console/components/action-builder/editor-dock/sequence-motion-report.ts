@@ -1,4 +1,4 @@
-import { collectAxisExtrema, type AxisExtrema, type MetricExtremum, type MotionMetric, type MotionOccurrence } from "@/app/project/action-sequence/sequence-motion-extrema";
+import { collectAxisExtrema, compareMotionValues, type AxisExtrema, type MetricExtremum, type MotionMetric, type MotionOccurrence } from "@/app/project/action-sequence/sequence-motion-extrema";
 import type { ResolvedActionSequence, ResolvedMotionSegment } from "@/app/project/action-sequence/resolve-sequence";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
@@ -28,7 +28,7 @@ function metricRows(extrema: AxisExtrema, object: ControlledObject, axis: Virtua
   function row(key: MotionMetric, label: string, valueUnit: string, configured: number | undefined): ReportRow {
     const metric = extrema.metrics[key];
     const limit = configured != null && Number.isFinite(configured) ? configured : null;
-    const value = extrema.status === "incomplete" ? null : metric.value;
+    const value = metric.value;
     const slack = key === "accel" || key === "decel" ? 1 + 1e-9 : 1;
     return {
       key, label, unit: valueUnit, value, times: value === null ? [] : metric.times, limit,
@@ -83,9 +83,10 @@ export function buildSequenceMotionReport(
       if (extrema.status === "incomplete") incompleteKinds.add(meta.label);
       if (speed.value === null && extrema.status !== "incomplete") continue;
       const best = leaders.get(meta.label);
-      const bestValue = best?.row.value ?? -Infinity;
-      if (!best || (speed.value !== null && (speed.value > bestValue ||
-        (speed.value === bestValue && speed.times[0]!.startMs < best.row.times[0]!.startMs)))) {
+      const bestValue = best?.row.value;
+      const order = speed.value !== null && bestValue != null ? compareMotionValues(speed.value, bestValue) : 0;
+      if (!best || (speed.value !== null && (bestValue == null || order > 0 ||
+        (order === 0 && speed.times[0]!.startMs < best.row.times[0]!.startMs)))) {
         leaders.set(meta.label, { label: meta.label, objectId: id, model: model.name, row: speed, incomplete: false });
       }
     }

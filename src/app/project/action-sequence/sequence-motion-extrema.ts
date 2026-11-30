@@ -3,8 +3,7 @@ import { axisMotionShape } from "./axis-motion";
 import { boundaryTrapezoidKinematics, calculateMotionProfileKinematics, hasMotionBoundary, validateMotionProfile } from "./motion-profile";
 import { objectAxisMotions, uncontrolledAxesOf, type ResolvedActionSequence, type ResolvedMotionSegment } from "./resolve-sequence";
 
-export const MOTION_METRICS = ["min", "max", "speed", "accel", "decel"] as const;
-export type MotionMetric = (typeof MOTION_METRICS)[number];
+export type MotionMetric = "min" | "max" | "speed" | "accel" | "decel";
 export type MotionOccurrence = { startMs: number; endMs: number; sourceId: string | null };
 export type MetricExtremum = { value: number | null; times: MotionOccurrence[] };
 export type AxisExtrema = {
@@ -15,15 +14,22 @@ export type AxisExtrema = {
 
 const emptyMetric = (): MetricExtremum => ({ value: null, times: [] });
 
+// 等价的梯形曲线用不同时长或边界速度计算时，末几位浮点数可能不同。
+export function compareMotionValues(left: number, right: number): number {
+  const delta = left - right;
+  const tolerance = Number.EPSILON * 16 * Math.max(Math.abs(left), Math.abs(right), 1);
+  return Math.abs(delta) <= tolerance ? 0 : Math.sign(delta);
+}
+
 function record(result: MetricExtremum, value: number, when: MotionOccurrence, minimum = false) {
-  const delta = result.value === null ? 0 : value - result.value;
-  const tolerance = Number.EPSILON * 16 * Math.max(1, Math.abs(value), Math.abs(result.value ?? 0));
-  if (result.value === null || (minimum ? -delta : delta) > tolerance) {
+  const order = result.value === null ? 0 : compareMotionValues(value, result.value);
+  if (result.value === null || (minimum ? order < 0 : order > 0)) {
     result.value = value;
     result.times = [{ ...when }];
     return;
   }
-  if (Math.abs(delta) > tolerance) return;
+  if (order !== 0) return;
+  result.value = minimum ? Math.min(value, result.value) : Math.max(value, result.value);
   const previous = result.times.at(-1);
   if (previous && previous.endMs >= when.startMs) {
     previous.endMs = Math.max(previous.endMs, when.endMs);
@@ -56,8 +62,10 @@ export function collectAxisExtrema(
       for (const metric of [metrics.speed, metrics.accel, metrics.decel]) record(metric, 0, when);
     }
   };
-  if (!segments.length) {
-    position(first.pose[axis], { startMs: 0, endMs: resolved.totalMs, sourceId: first.sourceBlockId });
+  const known = points.filter(point => !point.unsetAxes?.includes(axis));
+  if (known.length === 1) {
+    const only = known[0]!;
+    position(only.pose[axis], { startMs: 0, endMs: resolved.totalMs, sourceId: only.sourceBlockId });
     return { ...result, status: "single-pose" };
   }
   hold(first.pose[axis], { startMs: 0, endMs: first.atMs, sourceId: first.sourceBlockId });
@@ -77,14 +85,14 @@ export function collectAxisExtrema(
       hold(from, interval(startMs, endMs));
       continue;
     }
+    position(from, interval(startMs));
+    position(to, interval(endMs));
     const shape = profile.kind === "trapezoid" && !validateMotionProfile(profile).length &&
       profile.params.accelMs + profile.params.decelMs < motion.durationMs ? axisMotionShape(motion) : null;
     if (!shape) {
       result.faults.push(interval(startMs, endMs));
       continue;
     }
-    position(from, interval(startMs));
-    position(to, interval(endMs));
     const cruiseStart = startMs + shape.accelSec * 1000;
     const cruiseEnd = endMs - shape.decelSec * 1000;
     const through = hasMotionBoundary(motion);
@@ -92,9 +100,9 @@ export function collectAxisExtrema(
       calculateMotionProfileKinematics(profile, to - from, motion.durationMs);
     const cruiseSpeed = through ? shape.cruiseSpeed : kinematics.peakVelocity;
     // Through-speed can exceed cruise speed; flat entry/exit extends the plateau to the boundary.
-    record(metrics.speed, shape.startSpeed, interval(startMs, shape.startSpeed === cruiseSpeed ? cruiseStart : startMs));
+    record(metrics.speed, shape.startSpeed, interval(startMs, compareMotionValues(shape.startSpeed, cruiseSpeed) === 0 ? cruiseStart : startMs));
     record(metrics.speed, cruiseSpeed, interval(cruiseStart, cruiseEnd));
-    record(metrics.speed, shape.endSpeed, interval(shape.endSpeed === cruiseSpeed ? cruiseEnd : endMs, endMs));
+    record(metrics.speed, shape.endSpeed, interval(compareMotionValues(shape.endSpeed, cruiseSpeed) === 0 ? cruiseEnd : endMs, endMs));
     record(metrics.accel, kinematics.acceleration, interval(startMs, kinematics.acceleration === 0 ? endMs : cruiseStart));
     record(metrics.decel, kinematics.deceleration, interval(kinematics.deceleration === 0 ? startMs : cruiseEnd, endMs));
   }

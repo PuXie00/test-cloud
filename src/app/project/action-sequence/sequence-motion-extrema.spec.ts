@@ -47,6 +47,16 @@ describe("collectAxisExtrema", () => {
     const hold = resolveActionSequence(sequence([pose("a", 0, 4), pose("b", 1200, 4)]));
     expect(collectAxisExtrema(hold, 1, "v1").metrics.speed).toMatchObject({ value: 0, times: [{ startMs: 0, endMs: 1200 }] });
   });
+  it("counts known poses per axis when the other keyframes set different axes", () => {
+    const resolved = resolveActionSequence(sequence([pose("a", 0, 20),
+      { ...pose("b", 1200, 0), pose: { v2: 15 } }]));
+    for (const [axis, value, sourceId] of [["v1", 20, "a"], ["v2", 15, "b"]] as const) {
+      const result = collectAxisExtrema(resolved, 1, axis);
+      expect(result.status).toBe("single-pose");
+      expect(result.metrics.speed.value).toBeNull();
+      expect(result.metrics.max).toMatchObject({ value, times: [{ startMs: 0, endMs: 1200, sourceId }] });
+    }
+  });
 
   it("uses the actual junction when a boundary speed exceeds the cruise speed", () => {
     const b = { ...pose("b", 1200, 100), passSpeeds: { v1: 150 } };
@@ -54,6 +64,13 @@ describe("collectAxisExtrema", () => {
     expect(collectAxisExtrema(resolved, 1, "v1").metrics.speed).toMatchObject({
       value: 150, times: [{ startMs: 1200, endMs: 1200 }],
     });
+  });
+  it("extends a flat exit to its endpoint when equivalent speeds differ by round-off", () => {
+    const b: PoseBlock = { ...pose("b", 600, 100), passSpeedModes: { v1: "prev" } };
+    const draft = sequence([pose("a", 0, 0), b, pose("c", 1800, 140)]);
+    draft.segments[0]!.settings.profiles.v1 = { kind: "trapezoid", params: { accelMs: 100, decelMs: 200 } };
+    const result = collectAxisExtrema(resolveActionSequence(draft), 1, "v1");
+    expect(result.metrics.speed.times).toMatchObject([{ startMs: 100, endMs: 600 }]);
   });
   it("returns a locatable fault when the ramps cannot fit in the available time", () => {
     const resolved = resolveActionSequence(sequence([pose("a", 0, 0), pose("b", 300, 40)]));
