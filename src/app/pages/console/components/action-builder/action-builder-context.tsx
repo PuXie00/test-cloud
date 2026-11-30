@@ -288,7 +288,7 @@ const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
 
 export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => {
-  const { currentProject, updateCurrentDocument, documentRevision } = useProject();
+  const { currentProject, getCurrentDocument, updateCurrentDocument, documentRevision } = useProject();
   // 编辑入口的总闸：界面已按权限隐藏，这里再拦一次，快捷键、拖放、右键等漏掉的入口也改不了
   const { can } = usePermissions();
   const canEditRef = useRef(can("action.edit"));
@@ -2208,6 +2208,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   const handleProgramItemNoteChange = useCallback(
     (programId: string, chapterId: string, index: number, refId: number, text: string) => {
+      // 编排页会写回完整 motion，先等外部修改同步到编辑器。
+      const currentMotion = getCurrentDocument()?.motion;
+      if (!currentMotion || currentMotion !== hydratedMotionRef.current) return false;
       const program = motionRef.current.programs.find((node) => node.id === programId);
       const chapters = program?.children ?? [];
       const chapter = chapters.find((node) => node.type === "chapter" && node.id === chapterId);
@@ -2220,11 +2223,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const nextItems = items.slice();
       nextItems[index] = { ...item, note };
       const nextChapters = chapters.map((node) => node === chapter ? { ...chapter, children: nextItems } : node);
-      return updatePrograms((programs) => programs.map((node) =>
+      const saved = updatePrograms((programs) => programs.map((node) =>
         node === program ? { ...program, children: nextChapters } : node,
       ));
+      if (saved) hydratedMotionRef.current = getCurrentDocument()?.motion ?? null;
+      return saved;
     },
-    [updatePrograms],
+    [getCurrentDocument, updatePrograms],
   );
 
   const handleChapterAdd = useCallback(() => {

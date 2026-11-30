@@ -24,6 +24,7 @@ import { ProgramPageHeader } from "./program-page-header";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { ChapterRenameButton } from "./chapter-rename-button";
 import { programPageCount } from "./program-utils";
+import { useProgramNoteItem, type ReadProgramNoteItem } from "./use-program-note-item";
 
 type ItemMeta = {
   kind: "sequence";
@@ -35,6 +36,7 @@ type ItemMeta = {
 };
 
 type AuthoredChapterSectionProps = {
+  programId: string;
   chapter: ProgramNode;
   onRename: (name: string) => boolean;
   onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
@@ -50,6 +52,8 @@ type AuthoredChapterSectionProps = {
 
 const AuthoredPageSection = ({
   chapterId,
+  chapterName,
+  readNoteItem,
   pageIndex,
   pageTotal,
   items,
@@ -67,6 +71,8 @@ const AuthoredPageSection = ({
   onRemove,
 }: {
   chapterId: string;
+  chapterName: string;
+  readNoteItem: ReadProgramNoteItem;
   pageIndex: number;
   pageTotal: number;
   items: ProgramNode[];
@@ -102,15 +108,19 @@ const AuthoredPageSection = ({
       {expanded &&
         items.map((item, pageItemIndex) => {
           const index = itemIndexOffset + pageItemIndex;
+          const sequenceId = Number(item.id);
           const meta = itemMetaById.get(`${item.type}:${item.id}`);
           const name = meta?.name ?? item.name;
           return (
             <ProgramSequenceRow
               key={`${chapterId}:${index}:${item.id}`}
               name={name}
+              sequenceId={sequenceId}
               note={item.note}
-              onSaveNote={canEdit ? (text) => onSaveItemNote(index, Number(item.id), text) : undefined}
-              indexLabel={String(index + 1)}
+              chapterName={chapterName}
+              itemIndex={index}
+              readNoteItem={readNoteItem}
+              onSaveNote={canEdit ? (text) => onSaveItemNote(index, sequenceId, text) : undefined}
               durationLabel={
                 meta && meta.durationMs !== null ? formatDurationSeconds(meta.durationMs) : null
               }
@@ -147,6 +157,7 @@ const AuthoredPageSection = ({
 };
 
 const AuthoredChapterSection = ({
+  programId,
   chapter,
   onRename,
   onSaveItemNote,
@@ -163,6 +174,7 @@ const AuthoredChapterSection = ({
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   // 没有「节目编排」只能浏览、预览：不接收拖入，不显示移除
   const canEdit = usePermissions().can("program.edit");
+  const readNoteItem = useProgramNoteItem(programId, chapter.id, "authoring");
   const items = chapter.children ?? [];
   const totalPages = programPageCount(items);
   const pages = Array.from({ length: totalPages }, (_, pageIndex) =>
@@ -232,6 +244,8 @@ const AuthoredChapterSection = ({
             <AuthoredPageSection
               key={pageIndex}
               chapterId={chapter.id}
+              chapterName={chapter.name}
+              readNoteItem={readNoteItem}
               pageIndex={pageIndex}
               pageTotal={pages.length}
               items={pageItems}
@@ -382,6 +396,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                 .map((chapter) => (
                   <AuthoredChapterSection
                     key={chapter.id}
+                    programId={program.id}
                     chapter={chapter}
                     onRename={(name) => handleChapterRename(program.id, chapter.id, name)}
                     onSaveItemNote={(index, sequenceId, text) =>

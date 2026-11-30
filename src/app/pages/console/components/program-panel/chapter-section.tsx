@@ -7,8 +7,10 @@ import { programPageCount, sliceProgramPage } from "./program-utils";
 import { PageSection } from "./page-section";
 import { ChapterRenameButton } from "./chapter-rename-button";
 import { useConsoleMode } from "../../hooks/use-console-mode";
+import { useProgramNoteItem } from "./use-program-note-item";
 
 type ChapterSectionProps = {
+  programId: string;
   chapter: Chapter;
   /** 已加载的章节：推子槽里是它的内容 */
   isCurrent: boolean;
@@ -31,6 +33,7 @@ type ChapterSectionProps = {
 };
 
 export const ChapterSection = ({
+  programId,
   chapter,
   isCurrent,
   currentPageIndex,
@@ -46,6 +49,7 @@ export const ChapterSection = ({
   activeSequenceId,
 }: ChapterSectionProps) => {
   const [expanded, setExpanded] = useState(isCurrent);
+  const readNoteItem = useProgramNoteItem(programId, chapter.id, "control");
   // 加载章节会换掉推子上的序列，属于「运行动作」
   const { can } = usePermissions();
   const canLoad = can("control.run");
@@ -113,6 +117,8 @@ export const ChapterSection = ({
             <PageSection
               key={pageIndex}
               chapterId={chapter.id}
+              chapterName={chapter.name}
+              readNoteItem={readNoteItem}
               pageIndex={pageIndex}
               pageTotal={pages.length}
               isCurrent={isCurrent && currentPageIndex === pageIndex}

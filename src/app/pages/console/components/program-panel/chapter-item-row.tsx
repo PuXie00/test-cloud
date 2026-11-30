@@ -2,9 +2,13 @@ import { formatDurationSeconds } from "../action-builder/timeline/timeline-data"
 import type { ChapterItem } from "./program-data";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { isForcedTrajectory } from "../forced-trajectory-badge";
+import type { ReadProgramNoteItem } from "./use-program-note-item";
 
 type ChapterItemRowProps = {
   item: ChapterItem;
+  chapterName: string;
+  itemIndex: number;
+  readNoteItem?: ReadProgramNoteItem;
   onSaveNote?: (text: string) => boolean;
   isActive?: boolean;
   hasWarning?: boolean;
@@ -20,6 +24,9 @@ type ChapterItemRowProps = {
 
 export const ChapterItemRow = ({
   item,
+  chapterName,
+  itemIndex,
+  readNoteItem,
   onSaveNote,
   isActive,
   hasWarning,
@@ -40,7 +47,11 @@ export const ChapterItemRow = ({
     <ProgramSequenceRow
       role="treeitem"
       name={name}
+      sequenceId={item.sequence.id}
       note={item.note}
+      chapterName={chapterName}
+      itemIndex={itemIndex}
+      readNoteItem={readNoteItem}
       onSaveNote={onSaveNote}
       durationLabel={formatDurationSeconds(durationMs)}
       repairMessage={repairMessage}

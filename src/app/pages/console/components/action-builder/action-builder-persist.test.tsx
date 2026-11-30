@@ -512,6 +512,36 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     expect(result.current.builder.sequences.find((seq) => seq.id === refId)?.note).toBeUndefined();
   });
 
+  it("编排页保存动作备注时不会覆盖尚未显示的远端动作序列更新", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const { id, chapters } = result.current.program.program;
+    const chapterId = chapters[0]!.id;
+    act(() => result.current.builder.handleCreateSequence([]));
+    const refId = result.current.builder.selectedSequenceId!;
+    act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId }, 0));
+    const saveNote = () => result.current.builder.handleProgramItemNoteChange(id, chapterId, 0, refId, "等灯光");
+
+    act(() => {
+      const remoteUpdate = result.current.project.applyRemoteDocument((document) => ({
+        ...document,
+        motion: {
+          ...document.motion,
+          actionSequences: document.motion.actionSequences.map((sequence) =>
+            sequence.id === refId ? { ...sequence, name: "远端重命名" } : sequence
+          ),
+        },
+      }), { check: true });
+      expect(remoteUpdate.ok).toBe(true);
+      expect(saveNote()).toBe(false);
+    });
+
+    act(() => { expect(saveNote()).toBe(true); });
+    const motion = result.current.project.getCurrentDocument()!.motion;
+    expect(motion.actionSequences.find((sequence) => sequence.id === refId)?.name).toBe("远端重命名");
+    expect(motion.programs[0]?.chapters[0]?.items[0]?.note).toBe("等灯光");
+  });
+
   it("Program addSequence persists ActionSequenceConfig and a program ref", async () => {
     const { result } = renderBuilderProjectAndStore();
     await openFixtureProject(result);

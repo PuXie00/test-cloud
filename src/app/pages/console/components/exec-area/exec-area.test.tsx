@@ -2356,6 +2356,7 @@ describe("PageSection readiness wiring", () => {
       withMode(
         <PageSection
           chapterId="ch-1"
+          chapterName="章节 1"
           pageIndex={0}
           pageTotal={1}
           isCurrent
