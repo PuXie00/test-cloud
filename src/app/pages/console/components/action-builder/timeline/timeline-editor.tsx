@@ -56,6 +56,7 @@ import {
 } from "./timeline-marquee";
 import { computeNiceTimeTicks } from "./timeline-ticks";
 import { TimelineRuler, TimelineRulerReadout, type RulerColumn } from "./timeline-ruler";
+import type { ReportLocation } from "../editor-dock/sequence-motion-report";
 import { visibleGeneratedAtMs } from "./preset-ticks";
 import { TimelineTrack } from "./timeline-track";
 import {
@@ -126,6 +127,7 @@ export type TimelineEditorProps = {
   fitRequestId?: number;
   /** 变化时把跑到视野外的指针移回视野（跳关键帧） */
   revealCursorRequestId?: number;
+  reportLocation?: ReportLocation | null;
   /** 拖标记：deltaMs 相对拖动开始 */
   onMarkersShift?: (markerIds: string[], deltaMs: number) => void;
   onMarkersShiftEnd?: () => void;
@@ -241,6 +243,7 @@ export const TimelineEditor = ({
   snapEnabled = true,
   fitRequestId = 0,
   revealCursorRequestId = 0,
+  reportLocation = null,
   onMarkersShift,
   onMarkersShiftEnd,
   onMarkerRename,
@@ -828,6 +831,18 @@ export const TimelineEditor = ({
     syncLabelScroll(scrollEl);
   }, [selectedObjectsKey, curveMode]);
 
+  const reportRow = reportLocation ? rows.findIndex(row => row.objectId === reportLocation.objectId) : -1;
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const labels = labelNamesRef.current;
+    if (!reportLocation || reportRow < 0 || !scroll || !labels || labels.clientHeight <= 0) return;
+    const top = reportRow * TRACK_ROW_HEIGHT;
+    if (top < scroll.scrollTop || top + TRACK_ROW_HEIGHT > scroll.scrollTop + labels.clientHeight) {
+      scroll.scrollTop = Math.max(0, top - TRACK_ROW_HEIGHT);
+      labels.scrollTop = scroll.scrollTop;
+    }
+  }, [reportLocation, reportRow, curveMode]);
+
   const handleScroll = () => {
     const scrollEl = scrollRef.current;
     if (!scrollEl) return;
@@ -1155,6 +1170,12 @@ export const TimelineEditor = ({
   })();
 
   const playheadLeft = TIMELINE_PAD_LEFT + viewPxFromMs(cursorMs, viewStartMs, pxPerSecond);
+  const reportedSegment = reportLocation && rows[reportRow]?.segments.find(item => item.key === reportLocation.sourceId);
+  const reportedBlock = reportLocation && sequence.blocks.find(item => item.id === reportLocation.sourceId);
+  const sourceStart = reportedBlock?.kind === "dynamic-preset" ? reportedBlock.startMs :
+    reportedBlock?.atMs ?? reportedSegment?.startMs ?? cursorMs;
+  const sourceEnd = reportedBlock?.kind === "dynamic-preset" ? reportedBlock.endMs :
+    reportedBlock?.kind === "sequence-ref" ? sourceStart + reportedBlock.durationMs : reportedSegment?.endMs ?? sourceStart;
 
   return (
     <div
@@ -1254,6 +1275,12 @@ export const TimelineEditor = ({
               </div>
             </div>
 
+            {reportLocation && <div className="pointer-events-none sticky top-0 z-30 h-0">
+              <span role="status" className="absolute top-0 whitespace-nowrap rounded bg-primary px-1.5 text-xs text-primary-foreground"
+                style={{ left: Math.max(0, Math.min(playheadLeft + 5, canvasWidth - 155)) }}>
+                {reportLocation.metricLabel} · {Number((cursorMs / 1000).toFixed(6))} s
+              </span>
+            </div>}
             <TimelineRuler
               occupiedEndMs={occupiedEndMs}
               viewStartMs={viewStartMs}
@@ -1390,6 +1417,11 @@ export const TimelineEditor = ({
                 ) : null}
 
                 <div className="relative" style={{ marginLeft: TIMELINE_PAD_LEFT, width: contentWidth }}>
+                  {reportLocation && reportRow >= 0 && <div aria-hidden
+                    className="pointer-events-none absolute z-20 rounded border-2 border-primary"
+                    style={{ top: reportRow * TRACK_ROW_HEIGHT + 1, height: TRACK_ROW_HEIGHT - 2,
+                      left: viewPxFromMs(sourceStart, viewStartMs, pxPerSecond),
+                      width: Math.max(5, (sourceEnd - sourceStart) * pxPerSecond / 1000) }} />}
                   {rows.map((row) => (
                     <TimelineTrack
                       key={row.objectId}

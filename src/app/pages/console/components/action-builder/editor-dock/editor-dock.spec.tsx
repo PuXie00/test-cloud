@@ -139,6 +139,24 @@ describe("editor dock sequence editor", () => {
     mockBuilder();
   });
 
+  it("opens the motion report from the toolbar and locates the result without changing shared model selection", () => {
+    const exactCursor = vi.fn();
+    const draft: ActionSequenceConfig = { ...sequence, blocks: [
+      { kind: "pose", id: "a", objectId: 7, atMs: 0, pose: { v1: 0 } },
+      { kind: "pose", id: "b", objectId: 7, atMs: 6725, pose: { v1: 100 } },
+    ] };
+    mockBuilder({ sequence: draft, handlePlaybackCursorChange: exactCursor });
+    selectionState.ids = [8, 7];
+    replaceSelection.mockClear();
+    render(<EditorDock />);
+    fireEvent.click(screen.getByRole("button", { name: "整体校验" }));
+    fireEvent.click(screen.getByRole("button", { name: "6.725" }));
+    expect(exactCursor).toHaveBeenCalledWith(6725);
+    expect(replaceSelection).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    selectionState.ids = [];
+  });
+
   it("rewires TimelineEditor to authored selection and shared-preset handlers", () => {
     render(<EditorDock />);
     const props = capturedEditor.current;

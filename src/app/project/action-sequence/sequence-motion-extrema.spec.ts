@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveActionSequence } from "./resolve-sequence";
+import { buildSequenceRefBlock } from "./sequence-ref";
 import type { ActionSequenceConfig, MotionProfile, PoseBlock } from "./types";
 import { collectAxisExtrema } from "./sequence-motion-extrema";
 
@@ -59,5 +60,13 @@ describe("collectAxisExtrema", () => {
     expect(collectAxisExtrema(resolved, 1, "v1")).toMatchObject({
       status: "incomplete", faults: [{ startMs: 0, endMs: 300, sourceId: "a->b" }],
     });
+  });
+  it("locates a referenced curve on the parent's clock and identifies the outer block", () => {
+    const child = sequence([pose("a", 0, 0), pose("b", 1200, 100)]);
+    const ref = buildSequenceRefBlock(child, { id: "lift-ref", atMs: 6525 });
+    const resolved = resolveActionSequence({ ...sequence([]), id: 2, blocks: [ref] });
+    expect(collectAxisExtrema(resolved, 1, "v1").metrics.speed.times).toMatchObject([
+      { startMs: 6725, endMs: 7525, sourceId: "lift-ref" },
+    ]);
   });
 });
