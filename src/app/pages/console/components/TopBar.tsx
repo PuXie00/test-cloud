@@ -29,6 +29,7 @@ import { ShowModeConfirmDialog } from "./show-mode-confirm/show-mode-confirm-dia
 import { ProjectMismatchDialog } from "./system-status/project-mismatch-dialog";
 import { HotStandbyDialog } from "./hot-standby/hot-standby-dialog";
 import { OperationLogDialog } from "./operation-log/operation-log-dialog";
+import { AssetManagementDialog } from "./asset-management/asset-management-dialog";
 import { HotStandbyPill } from "./hot-standby/hot-standby-pill";
 import { useHaWholePlcBlock } from "@/app/hot-standby/use-ha-whole-plc-block";
 import { useConsoleLogin } from "./login-overlay/console-login-context";
@@ -61,6 +62,7 @@ export const TopBar = ({
   // 主备热备：下载是整台 PLC 的操作，备机上不能做，提示到主机上下载
   const haWholePlcBlock = useHaWholePlcBlock();
   const [operationLogOpen, setOperationLogOpen] = useState(false);
+  const [assetOpen, setAssetOpen] = useState(false);
   const [projectCenterOpen, setProjectCenterOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [confirmDirection, setConfirmDirection] = useState<"enter" | "exit">("enter");
@@ -393,6 +395,7 @@ export const TopBar = ({
         onVersionHistory={handleProjectManage}
         onImportExport={() => void handleImportExport()}
         onOperationLog={() => setOperationLogOpen(true)}
+        onAssetManage={() => setAssetOpen(true)}
         onPermissionsConfig={() => setPermissionsOpen(true)}
         onCollabManage={() => setCollabOpen(true)}
         onSystemSettings={() => setSettingsOpen(true)}
@@ -418,6 +421,7 @@ export const TopBar = ({
       <PermissionsDialog open={permissionsOpen} onOpenChange={setPermissionsOpen} />
       <HotStandbyDialog open={collabOpen} onOpenChange={setCollabOpen} />
       <OperationLogDialog open={operationLogOpen} onOpenChange={setOperationLogOpen} />
+      <AssetManagementDialog open={assetOpen && !isLocked} onOpenChange={setAssetOpen} />
       <ProjectCenterDialog open={projectCenterOpen} onOpenChange={setProjectCenterOpen} />
       <NewProjectDialog
         open={saveAsOpen}

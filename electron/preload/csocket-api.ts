@@ -1,4 +1,5 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
@@ -34,6 +35,8 @@ const invokeOptionalSend =
 
 /** preload 仅转发业务 IPC；WebSocket 连接生命周期由 main 管理 */
 export const createCsocketApi = () => ({
+  assetWrite: (command: AssetWriteCommand): Promise<CppAckResult> =>
+    ipcRenderer.invoke(CSOCKET_CHANNELS.assetWrite, command),
   configure: (ctx: CsocketConfigureContext) =>
     ipcRenderer.invoke(CSOCKET_CHANNELS.configure, ctx) as Promise<CsocketResult<null>>,
   openProject: invokeSend(CSOCKET_CHANNELS.openProject),

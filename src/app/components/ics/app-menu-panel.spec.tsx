@@ -45,4 +45,13 @@ describe("AppMenuPanel 按权限隐藏", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSwitchUser).toHaveBeenCalledTimes(1);
   });
+
+  it("设备资产管理打开窗口并关闭菜单", () => {
+    const onAssetManage = vi.fn();
+    const onClose = vi.fn();
+    render(<AppMenuPanel open onClose={onClose} onAssetManage={onAssetManage} />);
+    fireEvent.click(screen.getByRole("button", { name: "设备资产管理" }));
+    expect(onAssetManage).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });

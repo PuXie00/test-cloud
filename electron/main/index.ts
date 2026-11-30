@@ -7,6 +7,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import { getCsocketApiService, registerCppSocketHandlers, shutdownCppSocket } from './cSocket'
 import { registerAuthHandlers } from './auth'
+import { registerAssetHandlers } from './asset'
 import { registerKinematicsHandlers, shutdownKinematics } from './kinematics'
 import { registerRecordingHandlers } from './recording'
 import { attachCloseGuard, registerToolHandlers } from './tool'
@@ -152,6 +153,7 @@ app.whenReady().then(async () => {
     },
   })
   registerProjectHandlers()
+  registerAssetHandlers()
   registerCppSocketHandlers()
   // 主备热备：接进本机 C++ 的指令收发；每次启动都是关的，在主备页手动开启
   registerHaHandlers(getCsocketApiService())

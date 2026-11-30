@@ -31,6 +31,7 @@ import type {
   UpdateStatus,
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
+import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
 import type {
   LogAlarmReview,
@@ -50,6 +51,7 @@ import type {
 } from '../../shared/csocket/types'
 export type { CppAckResult };
 import type { ConfigResult, DeviceConfigCatalog } from '../../shared/config'
+import type { AssetReadAPI } from '../../shared/asset/types'
 import type { KinematicsSolveResult } from '../../shared/kinematics/types'
 import type { AiRendererMessage, AiWriteRequest, AiWriteResult } from '../../shared/ai-bridge/types'
 import type { AuthAPI } from '../../electron/preload/auth-api'
@@ -130,6 +132,7 @@ type CsocketSendFn = (items: unknown[], opts?: CsocketSendOpts) => CsocketSendRe
 
 /** C++ Socket 域门面：window.csocketApi（连接由 main 常驻维护） */
 export type CsocketAPI = {
+  assetWrite: (command: AssetWriteCommand) => Promise<CppAckResult>
   configure: (ctx: CsocketConfigureContext) => Promise<void>
   openProject: CsocketSendFn
   downloadPlcProject: CsocketSendFn
@@ -292,6 +295,7 @@ export type ToolAPI = {
 
 declare global {
   interface Window {
+    assetAPI: AssetReadAPI
     projectAPI: ProjectAPI
     csocketApi: CsocketAPI
     kinematicsApi: KinematicsAPI

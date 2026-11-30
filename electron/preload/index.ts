@@ -13,6 +13,7 @@ import type {
   SaveProjectParams,
 } from '../../shared/project/types'
 import { CONFIG_CHANNELS } from '../../shared/config'
+import { ASSET_CHANNELS, type AssetReadAPI } from '../../shared/asset/types'
 import {
   UPDATE_CHANNELS,
   type UpdateDownloadProgress,
@@ -31,6 +32,12 @@ contextBridge.exposeInMainWorld('configAPI', {
   getCatalog: () =>
     ipcRenderer.invoke(CONFIG_CHANNELS.getCatalog) as Promise<ConfigResult<DeviceConfigCatalog>>,
 })
+
+contextBridge.exposeInMainWorld('assetAPI', {
+  list: (filter) => ipcRenderer.invoke(ASSET_CHANNELS.list, filter),
+  candidates: () => ipcRenderer.invoke(ASSET_CHANNELS.candidates),
+  detail: (deviceId) => ipcRenderer.invoke(ASSET_CHANNELS.detail, deviceId),
+} satisfies AssetReadAPI)
 
 contextBridge.exposeInMainWorld('projectAPI', {
   list: () => ipcRenderer.invoke('project:list'),

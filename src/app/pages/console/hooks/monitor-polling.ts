@@ -26,6 +26,10 @@ export type ModelInfoPollingItem = {
 
 export type AxisInfoPollingItem = {
   deviceId: number;
+  /** C++ 采集的物理设备号，资产库以 device_uuid 保存。 */
+  HoistId?: number;
+  slaveID?: number;
+  totalPowerOnTime?: number;
   axisStatus?: number;
   actualPosition?: number;
   actualSpeed?: number;

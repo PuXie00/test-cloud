@@ -1,4 +1,5 @@
 import type { ActionDataSaveItem } from '../../../shared/csocket/action-data-save'
+import { assetWriteRequest, type AssetWriteCommand } from '../../../shared/asset/commands'
 import {
   toActionSyncPrepareHead,
   toActionSyncPrepareParams,
@@ -1483,6 +1484,24 @@ export class CsocketApiService {
       sent.data.code,
       sent.data.message?.trim() || this.license.snapshot().info?.message || '',
     )
+  }
+
+  /** 资产库属于本机。写操作等待本机 C++ 的事务应答。 */
+  async assetWrite(command: AssetWriteCommand): Promise<CppAckResult> {
+    const userName = this.ctx.userName
+    if (!userName) return { success: false, message: '请先登录后再操作资产' }
+    let request: ReturnType<typeof assetWriteRequest>
+    try {
+      request = assetWriteRequest(command)
+    } catch (err) {
+      return { success: false, code: 'INVALID_PARAM', message: (err as Error).message }
+    }
+    const result = await this.client.send({ ...request, addr: '', userName })
+    if (result.ok) return result.data
+    const message = result.code === 'ACK_TIMEOUT'
+      ? '资产写入应答超时，请刷新查看是否已保存'
+      : `资产写入失败：${result.message}`
+    return { success: false, code: result.code, message }
   }
 
   /*
