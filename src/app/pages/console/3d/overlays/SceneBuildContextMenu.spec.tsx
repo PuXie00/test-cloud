@@ -7,6 +7,7 @@ import { SceneBuildContextMenuContent } from "./SceneBuildContextMenu";
 const align = vi.fn();
 const distribute = vi.fn();
 const updateObjectsBatch = vi.fn();
+const requestModelArray = vi.fn();
 let selection: string[] = [];
 
 const engine = {
@@ -30,7 +31,7 @@ vi.mock("../../hooks/use-project-store", () => ({
   }),
 }));
 
-const renderMenu = () =>
+const renderMenu = (canArray = true) =>
   render(
     <DropdownMenu open>
       <DropdownMenuTrigger />
@@ -38,6 +39,8 @@ const renderMenu = () =>
         copySelection={vi.fn()}
         pasteClipboard={vi.fn()}
         requestDeleteSelection={vi.fn()}
+        requestModelArray={requestModelArray}
+        canArray={canArray}
         canCopy
         canPaste
         canDelete
@@ -72,6 +75,19 @@ afterEach(() => {
 });
 
 describe("右键菜单的对齐与均布", () => {
+  it("有编辑权限且选中模型时可打开阵列生成", () => {
+    selection = ["1"];
+    renderMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "模型阵列…" }));
+    expect(requestModelArray).toHaveBeenCalledOnce();
+  });
+
+  it("只读时禁用模型阵列", () => {
+    selection = ["1"];
+    renderMenu(false);
+    expect(screen.getByRole("menuitem", { name: "模型阵列…" }).getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("对齐项写明方向，不再有向左向右和双向置中", async () => {
     selection = ["1", "2"];
     renderMenu();

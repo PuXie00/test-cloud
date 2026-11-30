@@ -58,6 +58,7 @@ export class SceneObject implements Disposable {
   private modelTint: ModelTint | null = null;
   private usesModelVisual = false;
   private config: SceneObjectConfig;
+  private previewColorHex: string | null = null;
   private hoistPoints = new Map<string, HoistPointVisual>();
   private fallbackBodyMesh: Mesh | null = null;
   private visualRevision = 0;
@@ -221,6 +222,12 @@ export class SceneObject implements Disposable {
 
   setColor(hex: string): void {
     this.config = { ...this.config, color: hex };
+    this.refreshColor();
+  }
+
+  previewColor(hex: string | null): void {
+    if (hex === this.previewColorHex) return;
+    this.previewColorHex = hex;
     this.refreshColor();
   }
 
@@ -395,14 +402,15 @@ export class SceneObject implements Disposable {
 
   private refreshColor(): void {
     // 运行状态由驱动单元标签的颜色表达（见 DriveUnitLabels.setStatus），不改物体颜色
+    const hex = this.previewColorHex ?? this.config.color;
     if (this.presetMaterial) {
-      applyMaterialBaseColor(this.presetMaterial, hexStringToColor3(this.config.color));
+      applyMaterialBaseColor(this.presetMaterial, hexStringToColor3(hex));
       return;
     }
     // 模型默认保持自己的颜色和贴图；打开 tintModel 才把没贴图的部分染成物体颜色（见 ModelTint）
     this.modelTint?.apply(
       this.visual,
-      this.config.tintModel ? hexStringToColor3(this.config.color) : null,
+      this.previewColorHex !== null || this.config.tintModel ? hexStringToColor3(hex) : null,
     );
   }
 

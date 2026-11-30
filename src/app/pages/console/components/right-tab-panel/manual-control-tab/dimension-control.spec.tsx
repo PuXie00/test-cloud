@@ -86,6 +86,12 @@ const numericOf = (ariaLabel: string) => {
 const stepUp = (ariaLabel: string) =>
   fireEvent.mouseDown(within(numericOf(ariaLabel)).getByRole("button", { name: "增加" }));
 
+const relativeInput = (label: string) =>
+  screen.getByRole("spinbutton", { name: label }) as HTMLInputElement;
+
+const relativeStep = (label: string, direction: "增加" | "减少" = "增加") =>
+  within(screen.getByRole("group", { name: `${label} 相对控制` })).getByRole("button", { name: direction });
+
 beforeEach(() => {
   hookState.selectedIds = [];
   hookState.snapshots = new Map();
@@ -209,7 +215,7 @@ describe("DimensionControl 写入", () => {
     renderControl();
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
     fireEvent.click(screen.getByRole("button", { name: "0.1" }));
-    fireEvent.click(screen.getByRole("button", { name: "虚轴2 增加" }));
+    fireEvent.click(relativeStep("虚轴2"));
     expect(hookState.arm).toHaveBeenCalledTimes(1);
     const [entries, mode] = hookState.arm.mock.calls[0] as [
       { objectId: string; target: Record<string, number> }[],
@@ -229,7 +235,7 @@ describe("DimensionControl 写入", () => {
     hookState.snapshots.set(2, snapshot(2, [HEIGHT, PITCH, YAW], { h: 500, p: 0, y: 0 }));
     renderControl();
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    fireEvent.click(screen.getByRole("button", { name: "虚轴1 增加" }));
+    fireEvent.click(relativeStep("虚轴1"));
     const [entries] = hookState.arm.mock.calls[0] as [
       { objectId: string; target: Record<string, number> }[],
     ];
@@ -248,37 +254,69 @@ describe("DimensionControl 写入", () => {
     };
     renderControl();
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    fireEvent.click(screen.getByRole("button", { name: "虚轴1 增加" }));
+    fireEvent.click(relativeStep("虚轴1"));
     const [entries] = hookState.arm.mock.calls[0] as [
       { objectId: string; target: Record<string, number> }[],
     ];
     expect(entries.find((entry) => entry.objectId === "1")?.target.v1).toBe(101);
   });
 
-  it("相对模式：多根轴共用一个步长，切预设和编辑数值只设置步长", () => {
+  it("相对模式：选择微调步长后，输入框的正负按钮共用该步长", () => {
     selectLiftAndSwing();
     const onWrite = vi.fn();
     render(<DisplayLengthUnitProvider initialUnit="cm"><DimensionControl onWrite={onWrite} /></DisplayLengthUnitProvider>);
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    const input = screen.getByRole("spinbutton", { name: "微调步长" }) as HTMLInputElement;
-    expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "0.5" }));
-    expect(input.value).toBe("0.5");
+    const step = within(screen.getByRole("group", { name: "微调步长" })).getByRole("button", { name: "0.5" });
+    fireEvent.click(step);
+    expect(step.getAttribute("aria-pressed")).toBe("true");
     expect(onWrite).not.toHaveBeenCalled();
-    const decrease = screen.getByRole("button", { name: "虚轴1 减少" });
-    expect(decrease.textContent).toContain("0.05 cm");
-    fireEvent.click(decrease);
-    fireEvent.click(screen.getByRole("button", { name: "虚轴2 增加" }));
+    expect(relativeInput("虚轴1").getAttribute("data-slot")).toBe("input");
+    expect(relativeInput("虚轴1").step).toBe("0.05");
+    expect(relativeInput("虚轴2").step).toBe("0.5");
+    fireEvent.click(relativeStep("虚轴1", "减少"));
+    fireEvent.click(relativeStep("虚轴2"));
     expect(onWrite.mock.calls).toEqual([
       [{ mode: "rel", axis: "v1", value: -0.5 }],
       [{ mode: "rel", axis: "v2", value: 0.5 }],
     ]);
-    fireEvent.change(input, { target: { value: "0.2" } });
-    fireEvent.click(screen.getByRole("button", { name: "虚轴3 减少" }));
-    expect(onWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v3", value: -0.2 });
-    fireEvent.change(input, { target: { value: "" } });
-    expect((decrease as HTMLButtonElement).disabled).toBe(true);
-    expect(onWrite).toHaveBeenCalledTimes(3);
+    expect(relativeInput("虚轴1").value).toBe("0.00");
+    expect(relativeInput("虚轴2").value).toBe("0.0");
+    expect(hookState.go).not.toHaveBeenCalled();
+  });
+
+  it("相对模式：仍可直接输入增量，提交后回到零", () => {
+    selectLiftAndSwing();
+    renderControl();
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    fireEvent.click(screen.getByRole("button", { name: "5" }));
+    const field = relativeInput("虚轴1");
+    fireEvent.change(field, { target: { value: "-12.3" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(hookState.arm).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 87.7 } })]),
+      "rel",
+    );
+    expect(field.value).toBe("0.0");
+    expect(hookState.go).not.toHaveBeenCalled();
+  });
+
+  it("相对模式：有输入草稿时按步进，只提交一次合计增量", () => {
+    selectLiftAndSwing();
+    renderControl();
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    fireEvent.click(screen.getByRole("button", { name: "0.5" }));
+    const field = relativeInput("虚轴1");
+    fireEvent.change(field, { target: { value: "2.3" } });
+    const increase = relativeStep("虚轴1");
+    expect(fireEvent.mouseDown(increase, { button: 0 })).toBe(false);
+    fireEvent.click(increase);
+    fireEvent.blur(field);
+    expect(hookState.arm).toHaveBeenCalledTimes(1);
+    expect(hookState.arm).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ objectId: "1", target: { v1: 102.8 } })]),
+      "rel",
+    );
+    expect(field.value).toBe("0.0");
     expect(hookState.go).not.toHaveBeenCalled();
   });
 

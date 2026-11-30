@@ -21,6 +21,8 @@ import { cn } from "@/app/components/ui/utils";
 import { mToMm } from "@/app/project/length-units";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useConfirmedBinding } from "../hooks/use-confirmed-binding";
+import { useSetupEditState } from "../hooks/axis-motion";
+import { collectUsedSetupEntityIds, SETUP_ENTITY_ID_MAX, toSetupEntityIdSource } from "../hooks/setup-entity-id";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useSelection } from "../hooks/use-selection";
 import { useViz3DContext } from "./Viz3DProvider";
@@ -39,6 +41,7 @@ import {
 import { DeleteImpactDialog } from "../components/right-sidebar/delete-impact-dialog";
 import { BoxSelectOverlay } from "./overlays/BoxSelectOverlay";
 import { SceneBuildContextMenuContent } from "./overlays/SceneBuildContextMenu";
+import { ModelArrayDialog } from "./overlays/ModelArrayDialog";
 import { SequenceContextMenu } from "./overlays/SequenceContextMenu";
 import { MotorTelemetryOverlay } from "../components/build-debug/motor-telemetry-overlay";
 import { ViewportOverlay } from "./overlays/ViewportOverlay";
@@ -47,11 +50,23 @@ import { useSceneObjectEditActions } from "./use-scene-object-edit-actions";
 import { resolveContextMenuObjectId } from "./context-menu-pick";
 import {
   isOverDragThreshold,
+  PRIMARY_POINTER_BUTTON,
   resolvePointerDownKind,
   resolveViewportDragFinish,
   shouldFinishViewportDrag,
 } from "./viewport-pointer-gestures";
 import { resolveViewportKeyCommand } from "./viewport-key-commands";
+import type { ModelArrayOptions } from "./model-array";
+import { computeSourceAnchorMm, type Vec3Mm } from "./object-clipboard";
+import { buildObjectClipboardSnapshots } from "./scene-object-edit";
+
+type ArrayPrompt = {
+  projectId: string;
+  sourceIds: number[];
+  sourceCount: number;
+  availableIds: number;
+  pivot: Vec3Mm;
+};
 
 type DragState = {
   startX: number;
@@ -62,6 +77,8 @@ type DragState = {
   additive: boolean;
   /** Ctrl / ⌘ 点选时切换模型的选中状态 */
   toggle: boolean;
+  /** Alt 点选时仅取消目标的选中状态。 */
+  deselect: boolean;
   /** 框选只在起点所在格里进行 */
   cellId: ViewportCellId | null;
 };
@@ -101,7 +118,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const engine = useViz3DContext();
   const { currentProject } = useProject();
   const { activeNav } = useConsoleNav();
-  const { addObjectFromShape } = useProjectStore();
+  const { addObjectFromShape, objects, plcs, motors, createModelArray } = useProjectStore();
+  const setupEditState = useSetupEditState();
   const { confirmBindMotorsFromAxis, confirmDialog: axisTypeConfirmDialog } =
     useConfirmedBinding();
   const { replaceSelection, setTreeFocus, clearSelection } = useSelection();
@@ -141,6 +159,35 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   /** 右键所在的那一格（动作页「看全」在这一格里框） */
   const [contextMenuCellId, setContextMenuCellId] = useState<ViewportCellId | null>(null);
   const appliedViewProjectIdRef = useRef<string | null>(null);
+  const [arrayPrompt, setArrayPrompt] = useState<ArrayPrompt | null>(null);
+  const activeArrayPrompt = arrayPrompt && arrayPrompt.projectId === currentProject?.id ? arrayPrompt : null;
+  const closeArray = () => setArrayPrompt(null);
+  const requestArray = () => {
+    if (!currentProject?.document || setupEditState.readOnly) return;
+    const availableIds = new Set(objects.map(({ id }) => id));
+    const sourceIds = engine.getSelection().map(Number).filter((id) => availableIds.has(id));
+    const snapshots = buildObjectClipboardSnapshots(objects, sourceIds);
+    if (snapshots.length === 0) return;
+    setArrayPrompt({
+      projectId: currentProject.id,
+      sourceIds,
+      sourceCount: snapshots.length,
+      availableIds: SETUP_ENTITY_ID_MAX - collectUsedSetupEntityIds(toSetupEntityIdSource({ objects, plcs, motors })).size,
+      pivot: computeSourceAnchorMm(snapshots),
+    });
+  };
+  const generateArray = (options: ModelArrayOptions) => {
+    if (!activeArrayPrompt) return "请选择要阵列生成的模型";
+    if (setupEditState.readOnly) return setupEditState.reason || "当前无法修改搭建";
+    const result = createModelArray(activeArrayPrompt.sourceIds, options);
+    if (!result.ok) return result.reason;
+    replaceSelection(result.objectIds);
+    return null;
+  };
+
+  useEffect(() => {
+    setArrayPrompt(null);
+  }, [activeNav, currentProject?.id]);
 
   const handleContextMenuOpenChange = useCallback(
     (open: boolean) => {
@@ -394,15 +441,17 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       return;
     }
 
-    // 动作页位姿手柄：按在手柄上就归手柄（拖位姿），不框选、不点选
-    if (engine.poseHandlePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, event.pointerId)) {
-      poseHandlePointerRef.current = event.pointerId;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
+    if (!event.altKey) {
+      // 动作页位姿手柄：按在手柄上就归手柄（拖位姿），不框选、不点选
+      if (engine.poseHandlePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, event.pointerId)) {
+        poseHandlePointerRef.current = event.pointerId;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
 
-    if (engine.hitsTransformHandle(event.nativeEvent.offsetX, event.nativeEvent.offsetY)) {
-      return;
+      if (engine.hitsTransformHandle(event.nativeEvent.offsetX, event.nativeEvent.offsetY)) {
+        return;
+      }
     }
 
     dragRef.current = {
@@ -413,9 +462,19 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       pointerId: event.pointerId,
       additive: event.shiftKey,
       toggle: event.ctrlKey || event.metaKey,
+      deselect: event.altKey,
       cellId: engine.getCellIdAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY),
     };
     event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  // 先于 Babylon 处理 Alt 左键，避免命中重叠的变换手柄时启动拖动。
+  const handleAltSelectionCapture = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.button !== PRIMARY_POINTER_BUTTON || !event.altKey || engine.getMode() === "measure") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.isPrimary) engine.activateCellAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
+    handlePointerDown(event);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -446,7 +505,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     }
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (!isOverDragThreshold(dx, dy)) {
+    if (drag.deselect || !isOverDragThreshold(dx, dy)) {
       setBoxRect(null);
       return;
     }
@@ -473,6 +532,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     const action = resolveViewportDragFinish({
       additive: drag.additive,
       toggle: drag.toggle,
+      deselect: drag.deselect,
       dx: event.clientX - drag.startX,
       dy: event.clientY - drag.startY,
     });
@@ -488,7 +548,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         action.mode,
         drag.cellId ?? undefined,
       );
-    } else {
+    } else if (action.kind === "pick") {
       engine.pickAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY, action.mode, action.mode === "single");
     }
 
@@ -629,7 +689,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   );
 
   const handleCanvasDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
-    if (!sequencesNav || event.button !== 0) return;
+    if (!sequencesNav || event.button !== 0 || event.altKey) return;
     engine.doubleClickAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
   };
 
@@ -703,6 +763,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         aria-label="3D viewport canvas"
         data-viewport-context-trigger
         tabIndex={0}
+        onPointerDownCapture={handleAltSelectionCapture}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -732,6 +793,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
               copySelection={copySelection}
               pasteClipboard={pasteClipboard}
               requestDeleteSelection={requestDeleteSelection}
+              requestModelArray={requestArray}
+              canArray={Boolean(currentProject?.document) && !setupEditState.readOnly}
               canCopy={canCopy}
               canPaste={canPaste}
               canDelete={canDelete}
@@ -745,6 +808,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
             onConfirm={confirmDelete}
             error={deleteError}
           />
+          <ModelArrayDialog prompt={activeArrayPrompt} onClose={closeArray} onGenerate={generateArray} />
         </>
       ) : null}
       {axisTypeConfirmDialog}

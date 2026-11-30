@@ -45,6 +45,8 @@ type SceneBuildContextMenuContentProps = {
   copySelection: SceneObjectEditActions["copySelection"];
   pasteClipboard: SceneObjectEditActions["pasteClipboard"];
   requestDeleteSelection: SceneObjectEditActions["requestDeleteSelection"];
+  requestModelArray: () => void;
+  canArray: boolean;
   canCopy: boolean;
   canPaste: boolean;
   canDelete: boolean;
@@ -141,6 +143,13 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
   return (
     <DropdownMenuContent className={menuContentClass} align="start" side="right" sideOffset={2}>
       <EditMenuItems {...props} />
+      <DropdownMenuItem
+        disabled={!props.canArray || selection.length === 0}
+        className={menuItemClass}
+        onSelect={props.requestModelArray}
+      >
+        模型阵列…
+      </DropdownMenuItem>
       <DropdownMenuSeparator className="bg-border" />
 
       {props.contextObjectId ? (

@@ -264,6 +264,7 @@ export class ViewportCell {
       orthoHalfHeight: this.orthoHalfHeight,
       preset: this.preset,
       focalLengthMm: this.focalLengthMm,
+      orthographic: this.isOrthographic(),
     };
   }
 
@@ -286,7 +287,7 @@ export class ViewportCell {
       this.camera.radius = this.zoomRadius;
       this.camera.fov = (focalLengthToFov(this.focalLengthMm) * Math.PI) / 180;
       const aspect = this.resolveAspect();
-      if (isOrthographicViewPreset(view.preset)) {
+      if (view.orthographic ?? isOrthographicViewPreset(view.preset)) {
         this.applyOrthoForAspect(aspect);
       } else {
         applyPerspective(this.camera);

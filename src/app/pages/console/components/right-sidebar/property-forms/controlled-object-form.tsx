@@ -631,7 +631,9 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
 
             <Form.Item label="颜色">
               <ObjectColorField
+                key={objectId}
                 value={object.color}
+                onPreview={(color) => engine.previewObjectColor(String(objectId), color)}
                 // 有模型时选颜色就是要染模型，顺带打开染色（同一步撤销）
                 onChange={(color) =>
                   updateObject(objectId, object.modelId ? { color, tintModel: true } : { color })

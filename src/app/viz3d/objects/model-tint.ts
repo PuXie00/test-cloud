@@ -26,7 +26,8 @@ const setTintColor = (material: Material, color: Color3): void => {
   if (material instanceof StandardMaterial) {
     applyMaterialBaseColor(material, color);
   } else if (isAlbedoMaterial(material)) {
-    material.albedoColor = color.clone();
+    // 更新现有颜色，避免 PBRMaterial 的 setter 让相关子网格重算贴图状态。
+    material.albedoColor.copyFrom(color);
   }
 };
 
@@ -54,14 +55,17 @@ export class ModelTint {
       return;
     }
     if (this.applied?.equals(color)) return;
-    this.applied = color.clone();
-    for (const mesh of root.getChildMeshes(false)) {
-      const original = this.originals.has(mesh) ? this.originals.get(mesh)! : mesh.material;
-      const next = original ? this.tintedFor(original) : this.fallbackMaterial();
-      if (next === original) continue;
-      if (!this.originals.has(mesh)) this.originals.set(mesh, original);
-      if (mesh.material !== next) mesh.material = next;
+    // ModelTint 与模型 visual 同寿命；启用染色时绑定一次网格，改颜色只更新材质副本。
+    if (!this.applied) {
+      for (const mesh of root.getChildMeshes(false)) {
+        const original = mesh.material;
+        const next = original ? this.tintedFor(original) : this.fallbackMaterial();
+        if (next === original) continue;
+        this.originals.set(mesh, original);
+        mesh.material = next;
+      }
     }
+    this.applied = color.clone();
     for (const copy of this.tinted.values()) {
       if (copy && !(copy instanceof MultiMaterial)) setTintColor(copy, color);
     }

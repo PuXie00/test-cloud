@@ -300,6 +300,19 @@ describe("isEditableHistoryTarget", () => {
 });
 
 describe("ProjectEditBoundary native input", () => {
+  it("leaves locally applied color drafts outside tracked project edits", () => {
+    const project = createProjectHistoryMock();
+    renderWithBoundary(project, <input aria-label="颜色十六进制值" data-history-draft />);
+
+    const input = screen.getByLabelText("颜色十六进制值");
+    input.focus();
+    fireEvent.change(input, { target: { value: "#123456" } });
+    input.blur();
+
+    expect(project.beginTrackedEdit).not.toHaveBeenCalled();
+    expect(project.commitTrackedEdit).not.toHaveBeenCalled();
+  });
+
   it("groups focus/change/blur into one commit", () => {
     const project = createProjectHistoryMock();
     const onChange = vi.fn((event: ChangeEvent<HTMLInputElement>) => {

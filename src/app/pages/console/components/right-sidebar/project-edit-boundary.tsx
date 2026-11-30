@@ -46,6 +46,7 @@ const resolveFocusOwner = (
   if (!isEditableHistoryTarget(target) || !(target instanceof HTMLElement)) {
     return null;
   }
+  if (target.hasAttribute("data-history-draft")) return null;
   const field =
     target.getAttribute("name") ??
     target.getAttribute("aria-label") ??
@@ -215,7 +216,7 @@ export const ProjectEditBoundary = ({
 
   // Bubble: after the control's own blur/commit handlers.
   const handleBlur = (event: FocusEvent<HTMLElement>) => {
-    if (!isEditableHistoryTarget(event.target)) {
+    if (!isEditableHistoryTarget(event.target) || event.target.hasAttribute("data-history-draft")) {
       return;
     }
     commitSession("focus");

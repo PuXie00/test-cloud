@@ -6,6 +6,7 @@ import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-i
 import { UnitAwareNumericRangeInput } from "@/app/components/ics/unit-aware-numeric-range-input";
 import { Select } from "@/app/components/ui/select";
 import { Slider } from "@/app/components/ui/slider";
+import { useViz3DContext } from "@/app/pages/console/3d/Viz3DProvider";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { useProject } from "@/app/project/use-project";
 import {
@@ -89,6 +90,7 @@ const VECTOR_PREFIX_COLORS = {
 } as const;
 
 export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelProps) => {
+  const engine = useViz3DContext();
   const { findObject, updateObjectsBatch, changeObjectControlType, motors } = useProjectStore();
   const { currentProject } = useProject();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -603,7 +605,11 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
             <div className="space-y-1">
               <span className="text-body-sm text-muted-foreground">颜色</span>
               <ObjectColorField
+                key={objectIds.join(",")}
                 value={sharedColor === MIXED ? null : sharedColor}
+                onPreview={(color) => {
+                  for (const { id } of selectedObjects) engine.previewObjectColor(String(id), color);
+                }}
                 // 有模型的物体选颜色时顺带打开模型染色，与单选一致
                 onChange={(color) =>
                   patchAll((object) => (object.modelId ? { color, tintModel: true } : { color }))

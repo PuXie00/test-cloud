@@ -969,6 +969,11 @@ export class Viz3DEngine implements Disposable {
     this.objectRegistry?.get(id)?.setColor(hex);
   }
 
+  /** 调色预览只改材质；传 null 恢复工程配置的颜色和染色开关。 */
+  previewObjectColor(id: string, hex: string | null): void {
+    this.objectRegistry?.get(id)?.previewColor(hex);
+  }
+
   align(ids: string[], axis: AlignAxis, edge: AlignEdge): TransformEndPayload[] {
     return this.applyObjectLayout(ids, (items) => alignByBounds(items, axis, edge));
   }
@@ -1801,9 +1806,10 @@ export class Viz3DEngine implements Disposable {
 
     const selection = objectModeSelection(pickTarget);
     if (selection?.kind === "motor") {
-      this.setMotorSelection(selection.id);
+      if (mode === "deselect") this.deselectMotor(selection.id);
+      else this.setMotorSelection(selection.id);
     } else if (selection?.kind === "object") {
-      this.clearMotorSelection();
+      if (mode !== "deselect") this.clearMotorSelection();
       this.selectionManager.select(selection.id, mode);
     } else if (mode === "single" && clearOnMiss) {
       this.selectionManager.clear();
@@ -1821,6 +1827,10 @@ export class Viz3DEngine implements Disposable {
     return pickTarget;
   }
 
+  private deselectMotor(id: string): void {
+    this.motorSelectionManager?.set(this.getMotorSelectionIds().filter((current) => current !== id));
+  }
+
   /** 电机模式：点吊点电机选中，点物体或未绑定吊点无效，点空白清空 */
   private pickMotorTarget(
     pickTarget: PickTarget | null,
@@ -1834,7 +1844,9 @@ export class Viz3DEngine implements Disposable {
           ? (pickTarget.motorId ?? null)
           : null;
 
-    if (motorId) {
+    if (motorId && mode === "deselect") {
+      this.deselectMotor(motorId);
+    } else if (motorId) {
       const current = this.getMotorSelectionIds();
       this.setMotorSelectionIds(
         mode === "toggle"

@@ -25,10 +25,11 @@ export class SelectionManager {
       this.set([id]);
       return;
     }
-    const next = this.selected.includes(id)
-      ? this.selected.filter((value) => value !== id)
-      : [...this.selected, id];
-    this.set(next);
+    if (this.selected.includes(id)) {
+      this.set(this.selected.filter((value) => value !== id));
+    } else if (mode === "toggle") {
+      this.set([...this.selected, id]);
+    }
   }
 
   clear(): void {

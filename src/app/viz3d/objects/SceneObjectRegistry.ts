@@ -30,6 +30,7 @@ export type SceneObjectHandle = {
   getBodyMesh: () => Mesh;
   setStatus: (status: SceneObjectStatus | undefined) => void;
   setColor: (hex: string) => void;
+  previewColor: (hex: string | null) => void;
   setCenterOffset: (offset: Vec3) => void;
   getTransform: () => { position: Vec3; rotation: Vec3; scale: Vec3 };
   applyColors: (colors: Viz3DColorMap) => void;

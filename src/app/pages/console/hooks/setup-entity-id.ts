@@ -56,6 +56,7 @@ export const allocateSetupEntityIds = (
 
   const allocated: number[] = [];
   let highWater = used.size === 0 ? SETUP_ENTITY_ID_MIN - 1 : Math.max(...used);
+  let firstGap = SETUP_ENTITY_ID_MIN;
 
   for (let i = 0; i < need; i++) {
     let id: number | null = null;
@@ -66,12 +67,8 @@ export const allocateSetupEntityIds = (
     }
 
     if (id === null) {
-      for (let candidate = SETUP_ENTITY_ID_MIN; candidate <= SETUP_ENTITY_ID_MAX; candidate++) {
-        if (!used.has(candidate)) {
-          id = candidate;
-          break;
-        }
-      }
+      while (firstGap <= SETUP_ENTITY_ID_MAX && used.has(firstGap)) firstGap += 1;
+      if (firstGap <= SETUP_ENTITY_ID_MAX) id = firstGap++;
     }
 
     if (id === null) {

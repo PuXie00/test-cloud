@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Checkbox } from "@/app/components/ui/checkbox";
-import { Input } from "@/app/components/ui/input";
 import { cn } from "@/app/components/ui/utils";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
@@ -14,6 +13,7 @@ import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../actio
 import { formatQuantity } from "../../action-builder/motion-profile/quantity-format";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { VirtualAxisRow } from "../../action-builder/virtual-axis-row";
+import { RelativeAxisRow } from "./relative-axis-row";
 import {
   axisInputRange,
   axisUnit,
@@ -41,7 +41,7 @@ type DimensionControlProps = {
   onCaptureAxis?: (axis: VirtualAxisId) => void;
 };
 
-/** 绝对模式下尚未提交的轴位置 */
+/** 绝对模式下尚未提交的轴位置。 */
 type AxisDrafts = Partial<Record<VirtualAxisId, number>>;
 const RELATIVE_STEPS = [0.1, 0.5, 1, 5] as const;
 
@@ -68,9 +68,7 @@ export const DimensionControl = ({
 
   const [mode, setMode] = useState<AxisEditMode>("abs");
   const [drafts, setDrafts] = useState<AxisDrafts>({});
-  const [stepText, setStepText] = useState("1");
-  const step = Number(stepText);
-  const validStep = Number.isFinite(step) && step > 0;
+  const [step, setStep] = useState<(typeof RELATIVE_STEPS)[number]>(1);
 
   const selectedIds =
     objectIds ??
@@ -162,22 +160,18 @@ export const DimensionControl = ({
               />
             </div>
             {mode === "rel" && axes.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 text-body-sm">微调步长</span>
-                  <Input type="number" aria-label="微调步长" min={0.1} step={0.1} precision={1}
-                    value={stepText} disabled={disabled} onChange={event => setStepText(event.target.value)} />
-                  <span className="shrink-0 text-body-sm text-muted-foreground">{stepUnits}</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1" role="group" aria-label="预设步长">
-                  {RELATIVE_STEPS.map(preset => (
+              <div className="flex items-center gap-2" role="group" aria-label="微调步长">
+                <span className="shrink-0 text-body-sm">微调步长</span>
+                <div className="grid min-w-0 flex-1 grid-cols-4 gap-1">
+                  {RELATIVE_STEPS.map((preset) => (
                     <button key={preset} type="button" disabled={disabled} aria-pressed={step === preset}
-                      onClick={() => setStepText(String(preset))}
+                      onClick={() => setStep(preset)}
                       className="h-7 rounded-sm bg-input-background font-mono text-mono-sm hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-40">
                       {preset}
                     </button>
                   ))}
                 </div>
+                {stepUnits && <span className="shrink-0 text-body-sm text-muted-foreground">{stepUnits}</span>}
               </div>
             )}
             {axes.map((axis) => {
@@ -193,17 +187,14 @@ export const DimensionControl = ({
               return (
                 <div key={axis} className="space-y-1">
                   {mode === "rel" ? (
-                    <div className="flex items-center gap-2">
-                      <span className="w-12 shrink-0 text-body-sm">{label}</span>
-                      {[-1, 1].map(direction => (
-                        <button key={direction} type="button" disabled={disabled || !validStep}
-                          aria-label={`${label} ${direction < 0 ? "减少" : "增加"}`}
-                          onClick={() => handleCommit(axis, direction * step)}
-                          className="h-7 min-w-0 flex-1 rounded-sm border border-border font-mono text-mono-sm hover:bg-accent disabled:opacity-40">
-                          {direction < 0 ? "−" : "+"}{validStep && (unit ? formatQuantity(step, unit, display) : step)}
-                        </button>
-                      ))}
-                    </div>
+                    <RelativeAxisRow
+                      key={`${resetKey}:${display}`}
+                      label={label}
+                      unit={unit}
+                      step={step}
+                      disabled={disabled}
+                      onCommit={(next) => handleCommit(axis, next)}
+                    />
                   ) : (
                     <VirtualAxisRow
                       axis={axis}

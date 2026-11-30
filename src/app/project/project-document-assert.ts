@@ -845,6 +845,9 @@ const validateSavedCameraView = (
   a.finite(view.orthoHalfHeight, `${path}.orthoHalfHeight`);
   a.enum(view.preset, VIEW_PRESETS, `${path}.preset`);
   a.finite(view.focalLengthMm, `${path}.focalLengthMm`);
+  if (view.orthographic !== undefined) {
+    a.boolean(view.orthographic, `${path}.orthographic`);
+  }
 };
 
 const validateSavedView = (value: unknown, path: string, a: StructuralAssertions): void => {

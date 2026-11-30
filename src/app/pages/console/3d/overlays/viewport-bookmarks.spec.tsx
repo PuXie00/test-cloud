@@ -1,0 +1,69 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createDefaultSavedView } from "@/app/project/saved-view";
+import { Viz3DEngine, type SavedView, type ViewportState } from "@/app/viz3d";
+import { ViewMenu } from "./ViewMenu";
+import { readViewportBookmarks } from "./viewport-bookmarks";
+
+let engine: Viz3DEngine;
+let state: ViewportState;
+const { gridSize, ...camera } = createDefaultSavedView();
+const view: SavedView = {
+  ...camera,
+  gridSize,
+  layout: "quad",
+  split: { x: 0.37, y: 0.56 },
+  cells: { quadTopRight: { ...camera, alpha: 0.8, orthographic: true } },
+};
+
+vi.mock("../Viz3DProvider", () => ({ useViz3DContext: () => engine }));
+
+beforeEach(() => {
+  engine = new Viz3DEngine();
+  state = {
+    layout: "quad", split: { x: 0.37, y: 0.56 }, activeCellId: "quadTopRight",
+    maximizedCellId: "quadTopRight", cells: [],
+  };
+  localStorage.clear();
+  vi.spyOn(engine, "getSavedView").mockReturnValue(view);
+  vi.spyOn(engine, "getViewportState").mockImplementation(() => state);
+  vi.spyOn(engine, "applySavedView").mockImplementation(() => undefined);
+  vi.spyOn(engine, "toggleMaximizeCell");
+  vi.spyOn(engine, "setActiveCell");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const openSubmenu = async () => {
+  fireEvent.keyDown(screen.getByRole("button", { name: "视图菜单" }), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "已保存视口" }), { key: "ArrowRight" });
+  return screen.findByRole("menuitem", { name: "保存当前视口…" });
+};
+
+it("按工程保存命名视口，重新打开菜单可恢复各格相机、分隔及最大化", async () => {
+  const first = render(<ViewMenu projectId="a" />);
+  fireEvent.click(await openSubmenu());
+  fireEvent.change(screen.getByRole("textbox", { name: "视口名称" }), { target: { value: "舞台总览" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  expect(readViewportBookmarks("a")[0]).toMatchObject({
+    name: "舞台总览", view,
+    activeCellId: "quadTopRight", maximizedCellId: "quadTopRight",
+  });
+  first.unmount();
+
+  render(<ViewMenu projectId="a" />);
+  state = { ...state, maximizedCellId: "quadBottomLeft" };
+  await openSubmenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: "舞台总览" }));
+  expect(engine.applySavedView).toHaveBeenCalledWith(expect.objectContaining({
+    layout: "quad", split: view.split, cells: { quadTopRight: expect.objectContaining({ alpha: 0.8, orthographic: true }) },
+  }));
+  expect(engine.toggleMaximizeCell).toHaveBeenNthCalledWith(1, "quadBottomLeft");
+  expect(engine.toggleMaximizeCell).toHaveBeenNthCalledWith(2, "quadTopRight");
+  expect(engine.setActiveCell).toHaveBeenCalledWith("quadTopRight");
+  expect(readViewportBookmarks("b")).toEqual([]);
+});

@@ -8,7 +8,8 @@ export type ViewportPointerDownKind = "camera" | "boxSelect" | "ignore";
 
 export type ViewportDragFinish =
   | { kind: "pick"; mode: SelectionMode }
-  | { kind: "boxSelect"; mode: "replace" | "additive" };
+  | { kind: "boxSelect"; mode: "replace" | "additive" }
+  | { kind: "ignore" };
 
 export const resolvePointerDownKind = (button: number): ViewportPointerDownKind => {
   if (button === MIDDLE_POINTER_BUTTON) return "camera";
@@ -25,10 +26,15 @@ export const shouldFinishViewportDrag = (button: number): boolean =>
 export const resolveViewportDragFinish = (input: {
   additive: boolean;
   toggle: boolean;
+  deselect?: boolean;
   dx: number;
   dy: number;
 }): ViewportDragFinish => {
-  if (!isOverDragThreshold(input.dx, input.dy)) {
+  const moved = isOverDragThreshold(input.dx, input.dy);
+  if (input.deselect) {
+    return moved ? { kind: "ignore" } : { kind: "pick", mode: "deselect" };
+  }
+  if (!moved) {
     return { kind: "pick", mode: input.toggle ? "toggle" : "single" };
   }
   return {

@@ -53,6 +53,15 @@ describe("resolveViewportDragFinish", () => {
     });
   });
 
+  it("uses Alt for single-target deselection and ignores Alt-drag", () => {
+    const modifiers = { additive: true, toggle: true, deselect: true };
+    expect(resolveViewportDragFinish({ ...modifiers, dx: 1, dy: -2 })).toEqual({
+      kind: "pick",
+      mode: "deselect",
+    });
+    expect(resolveViewportDragFinish({ ...modifiers, dx: 6, dy: 0 })).toEqual({ kind: "ignore" });
+  });
+
   it("box-selects replace without shift and additive with shift", () => {
     expect(resolveViewportDragFinish({ additive: false, toggle: true, dx: 6, dy: 0 })).toEqual({
       kind: "boxSelect",
