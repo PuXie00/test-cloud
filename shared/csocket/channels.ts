@@ -78,6 +78,8 @@ export const CSOCKET_CHANNELS = {
   logAlarmReview: 'csocket:log-alarm-review',
   logWrite: 'csocket:log-write',
 
+  assetWrite: 'csocket:asset-write',
+
   // 软件授权（离线期限、到期由 C++ 判断）
   authLocalStatus: 'csocket:auth-local-status',
   authActivate: 'csocket:auth-activate',

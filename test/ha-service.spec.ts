@@ -388,6 +388,15 @@ describe('HaService command sync', () => {
     ])
   })
 
+  it('keeps asset writes on the initiating machine', async () => {
+    const { service, sent, forwarded, receive } = await connectedPrimary()
+    const envelope = { OptCmd: 'Asset|deviceEdit', addr: '', params: [{ deviceId: 17, managed: 0 }] }
+    service.onCommandSent(envelope, 'acked')
+    receive('192.168.0.101', { type: 'cmd', projectId: PROJECT.id, envelope })
+    expect(forwarded).toEqual([])
+    expect(sent).toEqual([])
+  })
+
   it('drops synced commands for another project', async () => {
     const { forwarded, receive } = await connectedPrimary()
     receive('192.168.0.101', { type: 'cmd', projectId: 'other', envelope: jog })

@@ -90,6 +90,7 @@ type AppMenuPanelProps = {
   onVersionHistory?: () => void;
   onImportExport?: () => void;
   onOperationLog?: () => void;
+  onAssetManage?: () => void;
   onPermissionsConfig?: () => void;
   onCollabManage?: () => void;
   onSystemSettings?: () => void;
@@ -119,6 +120,7 @@ export const AppMenuPanel = ({
   onVersionHistory,
   onImportExport,
   onOperationLog,
+  onAssetManage,
   onPermissionsConfig,
   onCollabManage,
   onSystemSettings,
@@ -187,6 +189,10 @@ export const AppMenuPanel = ({
         return;
       case "log":
         onOperationLog?.();
+        onClose();
+        return;
+      case "assets":
+        onAssetManage?.();
         onClose();
         return;
       case "permissions":

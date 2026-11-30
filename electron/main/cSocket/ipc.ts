@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import path from 'node:path'
+import type { AssetWriteCommand } from '../../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../../shared/csocket/action-data-save'
 import type {
   LogAlarmReviewParams,
@@ -78,6 +79,7 @@ export const registerCppSocketIpc = (api: CsocketApiService): void => {
   registered = true
 
   api.wireClientEvents()
+  ipcMain.handle(CSOCKET_CHANNELS.assetWrite, (_e, command: AssetWriteCommand) => api.assetWrite(command))
 
   // 连接 / 心跳 / 重连由 main 自管，不向 UI 暴露 connect/disconnect/getStatus
 

@@ -48,7 +48,7 @@ const LOCAL_COMMANDS = new Set([
   'Opera|clockSync',
 ])
 
-const LOCAL_PREFIXES = ['Information|', 'Log|', 'Auth|', 'HA|']
+const LOCAL_PREFIXES = ['Information|', 'Log|', 'Auth|', 'HA|', 'Asset|']
 
 /**
  * 点动松开发的是方向为 0 的 Opera|jog（物体 0x0104、电机 0x0006 都是），不是 Opera|stop：

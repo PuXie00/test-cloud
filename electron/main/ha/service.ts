@@ -561,6 +561,7 @@ export class HaService {
   private onCmd(from: string, message: HaCmdMessage): void {
     if (!this.localProject || message.projectId !== this.localProject.id) return
     const envelope = toForwardEnvelope(message.envelope)
+    if (envelope.OptCmd.startsWith('Asset|')) return
     for (const actionId of commandActionIds(envelope.params, envelope.paramHeard)) {
       this.actionOwners.set(actionId, 'peer')
     }
