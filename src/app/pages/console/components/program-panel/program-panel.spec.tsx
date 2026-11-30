@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import { TestPermissionsProvider } from "@/app/auth/permissions";
 import { ConsoleModeProvider } from "../../hooks/use-console-mode";
+import { ConsoleNavProvider } from "../../hooks/use-console-nav";
 import type { Program } from "./program-data";
 import { ProgramPanel } from "./program-panel";
 
@@ -25,7 +27,9 @@ const okSequence: ActionSequenceConfig = {
 
 const { programState, programActions, actionBuilderState, documentRef } = vi.hoisted(() => ({
   programActions: {
+    setProgramNote: vi.fn(() => true),
     setCurrentChapter: vi.fn(),
+    renameChapter: vi.fn(() => true),
     nextPage: vi.fn(),
     prevPage: vi.fn(),
   },
@@ -34,7 +38,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
       id: "program-a",
       name: "节目 A",
       chapters: [] as Program["chapters"],
-    } satisfies Program,
+    } as Program,
   },
   actionBuilderState: {
     current: {
@@ -43,6 +47,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
         id: string;
         name: string;
         type: "program";
+        note?: string;
         children: Array<{
           id: string;
           name: string;
@@ -50,7 +55,9 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
           children: Array<{ id: string; name: string; type: "sequence" }>;
         }>;
       }>,
+      handleProgramNoteChange: vi.fn(() => true),
       handleChapterAdd: vi.fn(),
+      handleChapterRename: vi.fn(() => true),
       handleProgramItemInsert: vi.fn(),
       handleProgramItemRemove: vi.fn(),
       handleProgramItemMove: vi.fn(),
@@ -64,19 +71,17 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
 vi.mock("../../hooks/use-program", () => ({
   useProgram: () => ({
     program: programState.current,
+    setProgramNote: programActions.setProgramNote,
     currentChapterId: programState.current.chapters[0]?.id ?? "ch-1",
     currentPageIndex: 0,
     setCurrentChapter: programActions.setCurrentChapter,
+    renameChapter: programActions.renameChapter,
     nextPage: programActions.nextPage,
     prevPage: programActions.prevPage,
     addChapter: vi.fn(),
     addSequence: vi.fn(),
     isProgramEmpty: programState.current.chapters.length === 0,
   }),
-}));
-
-vi.mock("../../hooks/use-selection", () => ({
-  useSelection: () => ({ clearSelection: vi.fn() }),
 }));
 
 vi.mock("../action-builder/use-action-builder", () => ({
@@ -88,7 +93,11 @@ vi.mock("../../hooks/use-exec-cards", () => ({
 }));
 
 vi.mock("@/app/project/use-project", () => ({
-  useProject: () => ({ currentProject: documentRef.current ? { document: documentRef.current } : null }),
+  useProject: () => ({
+    currentProject: documentRef.current
+      ? { id: documentRef.current.meta.id, document: documentRef.current }
+      : null,
+  }),
 }));
 
 const {
@@ -131,7 +140,11 @@ const makeChapterItems = (count: number) =>
 
 afterEach(() => {
   cleanup();
+  programActions.setProgramNote.mockClear();
+  actionBuilderState.current.handleProgramNoteChange.mockClear();
   programActions.setCurrentChapter.mockClear();
+  programActions.renameChapter.mockClear();
+  actionBuilderState.current.handleChapterRename.mockClear();
   programActions.nextPage.mockClear();
   programActions.prevPage.mockClear();
   togglePreviewMock.mockClear();
@@ -145,6 +158,55 @@ afterEach(() => {
 });
 
 describe("ProgramPanel variants", () => {
+  it("opens the selected program's note in the authoring list and saves multiline text", () => {
+    actionBuilderState.current.programs = [
+      { id: "a", type: "program", name: "上半场", children: [] },
+      { id: "b", type: "program", name: "下半场", note: "候场", children: [] },
+    ];
+    render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+    expect(screen.getByText("候场")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "编辑节目备注 下半场" }));
+    const field = screen.getByRole("textbox", { name: "节目备注" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("候场");
+    fireEvent.change(field, { target: { value: "候场\n等音乐" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
+    expect(actionBuilderState.current.handleProgramNoteChange).toHaveBeenCalledWith("b", "候场\n等音乐");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("can cancel or clear a control program's note before its first chapter is added", () => {
+    programState.current = { id: "program-a", name: "节目 A", note: "开场倒计时", chapters: [] };
+    documentRef.current = createEmptyDocument({ id: "test", name: "测试", author: "编导" });
+    documentRef.current.motion.programs = [{ ...programState.current, chapters: [] }];
+    render(<ConsoleNavProvider activeNav="control" navigate={vi.fn()}>
+      <ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>
+    </ConsoleNavProvider>);
+    const edit = screen.getByRole("button", { name: "编辑节目备注 节目 A" });
+    fireEvent.click(edit);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "彩排" } });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(programActions.setProgramNote).not.toHaveBeenCalled();
+    fireEvent.click(edit);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("开场倒计时");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
+    expect(programActions.setProgramNote).toHaveBeenCalledWith("program-a", "");
+  });
+
+  it.each(["authoring", "control"] as const)("shows %s notes read-only without program.edit", (variant) => {
+    programState.current = { id: "p", name: "晚会", note: "开场", chapters: [] };
+    actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", note: "开场", children: [] }];
+    documentRef.current = createEmptyDocument({ id: "test", name: "测试", author: "编导" });
+    documentRef.current.motion.programs = [{ ...programState.current, chapters: [] }];
+    render(<ConsoleNavProvider activeNav="control" navigate={vi.fn()}>
+      <TestPermissionsProvider permissions={[]}>
+        <ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>
+      </TestPermissionsProvider>
+    </ConsoleNavProvider>);
+    expect(screen.getByText("开场")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /编辑节目备注/ })).toBeNull();
+  });
+
   it("control variant shows current chapter and current page", () => {
     programState.current = {
       id: "program-a",
@@ -359,5 +421,66 @@ describe("ProgramPanel chapter loading", () => {
     fireEvent.click(screen.getAllByRole("button", { name: /^页 2\/2/ })[0]!);
     expect(programActions.nextPage).toHaveBeenCalledTimes(1);
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
+  });
+
+  it("在控制页重命名未加载的章节，保留当前加载和展开状态", () => {
+    twoChapters();
+    renderControl();
+    fireEvent.click(screen.getByRole("button", { name: "重命名章节 章节 2" }));
+    const input = screen.getByRole("textbox", { name: "章节名称" }) as HTMLInputElement;
+    expect(input.value).toBe("章节 2");
+    fireEvent.change(input, { target: { value: "  谢幕  " } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(programActions.renameChapter).toHaveBeenCalledWith("ch-2", "谢幕");
+    expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "章节 2", expanded: false })).toBeTruthy();
+  });
+
+  it("在编排页按节目和章节重命名，禁止空名称，取消不修改", () => {
+    actionBuilderState.current.programs = [{
+      id: "program-2", name: "返场", type: "program",
+      children: [{ id: "ch-1", name: "开场", type: "chapter", children: [] }],
+    }];
+    render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "重命名章节 开场" }));
+    const input = () => screen.getByRole("textbox", { name: "章节名称" });
+    open();
+    fireEvent.change(input(), { target: { value: "   " } });
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(actionBuilderState.current.handleChapterRename).not.toHaveBeenCalled();
+    open();
+    fireEvent.change(input(), { target: { value: "返场开幕" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(actionBuilderState.current.handleChapterRename).toHaveBeenCalledWith("program-2", "ch-1", "返场开幕");
+  });
+
+  it("无节目编排权限时控制页隐藏重命名", () => {
+    twoChapters();
+    render(
+      <TestPermissionsProvider permissions={["control.run"]}>
+        <ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>
+      </TestPermissionsProvider>
+    );
+    expect(screen.queryByRole("button", { name: /重命名章节/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "加载章节 章节 2" })).toBeTruthy();
+  });
+
+  it.each(["control", "authoring"] as const)("在 %s 页切换工程时丢弃原章节的草稿", (variant) => {
+    twoChapters();
+    actionBuilderState.current.programs = [{
+      id: "program-a", name: "节目 A", type: "program",
+      children: [{ id: "ch-2", name: "章节 2", type: "chapter", children: [] }],
+    }];
+    documentRef.current = createEmptyDocument({ id: "project-a", name: "场地 A", author: "测试" });
+    const panel = () => <ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>;
+    const { rerender } = render(panel());
+    fireEvent.click(screen.getByRole("button", { name: "重命名章节 章节 2" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "章节名称" }), { target: { value: "场地 A 的谢幕" } });
+    documentRef.current = createEmptyDocument({ id: "project-b", name: "场地 B", author: "测试" });
+    rerender(panel());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(programActions.renameChapter).not.toHaveBeenCalled();
+    expect(actionBuilderState.current.handleChapterRename).not.toHaveBeenCalled();
   });
 });

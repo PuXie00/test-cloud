@@ -17,12 +17,13 @@ export type ProgramContextValue = {
   currentPageIndex: number;
   totalPages: number;
   pageItems: PageItems;
+  setProgramNote: (programId: string, text: string) => boolean;
   setCurrentChapter: (chapterId: string) => void;
   nextPage: () => void;
   prevPage: () => void;
   addChapter: () => void;
   removeChapter: (chapterId: string) => void;
-  renameChapter: (chapterId: string, name: string) => void;
+  renameChapter: (chapterId: string, name: string) => boolean;
   reorderItemInChapter: (chapterId: string, fromIndex: number, toIndex: number) => void;
   moveItemAcrossChapter: (
     fromChapterId: string,

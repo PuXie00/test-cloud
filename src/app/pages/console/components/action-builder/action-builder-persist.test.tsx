@@ -212,6 +212,31 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     );
   });
 
+  it("renames only the chapter in the requested program when two programs reuse a chapter ID", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const initial = result.current.project.currentProject!.document!.motion.programs[0]!;
+    const chapter = initial.chapters[0]!;
+    act(() => {
+      result.current.project.updateCurrentDocument((document) => ({
+        ...document,
+        motion: {
+          ...document.motion,
+          programs: [...document.motion.programs, { ...initial, id: "encore", name: "返场" }],
+        },
+      }), "program");
+    });
+    act(() => {
+      expect(result.current.builder.handleChapterRename("encore", chapter.id, "  返场第一章 ")).toBe(true);
+    });
+    const programs = result.current.project.currentProject!.document!.motion.programs;
+    expect(programs.find((program) => program.id === initial.id)?.chapters[0]).toEqual(chapter);
+    expect(programs.find((program) => program.id === "encore")?.chapters[0]).toEqual({
+      ...chapter,
+      name: "返场第一章",
+    });
+  });
+
   it("rehydrates ActionBuilder when Program writes motion with program origin", async () => {
     const { result } = renderBuilderProjectAndStore();
     await openFixtureProject(result);
@@ -450,6 +475,31 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     });
     expect(result.current.program.program.chapters[0]!.name).toBe(chapterName);
     expect(result.current.program.lastPersistError).toMatch(/活动事务/);
+  });
+
+  it("保存并重开工程后，两页仍显示编排页填写的节目备注和控制页修改的章节名", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const { id: programId, chapters } = result.current.program.program;
+    const chapterId = chapters[0]!.id;
+    const note = "第二幕换景\n等候场务确认";
+    const name = "换景准备";
+
+    act(() => { result.current.builder.handleProgramNoteChange(programId, note); });
+    expect(result.current.program.program.note).toBe(note);
+    act(() => { result.current.program.renameChapter(chapterId, name); });
+    const builderProgram = () => result.current.builder.programs.find((p) => p.id === programId);
+    expect(builderProgram()?.children?.find((ch) => ch.id === chapterId)?.name).toBe(name);
+
+    await act(async () => { await result.current.project.saveCurrentProject(); });
+    await act(async () => { await result.current.project.closeProject(); });
+    expect(result.current.project.currentProject).toBeNull();
+    await openFixtureProject(result);
+
+    expect(result.current.program.program).toMatchObject({ id: programId, note });
+    expect(result.current.program.program.chapters.find((ch) => ch.id === chapterId)?.name).toBe(name);
+    expect(builderProgram()?.note).toBe(note);
+    expect(builderProgram()?.children?.find((ch) => ch.id === chapterId)?.name).toBe(name);
   });
 
   it("Program addSequence persists ActionSequenceConfig and a program ref", async () => {

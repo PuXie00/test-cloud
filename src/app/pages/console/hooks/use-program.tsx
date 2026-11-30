@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePermissions } from "@/app/auth/permissions";
 import { nextNewSequenceName } from "@/app/project/action-sequence/sequence-name";
 import { allocateSequenceIdsInProject } from "@/app/project/action-sequence/sequence-id";
 import type { ActionSequenceConfig, ModelPose } from "@/app/project/action-sequence/types";
 import { buildCapturedPoseSequence } from "@/app/project/capture-pose-sequence";
 import type {
+  ProgramConfig,
   ProgramItemRunOptions,
   ProjectDocument,
   ProjectMotion,
@@ -40,6 +42,7 @@ const resolveProgramFromDocument = (
 
 export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   const { currentProject, updateCurrentDocument, documentRevision } = useProject();
+  const { can } = usePermissions();
   const [program, setProgram] = useState<Program>(() =>
     resolveProgramFromDocument(currentProject?.document),
   );
@@ -167,6 +170,49 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     [commitProgramProjection],
   );
 
+  // 控制页只投影能解析的序列。改节目备注或章节名时，直接保留工程里的完整条目。
+  const updateProgramMetadata = useCallback(
+    (programId: string, update: (program: ProgramConfig) => ProgramConfig): boolean => {
+      if (!can("program.edit") || hydratingRef.current || programId !== programRef.current.id) {
+        return false;
+      }
+      let nextMotion: ProjectMotion | undefined;
+      const result = updateCurrentDocument((doc) => {
+        const program = doc.motion.programs.find((item) => item.id === programId);
+        if (!program) throw new Error("未找到节目");
+        const next = update(program);
+        if (next === program) return doc;
+        nextMotion = {
+          ...doc.motion,
+          programs: doc.motion.programs.map((item) => item === program ? next : item),
+        };
+        return { ...doc, motion: nextMotion };
+      }, "program");
+      if (!result.ok) {
+        setLastPersistError(result.reason);
+        return false;
+      }
+      setLastPersistError(null);
+      const projection = nextMotion && motionProgramToLegacyProgram(nextMotion, programId);
+      if (projection) {
+        programRef.current = projection;
+        setProgram(projection);
+      }
+      return true;
+    },
+    [can, updateCurrentDocument],
+  );
+
+  const setProgramNote = useCallback(
+    (programId: string, text: string) => {
+      const note = text.trim() || undefined;
+      return updateProgramMetadata(programId, (program) =>
+        program.note === note ? program : { ...program, note },
+      );
+    },
+    [updateProgramMetadata],
+  );
+
   const setCurrentChapter = useCallback((chapterId: string) => {
     setCurrentChapterId(chapterId);
     setCurrentPageIndex(0);
@@ -202,14 +248,22 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
 
   const renameChapter = useCallback(
     (chapterId: string, name: string) => {
-      mutateProgram((current) => ({
-        ...current,
-        chapters: current.chapters.map((chapter) =>
-          chapter.id === chapterId ? { ...chapter, name } : chapter
-        ),
-      }));
+      const nextName = name.trim();
+      if (!nextName || !programRef.current.chapters.some((chapter) => chapter.id === chapterId)) {
+        return false;
+      }
+      return updateProgramMetadata(programRef.current.id, (current) => {
+        const target = current.chapters.find((chapter) => chapter.id === chapterId);
+        if (!target || target.name === nextName) return current;
+        return {
+          ...current,
+          chapters: current.chapters.map((chapter) =>
+            chapter === target ? { ...chapter, name: nextName } : chapter
+          ),
+        };
+      });
     },
-    [mutateProgram],
+    [updateProgramMetadata],
   );
 
   const reorderItemInChapter = useCallback(
@@ -444,6 +498,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       currentPageIndex,
       totalPages,
       pageItems,
+      setProgramNote,
       setCurrentChapter,
       nextPage,
       prevPage,
@@ -466,6 +521,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       currentPageIndex,
       totalPages,
       pageItems,
+      setProgramNote,
       setCurrentChapter,
       nextPage,
       prevPage,

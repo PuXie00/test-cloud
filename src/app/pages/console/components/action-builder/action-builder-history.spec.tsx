@@ -89,6 +89,20 @@ describe("action editor undo / redo", () => {
     delete window.csocketApi;
   });
 
+  it("undoes and redoes program note edits and clears an existing note", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const { id, note } = document(result).motion.programs[0]!;
+    act(() => { result.current.builder.handleProgramNoteChange(id, "  开场\n倒计时  "); });
+    expect(document(result).motion.programs[0]!.note).toBe("开场\n倒计时");
+    undo(result);
+    expect(document(result).motion.programs[0]!.note).toBe(note);
+    redo(result);
+    expect(document(result).motion.programs[0]!.note).toBe("开场\n倒计时");
+    act(() => { result.current.builder.handleProgramNoteChange(id, " "); });
+    expect(document(result).motion.programs[0]!.note).toBeUndefined();
+  });
+
   it("undoes and redoes content edits one action at a time", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);

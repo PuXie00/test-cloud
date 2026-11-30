@@ -2206,6 +2206,16 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setTimelinePxPerSecond(clampTimelinePxPerSecond(pxPerSecond));
   }, []);
 
+  const handleProgramNoteChange = useCallback((programId: string, text: string) => {
+    const program = motionRef.current.programs.find((item) => item.id === programId);
+    if (!program) return false;
+    const note = text.trim() || undefined;
+    if (program.note === note) return true;
+    return updatePrograms((programs) => programs.map((item) =>
+      item.id === programId ? { ...item, note } : item,
+    ));
+  }, [updatePrograms]);
+
   const handleChapterAdd = useCallback(() => {
     updatePrograms((current) => {
       const chapter: ProgramNode = {
@@ -2224,6 +2234,26 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       );
     });
   }, [updatePrograms]);
+
+  const handleChapterRename = useCallback(
+    (programId: string, chapterId: string, name: string) => {
+      const nextName = name.trim();
+      const targetProgram = motionRef.current.programs.find((program) => program.id === programId);
+      const targetChapter = targetProgram?.children?.find((chapter) => chapter.id === chapterId);
+      if (!nextName || !targetChapter || targetChapter.type !== "chapter") return false;
+      if (targetChapter.name === nextName) return true;
+      return updatePrograms((current) => current.map((program) => {
+        if (program !== targetProgram) return program;
+        return {
+          ...program,
+          children: program.children?.map((chapter) =>
+            chapter === targetChapter ? { ...chapter, name: nextName } : chapter
+          ),
+        };
+      }));
+    },
+    [updatePrograms],
+  );
 
   const handleProgramItemInsert = useCallback(
     (chapterId: string, item: ProgramItemInput, index?: number) => {
@@ -2554,7 +2584,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
       handleProgramNodeSelect: setSelectedProgramNodeId,
+      handleProgramNoteChange,
       handleChapterAdd,
+      handleChapterRename,
       handleProgramItemInsert,
       handleProgramItemRemove,
       handleProgramItemMove,
@@ -2665,7 +2697,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleDeleteSequence,
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
+      handleProgramNoteChange,
       handleChapterAdd,
+      handleChapterRename,
       handleProgramItemInsert,
       handleProgramItemRemove,
       handleProgramItemMove,
