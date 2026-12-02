@@ -672,7 +672,7 @@ describe("FaderSlot Ready/GO gate", () => {
       ),
     );
 
-    const seqGo = screen.getByRole("button", { name: /Ready/i }) as HTMLButtonElement;
+    const seqGo = screen.getByRole("button", { name: /^F\d+ 准备$/ }) as HTMLButtonElement;
     expect(seqGo.disabled).toBe(true);
     expect(seqGo.getAttribute("aria-describedby")).toBeTruthy();
     const seqReason = document.getElementById(seqGo.getAttribute("aria-describedby")!);
@@ -705,7 +705,7 @@ describe("FaderSlot Ready/GO gate", () => {
         />,
       ),
     );
-    const ready = screen.getByRole("button", { name: /Ready/i }) as HTMLButtonElement;
+    const ready = screen.getByRole("button", { name: /^F\d+ 准备$/ }) as HTMLButtonElement;
     expect(ready.disabled).toBe(false);
     fireEvent.click(ready);
     expect(onGo).toHaveBeenCalledTimes(1);
@@ -746,7 +746,7 @@ describe("FaderSlot Ready/GO gate", () => {
     expect(onGo).toHaveBeenCalledTimes(1);
   });
 
-  it("hides percent on empty slots and shows a disabled slider", () => {
+  it("keeps an empty channel addressable without showing playback or speed controls", () => {
     render(
       withMode(
         <FaderSlot
@@ -761,7 +761,9 @@ describe("FaderSlot Ready/GO gate", () => {
         />,
       ),
     );
-    expect(screen.getByRole("slider", { name: "F1 速度" }).getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("group", { name: "F1" })).toBeTruthy();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("100%")).toBeNull();
     expect(document.querySelector("input[type='range']")).toBeNull();
   });
@@ -897,7 +899,7 @@ describe("FaderSlot Ready/GO gate", () => {
 
     expect(screen.getByText("安全组开启")).toBeTruthy();
     expect(screen.getByText("循环")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "开幕A 标记" }));
+    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
     expect((screen.getByRole("button", { name: "开启就近" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "开启反向" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "关闭安全组" }) as HTMLButtonElement).disabled).toBe(true);
@@ -932,7 +934,7 @@ describe("FaderSlot Ready/GO gate", () => {
     const { rerender } = render(renderSlot({}));
     expect(screen.queryByText("就近")).toBeNull();
     expect(screen.queryByText("反向")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "开幕A 标记" }));
+    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
     fireEvent.click(screen.getByRole("button", { name: "开启安全组" }));
     fireEvent.click(screen.getByRole("button", { name: "开启就近" }));
     fireEvent.click(screen.getByRole("button", { name: "开启反向" }));
@@ -941,8 +943,8 @@ describe("FaderSlot Ready/GO gate", () => {
     expect(onRunOptionsChange).toHaveBeenNthCalledWith(3, { reverse: true });
 
     rerender(renderSlot({ runOptions: { nearest: true, reverse: true, safeGroup: true } }));
-    expect(screen.getByText("就近")).toBeTruthy();
-    expect(screen.getByText("反向")).toBeTruthy();
+    expect(screen.getByTitle("就近")).toBeTruthy();
+    expect(screen.getByTitle("反向")).toBeTruthy();
 
     rerender(renderSlot({ phase: "ready", runOptions: { nearest: true, reverse: true, safeGroup: true } }));
     expect((screen.getByRole("button", { name: "关闭安全组" }) as HTMLButtonElement).disabled).toBe(true);
@@ -986,7 +988,7 @@ describe("FaderSlot sequence preview", () => {
     return { onPreviewToggle, onPreviewHoldStart, onPreviewHoldEnd };
   };
 
-  it("exposes a card preview overlay that toggles and disables when repair is required", () => {
+  it("previews only from the current cue name and disables it when repair is required", () => {
     const onPreviewToggle = vi.fn();
     const { rerender } = render(
       withMode(
@@ -1005,10 +1007,10 @@ describe("FaderSlot sequence preview", () => {
 
     const preview = screen.getByRole("button", { name: "预览 开幕A" });
     expect(preview.getAttribute("aria-pressed")).toBe("false");
-    expect(preview.className).toContain("absolute");
-    expect(preview.className).toContain("inset-0");
-    expect(screen.getByText("开幕A")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Ready/i })).toBeTruthy();
+    expect(preview.textContent).toBe("开幕A");
+    fireEvent.click(screen.getByRole("group", { name: "F1" }));
+    expect(onPreviewToggle).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^F\d+ 准备$/ })).toBeTruthy();
     fireEvent.click(preview);
     expect(onPreviewToggle).toHaveBeenCalledTimes(1);
 
@@ -1111,7 +1113,7 @@ describe("FaderSlot sequence preview", () => {
         />,
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: /Ready/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^F\d+ 准备$/ }));
     expect(onGo).toHaveBeenCalledTimes(1);
     expect(onPreviewToggle).not.toHaveBeenCalled();
   });
@@ -1166,11 +1168,11 @@ describe("ExecArea launch guard", () => {
   it("blocks launch for an empty sequence even when trigger is forced", async () => {
     render(withMode(<ExecArea />));
 
-    const readyButtons = screen.getAllByRole("button", { name: /Ready/i }) as HTMLButtonElement[];
-    expect(readyButtons).toHaveLength(12);
+    const readyButtons = screen.getAllByRole("button", { name: /^F\d+ 准备$/ }) as HTMLButtonElement[];
+    expect(readyButtons).toHaveLength(2);
     expect(readyButtons[0]!.disabled).toBe(true);
     expect(readyButtons[1]!.disabled).toBe(false);
-    expect(readyButtons[2]!.disabled).toBe(true);
+    expect(within(screen.getByRole("group", { name: "F3" })).queryByRole("button")).toBeNull();
 
     fireEvent.click(readyButtons[1]!);
     await waitFor(() => {
@@ -1203,7 +1205,7 @@ describe("ExecArea launch guard", () => {
   it("blocks Ready and toasts when a member object is not coupled", () => {
     coupledObjectIdsRef.current = new Set();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(toastWarning).toHaveBeenCalledWith("未耦合");
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(markSlotReadyMock).not.toHaveBeenCalled();
@@ -1228,7 +1230,7 @@ describe("ExecArea launch guard", () => {
       message: "动作序列校验失败，无法下载",
     });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     await waitFor(() => {
       expect(readySequenceMock).toHaveBeenCalled();
     });
@@ -1274,7 +1276,7 @@ describe("ExecArea launch guard", () => {
     );
     render(withMode(<ExecArea />));
 
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -1355,7 +1357,7 @@ describe("ExecArea launch guard", () => {
     faderSlotsRef.current[1] = { ...faderSlotsRef.current[1]!, phase: "ready" };
     render(withMode(<ExecArea />));
     const cancel = () => {
-      fireEvent.click(screen.getByRole("button", { name: "正常序列 标记" }));
+      fireEvent.click(screen.getByRole("button", { name: "F2 通道选项" }));
       fireEvent.click(screen.getByRole("button", { name: "取消准备" }));
     };
     cancel();
@@ -1386,7 +1388,7 @@ describe("ExecArea launch guard", () => {
   it("opens the start-pose dialog and waits for confirm before ready", async () => {
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
 
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
@@ -1428,7 +1430,7 @@ describe("ExecArea launch guard", () => {
       slot.index === 1 ? { ...slot, runOptions: { nearest: true, reverse: true, safeGroup: true } } : slot,
     );
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByText("正常序列 · 反向 · 非强制轨迹")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /^就近接入/ }).getAttribute("aria-checked")).toBe("true");
@@ -1440,7 +1442,7 @@ describe("ExecArea launch guard", () => {
     documentRef.current!.motion.actionSequences[1]!.trajectoryMode = true;
     resolveSequenceSpeedCapMock.mockReturnValueOnce({ ok: true, maxPercent: 80 });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByText("正常序列 · 正向 · 强制轨迹")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -1464,7 +1466,7 @@ describe("ExecArea launch guard", () => {
       message: "调速范围计算失败，速度最高 100%：几何参数无效",
     });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -1475,7 +1477,7 @@ describe("ExecArea launch guard", () => {
   it("ignores a second confirm click before the dialog closes", async () => {
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     const confirm = screen.getByRole("button", { name: /^确认，从/ });
     fireEvent.click(confirm);
@@ -1489,7 +1491,7 @@ describe("ExecArea launch guard", () => {
   it("cancel closes the dialog and does not ready", async () => {
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => {
@@ -1503,7 +1505,7 @@ describe("ExecArea launch guard", () => {
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     documentRef.current!.setup.controlledObjects[0]!.maxAxisVelocity = 0;
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByText("这个接入点用不了：有设备的速度参数为 0，无法计算移动")).toBeTruthy();
     expect(screen.getByText("原因：模型1的最大电机速度必须大于0")).toBeTruthy();
@@ -1714,6 +1716,7 @@ describe("ExecArea launch guard", () => {
     faderSlotsRef.current[0] = { ...faderSlotsRef.current[0]!, sequence: slot.sequence };
     execCardsRef.current[0] = { ...execCardsRef.current[0]!, sequenceId: 15, sequenceHandle: { actionId: 15 } };
     render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
     fireEvent.click(screen.getByRole("button", { name: "执行下一条" }));
     await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
     expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1936,14 +1939,14 @@ describe("ExecArea start entry choices", () => {
   const preparedPlan = () => markSlotReadyMock.mock.calls[0]?.[3];
   const openDialog = async () => {
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
   };
 
   it("readies without asking when nearest is on and the members sit at the start", async () => {
     at(10);
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -2032,7 +2035,7 @@ describe("ExecArea start entry choices", () => {
       slot.index === 1 ? { ...slot, runOptions: { nearest: false, reverse: false, safeGroup: true } } : slot,
     );
     const { rerender } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     at(5);
     rerender(withMode(<ExecArea />));
@@ -2369,11 +2372,11 @@ describe("ExecArea running slots across chapters", () => {
     fireEvent.click(screen.getByRole("button", { name: "停止 F4 16" }));
     expect(stopCardMock).toHaveBeenCalledWith("card-ch-2-3");
     // 同序列在第 1 章节第 4 项上，但运行的是第 2 章节那一项
-    expect(screen.getByRole("button", { name: "F4 Ready" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "F4 准备" })).toBeTruthy();
 
     rerender(onChapter("ch-2"));
     expect(runningSlots()).toEqual(["F4"]);
-    expect(screen.getByRole("button", { name: "F1 Ready" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "F1 准备" })).toBeTruthy();
 
     rerender(onChapter("ch-1"));
     expect(runningSlots()).toEqual(["F1"]);

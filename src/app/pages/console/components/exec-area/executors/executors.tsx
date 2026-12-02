@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import { useProject } from "@/app/project/use-project";
@@ -10,7 +11,7 @@ import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
-import { ChannelTask } from "./channel-task";
+import { ChannelTask, type ChannelTaskProps } from "./channel-task";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 
 type ExecutorsProps = {
@@ -37,6 +38,28 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
   const { sequenceId: previewSequenceId, togglePreview, startPreview, stopPreview } =
     useSequencePreview();
   const document = currentProject?.document;
+  const railRef = useRef<HTMLDivElement>(null);
+  const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+  const measureScroll = useCallback(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    const left = rail.scrollLeft > 1;
+    const right = rail.scrollLeft + rail.clientWidth < rail.scrollWidth - 1;
+    setScrollEdges((previous) => previous.left === left && previous.right === right ? previous : { left, right });
+  }, []);
+  useLayoutEffect(() => {
+    const rail = railRef.current;
+    if (!rail) return;
+    measureScroll();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureScroll);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [measureScroll]);
+  const scrollChannels = (direction: number) => {
+    const rail = railRef.current;
+    if (rail) rail.scrollBy({ left: direction * rail.clientWidth });
+  };
 
   const handleAssignFromDrag =
     (targetSlotIndex: number) =>
@@ -46,18 +69,45 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
     };
 
   return (
-    <section className="flex h-full flex-col bg-muted">
-      <ExecutorPaginationBar><OtherExecTasks cards={others} /></ExecutorPaginationBar>
-      <div className="min-h-0 flex-1 overflow-y-hidden py-1 pr-2">
-        <div className="h-full min-h-0 min-w-0 overflow-x-auto overflow-y-hidden">
+    <section className="flex h-full min-w-0 flex-col bg-muted">
+      <ExecutorPaginationBar>
+        {(scrollEdges.left || scrollEdges.right) && (
+          <div className="flex shrink-0 items-center" role="group" aria-label="浏览通道">
+            <button type="button" aria-label="向左查看通道" title="向左查看通道" disabled={!scrollEdges.left}
+              className="grid size-10 place-items-center rounded-sm hover:bg-accent disabled:opacity-30" onClick={() => scrollChannels(-1)}>
+              <ChevronLeft className="size-4" aria-hidden />
+            </button>
+            <button type="button" aria-label="向右查看通道" title="向右查看通道" disabled={!scrollEdges.right}
+              className="grid size-10 place-items-center rounded-sm hover:bg-accent disabled:opacity-30" onClick={() => scrollChannels(1)}>
+              <ChevronRight className="size-4" aria-hidden />
+            </button>
+          </div>
+        )}
+        <OtherExecTasks cards={others} />
+      </ExecutorPaginationBar>
+      <div className="min-h-0 flex-1 px-2 py-1">
+        <div ref={railRef} onScroll={measureScroll} className="custom-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [&::-webkit-scrollbar]:h-2">
           <div
             data-guide="console-action-exec-cards"
-            className="grid h-full w-full gap-1"
-            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(72px, 1fr))` }}
+            className="grid h-full min-h-[264px] w-full gap-1"
+            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(88px, 1fr))` }}
           >
             {faderSlots.map((slot) => {
               const task = attached[slot.index];
               const next = task ? nextFaderSlot(slot) : null;
+              const taskActions: ChannelTaskProps | null = task ? {
+                card: task,
+                busy: slot.isBusy || next?.isBusy === true,
+                hasNext: Boolean(next?.sequence),
+                onContinue: () => onContinue(task.id),
+                onReverse: () => onReverseBack(task.id),
+                onNext: (prepareOnly) => onNextSequence(task.id, prepareOnly),
+                onStop: () => stop(task.id),
+                onClose: () => {
+                  close(task.id);
+                  if (task.status === "completed" && next?.entryId) selectChannelEntry(slot.chapterId, slot.index, next.entryId);
+                },
+              } : null;
               const maxPercent = task?.maxSpeedPercent ?? slot.maxSpeedPercent;
               const repairMessage =
                 document && slot.sequence
@@ -69,19 +119,8 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
                   key={slot.itemKey}
                   slot={slot}
                   task={task}
-                  taskControls={task ? <ChannelTask
-                    card={task}
-                    busy={slot.isBusy || next?.isBusy === true}
-                    hasNext={Boolean(next?.sequence)}
-                    onContinue={() => onContinue(task.id)}
-                    onReverse={() => onReverseBack(task.id)}
-                    onNext={(prepareOnly) => onNextSequence(task.id, prepareOnly)}
-                    onStop={() => stop(task.id)}
-                    onClose={() => {
-                      close(task.id);
-                      if (task.status === "completed" && next?.entryId) selectChannelEntry(slot.chapterId, slot.index, next.entryId);
-                    }}
-                  /> : undefined}
+                  taskControls={taskActions ? <ChannelTask {...taskActions} /> : undefined}
+                  taskMenu={taskActions ? <ChannelTask {...taskActions} menu /> : undefined}
                   faderPosition={task ? speedPercentToFader(task.speedPercent, maxPercent) : slot.faderValue}
                   onTaskSpeedChange={task ? (percent) => {
                     setSpeed(task.id, percent);

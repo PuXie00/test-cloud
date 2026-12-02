@@ -1,9 +1,11 @@
+import { Close as PopoverClose } from "@radix-ui/react-popover";
 import { ArrowRightToLine, Play, SkipForward, Square, Undo2, X } from "lucide-react";
 import { usePermissions } from "@/app/auth/permissions";
+import { cn } from "@/app/components/ui/utils";
 import { canCloseExecCard, canRerunExecCard, isExecCardAtRest } from "../../../hooks/exec-card-run-status";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
-type Props = {
+export type ChannelTaskProps = {
   card: ExecCard;
   busy: boolean;
   hasNext: boolean;
@@ -14,38 +16,58 @@ type Props = {
   onNext: (prepareOnly: boolean) => void;
 };
 
-export const ChannelTask = ({ card, busy, hasNext, onStop, onClose, onContinue, onReverse, onNext }: Props) => {
+export const ChannelTask = ({
+  card, busy, hasNext, onStop, onClose, onContinue, onReverse, onNext, menu = false,
+}: ChannelTaskProps & { menu?: boolean }) => {
   const canRun = usePermissions().can("control.run");
   const error = card.emergencyStopped || card.status === "error";
-  const moving = card.status === "running" || card.status === "stopping" || (card.status === "paused" && card.plcActive);
-  const canGoNext = hasNext && !busy && !error && isExecCardAtRest(card) && !card.plcActive;
-  const canRerun = !busy && canRerunExecCard(card);
-  const buttonStyle = "inline-flex min-h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-sm bg-muted text-body-sm text-foreground hover:bg-accent disabled:opacity-35";
-  return (
-    <div className="relative z-10 flex shrink-0 flex-col gap-1">
-      {moving && !error ? (
-        <button type="button" onClick={onStop} className={buttonStyle}>
-          <Square className="size-3.5" /> {card.status === "stopping" ? "停止中" : "停止"}
+  const stopping = card.status === "stopping";
+  const moving = !error && (card.status === "running" || stopping || (card.status === "paused" && card.plcActive));
+  const atRest = isExecCardAtRest(card) && !card.plcActive;
+  const stop = { label: stopping ? "停止中" : "停止", icon: Square, disabled: stopping, run: onStop };
+  const close = { label: "关闭任务", icon: X, disabled: busy || !canCloseExecCard(card), run: onClose };
+  const resume = { label: "继续", icon: Play, disabled: busy || !canRerunExecCard(card), run: onContinue };
+  const reverse = { label: "反向回", icon: Undo2, disabled: resume.disabled, run: onReverse };
+  const prepareNext = { label: "准备下一条", icon: ArrowRightToLine, disabled: busy || !atRest, run: () => onNext(true) };
+  const runNext = { label: "执行下一条", icon: SkipForward, disabled: prepareNext.disabled, run: () => onNext(false) };
+
+  if (!moving && !canRun) return null;
+  const primary = moving ? stop
+    : error ? close
+    : card.status !== "completed" ? resume
+    : hasNext ? prepareNext : close;
+
+  if (menu) {
+    if (moving || error) return null;
+    const choices = hasNext ? [prepareNext, runNext, reverse, close] : [reverse, close];
+    return choices.filter((action) => action !== primary).map(({ label, icon: Icon, disabled, run }) => (
+      <PopoverClose key={label} asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={run}
+          className="flex h-10 w-full items-center gap-2 rounded-sm px-2 text-body-sm text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+        >
+          <Icon className="size-4 shrink-0" aria-hidden />{label}
         </button>
-      ) : canRun && (
-        <>
-          <div className="flex gap-1">
-            {!error && card.status !== "completed" && (
-              <button type="button" aria-label="继续" title="继续" disabled={!canRerun} onClick={onContinue} className={buttonStyle}><Play className="size-3.5" /></button>
-            )}
-            {!error && (
-              <button type="button" aria-label="反向回" title="反向回" disabled={!canRerun} onClick={onReverse} className={buttonStyle}><Undo2 className="size-3.5" /></button>
-            )}
-            <button type="button" aria-label="关闭任务" title="关闭任务" disabled={busy || !canCloseExecCard(card)} onClick={onClose} className={buttonStyle}><X className="size-3.5" /></button>
-          </div>
-          {!error && hasNext && (
-            <div className="flex gap-1">
-              <button type="button" aria-label="准备下一条" title="准备下一条，等候 GO" disabled={!canGoNext} onClick={() => onNext(true)} className={buttonStyle}><ArrowRightToLine className="size-3.5" /></button>
-              <button type="button" aria-label="执行下一条" title="准备并执行下一条" disabled={!canGoNext} onClick={() => onNext(false)} className={buttonStyle}><SkipForward className="size-3.5" /></button>
-            </div>
-          )}
-        </>
+      </PopoverClose>
+    ));
+  }
+
+  const Icon = primary.icon;
+  return (
+    <button
+      type="button"
+      disabled={primary.disabled}
+      onClick={primary.run}
+      className={cn(
+        "@container relative z-10 inline-flex h-10 min-h-10 w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm text-body-sm font-semibold focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45",
+        primary === stop ? "bg-warning text-warning-muted hover:bg-warning/90"
+          : primary === close ? "bg-muted text-foreground hover:bg-accent"
+          : "bg-primary text-primary-foreground hover:bg-primary/90",
       )}
-    </div>
+    >
+      <Icon className="hidden size-3.5 shrink-0 @min-[84px]:block" aria-hidden />{primary.label}
+    </button>
   );
 };

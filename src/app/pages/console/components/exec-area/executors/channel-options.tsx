@@ -1,0 +1,75 @@
+import { useState, type ReactNode } from "react";
+import { Check, Ellipsis, Minus, Plus } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
+import { cn } from "@/app/components/ui/utils";
+import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
+import { speedTopPercent } from "../../../hooks/speed-cap";
+import type { ExecCard } from "../../../hooks/use-exec-cards";
+
+type ChannelOptionsProps = {
+  slot: FaderSlotState;
+  task?: ExecCard;
+  canChangeOptions: boolean;
+  speedDisabled: boolean;
+  notice?: string | null;
+  taskMenu?: ReactNode;
+  onChange?: (patch: Partial<SlotRunOptions>) => void;
+  onCancelReady?: () => void;
+  onSpeedChange?: (percent: number) => void;
+};
+
+const options = [
+  { key: "safeGroup", name: "安全组" },
+  { key: "nearest", name: "就近" },
+  { key: "reverse", name: "反向" },
+] as const;
+
+export function ChannelOptions({slot, task, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice}: ChannelOptionsProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="channel-strip-heading" aria-label={`${slot.label} 通道选项`} title={`${slot.label} 通道选项`}>
+          <b className="channel-strip-number">{slot.label}</b>
+          <span className="min-w-0 flex-1 truncate text-left text-body-sm">{slot.channelNote}</span>
+          <Ellipsis className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" collisionPadding={8} className="w-56 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto bg-card p-2">
+        <div className="px-2 pb-2">
+          <div className="text-body-sm text-muted-foreground">{slot.label} {slot.channelNote}</div>
+          <div className="break-words font-semibold">{slot.sequence?.name}</div>
+          {slot.itemNote && <div className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{slot.itemNote}</div>}
+          {slot.nextSequence && <div className="mt-1 break-words text-body-sm text-muted-foreground">下一条 · {slot.nextSequence.name}{slot.nextItemNote && ` · ${slot.nextItemNote}`}</div>}
+          {notice && <div className="text-body-sm text-warning">{notice}</div>}
+        </div>
+        {taskMenu}
+        {slot.phase === "ready" && onCancelReady && (
+          <button type="button" disabled={slot.isBusy} className="channel-menu-row text-warning" onClick={() => {setOpen(false); onCancelReady();}}>取消准备</button>
+        )}
+        {task && onSpeedChange && (
+          <div className="flex min-h-10 items-center justify-between gap-1 px-2">
+            <span className="text-body-sm">速度</span>
+            <button type="button" aria-label="降低速度" title="降低速度" disabled={speedDisabled || task.speedPercent <= 0} className="channel-step-button" onClick={() => onSpeedChange(Math.max(0, task.speedPercent - 10))}><Minus className="size-4" /></button>
+            <span className="font-mono tabular-nums">{task.speedPercent}%</span>
+            <button type="button" aria-label="提高速度" title="提高速度" disabled={speedDisabled || task.speedPercent >= speedTopPercent(task.maxSpeedPercent)} className="channel-step-button" onClick={() => onSpeedChange(Math.min(speedTopPercent(task.maxSpeedPercent), task.speedPercent + 10))}><Plus className="size-4" /></button>
+          </div>
+        )}
+        <div className="rounded-sm bg-input-background">
+          {options.map(({key, name}) => {
+            const enabled = slot.runOptions[key];
+            return (
+              <button key={key} type="button" aria-pressed={enabled} aria-label={`${enabled ? "关闭" : "开启"}${name}`} disabled={!canChangeOptions}
+                className="channel-menu-row" onClick={() => onChange?.({[key]: !enabled})}>
+                <span>{name}</span>
+                <span className={cn("inline-flex items-center gap-1 text-body-sm", enabled ? "text-primary" : "text-muted-foreground")}>
+                  {enabled && <Check className="size-3" />} {enabled ? "开" : "关"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

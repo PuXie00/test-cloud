@@ -1,0 +1,36 @@
+/* The collapsed guide has its own target in the chapter toolbar on the control page. */
+.console-guide-dock {
+  anchor-name: --console-guide-dock;
+}
+
+body:has(.console-guide-dock) .pando-workbench-pet[data-open="false"] {
+  position-anchor: --console-guide-dock;
+  top: anchor(top);
+  left: anchor(left);
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  grid-template-rows: 1fr;
+  border-radius: 4px;
+  cursor: pointer;
+  /* The bundled floating launcher sets its free-drag coordinates inline. */
+  transform: none !important;
+}
+
+body:has(.console-guide-dock) .pando-workbench-pet__head {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+body:has(.console-guide-dock) .pando-workbench-pet:hover .pando-workbench-pet__head {
+  background: var(--accent);
+}
+
+body:has(.console-guide-dock) :is(.pando-workbench-pet__antenna, .pando-workbench-pet__body),
+body:has(.console-guide-dock) .pando-workbench-pet__head::before,
+body:has(.console-guide-dock) .pando-workbench-pet__head::after {
+  display: none;
+}

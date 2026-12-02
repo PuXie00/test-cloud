@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Loader2, Minus, Play, Plus, Shield } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
+import { ArrowDownToLine, Clock3, CornerDownRight, Loader2, Play, Repeat2, Shield } from "lucide-react";
+import { ChannelOptions } from "./channel-options";
+import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
 import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
@@ -34,6 +35,7 @@ type FaderSlotProps = {
   onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
   task?: ExecCard;
   taskControls?: ReactNode;
+  taskMenu?: ReactNode;
   faderPosition?: number;
   onTaskSpeedChange?: (percent: number) => void;
 };
@@ -53,6 +55,7 @@ export const FaderSlot = ({
   onAssignFromDrag,
   task,
   taskControls,
+  taskMenu,
   faderPosition,
   onTaskSpeedChange,
 }: FaderSlotProps) => {
@@ -61,15 +64,14 @@ export const FaderSlot = ({
   const { can } = usePermissions();
   const canRun = can("control.run");
   const canAssign = can("program.edit");
-  const [marksOpen, setMarksOpen] = useState(false);
+  const [dropOver, setDropOver] = useState(false);
   const { nearest: nearestOn, reverse: reverseOn, safeGroup: safetyGroupOn } = slot.runOptions;
-  const sequenceId = slot.sequence?.id;
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
   const isRunning = slot.phase === "running" || Boolean(task);
   const isReady = slot.phase === "ready";
   const canSetRunOptions = canRun && !isReady && !isRunning && !slot.isBusy;
-  const actionLabel = isReady || isRunning ? "GO" : "Ready";
+  const actionLabel = isReady || isRunning ? "GO" : "准备";
   const isBlocked = isEmpty || Boolean(repairMessage) || slot.isBusy || isRunning;
   const isRehearsal = mode === "rehearsal";
   const canDropSequence = isRehearsal && canAssign;
@@ -91,10 +93,6 @@ export const FaderSlot = ({
   };
 
   useEffect(() => () => clearTimer(), []);
-
-  useEffect(() => {
-    setMarksOpen(false);
-  }, [slot.itemKey]);
 
   const cancelHold = () => {
     clearTimer();
@@ -151,9 +149,11 @@ export const FaderSlot = ({
     if (!event.dataTransfer.types.includes("application/x-console-item")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
+    setDropOver(true);
   };
 
   const handleDrop = (event: React.DragEvent) => {
+    setDropOver(false);
     if (!canDropSequence) return;
     const raw = event.dataTransfer.getData("application/x-console-item");
     if (!raw) return;
@@ -178,205 +178,103 @@ export const FaderSlot = ({
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   };
 
+  const groupProps = {
+    role: "group",
+    "aria-label": [slot.label, slot.channelNote].filter(Boolean).join(" "),
+    onDragOver: handleDragOver,
+    onDragLeave: (event: React.DragEvent) => {
+      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropOver(false);
+    },
+    onDrop: handleDrop,
+  };
+
+  if (isEmpty) {
+    return (
+      <div {...groupProps} className="channel-strip channel-strip-empty" data-drop={dropOver || undefined}
+        title={canDropSequence ? `${slot.label} · 可从节目列表拖入动作` : slot.label}>
+        <div className="channel-strip-heading">
+          <b className="channel-strip-number">{slot.label}</b>
+          {slot.channelNote && <span className="truncate text-body-sm">{slot.channelNote}</span>}
+        </div>
+        <span aria-hidden className="channel-empty-mark">{dropOver ? "+" : "—"}</span>
+      </div>
+    );
+  }
+
+  const taskState = task?.emergencyStopped ? "总停" : task && {
+    running: "运行中", stopped: "已停止", stopping: "停止中", completed: "已结束", paused: "已暂停", error: "异常",
+  }[task.status];
+  const phase = task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
+  const warning = Boolean(notice);
+  const status = taskState ?? (slot.isBusy ? "处理中" : isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
+  const currentName = task?.name ?? slot.sequence!.name;
+  const time = task ? runTimeText(task) : formatExecTime(slot.sequence!.durationMs);
+  const [elapsed, total] = time.split(" / ");
+  const speed = task?.speedPercent ?? slot.speedPercent;
+  const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
+  const nextName = slot.nextSequence?.name;
   return (
-    <div
-      role="group"
-      aria-label={`${slot.label}${slot.channelNote ? " " + slot.channelNote : ""}`}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      className={cn(
-        "relative flex h-full min-h-0 min-w-[72px] w-full flex-col gap-1 rounded-sm border bg-card px-1 pt-1 transition-colors",
-        isRunning
-          ? "border-show/60"
-          : isEmpty
-            ? cn("border-dashed border-muted-foreground/40", isRehearsal)
-            : repairMessage
-              ? "border-warning/50"
-              : isReady
-                ? "border-show/50"
-                : unsaved
-                  ? "border-warning/50"
-                  : "border-border",
-      )}
-    >
-      <div className="pointer-events-none relative z-[1] flex min-h-5 items-center gap-1">
-        <strong className="font-mono text-mono-md tabular-nums">{slot.label}</strong>
-        {slot.channelNote && <span title={slot.channelNote} className="truncate text-body-sm text-muted-foreground">{slot.channelNote}</span>}
-      </div>
-      {!isEmpty ? (
-        <button
-          type="button"
-          aria-label={
-            isForced ? `预览 ${slot.sequence?.name}，强制轨迹` : `预览 ${slot.sequence?.name}`
-          }
-          aria-pressed={isPreviewing}
-          disabled={Boolean(repairMessage)}
-          {...previewHandlers}
-          className="absolute inset-0 z-0 rounded-sm disabled:pointer-events-none"
-        />
-      ) : null}
-      {isEmpty ? (
-        <div className="h-6 w-full shrink-0 rounded-full bg-input-background" aria-hidden />
-      ) : (
-        <Popover open={marksOpen} onOpenChange={setMarksOpen}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-label={`${slot.sequence?.name} 标记`}
-              className="relative z-10 flex h-6 w-full shrink-0 items-center justify-center gap-1.5 rounded-full bg-input-background text-foreground"
-            >
-              {isForced ? <ForcedTrajectoryBadge /> : null}
-              <span
-                className={cn(
-                  "inline-flex",
-                  safetyGroupOn ? "text-show" : "text-muted-foreground",
-                )}
-                title={safetyGroupOn ? "安全组开启" : "安全组关闭"}
-              >
-                <Shield className="h-3.5 w-3.5" aria-hidden />
-                <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
-              </span>
-              {nearestOn ? <NearestBadge /> : null}
-              {reverseOn ? <ReverseBadge /> : null}
-              {slot.sequence?.loop ? <LoopBadge /> : null}
-            </button>
-          </PopoverTrigger>
-          <PopoverContent side="top" align="center" className="w-40 bg-card p-2 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
-            <div className="flex flex-col gap-1">
-              <button
-                type="button"
-                disabled={!canSetRunOptions}
-                onClick={() => onRunOptionsChange?.({ safeGroup: !safetyGroupOn })}
-                className="inline-flex h-8 items-center justify-center rounded-sm bg-input-background text-body-sm text-foreground hover:bg-accent disabled:opacity-40"
-              >
-                {safetyGroupOn ? "关闭安全组" : "开启安全组"}
-              </button>
-              <button
-                type="button"
-                disabled={!canSetRunOptions}
-                onClick={() => onRunOptionsChange?.({ nearest: !nearestOn })}
-                className="inline-flex h-8 items-center justify-center rounded-sm bg-input-background text-body-sm text-foreground hover:bg-accent disabled:opacity-40"
-              >
-                {nearestOn ? "关闭就近" : "开启就近"}
-              </button>
-              <button
-                type="button"
-                disabled={!canSetRunOptions}
-                onClick={() => onRunOptionsChange?.({ reverse: !reverseOn })}
-                className="inline-flex h-8 items-center justify-center rounded-sm bg-input-background text-body-sm text-foreground hover:bg-accent disabled:opacity-40"
-              >
-                {reverseOn ? "关闭反向" : "开启反向"}
-              </button>
-              {isReady && canRun ? (
-                <button
-                  type="button"
-                  disabled={slot.isBusy}
-                  onClick={() => {
-                    onCancelReady?.();
-                    setMarksOpen(false);
-                  }}
-                  className="inline-flex h-8 items-center justify-center rounded-sm text-body-sm text-warning hover:bg-accent"
-                >
-                  取消准备
-                </button>
-              ) : null}
-            </div>
-          </PopoverContent>
-        </Popover>
-      )}
-      {!isEmpty && (
-        <div className="pointer-events-none relative z-[1] flex justify-between gap-1 text-label-caps leading-none text-muted-foreground">
-          <span>当前</span>
-          <span className="font-mono tabular-nums">{slot.queuePosition + 1}/{slot.queueLength}</span>
-        </div>
-      )}
-      <span
-        {...previewHandlers}
-        title={[task?.name ?? slot.sequence?.name, slot.itemNote].filter(Boolean).join(" · ")}
-        className={cn(
-          "relative z-[1] truncate text-left text-body-sm",
-          isPreviewing ? "text-primary" : "text-foreground",
-          repairMessage && "opacity-60",
-        )}
-      >
-        {task?.name ?? slot.sequence?.name}
-      </span>
-      {!isEmpty && (
-        <div className="pointer-events-none relative z-[1] min-w-0">
-          <div className="flex justify-between gap-1 text-label-caps leading-none text-muted-foreground">
-            <span>下一条</span>
-            {slot.nextSequence && <span className="font-mono tabular-nums">{slot.queuePosition + 2}/{slot.queueLength}</span>}
-          </div>
-          <div className="pointer-events-auto truncate text-body-sm" title={[slot.nextSequence?.name, slot.nextItemNote].filter(Boolean).join(" · ")}>
-            {slot.nextSequence?.name ?? "—"}
-          </div>
-        </div>
-      )}
-      {task && (
-        <div className="pointer-events-none relative z-[1] text-label-caps text-muted-foreground">
-          <div title="运行时间 / 序列时长" className="font-mono text-mono-sm tabular-nums text-foreground">{runTimeText(task)}</div>
-          <div className="flex flex-wrap items-center justify-between gap-x-1">
-            <span aria-label="循环次数" className="font-mono tabular-nums">↻ {loopText(task)}</span>
-            <span>{task.emergencyStopped ? "总停" : ({running:"运行中",stopped:"已停止",stopping:"停止中",completed:"已结束",paused:"已暂停",error:"异常"})[task.status]}</span>
-          </div>
-        </div>
-      )}
-      {!task && slot.sequence && <span title="序列时长" className="pointer-events-none relative z-[1] font-mono text-mono-sm tabular-nums text-muted-foreground">{formatExecTime(slot.sequence.durationMs)}</span>}
-      {notice ? (
-        <span id={reasonId} className="pointer-events-none relative z-[1] line-clamp-2 text-body-sm text-warning">
-          {notice}
-        </span>
-      ) : null}
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-        <VerticalFader
-          value={faderPosition ?? slot.faderValue}
-          onChange={onFaderChange}
-          disabled={speedDisabled}
-          aria-label={`${slot.label} 速度`}
-        />
-        {isEmpty ? (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-muted-foreground/60">
-            <Plus className="h-3.5 w-3.5" />
-            <span className="mt-0.5 text-body-sm">{canDropSequence ? "拖入序列" : "—"}</span>
-          </div>
-        ) : (
-          <div className="mt-1 flex items-center justify-center gap-0.5 font-mono text-mono-sm tabular-nums text-foreground">
-            {task && canRun && <button type="button" aria-label="降低速度" title="降低速度" disabled={speedDisabled} className="inline-grid size-5 place-items-center rounded-sm hover:bg-accent disabled:opacity-35" onClick={() => onTaskSpeedChange?.(Math.max(0,task.speedPercent-10))}><Minus className="size-3" /></button>}
-            <span>{task?.speedPercent ?? slot.speedPercent}%</span>
-            {task && canRun && <button type="button" aria-label="提高速度" title="提高速度" disabled={speedDisabled} className="inline-grid size-5 place-items-center rounded-sm hover:bg-accent disabled:opacity-35" onClick={() => onTaskSpeedChange?.(Math.min(speedTopPercent(task.maxSpeedPercent),task.speedPercent+10))}><Plus className="size-3" /></button>}
-          </div>
-        )}
-        {!isEmpty && speedTopPercent(slot.maxSpeedPercent) < SPEED_CEILING_PERCENT ? (
-          <span className="text-center font-mono text-mono-sm tabular-nums text-warning">
-            上限 {speedTopPercent(slot.maxSpeedPercent)}%
+    <div {...groupProps} className="channel-strip" data-phase={phase} data-drop={dropOver || undefined}>
+      <ChannelOptions
+        key={slot.itemKey}
+        slot={slot}
+        task={task}
+        taskMenu={taskMenu}
+        notice={notice}
+        canChangeOptions={canSetRunOptions}
+        speedDisabled={speedDisabled}
+        onChange={onRunOptionsChange}
+        onCancelReady={canRun ? onCancelReady : undefined}
+        onSpeedChange={canRun ? onTaskSpeedChange : undefined}
+      />
+      <div className="channel-strip-cues">
+        <div className="channel-cue-meta">
+          <span className={cn("channel-state", warning && !task && "text-warning")} title={notice ? `${status} · ${notice}` : status}>
+            <i aria-hidden />{notice && !task ? notice : status}
           </span>
-        ) : null}
+          {notice && <span id={reasonId} className="sr-only">{notice}</span>}
+          <span aria-label={`当前第 ${slot.queuePosition + 1} 条，共 ${slot.queueLength} 条`}>{slot.queuePosition + 1}/{slot.queueLength}</span>
+        </div>
+        <button type="button" {...previewHandlers} aria-pressed={isPreviewing} aria-label={`预览 ${currentName}${isForced ? "，强制轨迹" : ""}`}
+          disabled={Boolean(repairMessage)} title={[currentName, slot.itemNote].filter(Boolean).join(" · ")}
+          className={cn("channel-current-cue", isPreviewing && "text-primary")}>{currentName}</button>
+        <div className="channel-next-cue" title={[nextName, slot.nextItemNote].filter(Boolean).join(" · ") || "没有下一条"}>
+          <div className="channel-cue-meta">
+            <span className="inline-flex items-center gap-1"><CornerDownRight size={12} aria-hidden />下一条</span>
+            {nextName && <span>{slot.queuePosition + 2}/{slot.queueLength}</span>}
+          </div>
+          <div className="truncate">{nextName ?? "—"}</div>
+        </div>
       </div>
-      {taskControls ?? <button
-        type="button"
-        disabled={isBlocked || !canRun}
-        aria-busy={slot.isBusy || undefined}
-        aria-label={`${slot.label} ${actionLabel}`}
-        aria-describedby={notice ? reasonId : undefined}
-        onClick={onGo}
-        className={cn(
-          "relative z-10 inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-30",
-          isRunning
-            ? "bg-show text-background"
-            : isBlocked
-              ? "border border-border text-muted-foreground"
-              : isReady
-                ? "bg-show text-background hover:bg-show/90"
-                : "bg-primary text-primary-foreground hover:bg-primary/90",
-        )}
-      >
-        {slot.isBusy ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-        ) : (
-          <Play className="h-3.5 w-3.5 fill-current" aria-hidden />
-        )}
-        {actionLabel}
-      </button>}
+      <div className="channel-strip-instrument">
+        <VerticalFader value={faderPosition ?? slot.faderValue} onChange={onFaderChange} disabled={speedDisabled}
+          aria-label={`${slot.label} 速度`} valueText={`${speed}%`} />
+        <div className="channel-strip-readings">
+          <div className="channel-speed" title="速度">{speed}%</div>
+          {maxSpeed < SPEED_CEILING_PERCENT && <small className="text-warning">上限 {maxSpeed}%</small>}
+          <div className="channel-time" title={task ? "运行时间 / 序列时长" : "序列时长"} aria-label={time}>
+            <Clock3 size={12} aria-hidden />
+            <span>{elapsed}{total && <small> / {total}</small>}</span>
+          </div>
+          {task && <span aria-label="循环次数" className="channel-loop"><Repeat2 size={12} aria-hidden />{loopText(task)}</span>}
+        </div>
+        <div className="channel-flags">
+          {isForced && <ForcedTrajectoryBadge />}
+          {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
+          <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+          {nearestOn && <NearestBadge />}
+          {reverseOn && <ReverseBadge />}
+          {slot.sequence?.loop && <LoopBadge />}
+        </div>
+      </div>
+      <div className="channel-strip-action">
+        {taskControls ?? <button type="button" disabled={isBlocked || !canRun} aria-busy={slot.isBusy || undefined}
+          aria-label={`${slot.label} ${actionLabel}`} aria-describedby={notice ? reasonId : undefined}
+          onClick={onGo} className={cn("channel-main-key", isReady ? "bg-show text-background hover:bg-show/90" : "bg-primary/15 text-primary hover:bg-primary/25")}>
+          {slot.isBusy ? <Loader2 size={15} className="animate-spin" /> : isReady ? <Play size={15} fill="currentColor" /> : <ArrowDownToLine size={16} />}
+          {actionLabel}
+        </button>}
+      </div>
     </div>
   );
 };

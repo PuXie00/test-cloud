@@ -1,6 +1,7 @@
 import { useAuth } from "@/app/auth/use-auth";
 import { AgentShell } from "./dist/index.js";
 import "./dist/style.css";
+import "./console-guide-dock.css";
 
 const AGENT_SERVER_URL = "http://127.0.0.1:3000";
 

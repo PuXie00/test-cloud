@@ -163,7 +163,7 @@ const ConsoleContent = ({
   return (
     <>
       <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
-        <div className={`flex min-h-0 overflow-hidden gap-1 ${isControl ? "flex-[3]" : "flex-1"}`}>
+        <div className="flex min-h-0 flex-1 gap-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 gap-1">
             <ViewportSlot />
 
@@ -176,15 +176,15 @@ const ConsoleContent = ({
               <DevicesRightPanel activeTab={devicesRightTab} onTabChange={onDevicesTabChange} />
             )}
           </div>
+          {isControl && rightPanelVisible && (
+            <RightTabPanel className="w-70 max-w-[40%] shrink-0" />
+          )}
         </div>
 
-        {isControl && <ExecArea className="h-[clamp(300px,36vh,420px)] shrink-0" />}
+        {isControl && <ExecArea className="h-[clamp(320px,38vh,356px)] shrink-0" />}
         {isSequences && <EditorDock />}
       </section>
 
-      {isControl && rightPanelVisible && (
-        <RightTabPanel className="w-70 shrink-0" />
-      )}
       {isSequences && <ActionBuilderRightSidebar />}
     </>
   );
