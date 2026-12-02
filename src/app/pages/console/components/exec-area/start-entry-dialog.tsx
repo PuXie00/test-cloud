@@ -22,8 +22,8 @@ import {
   type StartEntryOutcome,
 } from "@/app/project/action-sequence/start-entry";
 
-/** fader：推子槽 Ready；next：任务卡下一条；rerun：任务卡继续 / 反向回（后两种确认后直接 GO） */
-export type StartEntryIntent = "fader" | "next" | "prepare-next" | "rerun";
+/** fader 准备当前选中的条目；rerun 从原动作继续或反向回，确认后即运行。 */
+export type StartEntryIntent = "fader" | "rerun";
 
 export type StartEntryRequest = {
   intent: StartEntryIntent;
@@ -192,12 +192,14 @@ const StartEntryBody = ({
   const totalMs = frames?.totalMs ?? 0;
   const percentOf = (ms: number) => (totalMs > 0 ? Math.min(100, Math.max(0, (ms / totalMs) * 100)) : 0);
   const targetMs = outcome.ok ? outcome.plan.targetFrameMs : null;
-  const chained = intent === "next" || intent === "rerun";
+  const confirmLabel = intent === "rerun" ? "开始运行" : "准备";
+  const confirmDetail = targetMs === null ? ""
+    : intent === "rerun" ? `，从 ${formatFrame(targetMs)}开始` : ` · 接入点 ${formatFrame(targetMs)}`;
 
   const consequence = (() => {
     if (!outcome.ok) return null;
     const at = formatFrame(outcome.plan.targetFrameMs);
-    if (chained) {
+    if (intent === "rerun") {
       return moving
         ? joinsAtSpeed
           ? "确认后立即开始：设备一起起步，接入时已跟上动作速度，之后照动作运行。"
@@ -403,9 +405,7 @@ const StartEntryBody = ({
             if (outcome.ok) onConfirm(outcome.plan);
           }}
         >
-          {outcome.ok
-            ? `${chained ? "开始运行" : "确认"}，从 ${formatFrame(outcome.plan.targetFrameMs)}开始`
-            : "确认"}
+          {confirmLabel}{confirmDetail}
         </button>
       </AlertDialogFooter>
     </>

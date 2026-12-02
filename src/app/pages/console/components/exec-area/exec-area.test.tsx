@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -17,6 +18,7 @@ import {
   vi,
 } from "vitest";
 import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
+import { TestPermissionsProvider } from "@/app/auth/permissions";
 import { createDefaultSavedView } from "@/app/project/saved-view";
 import {
   PROJECT_SCHEMA_VERSION,
@@ -65,6 +67,9 @@ const {
   realSlotsRef,
   execCardsRef,
   nextSlotRef,
+  originSlotRef,
+  heldSlotRef,
+  invalidateSlotReadyMock,
   selectChannelEntryMock,
   stopCardMock,
   closeMock,
@@ -126,6 +131,9 @@ const {
   selectChannelEntryMock: vi.fn(),
   stopCardMock: vi.fn(),
   nextSlotRef: { current: null as FaderSlotState | null },
+  originSlotRef: { current: null as FaderSlotState | null },
+  heldSlotRef: { current: null as FaderSlotState | null },
+  invalidateSlotReadyMock: vi.fn(),
   coupledObjectIdsRef: {
     current: new Set<number>([1]),
   },
@@ -252,8 +260,12 @@ vi.mock("../../hooks/use-executor-slots", async () => {
         : {
       faderSlots: faderSlotsRef.current,
       nextFaderSlot: (slot: FaderSlotState) => slot.itemKey === F1_KEY ? nextSlotRef.current : null,
-      slotForProgramItem: (key: string) => nextSlotRef.current?.itemKey === key ? nextSlotRef.current : faderSlotsRef.current.find((slot) => slot.itemKey === key),
-      occupiedSlotForSequence: (id: number, key: string) => faderSlotsRef.current.some((slot) => slot.itemKey !== key && slot.sequence?.id === id && (slot.isBusy || slot.phase === "ready")),
+      adjacentFaderSlot: (slot: FaderSlotState, direction: number) => direction === 1 && slot.itemKey === originSlotRef.current?.itemKey
+        ? nextSlotRef.current : direction === -1 && slot.itemKey === nextSlotRef.current?.itemKey ? originSlotRef.current : null,
+      slotForProgramItem: (key: string) => [originSlotRef.current, nextSlotRef.current, ...faderSlotsRef.current].find(slot => slot?.itemKey === key),
+      preparedSlotForChannel: (slot: FaderSlotState) => heldSlotRef.current?.index === slot.index ? heldSlotRef.current : undefined,
+      invalidateSlotReady: invalidateSlotReadyMock,
+      occupiedSlotForSequence: (id: number, key: string, held?: string) => faderSlotsRef.current.some((slot) => slot.itemKey !== key && slot.itemKey !== held && slot.sequence?.id === id && (slot.isBusy || slot.phase === "ready")),
       setFaderValue: vi.fn(),
       setSlotRunning: (...args: unknown[]) => setSlotRunningMock(...args),
       syncRunningSlots: (...args: unknown[]) => syncRunningSlotsMock(...args),
@@ -307,7 +319,8 @@ vi.mock("./executors/executors", async () => {
       return (
         <>
           <actual.Executors {...props} />
-          <button type="button" onClick={() => props.onNextSequence("card-stopped")}>force-next</button>
+          <button type="button" onClick={() => props.onNavigateChannel(0, 1)}>force-next</button>
+          <button type="button" onClick={() => props.onNavigateChannel(0, -1)}>force-prev</button>
           <button type="button" onClick={() => props.onContinue("card-stopped")}>force-continue</button>
           <button type="button" onClick={() => props.onReverseBack("card-stopped")}>force-back</button>
           <button
@@ -566,6 +579,9 @@ afterEach(() => {
   selectChannelEntryMock.mockClear();
   stopCardMock.mockClear();
   nextSlotRef.current = null;
+  originSlotRef.current = null;
+  heldSlotRef.current = null;
+  invalidateSlotReadyMock.mockClear();
   coupledObjectIdsRef.current = new Set([1]);
   capturedTriggers.onTriggerSequence = null;
   documentRef.current = null;
@@ -1408,7 +1424,7 @@ describe("ExecArea launch guard", () => {
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(markSlotReadyMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "确认，从 2.0 秒开始" }));
+    fireEvent.click(screen.getByRole("button", { name: "准备 · 接入点 2.0 秒" }));
     await waitFor(() => {
       expect(readySequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1449,7 +1465,7 @@ describe("ExecArea launch guard", () => {
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByText("正常序列 · 正向 · 强制轨迹")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    const confirm = screen.getByRole("button", { name: "确认，从 2.0 秒开始" }) as HTMLButtonElement;
+    const confirm = screen.getByRole("button", { name: "准备 · 接入点 2.0 秒" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() => {
@@ -1482,7 +1498,7 @@ describe("ExecArea launch guard", () => {
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
-    const confirm = screen.getByRole("button", { name: /^确认，从/ });
+    const confirm = screen.getByRole("button", { name: /^准备 · 接入点/ });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     await waitFor(() => {
@@ -1513,7 +1529,7 @@ describe("ExecArea launch guard", () => {
     expect(screen.getByText("这个接入点用不了：有设备的速度参数为 0，无法计算移动")).toBeTruthy();
     expect(screen.getByText("原因：模型1的最大电机速度必须大于0")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /^从头开始.*无法接入$/ })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "确认" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(screen.getByRole("alertdialog")).getByRole("button", { name: "准备" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -1558,10 +1574,10 @@ describe("ExecArea launch guard", () => {
     fireEvent.click(screen.getByRole("button", { name: "F2 GO" }));
     expect(await screen.findByRole("heading", { name: "设备在准备后被移动过" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "重新准备" }));
-    // 不在起点：撤掉准备后弹接入点选择
+    // 浏览/重备令旧 GO 失效，实际撤销在确认新接入点以后。
     expect(await screen.findByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
-    expect(clearSlotReadyMock).toHaveBeenCalledWith(F2_KEY);
-    fireEvent.click(screen.getByRole("button", { name: /^确认，从/ }));
+    expect(invalidateSlotReadyMock).toHaveBeenCalledWith(F2_KEY);
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
     await waitFor(() => {
       expect(readySequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1584,330 +1600,181 @@ describe("ExecArea launch guard", () => {
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
 
-  const armStoppedChapter = (status: "stopped" | "paused" | "completed" = "stopped") => {
-    nextSlotRef.current = { ...faderSlotsRef.current[1]!, itemKey: "ch-1#entry-next#15", index: 0, entryId: "entry-next" };
-    execCardsRef.current = [
-      {
-        id: "card-stopped",
-        kind: "sequence",
-        name: "空序列",
-        source: { kind: "fader", slotIndex: 0, itemKey: F1_KEY },
-        durationMs: null,
-        elapsedMs: 0,
-        speedPercent: 80,
-        status,
-        startedAt: 0,
-        emergencyStopped: false,
-        sequenceId: 14,
-        sequenceHandle: { actionId: 14 },
-        trajectoryMode: false,
-      },
-    ];
-    programState.current = {
-      id: "program-a",
-      name: "节目 A",
-      chapters: [
-        {
-          id: "ch-1",
-          name: "章节 1",
-          items: [
-            { kind: "sequence", sequence: { id: 14, name: "空序列", durationMs: 0 } },
-            { kind: "sequence", sequence: { id: 15, name: "正常序列", durationMs: 2000 } },
-          ],
-        },
-      ],
-    };
+  const queuePair = (status: ExecCard["status"] = "stopped") => {
+    const first = makeFaderSlot({ index: 0, entryId: "first", itemKey: "ch-1#first#15", sequence: faderSlotsRef.current[1]!.sequence, queueLength: 2 });
+    const second = { ...first, entryId: "second", itemKey: "ch-1#second#16", itemIndex: 1, queuePosition: 1, sequence: { id: 16, name: "回程", durationMs: 2000 } };
+    first.nextSequence = second.sequence;
+    const sequences = documentRef.current!.motion.actionSequences;
+    sequences[sequences.findIndex(seq => seq.id === 16)] = { ...sequences.find(seq => seq.id === 15)!, id: 16, name: "回程" };
+    originSlotRef.current = first;
+    nextSlotRef.current = second;
+    faderSlotsRef.current[0] = first;
+    execCardsRef.current = [{
+      id: "card-stopped", name: "正常序列", kind: "sequence", source: { kind: "fader", slotIndex: 0, itemKey: first.itemKey },
+      durationMs: null, elapsedMs: 700, speedPercent: 80, status, startedAt: 0, emergencyStopped: false,
+      sequenceId: 15, sequenceHandle: { actionId: 15 }, trajectoryMode: false,
+      run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 700, reportedAt: 100 },
+    }];
+    selectChannelEntryMock.mockImplementation((_chapter: string, _channel: number, entry: string) => {
+      faderSlotsRef.current[0] = entry === first.entryId ? first : second;
+    });
+    return { first, second };
   };
 
-  it("runs ready then go on the next sequence's fader slot", async () => {
-    armStoppedChapter();
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalledTimes(1);
-    });
-    expect(readySequenceMock).toHaveBeenCalledTimes(1);
-    expect(readySequenceMock.mock.calls[0]?.[0]).toMatchObject({
-      sequenceId: 15,
-      startPlan: {
-        startMode: "at-start",
-        direction: 1,
-        targetFrameMs: 2000,
-        transitionSec: 0,
-        prepareTimeMs: 0,
-        members: [expect.objectContaining({ objectId: 1 })],
-      },
-    });
-    // 非强制三轴都随准备 Move 下发，已在位的轴原地保持
-    const { axes } = readySequenceMock.mock.calls[0]![0].startPlan.members[0];
-    expect(axes.map((move: { axis: string }) => move.axis)).toEqual(["v1", "v2", "v3"]);
-    for (const move of axes) expect(move).toMatchObject({ from: move.to, joinVelocity: 0 });
-    // 先释放上一条，再准备下一条；卡片在准备成功后移除，不再重复下发停止
-    expect(releaseSequenceMock).toHaveBeenCalledWith({
-      actionId: 14,
-      trajectoryMode: false,
-      deviceId: [],
-    });
-    expect(releaseSequenceMock.mock.invocationCallOrder[0]).toBeLessThan(
-      readySequenceMock.mock.invocationCallOrder[0]!,
-    );
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
-    expect(goSequenceMock.mock.calls[0]?.[0]).toMatchObject({
-      sequenceId: 15,
-      faderPercent: 100,
-      startPlan: (readySequenceMock.mock.calls[0]?.[0] as { startPlan?: unknown } | undefined)?.startPlan,
-      maxSpeedPercent: null,
-    });
-    // 槽状态和手动操作 F2 一致：先“已准备”，GO 成功后转“启动”
-    expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
-    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 3)).toEqual(["ch-1#entry-next#15", 15, "fp-15"]);
-    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
-    expect(setSlotRunningMock).toHaveBeenCalledWith("ch-1#entry-next#15", true);
-    expect(setSlotBusyMock).toHaveBeenCalledWith("ch-1#entry-next#15", true);
-    expect(setSlotBusyMock).toHaveBeenLastCalledWith("ch-1#entry-next#15", false);
-    expect(readySequenceMock.mock.invocationCallOrder[0]).toBeLessThan(markSlotReadyMock.mock.invocationCallOrder[0]!);
+  const nav = (direction: "上一条" | "下一条") => fireEvent.click(screen.getByRole("button", { name: "F1 " + direction }));
+  const prepare = () => fireEvent.click(screen.getByRole("button", { name: "F1 准备" }));
+  const browseToSecond = () => {
+    const view = render(withMode(<ExecArea />));
+    nav("下一条");
+    view.rerender(withMode(<ExecArea />));
+    return view;
+  };
+
+  it("browses both ways locally and returns to the stopped entry with its original task", () => {
+    queuePair();
+    const view = browseToSecond();
+    expect(screen.getByRole("button", { name: "F1 准备" }).hasAttribute("disabled")).toBe(false);
+    nav("上一条");
+    view.rerender(withMode(<ExecArea />));
+    expect(screen.getByRole("button", { name: "F1 继续" }).hasAttribute("disabled")).toBe(false);
+    expect(execCardsRef.current[0]!.run?.runTimeMs).toBe(700);
+    for (const call of [releaseSequenceMock, cancelPreparedSequenceMock, readySequenceMock, goSequenceMock, closeMock]) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("takes over a stopped task only after the selected entry is successfully prepared and waits for GO", async () => {
+    const { second } = queuePair();
+    second.faderValue = 60;
+    second.runOptions = { nearest: false, reverse: false, safeGroup: true };
+    browseToSecond();
+    prepare();
+    await waitFor(() => expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false }));
+    expect(releaseSequenceMock).toHaveBeenCalledWith({ actionId: 15, trajectoryMode: false, deviceId: [] });
+    expect(readySequenceMock).toHaveBeenCalledWith(expect.objectContaining({ sequenceId: 16, faderPercent: 60, safeGroup: 1 }));
+    expect(releaseSequenceMock.mock.invocationCallOrder[0]).toBeLessThan(readySequenceMock.mock.invocationCallOrder[0]!);
     expect(markSlotReadyMock.mock.invocationCallOrder[0]).toBeLessThan(closeMock.mock.invocationCallOrder[0]!);
-    expect(goSequenceMock.mock.invocationCallOrder[0]).toBeLessThan(closeMock.mock.invocationCallOrder[0]!);
-    expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next");
-    expect(launchMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" },
-        sequenceId: 15,
-        speedPercent: 100,
-      }),
-    );
-    expect(launchMock.mock.calls[0]?.[0]?.source).not.toEqual({ kind: "program" });
-    expect(screen.queryByRole("heading", { name: "当前未在准备位姿，请重新准备" })).toBeNull();
+    expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("uses the next slot's fader value and run options", async () => {
-    armStoppedChapter();
-    nextSlotRef.current = { ...nextSlotRef.current!, faderValue: 60, runOptions: { nearest: false, reverse: true, safeGroup: true } };
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalledTimes(1);
-    });
-    expect(readySequenceMock.mock.calls[0]?.[0]).toMatchObject({
-      sequenceId: 15,
-      safeGroup: 1,
-      runDirection: false,
-    });
-    expect(goSequenceMock.mock.calls[0]?.[0]).toMatchObject({
-      sequenceId: 15,
-      faderPercent: 60,
-      reverse: true,
-    });
-    expect(launchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" }, speedPercent: 60, reverse: true }),
-    );
-  });
-
-  it("prepares the next entry from the channel controls and waits for its own GO", async () => {
-    armStoppedChapter("completed");
-    render(withMode(<ExecArea />));
-    fireEvent.click(within(screen.getByRole("group", { name: "F1" })).getByRole("button", { name: "准备下一条" }));
-    await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
-    expect(readySequenceMock).toHaveBeenCalledTimes(1);
+  it("allows a repeated reference to take ownership independently", async () => {
+    const { first, second } = queuePair();
+    second.sequence = { ...first.sequence! };
+    second.itemKey = "ch-1#second#15";
+    browseToSecond();
+    prepare();
+    await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalled());
+    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 2)).toEqual([second.itemKey, 15]);
     expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
     expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("advances to a second reference to the same sequence without closing its reused task", async () => {
-    armStoppedChapter();
-    const slot = faderSlotsRef.current[1]!;
-    faderSlotsRef.current[0] = { ...faderSlotsRef.current[0]!, sequence: slot.sequence };
-    execCardsRef.current[0] = { ...execCardsRef.current[0]!, sequenceId: 15, sequenceHandle: { actionId: 15 } };
-    render(withMode(<ExecArea />));
-    fireEvent.click(within(screen.getByRole("group", { name: "F1" })).getByRole("button", { name: "执行下一条" }));
-    await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
-    expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
-      sequenceId: 15, source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" },
-    }));
-    expect(closeMock).not.toHaveBeenCalled();
-  });
-
-  it("prepares the next slot again even when it is already ready", async () => {
-    armStoppedChapter();
-    nextSlotRef.current = { ...nextSlotRef.current!, phase: "ready" as const };
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalledTimes(1);
-    });
-    // 释放上一条会停掉已准备好的同一批物体，所以先释放再重新准备
-    expect(releaseSequenceMock.mock.invocationCallOrder[0]).toBeLessThan(
-      readySequenceMock.mock.invocationCallOrder[0]!,
-    );
-    expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
-    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
-    expect(launchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" }, sequenceId: 15 }),
-    );
-  });
-
-  it("keeps the stopped card and prepares nothing when releasing the previous action fails", async () => {
-    armStoppedChapter();
-    releaseSequenceMock.mockResolvedValueOnce({
-      ok: false,
-      toast: "error",
-      message: "上一条动作释放失败：动作不存在",
-    });
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(toastError).toHaveBeenCalledWith("上一条动作释放失败：动作不存在");
-    });
+  it("keeps the stopped task on release failure and on prepare failure, and retries without releasing twice", async () => {
+    queuePair();
+    releaseSequenceMock.mockResolvedValueOnce({ ok: false, toast: "warning", message: "释放失败" });
+    browseToSecond();
+    prepare();
+    await waitFor(() => expect(toastWarning).toHaveBeenCalledWith("释放失败"));
     expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(closeMock).not.toHaveBeenCalled();
+    readySequenceMock.mockResolvedValueOnce({ ok: false, toast: "warning", message: "准备失败" });
+    prepare();
+    await waitFor(() => expect(toastWarning).toHaveBeenCalledWith("准备失败"));
+    expect(closeMock).not.toHaveBeenCalled();
+    prepare();
+    await waitFor(() => expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false }));
+    expect(releaseSequenceMock).toHaveBeenCalledTimes(2);
     expect(goSequenceMock).not.toHaveBeenCalled();
-    expect(closeMock).not.toHaveBeenCalled();
-    expect(setSlotBusyMock).toHaveBeenLastCalledWith("ch-1#entry-next#15", false);
   });
 
-  it("does nothing while the next slot is busy or already running", () => {
-    armStoppedChapter();
-    nextSlotRef.current = { ...nextSlotRef.current!, phase: "running" as const };
-    const { unmount } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    unmount();
-    nextSlotRef.current = { ...nextSlotRef.current!, phase: "idle" as const, isBusy: true };
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    expect(readySequenceMock).not.toHaveBeenCalled();
-    expect(goSequenceMock).not.toHaveBeenCalled();
-    expect(closeMock).not.toHaveBeenCalled();
-  });
-
-  it("keeps the original queue position when there is no next sequence", () => {
-    armStoppedChapter();
-    nextSlotRef.current = { ...nextSlotRef.current!, sequence: null };
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    expect(selectChannelEntryMock).not.toHaveBeenCalled();
-    expect(readySequenceMock).not.toHaveBeenCalled();
-    expect(closeMock).not.toHaveBeenCalled();
-  });
-
-  it("asks for the start pose before preparing the next sequence", async () => {
-    armStoppedChapter();
+  it("does not release the stopped action before the operator confirms a changed start position", async () => {
+    queuePair();
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
+    browseToSecond();
+    prepare();
     expect(await screen.findByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
-    expect(screen.getByText(/确认后立即开始/)).toBeTruthy();
-    expect(readySequenceMock).not.toHaveBeenCalled();
-    expect(closeMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "开始运行，从 2.0 秒开始" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalledTimes(1);
-    });
-    expect(readySequenceMock).toHaveBeenCalledTimes(1);
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
-  });
-
-  it("leaves the stopped card when the start-pose dialog is cancelled", async () => {
-    armStoppedChapter();
-    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    expect(await screen.findByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    await waitFor(() => {
-      expect(screen.queryByRole("alertdialog")).toBeNull();
-    });
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
   });
 
-  it("keeps the stopped card when the next sequence is not coupled", () => {
-    armStoppedChapter();
-    coupledObjectIdsRef.current = new Set();
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    expect(toastWarning).toHaveBeenCalledWith("未耦合");
+  it("leaving a ready item disarms GO locally and defers PLC cancellation until explicit preparation", async () => {
+    const { first, second } = queuePair();
+    execCardsRef.current = [];
+    first.phase = "ready";
+    heldSlotRef.current = first;
+    const view = browseToSecond();
+    expect(invalidateSlotReadyMock).toHaveBeenCalledWith(first.itemKey);
+    expect(cancelPreparedSequenceMock).not.toHaveBeenCalled();
+    first.phase = "idle";
+    nav("上一条");
+    view.rerender(withMode(<ExecArea />));
+    expect(screen.getByRole("button", { name: "F1 准备" }).hasAttribute("disabled")).toBe(false);
+    expect(cancelPreparedSequenceMock).not.toHaveBeenCalled();
+    nav("下一条");
+    view.rerender(withMode(<ExecArea />));
+    cancelPreparedSequenceMock.mockResolvedValueOnce({ ok: false, toast: "error", message: "撤销失败" });
+    prepare();
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("撤销失败"));
     expect(readySequenceMock).not.toHaveBeenCalled();
-    expect(closeMock).not.toHaveBeenCalled();
-  });
-
-  it("keeps the stopped card when preparing the next sequence fails", async () => {
-    armStoppedChapter();
-    readySequenceMock.mockResolvedValueOnce({
-      ok: false,
-      toast: "warning",
-      message: "动作序列校验失败，无法下载",
-    });
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(readySequenceMock).toHaveBeenCalled();
-    });
-    expect(closeMock).not.toHaveBeenCalled();
+    prepare();
+    await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalled());
+    expect(clearSlotReadyMock).toHaveBeenCalledWith(first.itemKey);
+    expect(markSlotReadyMock.mock.calls[0]?.[0]).toBe(second.itemKey);
     expect(goSequenceMock).not.toHaveBeenCalled();
-    expect(markSlotReadyMock).not.toHaveBeenCalled();
-    expect(toastWarning).toHaveBeenCalledWith("动作序列校验失败，无法下载");
   });
 
-  it("keeps the current card and withdraws the next preparation when GO fails", async () => {
-    armStoppedChapter();
-    goSequenceMock.mockResolvedValueOnce({
-      ok: false,
-      toast: "error",
-      message: "动作序列启动失败",
-    });
+  it.each(["running", "stopping", "paused"] as const)("refuses forced navigation during %s", status => {
+    queuePair(status);
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalled();
-    });
-    expect(closeMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("force-next"));
     expect(selectChannelEntryMock).not.toHaveBeenCalled();
-    expect(launchMock).not.toHaveBeenCalled();
-    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 2)).toEqual(["ch-1#entry-next#15", 15]);
-    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
-    expect(setSlotRunningMock).not.toHaveBeenCalledWith("ch-1#entry-next#15", true);
-    expect(toastError).toHaveBeenCalledWith("动作序列启动失败");
-  });
-
-  it("runs the next sequence from a card that ended normally", async () => {
-    armStoppedChapter("completed");
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
-    await waitFor(() => {
-      expect(goSequenceMock).toHaveBeenCalledTimes(1);
-    });
-    expect(releaseSequenceMock).toHaveBeenCalledTimes(1);
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
-    expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({ sequenceId: 15 }));
-  });
-
-  it("does not prepare the next sequence while the card is paused", () => {
-    armStoppedChapter("paused");
-    render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
 
-  it("does not prepare the next sequence when it is already a task", () => {
-    armStoppedChapter();
-    execCardsRef.current = [
-      ...execCardsRef.current,
-      {
-        id: "card-next",
-        kind: "sequence",
-        name: "正常序列",
-        source: { kind: "program" },
-        durationMs: null,
-        elapsedMs: 0,
-        speedPercent: 100,
-        status: "running",
-        startedAt: 0,
-        emergencyStopped: false,
-        sequenceId: 15,
-      },
-    ];
+  it("can cancel the hardware preparation on returning to a browsed-away entry", async () => {
+    const { first } = queuePair();
+    execCardsRef.current = [];
+    first.hasHeldPreparation = true;
+    heldSlotRef.current = first;
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
+    expect(screen.getByRole("button", { name: "F1 准备" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消准备" }));
+    await waitFor(() => expect(clearSlotReadyMock).toHaveBeenCalledWith(first.itemKey));
+    expect(cancelPreparedSequenceMock).toHaveBeenCalledWith({ actionId: 15, trajectoryMode: false, deviceId: [1] });
+    expect(readySequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("does not prepare the old entry after changing chapters during an outstanding release", async () => {
+    queuePair();
+    let finishRelease!: (value: { ok: true }) => void;
+    releaseSequenceMock.mockImplementationOnce(() => new Promise(resolve => { finishRelease = resolve; }));
+    const view = browseToSecond();
+    prepare();
+    expect(releaseSequenceMock).toHaveBeenCalledTimes(1);
+    faderSlotsRef.current[0] = { ...faderSlotsRef.current[0]!, chapterId: "ch-2", itemKey: "ch-2#first#16" };
+    view.rerender(withMode(<ExecArea />));
+    await act(async () => finishRelease({ ok: true }));
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(closeMock).not.toHaveBeenCalled();
+  });
+
+  it("does not replace an action owned by a different task", () => {
+    queuePair();
+    execCardsRef.current.push({ ...execCardsRef.current[0]!, id: "external", source: { kind: "program" }, sequenceId: 16, sequenceHandle: { actionId: 16 } });
+    browseToSecond();
+    prepare();
+    expect(toastWarning).toHaveBeenCalledWith("该动作已由其他任务占用");
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
+    expect(readySequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses explicit prepare and browse without control permission", () => {
+    queuePair();
+    render(<TestPermissionsProvider permissions={[]}>{withMode(<ExecArea />)}</TestPermissionsProvider>);
+    fireEvent.click(screen.getByText("force-next"));
+    capturedTriggers.onTriggerSequence?.(0, 15);
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
 });
@@ -1969,7 +1836,7 @@ describe("ExecArea start entry choices", () => {
     expect(screen.getByTestId("entry-run-time").textContent).toBe("1.0 秒");
     expect(screen.getByText("跳过前 1.0 秒")).toBeTruthy();
     expect(screen.getByText("确认后准备，设备不会动；按 GO 时从 1.0 秒开始动作。")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "确认，从 1.0 秒开始" }));
+    fireEvent.click(screen.getByRole("button", { name: "准备 · 接入点 1.0 秒" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -1982,7 +1849,7 @@ describe("ExecArea start entry choices", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^从头开始/ }));
     expect(screen.getByTestId("entry-run-time").textContent).toBe("2.0 秒");
     expect(screen.getByText("完整动作")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "确认，从 0.0 秒开始" }));
+    fireEvent.click(screen.getByRole("button", { name: "准备 · 接入点 0.0 秒" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -2001,7 +1868,7 @@ describe("ExecArea start entry choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "推后 0.1 秒" }));
     fireEvent.click(screen.getByRole("button", { name: "推后 0.1 秒" }));
     expect(screen.getByTestId("entry-specified-frame").textContent).toBe("1.2 秒");
-    fireEvent.click(screen.getByRole("button", { name: "确认，从 1.2 秒开始" }));
+    fireEvent.click(screen.getByRole("button", { name: "准备 · 接入点 1.2 秒" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -2012,7 +1879,7 @@ describe("ExecArea start entry choices", () => {
     at(50);
     await openDialog();
     // 成员正停在 1000ms 的折返点：非强制就近也从这里原地接入
-    expect(screen.getByRole("button", { name: "确认，从 1.0 秒开始" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "准备 · 接入点 1.0 秒" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /^指定位置/ }));
     expect(screen.getByTestId("entry-specified-frame").textContent).toBe("1.0 秒");
     // 往前一点：曲线还在往上，设备已经在前面，一条准备 Move 追不上
@@ -2023,7 +1890,7 @@ describe("ExecArea start entry choices", () => {
     fireEvent.click(screen.getByRole("button", { name: "推后 0.1 秒" }));
     fireEvent.click(screen.getByRole("button", { name: "推后 0.1 秒" }));
     expect(screen.getByTestId("entry-specified-frame").textContent).toBe("1.1 秒");
-    fireEvent.click(screen.getByRole("button", { name: "确认，从 1.1 秒开始" }));
+    fireEvent.click(screen.getByRole("button", { name: "准备 · 接入点 1.1 秒" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -2041,11 +1908,11 @@ describe("ExecArea start entry choices", () => {
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     at(5);
     rerender(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: /^确认，从/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(screen.getByText("设备位置在弹窗打开后变了，已按现在的位置重新计算，请再确认一次。")).toBeTruthy();
     expect(readySequenceMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /^确认，从/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     });
@@ -2359,7 +2226,8 @@ describe("ExecArea running slots across chapters", () => {
   /** 运行中的推子槽按钮显示 GO 且不可按；未准备的显示 Ready */
   const runningSlots = () =>
     ["F1", "F2", "F3", "F4"].filter((label) => {
-      return within(screen.getByRole("group", { name: label })).queryByRole("button", { name: "停止" }) !== null;
+      const stop = within(screen.getByRole("group", { name: label })).queryByRole("button", { name: label + " 停止" });
+      return stop !== null && !stop.hasAttribute("disabled");
     });
 
   beforeEach(() => {

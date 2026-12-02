@@ -55,6 +55,8 @@ export type FaderSlotState = {
   /** 推子位置按调速范围换算出的实际速度百分比，GO 下发它 */
   speedPercent: number;
   phase: FaderSlotPhase;
+  /** 设备端仍有本项的准备，包含浏览离开后等待重新准备的条目。 */
+  hasHeldPreparation?: boolean;
   isBusy: boolean;
   runOptions: SlotRunOptions;
   startPlan: NearestStartPlan | null;
@@ -66,6 +68,8 @@ export type FaderSlotState = {
 };
 
 type SlotReadyRecord = {
+  /** 浏览离开后，设备端的准备仍须在下一次显式准备时撤掉。 */
+  needsReprepare?: boolean;
   sequenceId: number;
   fingerprint: string;
   settings?: string;
@@ -81,8 +85,11 @@ type SlotSpeedCap = { sequenceId: number; maxPercent: number | null };
 type ExecutorSlotsValue = {
   faderSlots: FaderSlotState[];
   nextFaderSlot: (slot: FaderSlotState) => FaderSlotState | null;
+  adjacentFaderSlot: (slot: FaderSlotState, direction: -1 | 1) => FaderSlotState | null;
+  preparedSlotForChannel: (slot: FaderSlotState) => FaderSlotState | undefined;
+  invalidateSlotReady: (itemKey: string) => void;
   slotForProgramItem: (itemKey: string) => FaderSlotState | undefined;
-  occupiedSlotForSequence: (sequenceId: number, exceptItemKey: string) => boolean;
+  occupiedSlotForSequence: (sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string) => boolean;
   setFaderValue: (itemKey: string, value: number) => void;
   setSlotRunning: (itemKey: string, running: boolean) => void;
   /** 按任务卡整体同步哪些节目项在运行（含不在当前页的），不在集合里的都不算运行 */
@@ -126,7 +133,7 @@ export const deriveFaderSlotPhase = (args: {
 }): FaderSlotPhase => {
   if (args.isRunning) return "running";
   if (
-    args.ready &&
+    args.ready && !args.ready.needsReprepare &&
     args.sequenceId !== null &&
     args.fingerprint !== null &&
     args.ready.sequenceId === args.sequenceId &&
@@ -242,7 +249,8 @@ export const ExecutorSlotsProvider = ({
       faderValue,
       speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
       phase,
-      isBusy: sequence !== null && busySlots.has(itemKey),
+      hasHeldPreparation: Boolean(ready && ready.sequenceId === sequence?.id && ready.fingerprint === fingerprint),
+      isBusy: queue.some(entry => busySlots.has(entry.key)),
       runOptions: resolveSlotRunOptions(entry?.item.runOptions),
       startPlan: phase === "ready" && ready ? ready.startPlan : null,
       preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
@@ -265,16 +273,35 @@ export const ExecutorSlotsProvider = ({
     }
   }, [queues, makeSlot]);
 
-  const nextFaderSlot = useCallback((slot: FaderSlotState) => {
+  const adjacentFaderSlot = useCallback((slot: FaderSlotState, direction: -1 | 1) => {
     if (slot.chapterId !== chapterId) return null;
     const queue = queues[slot.index];
     const position = queue?.findIndex(entry => entry.key === slot.itemKey) ?? -1;
-    return position >= 0 && queue?.[position + 1] ? makeSlot(slot.index, position + 1) : null;
+    return position >= 0 && queue?.[position + direction] ? makeSlot(slot.index, position + direction) : null;
   }, [queues, chapterId, makeSlot]);
 
-  const occupiedSlotForSequence = useCallback((sequenceId: number, exceptItemKey: string) => {
+  const nextFaderSlot = useCallback((slot: FaderSlotState) => adjacentFaderSlot(slot, 1), [adjacentFaderSlot]);
+
+  const preparedSlotForChannel = useCallback((slot: FaderSlotState) => {
+    if (slot.chapterId !== chapterId) return;
+    const position = queues[slot.index]?.findIndex(entry => {
+      const ready = readyBySlot[entry.key];
+      return ready && sequenceFingerprints[ready.sequenceId] === ready.fingerprint &&
+        (!entrySettings || entrySettings.get(entry.key) === ready.settings);
+    }) ?? -1;
+    return position >= 0 ? makeSlot(slot.index, position) : undefined;
+  }, [chapterId, queues, readyBySlot, sequenceFingerprints, entrySettings, makeSlot]);
+
+  const invalidateSlotReady = useCallback((itemKey: string) => {
+    setReadyBySlot(current => {
+      const record = current[itemKey];
+      return record && !record.needsReprepare ? { ...current, [itemKey]: { ...record, needsReprepare: true } } : current;
+    });
+  }, []);
+
+  const occupiedSlotForSequence = useCallback((sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string) => {
     const busy = [...busySlotsRef.current].some(key => key !== exceptItemKey && key.endsWith(`#${sequenceId}`));
-    return busy || Object.entries(readyBySlot).some(([key, ready]) => key !== exceptItemKey &&
+    return busy || Object.entries(readyBySlot).some(([key, ready]) => key !== exceptItemKey && key !== replacingPreparedKey &&
       ready.sequenceId === sequenceId && ready.fingerprint === sequenceFingerprints[sequenceId] &&
       (!entrySettings || (entrySettings.has(key) && entrySettings.get(key) === ready.settings)));
   }, [readyBySlot, sequenceFingerprints, entrySettings]);
@@ -358,7 +385,7 @@ export const ExecutorSlotsProvider = ({
   const value = useMemo(
     () => ({
       faderSlots,
-      nextFaderSlot, slotForProgramItem, occupiedSlotForSequence,
+      nextFaderSlot, adjacentFaderSlot, preparedSlotForChannel, invalidateSlotReady, slotForProgramItem, occupiedSlotForSequence,
       setFaderValue,
       setSlotRunning,
       syncRunningSlots,
@@ -369,7 +396,7 @@ export const ExecutorSlotsProvider = ({
     }),
     [
       faderSlots,
-      nextFaderSlot, slotForProgramItem, occupiedSlotForSequence,
+      nextFaderSlot, adjacentFaderSlot, preparedSlotForChannel, invalidateSlotReady, slotForProgramItem, occupiedSlotForSequence,
       setFaderValue,
       setSlotRunning,
       syncRunningSlots,

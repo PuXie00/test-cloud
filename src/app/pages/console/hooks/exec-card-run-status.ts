@@ -82,6 +82,9 @@ export const canCloseExecCard = (card: ExecCard): boolean =>
 export const isExecCardAtRest = (card: ExecCard): boolean =>
   card.status === "stopped" || card.status === "completed";
 
+export const blocksChannelNavigation = (card: ExecCard): boolean =>
+  Boolean(card.plcActive || card.emergencyStopped || !isExecCardAtRest(card));
+
 /** 继续 / 反向回：停稳、PLC 不再上报之后才能重新准备 */
 export const canRerunExecCard = (card: ExecCard): boolean =>
   !card.plcActive &&

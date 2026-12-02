@@ -1406,7 +1406,7 @@ async function startConfigureActionGuide() {
     }),
     guideStep("console-action-faders", {
       title: "配置动作",
-      description: "点击目标动作推子顶部的标记区域，配置运行方向、轨迹接入方式或安全组状态。",
+      description: "点击目标通道右上角的“···”，设置反向、就近或安全组。",
       side: "top"
     })
   ]);
@@ -1416,22 +1416,22 @@ async function startPrepareActionGuide() {
   return driveGuide([
     guideStep("console-control-program-panel", {
       title: "加载目标动作",
-      description: "加载目标动作所在章节和页面，确认目标动作位于推子区。",
+      description: "选择目标章节，在对应通道用“上一条”或“下一条”选中动作。",
       side: "right"
     }),
     {
       ...guideStep("console-action-faders", {
         title: "准备动作",
-        description: "点击目标动作推子底部的“Ready”。",
+        description: "核对动作名和序号，点击推子左下角的“准备”。",
         side: "top"
       }),
       advanceOn: {
         event: "click",
-        when: (_element, _step, { event }) => event.target instanceof Element && event.target.closest('button[aria-label$=" Ready"]') !== null
+        when: (_element, _step, { event }) => event.target instanceof Element && event.target.closest('button[aria-label$=" 准备"]') !== null
       },
       popover: {
         title: "准备动作",
-        description: "点击目标动作推子底部的“Ready”。",
+        description: "核对动作名和序号，点击推子左下角的“准备”。",
         showButtons: ["previous", "close"],
         side: "top",
         align: "start"
@@ -1449,7 +1449,7 @@ async function startPrepareActionGuide() {
       },
       popover: {
         title: "确认轨迹接入方案",
-        description: "需要选择接入位置时，核对方案后点击确认。",
+        description: "需要选择接入位置时，核对方案后点“准备”。通道进入待 GO。",
         showButtons: ["previous", "close"],
         side: "top",
         align: "end"
@@ -1463,7 +1463,7 @@ async function startRunActionGuide() {
     {
       ...guideStep("console-action-faders", {
         title: "运行动作",
-        description: "在已经准备的目标动作推子底部点击“GO”。",
+        description: "核对待 GO 的动作，在该通道左下角点击“GO”。",
         side: "top"
       }),
       advanceOn: {
@@ -1472,7 +1472,7 @@ async function startRunActionGuide() {
       },
       popover: {
         title: "运行动作",
-        description: "在已经准备的目标动作推子底部点击“GO”。",
+        description: "核对待 GO 的动作，在该通道左下角点击“GO”。",
         showButtons: ["close"],
         side: "top",
         align: "start"
@@ -1485,7 +1485,7 @@ async function startCancelActionPreparationGuide() {
   return driveGuide([
     guideStep("console-action-faders", {
       title: "取消动作准备",
-      description: "点击已准备动作推子顶部的标记区域，再点击“取消准备”。",
+      description: "点击待 GO 通道右上角的“···”，再点击“取消准备”。",
       side: "top"
     })
   ]);
@@ -1495,7 +1495,7 @@ async function startAdjustActionSpeedGuide() {
   return driveGuide([
     guideStep("console-action-exec-cards", {
       title: "调整动作运行倍率",
-      description: "在目标运行任务卡中拖动“速度倍率”滑块，或使用两侧按钮调整倍率。",
+      description: "拖动该通道的推子调整速度，或打开“···”微调。",
       side: "top"
     })
   ]);
@@ -1506,7 +1506,7 @@ async function startStopActionGuide() {
     {
       ...guideStep("console-action-exec-cards", {
         title: "停止动作",
-        description: "在目标运行任务卡中点击“停止”。",
+        description: "点击运行通道右下角的“停止”。停稳后，左下角可点“继续”。",
         side: "top"
       }),
       advanceOn: {
@@ -1518,7 +1518,7 @@ async function startStopActionGuide() {
       },
       popover: {
         title: "停止动作",
-        description: "在目标运行任务卡中点击“停止”。",
+        description: "点击运行通道右下角的“停止”。停稳后，左下角可点“继续”。",
         showButtons: ["close"],
         side: "top",
         align: "start"

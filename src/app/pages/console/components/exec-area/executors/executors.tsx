@@ -6,32 +6,39 @@ import { useProject } from "@/app/project/use-project";
 import { useProgram } from "../../../hooks/use-program";
 import { useExecutorSlots } from "../../../hooks/use-executor-slots";
 import { useExecCards } from "../../../hooks/use-exec-cards";
+import { blocksChannelNavigation } from "../../../hooks/exec-card-run-status";
 import { faderToSpeedPercent, speedPercentToFader } from "../../../hooks/speed-cap";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
-import { ChannelTask, UnavailableChannelShortcuts, type ChannelTaskProps } from "./channel-task";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 
 type ExecutorsProps = {
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
   /** 传节目项身份 FaderSlotState.itemKey */
   onCancelReady: (itemKey: string) => void;
-  onNextSequence: (cardId: string, prepareOnly?: boolean) => void;
+  onNavigateChannel: (slotIndex: number, direction: -1 | 1) => void;
   onContinue: (cardId: string) => void;
   onReverseBack: (cardId: string) => void;
 };
 
 /** ExecArea 跟着任务卡每帧重渲染；推子槽只随自己的数据变化 */
-export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequence, onContinue, onReverseBack }: ExecutorsProps) => {
-  const { faderSlots, setFaderValue, setSlotRunOptions, nextFaderSlot } = useExecutorSlots();
-  const { currentChapterId, moveItemToChannel, selectChannelEntry } = useProgram();
+export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack }: ExecutorsProps) => {
+  const { faderSlots, setFaderValue, setSlotRunOptions, slotForProgramItem } = useExecutorSlots();
+  const { currentChapterId, moveItemToChannel } = useProgram();
   const { cards, setSpeed, stop, close } = useExecCards();
-  const attached = faderSlots.map((slot) => cards.find((card) =>
-    card.source.kind === "fader" && card.source.itemKey === slot.itemKey && card.sequenceId === slot.sequence?.id,
-  ));
-  const others = cards.filter((card) => !attached.includes(card));
+  const owners = cards.map((card) => {
+    const source = card.source;
+    const slot = source.kind === "fader"
+      ? faderSlots.find((entry) => entry.itemKey === source.itemKey) ?? slotForProgramItem(source.itemKey)
+      : undefined;
+    return { card, slot: slot?.sequence && slot.sequence.id === card.sequenceId ? slot : undefined };
+  });
+  const attached = faderSlots.map((slot) => owners.find((owner) => owner.slot?.itemKey === slot.itemKey)?.card);
+  // 同路停稳的任务跟随原条目保留；若游标被别处改动，活动任务仍有停止入口。
+  const others = owners.filter(({ card, slot }) => !attached.includes(card) &&
+    (!slot || blocksChannelNavigation(card))).map(({ card }) => card);
   const { currentProject } = useProject();
   // 动作页里有没保存的草稿：推子槽提醒，运行的仍是上次保存的版本
   const { draftSequenceIds } = useActionBuilder();
@@ -94,20 +101,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
           >
             {faderSlots.map((slot) => {
               const task = attached[slot.index];
-              const next = task ? nextFaderSlot(slot) : null;
-              const taskActions: ChannelTaskProps | null = task ? {
-                card: task,
-                busy: slot.isBusy || next?.isBusy === true,
-                hasNext: Boolean(next?.sequence),
-                onContinue: () => onContinue(task.id),
-                onReverse: () => onReverseBack(task.id),
-                onNext: (prepareOnly) => onNextSequence(task.id, prepareOnly),
-                onStop: () => stop(task.id),
-                onClose: () => {
-                  close(task.id);
-                  if (task.status === "completed" && next?.entryId) selectChannelEntry(slot.chapterId, slot.index, next.entryId);
-                },
-              } : null;
+              const channelTasks = owners.filter((owner) => owner.slot?.index === slot.index).map((owner) => owner.card);
               const maxPercent = task?.maxSpeedPercent ?? slot.maxSpeedPercent;
               const repairMessage =
                 document && slot.sequence
@@ -116,14 +110,15 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
                   : null;
               return (
                 <FaderSlot
-                  key={slot.itemKey}
+                  key={`${slot.chapterId}:${slot.index}`}
                   slot={slot}
                   task={task}
-                  taskControls={taskActions ? <ChannelTask {...taskActions} /> : undefined}
-                  taskShortcuts={taskActions
-                    ? <ChannelTask {...taskActions} placement="shortcuts" />
-                    : slot.sequence && <UnavailableChannelShortcuts hasNext={Boolean(slot.nextSequence)} />}
-                  taskMenu={taskActions ? <ChannelTask {...taskActions} placement="menu" /> : undefined}
+                  channelTasks={channelTasks}
+                  onNavigate={(direction) => onNavigateChannel(slot.index, direction)}
+                  onContinue={task ? () => onContinue(task.id) : undefined}
+                  onReverse={task ? () => onReverseBack(task.id) : undefined}
+                  onStop={stop}
+                  onClose={task ? () => close(task.id) : undefined}
                   faderPosition={task ? speedPercentToFader(task.speedPercent, maxPercent) : slot.faderValue}
                   onTaskSpeedChange={task ? (percent) => {
                     setSpeed(task.id, percent);

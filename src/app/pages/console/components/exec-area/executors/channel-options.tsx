@@ -49,7 +49,7 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
           {notice && <div className="text-body-sm text-warning">{notice}</div>}
         </div>
         {taskMenu}
-        {slot.phase === "ready" && onCancelReady && (
+        {(slot.phase === "ready" || slot.hasHeldPreparation) && onCancelReady && (
           <button type="button" disabled={slot.isBusy} className="channel-menu-row text-warning" onClick={() => {setOpen(false); onCancelReady();}}>取消准备</button>
         )}
         {task && onSpeedChange && (
@@ -65,6 +65,7 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
             const enabled = slot.runOptions[key];
             return (
               <button key={key} type="button" aria-pressed={enabled} aria-label={`${enabled ? "关闭" : "开启"}${name}`} disabled={!canChangeOptions}
+                title={key === "reverse" ? "准备时使用反向启动" : undefined}
                 className="channel-menu-row" onClick={() => onChange?.({[key]: !enabled})}>
                 <span>{name}</span>
                 <span className={cn("inline-flex items-center gap-1 text-body-sm", enabled ? "text-primary" : "text-muted-foreground")}>

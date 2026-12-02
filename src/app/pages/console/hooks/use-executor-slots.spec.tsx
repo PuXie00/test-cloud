@@ -10,6 +10,7 @@ import {
   deriveFaderSlotPhase,
   ExecutorSlotsProvider,
   programItemKey,
+  useExecutorSlotActions,
   useExecutorSlots,
   type SlotRunOptions,
 } from "./use-executor-slots";
@@ -378,6 +379,11 @@ describe("ExecutorSlotsProvider", () => {
     const repeat = result.current.nextFaderSlot(first)!;
     expect(repeat).toMatchObject({ index: 0, entryId: "repeat", sequence: { id: 15 }, queuePosition: 1 });
     expect(repeat.itemKey).not.toBe(first.itemKey);
+    expect(result.current.adjacentFaderSlot(first, -1)).toBeNull();
+    expect(result.current.adjacentFaderSlot(repeat, -1)?.itemKey).toBe(first.itemKey);
+    const last = result.current.adjacentFaderSlot(repeat, 1)!;
+    expect(last.entryId).toBe("exit");
+    expect(result.current.adjacentFaderSlot(last, 1)).toBeNull();
     act(() => result.current.markSlotReady(repeat.itemKey, 15, "fp", null, {}));
     expect(result.current.occupiedSlotForSequence(15, first.itemKey)).toBe(true);
     bank = { ...bank, selectedEntries: { 0: "repeat" } };
@@ -385,6 +391,40 @@ describe("ExecutorSlotsProvider", () => {
     expect(result.current.faderSlots[0]).toMatchObject({ entryId: "repeat", phase: "ready", nextSequence: { id: 17 } });
     expect(result.current.faderSlots[1]).toMatchObject({ entryId: "turn", queuePosition: 0, channelNote: "候场" });
     expect(result.current.nextFaderSlot(result.current.faderSlots[1]!)).toBeNull();
+  });
+
+  it("retains the controller reservation after browsing away, while requiring a new preparation before GO", () => {
+    const original = pageItemsFor([15, 17, 16]);
+    let bank: PageItems = {
+      ...original,
+      sequences: original.sequences.map((item, index) => ({
+        ...item, entryId: ["first", "second", "peer"][index]!, channelIndex: index === 2 ? 1 : 0,
+      })),
+    };
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(ExecutorSlotsProvider, {
+      pageItems: bank, sequenceFingerprints: { 15: "first", 17: "second", 16: "peer" },
+    }, children);
+    const { result, rerender } = renderHook(() => ({ ...useExecutorSlots(), ...useExecutorSlotActions() }), { wrapper });
+    const [first, peer] = result.current.faderSlots;
+    act(() => {
+      result.current.markSlotReady(first!.itemKey, 15, "first", null, {});
+      result.current.markSlotReady(peer!.itemKey, 16, "peer", null, {});
+      result.current.invalidateSlotReady(first!.itemKey);
+    });
+    bank = { ...bank, selectedEntries: { 0: "second" } };
+    rerender();
+    const selected = result.current.faderSlots[0]!;
+    expect(selected).toMatchObject({ entryId: "second", phase: "idle" });
+    expect(result.current.preparedSlotForChannel(selected)?.itemKey).toBe(first!.itemKey);
+    expect(result.current.occupiedSlotForSequence(15, selected.itemKey)).toBe(true);
+    expect(result.current.faderSlots[1]?.phase).toBe("ready");
+
+    bank = { ...bank, selectedEntries: { 0: "first" } };
+    rerender();
+    expect(result.current.faderSlots[0]).toMatchObject({ phase: "idle", hasHeldPreparation: true });
+    act(() => result.current.resetAllSlots());
+    expect(result.current.preparedSlotForChannel(first!)).toBeUndefined();
+    expect(result.current.occupiedSlotForSequence(15, selected.itemKey)).toBe(false);
   });
 
   it("expires the prepared entry when its run settings change elsewhere in the program", () => {

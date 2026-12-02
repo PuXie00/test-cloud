@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, CornerDownRight, Loader2, Play, Repeat2, Shield } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
+import { ChannelTaskMenu, isChannelTaskMoving } from "./channel-task";
 import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -13,7 +14,7 @@ import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajecto
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
-import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
+import { blocksChannelNavigation, canRerunExecCard, isExecCardInTransition } from "../../../hooks/exec-card-run-status";
 import { loopText } from "../exec-cards/exec-card";
 
 const LONG_PRESS_MS = 400;
@@ -34,9 +35,12 @@ type FaderSlotProps = {
   onFaderChange: (value: number) => void;
   onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
   task?: ExecCard;
-  taskControls?: ReactNode;
-  taskShortcuts?: ReactNode;
-  taskMenu?: ReactNode;
+  channelTasks?: readonly ExecCard[];
+  onNavigate?: (direction: -1 | 1) => void;
+  onContinue?: () => void;
+  onStop?: (cardId: string) => void;
+  onReverse?: () => void;
+  onClose?: () => void;
   faderPosition?: number;
   onTaskSpeedChange?: (percent: number) => void;
 };
@@ -55,9 +59,12 @@ export const FaderSlot = ({
   onFaderChange,
   onAssignFromDrag,
   task,
-  taskControls,
-  taskShortcuts,
-  taskMenu,
+  channelTasks,
+  onNavigate,
+  onContinue,
+  onStop,
+  onReverse,
+  onClose,
   faderPosition,
   onTaskSpeedChange,
 }: FaderSlotProps) => {
@@ -70,16 +77,29 @@ export const FaderSlot = ({
   const { nearest: nearestOn, reverse: reverseOn, safeGroup: safetyGroupOn } = slot.runOptions;
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
-  const isRunning = slot.phase === "running" || Boolean(task);
+  const tasks = channelTasks ?? (task ? [task] : []);
+  const movingTask = task && isChannelTaskMoving(task) ? task : tasks.find(isChannelTaskMoving);
+  const otherTaskMoving = movingTask !== undefined && movingTask !== task;
+  const isRunning = Boolean(movingTask) || (!task && slot.phase === "running");
   const isReady = slot.phase === "ready";
-  const canSetRunOptions = canRun && !isReady && !isRunning && !slot.isBusy;
-  const actionLabel = isReady || isRunning ? "GO" : "准备";
-  const isBlocked = isEmpty || Boolean(repairMessage) || slot.isBusy || isRunning;
+  const busy = slot.isBusy;
+  const keepStop = task?.status === "stopped" || task?.status === "paused";
+  const resume = Boolean(keepStop && !isRunning && !isReady && !task?.emergencyStopped);
+  const fault = task?.emergencyStopped || task?.status === "error";
+  const otherTaskBlocks = tasks.some((card) => card !== task && blocksChannelNavigation(card));
+  const canSetRunOptions = canRun && slot.phase === "idle" && !busy && !task && !otherTaskBlocks;
+  const actionLabel = isRunning || isReady ? "GO" : resume ? "继续" : "准备";
+  const isBlocked = !canRun || Boolean(repairMessage) || busy || isRunning || fault || otherTaskBlocks || tasks.length > 1 ||
+    (resume && (!task || !canRerunExecCard(task) || !onContinue));
+  const canBrowse = canRun && !busy && !isRunning && !tasks.some(blocksChannelNavigation) && Boolean(onNavigate);
+  const stopping = movingTask?.status === "stopping";
+  const canStop = Boolean(onStop && movingTask && !movingTask.emergencyStopped &&
+    (movingTask.status === "running" || movingTask.status === "paused"));
   const isRehearsal = mode === "rehearsal";
   const canDropSequence = isRehearsal && canAssign;
   const reasonId = `fader-slot-repair-${slot.index}`;
   const notice = unsaved ? "未保存" : repairMessage;
-  const speedDisabled = !canRun || (!isReady && !isRunning) ||
+  const speedDisabled = !canRun || (!isReady && !isRunning && !task) || otherTaskMoving ||
     Boolean(task && (task.emergencyStopped || task.status === "error" || task.status === "stopping" || isExecCardInTransition(task)));
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -94,7 +114,13 @@ export const FaderSlot = ({
     }
   };
 
-  useEffect(() => () => clearTimer(), []);
+  useEffect(() => () => {
+    clearTimer();
+    if (holdActiveRef.current) onPreviewHoldEnd();
+    holdActiveRef.current = false;
+    suppressClickRef.current = false;
+    startPointRef.current = null;
+  }, [slot.itemKey, onPreviewHoldEnd]);
 
   const cancelHold = () => {
     clearTimer();
@@ -205,8 +231,8 @@ export const FaderSlot = ({
   const taskState = task?.emergencyStopped ? "总停" : task && {
     running: "运行中", stopped: "已停止", stopping: "停止中", completed: "已结束", paused: "已暂停", error: "异常",
   }[task.status];
-  const phase = task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
-  const status = taskState ?? (slot.isBusy ? "处理中" : isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
+  const phase = otherTaskMoving ? movingTask.status : task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
+  const status = otherTaskMoving ? "通道运行中" : taskState ?? (slot.isBusy ? "处理中" : isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
   const currentName = task?.name ?? slot.sequence!.name;
   const speed = task?.speedPercent ?? slot.speedPercent;
   const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
@@ -218,7 +244,7 @@ export const FaderSlot = ({
         slot={slot}
         task={task}
         status={status}
-        taskMenu={taskMenu}
+        taskMenu={task && <ChannelTaskMenu task={task} busy={busy} onReverse={otherTaskBlocks ? undefined : onReverse} onClose={onClose} />}
         notice={notice}
         canChangeOptions={canSetRunOptions}
         speedDisabled={speedDisabled}
@@ -243,6 +269,16 @@ export const FaderSlot = ({
           <div className="truncate">{nextName ?? "—"}</div>
         </div>
       </div>
+      <div className="channel-strip-navigation">
+        <button type="button" className="channel-main-key channel-browse-key" aria-label={`${slot.label} 上一条`}
+          title="选中上一条动作" disabled={!canBrowse || slot.queuePosition <= 0} onClick={() => onNavigate?.(-1)}>
+          <ChevronLeft size={14} aria-hidden />上一条
+        </button>
+        <button type="button" className="channel-main-key channel-browse-key" aria-label={`${slot.label} 下一条`}
+          title="选中下一条动作" disabled={!canBrowse || slot.queuePosition + 1 >= slot.queueLength} onClick={() => onNavigate?.(1)}>
+          下一条<ChevronRight size={14} aria-hidden />
+        </button>
+      </div>
       <div className="channel-strip-instrument">
         <VerticalFader value={faderPosition ?? slot.faderValue} onChange={onFaderChange} disabled={speedDisabled}
           aria-label={`${slot.label} 速度`} valueText={`${speed}%`} />
@@ -260,14 +296,20 @@ export const FaderSlot = ({
           </div>
         </div>
       </div>
-      <div className="channel-strip-shortcuts">{taskShortcuts}</div>
       <div className="channel-strip-action">
-        {taskControls ?? <button type="button" disabled={isBlocked || !canRun} aria-busy={slot.isBusy || undefined}
+        <button type="button" disabled={isBlocked} aria-busy={busy || undefined}
           aria-label={`${slot.label} ${actionLabel}`} aria-describedby={notice ? reasonId : undefined}
-          onClick={onGo} className={cn("channel-main-key", isReady ? "bg-show text-background hover:bg-show/90" : "bg-primary/15 text-primary hover:bg-primary/25")}>
-          {slot.isBusy ? <Loader2 size={15} className="animate-spin" /> : isReady ? <Play size={15} fill="currentColor" /> : <ArrowDownToLine size={16} />}
+          onClick={resume ? onContinue : onGo} className={cn("channel-main-key",
+            resume ? "bg-primary text-primary-foreground enabled:hover:bg-primary/90" :
+            isReady ? "bg-show text-background enabled:hover:bg-show/90" : "bg-primary/15 text-primary enabled:hover:bg-primary/25")}>
+          {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : isReady || isRunning || resume ? <Play size={15} fill="currentColor" aria-hidden /> : <ArrowDownToLine size={16} aria-hidden />}
           {actionLabel}
-        </button>}
+        </button>
+        <button type="button" className={cn("channel-main-key", canStop || stopping ? "bg-warning text-warning-muted enabled:hover:bg-warning/90" : "bg-accent text-muted-foreground")}
+          aria-label={`${slot.label} ${stopping ? "停止中" : "停止"}`}
+          title={movingTask ? `停止 ${movingTask.name}` : "停止本通道动作"} disabled={!canStop} onClick={() => movingTask && onStop?.(movingTask.id)}>
+          <Square size={14} aria-hidden />{stopping ? "停止中" : "停止"}
+        </button>
       </div>
     </div>
   );

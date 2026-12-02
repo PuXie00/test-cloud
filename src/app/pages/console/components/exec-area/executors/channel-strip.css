@@ -1,8 +1,8 @@
-/* Each channel keeps the same header, cue rows, fader travel and action key. */
+/* Keep both key pairs and the fader travel aligned across all twelve channels. */
 .channel-strip {
   --phase-color: var(--muted-foreground);
   display: grid;
-  grid-template-rows: 40px 70px minmax(0, 1fr) 86px 40px;
+  grid-template-rows: 40px 70px 44px minmax(0, 1fr) 40px;
   container-type: inline-size;
   min-width: 0;
   min-height: 0;
@@ -179,15 +179,22 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   height: 2px;
   background: var(--background);
 }
-.channel-strip-action, .channel-strip-action > button { width: 100%; min-width: 0; }
-.channel-strip-shortcuts { min-width: 0; min-height: 0; padding-bottom: 4px; }
+.channel-strip-navigation, .channel-strip-action {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  min-width: 0;
+}
+.channel-strip-navigation { padding-top: 4px; }
 .channel-main-key, .channel-menu-row, .channel-step-button {
   display: flex;
   height: 40px;
   align-items: center;
   border-radius: 3px;
 }
-.channel-main-key { justify-content: center; gap: 4px; width: 100%; font-size: 13px; font-weight: 650; }
+.channel-main-key { justify-content: center; gap: 3px; min-width: 0; white-space: nowrap; font-size: 13px; font-weight: 650; }
+.channel-browse-key { background: var(--accent); color: var(--foreground); font-weight: 500; }
+.channel-browse-key:enabled:hover { background: var(--muted); }
 .channel-menu-row { width: 100%; justify-content: space-between; padding: 0 8px; font-size: 13px; }
 .channel-step-button { width: 40px; justify-content: center; }
 .channel-main-key:disabled, .channel-menu-row:disabled, .channel-step-button:disabled { opacity: .45; }
@@ -196,6 +203,10 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 .channel-strip-empty .channel-strip-heading { color: var(--muted-foreground); }
 .channel-strip-empty .channel-strip-number { background: transparent; color: var(--muted-foreground); }
 .channel-empty-mark { grid-row: 2 / -1; place-self: center; color: var(--border); }
+@container (max-width: 122px) {
+  .channel-main-key { font-size: 12px; }
+  .channel-main-key > svg { display: none; }
+}
 @container (max-width: 112px) {
   .channel-strip-heading { gap: 3px; }
   .channel-strip-heading > svg { width: 13px; }

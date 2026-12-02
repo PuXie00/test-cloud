@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { usePermissions } from "@/app/auth/permissions";
 import { cn } from "@/app/components/ui/utils";
 import {
   capturePreparedPoses,
@@ -16,7 +17,7 @@ import { hasUncoupledSequenceMember, sequenceObjectIds } from "@/app/project/act
 import { resolveMotionLaunchBlock } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { sequenceTotalMs } from "../../hooks/action-card-seed";
-import { canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
+import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
 import { useExecCards } from "../../hooks/use-exec-cards";
@@ -93,8 +94,9 @@ const reportSequenceResult = (result: { toast: "warning" | "error"; message: str
 };
 
 export const ExecArea = ({ className }: ExecAreaProps) => {
-  const { faderSlots, nextFaderSlot, slotForProgramItem, occupiedSlotForSequence, setSlotBusy, setSlotRunning, syncRunningSlots, markSlotReady, clearSlotReady } =
+  const { faderSlots, adjacentFaderSlot, preparedSlotForChannel, invalidateSlotReady, slotForProgramItem, occupiedSlotForSequence, setSlotBusy, setSlotRunning, syncRunningSlots, markSlotReady, clearSlotReady } =
     useExecutorSlots();
+  const canRun = usePermissions().can("control.run");
   const { cards, launch, close } = useExecCards();
   const { selectChannelEntry } = useProgram();
   const { currentProject } = useProject();
@@ -103,8 +105,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const { stopPreview } = useSequencePreview();
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
+  const liveControl = useRef({ projectId: currentProject?.id, canRun, faderSlots, cards });
+  liveControl.current = { projectId: currentProject?.id, canRun, faderSlots, cards };
   const poseConfirmLockRef = useRef(false);
-  const releasedForNext = useRef(new Set<string>());
+  const releasedForPreparation = useRef(new Set<string>());
   const pendingKeys = useRef(new Set<string>());
   const acquireSlots = (...keys: string[]): boolean => {
     if (keys.some((key) => pendingKeys.current.has(key))) return false;
@@ -122,8 +126,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   };
 
   useEffect(() => {
-    for (const id of releasedForNext.current) {
-      if (!cards.some((card) => card.id === id && isExecCardAtRest(card))) releasedForNext.current.delete(id);
+    for (const id of releasedForPreparation.current) {
+      if (!cards.some((card) => card.id === id && isExecCardAtRest(card))) releasedForPreparation.current.delete(id);
     }
   }, [cards]);
 
@@ -159,16 +163,29 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   }, [cards, syncRunningSlots]);
 
   const slotForItem = slotForProgramItem;
-  const sequenceClaimed = (sequenceId: number, itemKey: string, ownCardId?: string) =>
-    occupiedSlotForSequence(sequenceId, itemKey) ||
+  const sequenceClaimed = (sequenceId: number, itemKey: string, ownCardId?: string, replacingPreparedKey?: string) =>
+    occupiedSlotForSequence(sequenceId, itemKey, replacingPreparedKey) ||
     cards.some((card) => card.id !== ownCardId && execCardActionId(card) === sequenceId);
 
+  const cardsInChannel = (slot: FaderSlotState) => cards.filter(card => {
+    if (card.source.kind !== "fader") return false;
+    const origin = slotForItem(card.source.itemKey);
+    return origin?.chapterId === slot.chapterId && origin.index === slot.index;
+  });
+
+  const handleNavigateChannel = (index: number, direction: -1 | 1) => {
+    const from = faderSlots[index];
+    if (!canRun || !from || from.isBusy || pendingKeys.current.has(from.itemKey) || poseDialog || preparedPoseAlert) return;
+    const attached = cardsInChannel(from);
+    if (attached.some(blocksChannelNavigation) || (from.phase === "running" && !attached.length)) return;
+    const target = adjacentFaderSlot(from, direction);
+    if (!target?.entryId || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
+    if (from.phase === "ready") invalidateSlotReady(from.itemKey);
+    selectChannelEntry(from.chapterId, index, target.entryId);
+  };
+
   // 只依赖槽上的序列 id：推子一动 faderSlots 就变，不能每次都重跑就近搜索
-  const dialogCard = cards.find((card) => card.id === poseDialog?.cardId);
-  const dialogOrigin = dialogCard?.source.kind === "fader" ? slotForItem(dialogCard.source.itemKey) : undefined;
-  const dialogSlot = poseDialog?.intent === "next" || poseDialog?.intent === "prepare-next"
-    ? dialogCard && dialogOrigin && isExecCardAtRest(dialogCard) ? nextFaderSlot(dialogOrigin) : undefined
-    : faderSlots.find((slot) => slot.itemKey === poseDialog?.itemKey);
+  const dialogSlot = faderSlots.find((slot) => slot.itemKey === poseDialog?.itemKey);
   const dialogSlotSequenceId = dialogSlot?.itemKey === poseDialog?.itemKey ? dialogSlot?.sequence?.id : undefined;
   const entryRequest = useMemo((): StartEntryRequest | null => {
     if (!poseDialog) return null;
@@ -198,6 +215,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   useEffect(() => {
     if (poseDialog && !entryRequest) setPoseDialog(null);
   }, [poseDialog, entryRequest]);
+
+  useEffect(() => {
+    if (preparedPoseAlert && !faderSlots.some(slot =>
+      slot.itemKey === preparedPoseAlert.itemKey && slot.phase === "ready" && slot.sequence?.id === preparedPoseAlert.sequenceId,
+    )) setPreparedPoseAlert(null);
+  }, [preparedPoseAlert, faderSlots]);
 
   /**
    * 准备一个推子槽；成功后槽显示“已准备”，推子按调速范围封顶。
@@ -303,78 +326,52 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return true;
   };
 
-  const beginReady = (
-    itemKey: string,
-    sequenceId: number,
-    startPlan: NearestStartPlan | null,
-    options: ReadySlotOptions,
-  ) => {
-    if (!currentProject?.document) return;
-    if (!acquireSlots(itemKey)) return;
-    void (async () => {
-      try {
-        await readySlot(itemKey, sequenceId, startPlan, options);
-      } finally {
-        releaseSlots(itemKey);
-      }
-    })();
-  };
-
-  /**
-   * 任务卡的“下一条”：在下一条序列所在的推子槽上把准备和 GO 连着做，
-   * 槽的状态（已准备、启动）和手动操作该槽时一致。
-   * 必须先释放上一条动作再准备：释放指令会停掉同一批物体，放在准备之后会把刚准备好的下一条一起停掉
-   * （表现为回起始点没有执行、GO 后动作在跑但模型不动）。
-   */
-  const readyThenGoNext = (
-    cardId: string,
-    slot: FaderSlotState,
-    sequenceId: number,
-    startPlan: NearestStartPlan | null,
-    prepareOnly: boolean,
-  ) => {
+  // 停点仍属于旧任务，浏览不动它。只有显式准备成功，才将本路交给新条目。
+  const beginReady = async (slot: FaderSlotState, sequenceId: number, startPlan: NearestStartPlan | null, cardId?: string | null) => {
     const document = currentProject?.document;
-    if (!document) return;
-    const card = cards.find((entry) => entry.id === cardId);
-    if (!card || !isExecCardAtRest(card) || card.plcActive || card.source.kind !== "fader" || !slot.entryId) return;
-    const sourceKey = card.source.itemKey;
-    const entryId = slot.entryId;
-    if (!acquireSlots(sourceKey, slot.itemKey)) return;
-    void (async () => {
-      try {
-        if (card.sequenceHandle && !card.emergencyStopped && !releasedForNext.current.has(cardId)) {
-          const released = await releaseSequence({
-            actionId: card.sequenceHandle.actionId,
-            trajectoryMode: card.trajectoryMode === true,
-            deviceId: card.sequenceHandle.deviceId ?? [],
-          });
-          if (!released.ok) {
-            reportSequenceResult(released);
-            return;
-          }
-          releasedForNext.current.add(cardId);
-        }
-        const readied = await readySlot(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot));
-        if (!readied) return;
-        if (!prepareOnly && !(await goSlot(slot, sequenceId, startPlan, readied))) {
-          const target = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-          if (target) {
-            const canceled = await cancelPreparedSequence({
-              actionId: sequenceId, trajectoryMode: target.trajectoryMode === true, deviceId: [...sequenceObjectIds(target)],
-            });
-            if (canceled.ok) clearSlotReady(slot.itemKey);
-            else reportSequenceResult(canceled);
-          }
-          return;
-        }
-        // PLC 可用同一个 actionId 播放相邻两次引用，launch 会复用原卡片。
-        if (prepareOnly || execCardActionId(card) !== sequenceId) close(cardId, { release: false });
-        releasedForNext.current.delete(cardId);
-        selectChannelEntry(slot.chapterId, slot.index, entryId);
-      } finally {
-        releaseSlots(sourceKey, slot.itemKey);
+    const channelCards = cardsInChannel(slot);
+    const previous = channelCards[0];
+    if (!canRun || !document || channelCards.length > 1 || (previous?.id ?? null) !== (cardId ?? null)) return;
+    if (previous && blocksChannelNavigation(previous)) return;
+    const held = preparedSlotForChannel(slot);
+    if (sequenceClaimed(sequenceId, slot.itemKey, previous?.id, held?.itemKey)) return;
+    const keys = new Set([slot.itemKey]);
+    if (held) keys.add(held.itemKey);
+    if (previous?.source.kind === "fader") keys.add(previous.source.itemKey);
+    if (!acquireSlots(...keys)) return;
+    try {
+      if (held?.sequence) {
+        const heldId = held.sequence.id;
+        const authored = document.motion.actionSequences.find(entry => entry.id === heldId);
+        if (!authored) return;
+        const result = await cancelPreparedSequence({
+          actionId: authored.id, trajectoryMode: authored.trajectoryMode === true, deviceId: [...sequenceObjectIds(authored)],
+        });
+        if (!result.ok) { reportSequenceResult(result); return; }
+        clearSlotReady(held.itemKey);
       }
-    })();
+      // 释放会停掉同一批物体，所以必须在准备前做。失败重试不重复释放，用户仍可回到停点继续。
+      if (previous?.sequenceHandle && !releasedForPreparation.current.has(previous.id)) {
+        const released = await releaseSequence({
+          actionId: previous.sequenceHandle.actionId,
+          trajectoryMode: previous.trajectoryMode === true,
+          deviceId: previous.sequenceHandle.deviceId ?? [],
+        });
+        if (!released.ok) { reportSequenceResult(released); return; }
+        releasedForPreparation.current.add(previous.id);
+      }
+      // 操作员可能在等待解除旧占用时切换工程、章节，或执行总停止。
+      const live = liveControl.current;
+      if (!live.canRun || live.projectId !== currentProject?.id || live.faderSlots[slot.index]?.itemKey !== slot.itemKey) return;
+      if (previous && !live.cards.some(card => card.id === previous.id && !blocksChannelNavigation(card))) return;
+      const ready = await readySlot(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot));
+      if (ready && previous) {
+        close(previous.id, { release: false });
+        releasedForPreparation.current.delete(previous.id);
+      }
+    } finally {
+      releaseSlots(...keys);
+    }
   };
 
   /**
@@ -424,12 +421,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   };
 
   const handleConfirmEntry = (plan: NearestStartPlan) => {
-    if (!poseDialog || !entryRequest) return;
+    if (!canRun || !poseDialog || !entryRequest) return;
     if (poseConfirmLockRef.current) return;
     const slot = dialogSlot;
     if (!slot || slot.isBusy) return;
     if (poseDialog.intent !== "fader" && !poseDialog.cardId) return;
-    if (sequenceClaimed(poseDialog.sequenceId, slot.itemKey, poseDialog.cardId ?? undefined)) {
+    if (sequenceClaimed(poseDialog.sequenceId, slot.itemKey, poseDialog.cardId ?? undefined, preparedSlotForChannel(slot)?.itemKey)) {
       toast.warning("该动作已由其他任务占用");
       setPoseDialog(null);
       return;
@@ -448,17 +445,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return;
     }
     poseConfirmLockRef.current = true;
-    const { itemKey, sequenceId, cardId } = poseDialog;
+    const { sequenceId, cardId } = poseDialog;
     setPoseDialog(null);
-    if ((poseDialog.intent === "next" || poseDialog.intent === "prepare-next") && cardId) {
-      readyThenGoNext(cardId, slot, sequenceId, plan, poseDialog.intent === "prepare-next");
-      return;
-    }
     if (poseDialog.intent === "rerun" && cardId) {
       rerunOnSlot(cardId, slot, sequenceId, plan, poseDialog.reverse);
       return;
     }
-    beginReady(itemKey, sequenceId, plan, slotReadyOptions(slot));
+    void beginReady(slot, sequenceId, plan, cardId);
   };
 
   const openEntryDialog = (
@@ -479,10 +472,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
    */
   const handleRerun = (cardId: string, intent: RerunIntent) => {
     const card = cards.find((entry) => entry.id === cardId);
-    if (!card || !canRerunExecCard(card) || card.sequenceId === undefined || poseDialog) return;
+    if (!canRun || !card || !canRerunExecCard(card) || card.sequenceId === undefined || poseDialog) return;
     const sequenceId = card.sequenceId;
     const slot = card.source.kind === "fader" ? slotForItem(card.source.itemKey) : undefined;
-    if (!slot || slot.sequence?.id !== sequenceId) {
+    if (!slot || slot.sequence?.id !== sequenceId || faderSlots[slot.index]?.itemKey !== slot.itemKey) {
       toast.warning("请切换到该任务所属章节再操作");
       return;
     }
@@ -534,55 +527,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     rerunOnSlot(cardId, slot, sequenceId, startPlan, reverse);
   };
 
-  const handleNextSequence = (cardId: string, prepareOnly = false) => {
-    const card = cards.find((entry) => entry.id === cardId);
-    if (!card || !isExecCardAtRest(card) || card.sequenceId === undefined || poseDialog) return;
-    if (card.source.kind !== "fader" || card.plcActive || card.emergencyStopped) return;
-    const origin = slotForItem(card.source.itemKey);
-    if (!origin || origin.isBusy || origin.sequence?.id !== card.sequenceId) return;
-    const slot = nextFaderSlot(origin);
-    if (!slot?.sequence || slot.isBusy || slot.phase === "running") return;
-    const sequenceId = slot.sequence.id;
-    if (sequenceClaimed(sequenceId, slot.itemKey, cardId)) {
-      toast.warning("该动作已由其他任务占用");
-      return;
-    }
-    const document = currentProject?.document;
-    const issue = resolveMotionLaunchBlock(document, "sequence", sequenceId);
-    if (issue) {
-      toast.warning(issue.message);
-      return;
-    }
-    if (!document) return;
-    const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    if (authored && hasUncoupledSequenceMember(authored, coupledObjectIds)) {
-      toast.warning("未耦合");
-      return;
-    }
-    // 下一条槽即使已准备也要重新准备：释放上一条会把它的准备一起停掉
-    let startPlan: NearestStartPlan | null = null;
-    if (authored) {
-      const gate = evaluateStartGate({
-        sequence: authored,
-        objects: document.setup.controlledObjects,
-        motors: document.setup.motors,
-        telemetryByObjectId,
-        ...slot.runOptions,
-      });
-      if (needsEntryDialog(gate, "next")) {
-        openEntryDialog(
-          { intent: prepareOnly ? "prepare-next" : "next", itemKey: slot.itemKey, cardId, sequenceId, reverse: slot.runOptions.reverse },
-          slot.runOptions,
-        );
-        return;
-      }
-      if (gate.status === "at-start") startPlan = gate.plan;
-    }
-    readyThenGoNext(cardId, slot, sequenceId, startPlan, prepareOnly);
-  };
 
   /** 推子槽 Ready：按槽的就近 / 反向开关判断，需要时先弹接入点选择 */
-  const readyFromSlot = (slot: FaderSlotState, sequenceId: number) => {
+  const readyFromSlot = (slot: FaderSlotState, sequenceId: number, cardId?: string) => {
     if (poseDialog) return;
     const document = currentProject?.document;
     if (!document) return;
@@ -598,21 +545,25 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       });
       if (needsEntryDialog(gate, "fader")) {
         openEntryDialog(
-          { intent: "fader", itemKey: slot.itemKey, cardId: null, sequenceId, reverse: slot.runOptions.reverse },
+          { intent: "fader", itemKey: slot.itemKey, cardId: cardId ?? null, sequenceId, reverse: slot.runOptions.reverse },
           slot.runOptions,
         );
         return;
       }
       if (gate.status === "at-start") startPlan = gate.plan;
     }
-    beginReady(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot));
+    void beginReady(slot, sequenceId, startPlan, cardId);
   };
 
   const handleTriggerSequence = (slotIndex: number, sequenceId: number) => {
     const slot = faderSlots[slotIndex];
     const sequence = slot?.sequence;
-    if (!slot || sequence?.id !== sequenceId || slot.isBusy || pendingKeys.current.has(slot.itemKey) || slot.phase === "running") return;
-    if (sequenceClaimed(sequenceId, slot.itemKey)) {
+    if (!canRun || !slot || sequence?.id !== sequenceId || slot.isBusy || pendingKeys.current.has(slot.itemKey) || poseDialog || preparedPoseAlert) return;
+    const channelCards = cardsInChannel(slot);
+    const prior = channelCards[0];
+    if (channelCards.length > 1 || (prior && blocksChannelNavigation(prior))) return;
+    if (slot.phase === "running" && (!prior || prior.status !== "completed")) return;
+    if (sequenceClaimed(sequenceId, slot.itemKey, prior?.id, preparedSlotForChannel(slot)?.itemKey)) {
       toast.warning("该动作已由其他任务占用");
       return;
     }
@@ -657,13 +608,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return;
     }
 
-    readyFromSlot(slot, sequenceId);
+    readyFromSlot(slot, sequenceId, prior?.id);
   };
 
   /** 主动取消准备：先通知 PLC，成功后再清掉该节目项的已准备 */
   const handleCancelReady = (itemKey: string) => {
     const slot = slotForItem(itemKey);
-    if (!slot || slot.isBusy || slot.phase !== "ready" || !acquireSlots(itemKey)) return;
+    if (!canRun || !slot || slot.isBusy || (slot.phase !== "ready" && !slot.hasHeldPreparation) || !acquireSlots(itemKey)) return;
     const sequenceId = slot.sequence?.id;
     const authored = currentProject?.document?.motion.actionSequences.find(
       (entry) => entry.id === sequenceId,
@@ -691,9 +642,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
 
   /** 准备后设备被移动过：撤掉准备，按现在的位置重新走 Ready（需要时弹接入点选择） */
   const handleReprepare = (alert: PreparedPoseAlert) => {
-    if (pendingKeys.current.has(alert.itemKey)) return;
+    if (!canRun || pendingKeys.current.has(alert.itemKey)) return;
     setPreparedPoseAlert(null);
-    clearSlotReady(alert.itemKey);
+    invalidateSlotReady(alert.itemKey);
     const slot = slotForItem(alert.itemKey);
     if (!slot || slot.isBusy || slot.sequence?.id !== alert.sequenceId) return;
     readyFromSlot(slot, alert.sequenceId);
@@ -712,7 +663,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         <Executors
           onTriggerSequence={handleStableTriggerSequence}
           onCancelReady={handleCancelReady}
-          onNextSequence={handleNextSequence}
+          onNavigateChannel={handleNavigateChannel}
           onContinue={(cardId) => handleRerun(cardId, "continue")}
           onReverseBack={(cardId) => handleRerun(cardId, "reverse-back")}
         />
