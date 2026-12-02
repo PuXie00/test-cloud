@@ -296,120 +296,28 @@
         "values": []
       }
     ],
-    "stateAttributes": [
-      {
-        "id": "axisStatus",
-        "type": "basic",
-        "label": "轴状态",
-        "addr": "0x000C",
-        "dataType": "enum",
-        "byteLength": 1,
-        "unit": "",
-        "scale": 1,
-        "display": true,
-        "values": [
-          [
-            0,
-            "断电"
-          ],
-          [
-            1,
-            "错误"
-          ],
-          [
-            2,
-            "静止"
-          ],
-          [
-            3,
-            "运动"
-          ]
-        ]
-      },
-      {
-        "id": "actualPosition",
-        "type": "basic",
-        "label": "实际位置",
-        "addr": "0x000D",
-        "dataType": "int32",
-        "byteLength": 4,
-        "unit": "mm",
-        "scale": 0.01,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "actualSpeed",
-        "type": "basic",
-        "label": "实际速度",
-        "addr": "0x000E",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "mm/s",
-        "scale": 0.1,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "actualLoadRate",
-        "type": "basic",
-        "label": "负载率",
-        "addr": "0x000F",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "%",
-        "scale": 0.1,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "actualTemperature",
-        "type": "basic",
-        "label": "温度",
-        "addr": "0x0010",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "degC",
-        "scale": 1,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "actualTorque",
-        "type": "basic",
-        "label": "力矩",
-        "addr": "0x0011",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "",
-        "scale": 1,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "actualWeight",
-        "type": "variable",
-        "label": "称重",
-        "addr": "0x0012",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "",
-        "scale": 1,
-        "display": true,
-        "values": []
-      },
-      {
-        "id": "driveAlarmCode",
-        "type": "basic",
-        "label": "驱动报警码",
-        "addr": "0x0013",
-        "dataType": "uint16",
-        "byteLength": 2,
-        "unit": "",
-        "scale": 1,
-        "display": true,
-        "values": []
-      }
+    "stateAttributes":  [
+      { "id": "deviceId",                  "type": "basic",     "label": "设备ID",                      "addr": "0x0008",  "dataType": "uint16",  "byteLength": 2,  "unit": "",      "scale": 1,     "display": false,  "min": 0,            "max": 65535,       "values": [] },
+      { "id": "axisStatus",                "type": "basic",     "label": "轴状态",                      "addr": "0x000C",  "dataType": "enum",    "byteLength": 1,  "unit": "",      "scale": 1,     "display": true,                                            "values": [[0, "断电"], [1, "错误"], [2, "静止"], [3, "运动"]] },
+      { "id": "actualPosition",            "type": "basic",     "label": "实际位置",                    "addr": "0x000D",  "dataType": "int32",   "byteLength": 4,  "unit": "mm",    "scale": 0.01,  "display": true,                                            "values": [] },
+      { "id": "actualSpeed",               "type": "basic",     "label": "实际速度",                    "addr": "0x000E",  "dataType": "int16",   "byteLength": 2,  "unit": "mm/s",  "scale": 0.1,   "display": true,                                            "values": [] },
+      { "id": "actualLoadRate",            "type": "basic",     "label": "负载率",                      "addr": "0x000F",  "dataType": "uint16",  "byteLength": 2,  "unit": "%",     "scale": 0.1,   "display": true,                                            "values": [] },
+      { "id": "actualTemperature",         "type": "basic",     "label": "温度",                        "addr": "0x0010",  "dataType": "uint16",  "byteLength": 2,  "unit": "degC",  "scale": 1,     "display": true,                                            "values": [] },
+      { "id": "actualTorque",              "type": "basic",     "label": "力矩",                        "addr": "0x0011",  "dataType": "int16",   "byteLength": 2,  "unit": "",      "scale": 1,     "display": true,                                            "values": [] },
+      { "id": "actualWeight",              "type": "variable",  "label": "称重",                        "addr": "0x0012",  "dataType": "int16",   "byteLength": 2,  "unit": "",      "scale": 1,     "display": true,                                            "values": [] },
+      { "id": "driveAlarmCode",            "type": "basic",     "label": "驱动报警码",                  "addr": "0x0013",  "dataType": "uint16",  "byteLength": 2,  "unit": "",      "scale": 1,     "display": true,                                            "values": [] },
+      { "id": "totalPowerOnTime",          "type": "basic",     "label": "累计上电时间",                "addr": "0x001E",  "dataType": "uint32",  "byteLength": 4,  "unit": "s",     "scale": 1,     "display": true,   "min": 0,            "max": 4294967295,  "values": [] },
+      { "id": "HoistId",                   "type": "basic",     "label": "葫芦ID",                      "addr": "0x001F",  "dataType": "uint32",  "byteLength": 4,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 4294967295,  "values": [] },
+      { "id": "slaveID",                   "type": "basic",     "label": "分控ID",                      "addr": "0x0020",  "dataType": "uint32",  "byteLength": 4,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 4294967295,  "values": [] },
+      { "id": "ioInputState",              "type": "basic",     "label": "IO输入状态",                  "addr": "0x0021",  "dataType": "uint32",  "byteLength": 4,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 4294967295,  "values": [] },
+      { "id": "ioOutputState",             "type": "basic",     "label": "IO输出状态",                  "addr": "0x0022",  "dataType": "uint32",  "byteLength": 4,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 4294967295,  "values": [] },
+      { "id": "motorPhaseCurrent",         "type": "basic",     "label": "电机相电流",                  "addr": "0x0023",  "dataType": "uint16",  "byteLength": 2,  "unit": "A",     "scale": 0.1,   "display": true,   "min": 0,            "max": 65535,       "values": [] },
+      { "id": "driveStatusWord",           "type": "basic",     "label": "驱动状态原始字",              "addr": "0x0024",  "dataType": "uint16",  "byteLength": 2,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 65535,       "values": [] },
+      { "id": "positionFollowingError",    "type": "basic",     "label": "实际位置跟随误差",            "addr": "0x0025",  "dataType": "int32",   "byteLength": 4,  "unit": "mm",    "scale": 0.01,  "display": true,   "min": -2147483648,  "max": 2147483647,  "values": [] },
+      { "id": "dcBusVoltage",              "type": "basic",     "label": "主回路直流母线电压",          "addr": "0x0026",  "dataType": "uint16",  "byteLength": 2,  "unit": "V",     "scale": 0.1,   "display": true,   "min": 0,            "max": 65535,       "values": [] },
+      { "id": "controlBusVoltage",         "type": "basic",     "label": "控制回路电源电压",            "addr": "0x0027",  "dataType": "uint16",  "byteLength": 2,  "unit": "V",     "scale": 0.1,   "display": true,   "min": 0,            "max": 65535,       "values": [] },
+      { "id": "ethercatNetworkLinkState",  "type": "basic",     "label": "EtherCAT网络状态及链路状态",  "addr": "0x0028",  "dataType": "uint16",  "byteLength": 2,  "unit": "",      "scale": 1,     "display": true,   "min": 0,            "max": 65535,       "values": [] },
+      { "id": "commandSpeed",              "type": "basic",     "label": "当前指令速度",                "addr": "0x0029",  "dataType": "int16",   "byteLength": 2,  "unit": "mm/s",  "scale": 0.1,   "display": true,   "min": -32768,       "max": 32767,       "values": [] }
     ]
   },
   "Operation": [
@@ -1345,6 +1253,32 @@
             }
           ]
         }
+      ],
+      "display": false,
+      "confirmationLevel": "none",
+      "preconditions": []
+    },
+    {
+      "id": "readAxisDiagnosticsPolling",
+      "label": "轮询读取单轴诊断信息",
+      "transport": "udp",
+      "type": "formButton",
+      "group": "statusQuery",
+      "addr": "0x0031",
+      "param": [
+        {"id": "deviceId"}
+      ],
+      "response": [
+        {"id": "deviceId"},
+        {"id": "ioInputState"},
+        {"id": "ioOutputState"},
+        {"id": "motorPhaseCurrent"},
+        {"id": "driveStatusWord"},
+        {"id": "positionFollowingError"},
+        {"id": "dcBusVoltage"},
+        {"id": "controlBusVoltage"},
+        {"id": "ethercatNetworkLinkState"},
+        {"id": "commandSpeed"}
       ],
       "display": false,
       "confirmationLevel": "none",

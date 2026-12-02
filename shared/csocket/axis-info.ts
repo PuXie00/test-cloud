@@ -20,7 +20,7 @@ const isSameAxisInfo = (prev: AxisInfo | undefined, next: AxisInfo): boolean => 
   return true;
 };
 
-const parseAxisItem = (raw: unknown): AxisInfo | null => {
+export const parseAxisItem = (raw: unknown): AxisInfo | null => {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
   if (!isFiniteNumber(item.deviceId)) return null;

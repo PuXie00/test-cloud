@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { DisplayAttribute } from "@shared/config";
 import { cn } from "@/app/components/ui/utils";
 import { MotorStatusBadge } from "../build-debug/motor-status-badge";
+import { resolveSelectionMode, type SelectionMode } from "../../hooks/selection-range";
 import { motorRuntimeStatusFromLive, type MotorRuntimeStatus } from "./monitor-status";
 import {
   getExtendedStateAttrs,
@@ -26,6 +27,7 @@ const numericColumn = (
 
 const fixedColumns: MotorColumn[] = [
   numericColumn("id", "ID"),
+  { key: "name", label: "名称", value: motor => motor.displayName },
   { key: "status", label: "状态", value: motor => statusPriority[motorRuntimeStatusFromLive(motor)] },
   numericColumn("actualPosition", "位置"),
   numericColumn("actualSpeed", "速度"),
@@ -48,9 +50,11 @@ type MotorMonitorTableProps = {
   motors: MotorMonitorSnapshot[];
   sort: MonitorSort;
   onSort: (key: string) => void;
+  selectedIds: readonly number[];
+  onSelect: (id: number, mode: SelectionMode, visibleIds: readonly number[]) => void;
 };
 
-export const MotorMonitorTable = ({ motors, sort, onSort }: MotorMonitorTableProps) => {
+export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect }: MotorMonitorTableProps) => {
   const [catalogReady, setCatalogReady] = useState(false);
 
   useEffect(() => {
@@ -74,6 +78,8 @@ export const MotorMonitorTable = ({ motors, sort, onSort }: MotorMonitorTablePro
     const column = columns.find(item => item.key === sort?.key);
     return column ? sortMonitorRows(motors, sort, column.value) : motors;
   }, [columns, motors, sort]);
+  const visibleIds = useMemo(() => rows.map(motor => motor.id), [rows]);
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   return (
     <table className="w-full min-w-[720px] border-collapse text-body-sm">
@@ -95,7 +101,19 @@ export const MotorMonitorTable = ({ motors, sort, onSort }: MotorMonitorTablePro
         {rows.map((motor, index) => (
           <tr
             key={motor.id}
-            className={index % 2 === 0 ? "bg-input-background" : "bg-accent/40"}
+            tabIndex={0}
+            aria-selected={selected.has(motor.id)}
+            onClick={event => onSelect(motor.id, resolveSelectionMode(event), visibleIds)}
+            onKeyDown={event => {
+              if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+              event.preventDefault();
+              onSelect(motor.id, resolveSelectionMode(event), visibleIds);
+            }}
+            className={cn(
+              "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              index % 2 === 0 ? "bg-input-background" : "bg-accent/40",
+              selected.has(motor.id) && "border-l-2 border-primary bg-accent",
+            )}
           >
             {columns.map(column => {
               if (column.key === "status") {
@@ -111,10 +129,23 @@ export const MotorMonitorTable = ({ motors, sort, onSort }: MotorMonitorTablePro
                   key={column.key}
                   className={cn(
                     "px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground",
-                    column.key === "id" && "text-foreground",
+                    (column.key === "id" || column.key === "name") && "whitespace-nowrap text-foreground",
                     column.key === "driveAlarmCode" && !!value && "text-destructive",
                   )}
                 >
+                  {column.key === "id" && (
+                    <input
+                      type="checkbox"
+                      className="mr-2 cursor-pointer align-middle accent-primary"
+                      checked={selected.has(motor.id)}
+                      aria-label={`选择电机 ${motor.id} ${motor.displayName}`}
+                      onClick={event => event.stopPropagation()}
+                      onChange={event => {
+                        const range = event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey;
+                        onSelect(motor.id, range ? "range" : "toggle", visibleIds);
+                      }}
+                    />
+                  )}
                   {typeof value === "string" ? value : formatMonitorNullableNumber(value ?? null)}
                 </td>
               );

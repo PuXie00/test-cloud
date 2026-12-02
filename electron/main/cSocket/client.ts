@@ -1,5 +1,6 @@
 import WebSocket from 'ws'
 import { buildEnvelope, parseEnvelope } from '../../../shared/csocket/codec'
+import { AXIS_DETAIL_QUERY } from '../../../shared/csocket/axis-detail'
 import type {
   BuildEnvelopeInput,
   CppAckResult,
@@ -234,7 +235,9 @@ export class CppSocketClient {
     try {
       const text = JSON.stringify(envelope)
       // 热备传整份工程、模型文件时单条接近 1 MB，日志只留开头
-      console.log('send', text.length > 2000 ? `${text.slice(0, 2000)}…(${text.length} chars)` : text)
+      if (envelope.OptCmd !== AXIS_DETAIL_QUERY) {
+        console.log('send', text.length > 2000 ? `${text.slice(0, 2000)}…(${text.length} chars)` : text)
+      }
       this.socket.send(text)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)

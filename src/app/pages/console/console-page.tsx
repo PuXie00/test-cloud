@@ -87,13 +87,14 @@ const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
 const ProgramScopedProviders = ({ children }: { children: ReactNode }) => {
   const { pageItems, setItemRunOptions } = useProgram();
   const { currentProject } = useProject();
+  const sequences = currentProject?.document?.motion.actionSequences;
   const sequenceFingerprints = useMemo(() => {
     const fingerprints: Record<number, string> = {};
-    for (const sequence of currentProject?.document.motion.actionSequences ?? []) {
+    for (const sequence of sequences ?? []) {
       fingerprints[sequence.id] = sequenceReadyFingerprint(sequence);
     }
     return fingerprints;
-  }, [currentProject?.document.motion.actionSequences]);
+  }, [sequences]);
   const handleSlotRunOptionsChange = useCallback(
     (chapterId: string, itemIndex: number, runOptions: SlotRunOptions) => {
       setItemRunOptions(chapterId, itemIndex, compactSlotRunOptions(runOptions));

@@ -25,6 +25,8 @@ import {
 } from '../../../shared/csocket/plc-master-status'
 import { AxisInfoStore, axisMotionDownloadBlock, type AxisInfo } from '../../../shared/csocket/axis-info'
 import { ModelInfoStore, type ModelInfo } from '../../../shared/csocket/model-info'
+import { AXIS_DETAIL_ACK_TIMEOUT_MS, AXIS_DETAIL_QUERY, type AxisDetailFrame } from '../../../shared/csocket/axis-detail'
+import { AxisDetailPolling, isAxisDiagnosticPush } from './axis-detail-polling'
 import {
   isLicenseNoReply,
   LICENSE_TIMEOUTS,
@@ -184,11 +186,13 @@ export class CsocketApiService {
   private readonly plcMasterStatus = new PlcMasterStatusStore()
   private readonly broadcast: (channel: string, payload: unknown) => void = broadcast
   private statusSink: CsocketStatusSink | null = null
+  private readonly axisDetail = new AxisDetailPolling(deviceId => this.readAxisDiagnosticsPolling(deviceId))
   private readonly modelInfo = new ModelInfoStore(() => {
     this.broadcast(CSOCKET_CHANNELS.readModelInfoPolling, EMPTY_POLLING_ACK)
     this.statusSink?.clear('objects')
   })
   private readonly axisInfo = new AxisInfoStore(() => {
+    this.axisDetail.clearSource('base')
     this.broadcast(CSOCKET_CHANNELS.readAxisInfoPolling, EMPTY_POLLING_ACK)
     this.statusSink?.clear('motors')
   })
@@ -249,6 +253,10 @@ export class CsocketApiService {
     return { success: true, data: this.axisInfo.snapshot() }
   }
 
+  setAxisDetailSelection(owner: number, ids: number[], diagnosticIds: number[], deliver: (frame: AxisDetailFrame) => void): void {
+    this.axisDetail.setSelection(owner, ids, diagnosticIds, deliver)
+  }
+
   /** 授权状态只在变化时广播；渲染进程挂载 / 刷新后用它补齐 */
   getLicenseSnapshot(): LicenseAck {
     return { success: true, data: [this.license.snapshot()] }
@@ -258,6 +266,7 @@ export class CsocketApiService {
   wireClientEvents(): void {
     if (this.wired) return
     this.wired = true
+    this.axisDetail.setConnected(this.client.getStatus().state === 'connected')
 
     this.client.onMessage((payload) => {
 	//console.log('payload', JSON.stringify(payload));
@@ -297,7 +306,14 @@ export class CsocketApiService {
           this.statusSink?.models(models)
         }
       }
+      if (isAxisDiagnosticPush(envelope)) {
+        if (!envelope.projectId || !this.ctx.projectId || envelope.projectId === this.ctx.projectId) {
+          this.axisDetail.ingestDiagnosticPush(envelope)
+        }
+        return
+      }
       if (optCmd === 'Info|axis') {
+        this.axisDetail.ingestBase(msg)
         const axes = this.axisInfo.ingest(msg)
         if (axes) {
           // console.log('Info|axis', JSON.stringify(msg));
@@ -352,6 +368,7 @@ export class CsocketApiService {
     })
 
     this.client.onStatus((status) => {
+      this.axisDetail.setConnected(status.state === 'connected')
       this.statusSink?.connection(status.state)
       this.haHooks?.connection(status.state)
       if (shouldClearPlcMasterStatus(status.state)) {
@@ -416,7 +433,8 @@ export class CsocketApiService {
     const paramHeard =
       opts?.paramHeard && opts.paramHeard.length > 0 ? opts.paramHeard : undefined
     const userName = userNameEnabled ? this.ctx.userName : undefined
-    console.log('sendBuilt', id, JSON.stringify(params),)
+    const logCommand = id !== AXIS_DETAIL_QUERY
+    if (logCommand) console.log('sendBuilt', id, JSON.stringify(params))
     const sending = this.client.send(
       {
         OptCmd: id,
@@ -437,7 +455,7 @@ export class CsocketApiService {
     if (forward) this.haSent(forward, 'sent')
     return new Promise<SendData>((resolve) => {
       sending.then((result) => {
-        console.log('sendBuilt result', JSON.stringify(result))
+        if (logCommand) console.log('sendBuilt result', JSON.stringify(result))
         if(result.ok && result.data) {
           if (forward && isCppAckOk(result.data)) this.haSent(forward, 'acked')
           resolve(result.data)
@@ -496,6 +514,7 @@ export class CsocketApiService {
   openProject(items: {
     projectPath: string
   }[], opts?: CsocketSendOpts) {
+    this.axisDetail.resetProject()
     this.clearPlcMasterStatus()
     this.clearAxisModelInfo()
     const mapped = items.map((item) => ({
@@ -1047,6 +1066,10 @@ export class CsocketApiService {
   // 读取轴运动状态
   readAxisStateMotor(items: unknown[], opts?: CsocketSendOpts) {
     return this.sendBuilt('Information|readAxisState', '0x0030', items, opts)
+  }
+
+  readAxisDiagnosticsPolling(deviceId: number) {
+    return this.sendBuilt(AXIS_DETAIL_QUERY, '0x0031', [{ deviceId }], { timeoutMs: AXIS_DETAIL_ACK_TIMEOUT_MS })
   }
   // 读取轴参数
   readAxisStatusMotor(items: unknown[], opts?: CsocketSendOpts) {

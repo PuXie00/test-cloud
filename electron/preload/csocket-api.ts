@@ -2,6 +2,7 @@ import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
+import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
 import type {
   CsocketConfigureContext,
@@ -11,11 +12,7 @@ import type {
   CsocketSendOpts,
 } from '../../shared/csocket/types'
 
-type SendResult = Promise<CsocketResult<CppAckResult>>
 type MsgHandler = (msg: CppAckResult) => void
-type SendFn = (items: unknown[], opts?: CsocketSendOpts) => SendResult
-type OptionalSendFn = (items?: unknown[], opts?: CsocketSendOpts) => SendResult
-type ActionDataSaveFn = (items: ActionDataSaveItem[], opts?: CsocketSendOpts) => SendResult
 
 const onChannel = <T>(channel: string, cb: (payload: T) => void): (() => void) => {
   const listener = (_e: IpcRendererEvent, payload: T) => cb(payload)
@@ -24,14 +21,14 @@ const onChannel = <T>(channel: string, cb: (payload: T) => void): (() => void) =
 }
 
 const invokeSend =
-  (channel: string): SendFn =>
-  (items, opts) =>
-    ipcRenderer.invoke(channel, items, opts) as SendResult
+  <Result = CppAckResult, Item = unknown>(channel: string) =>
+  (items: Item[], opts?: CsocketSendOpts): Promise<Result> =>
+    ipcRenderer.invoke(channel, items, opts)
 
 const invokeOptionalSend =
-  (channel: string): OptionalSendFn =>
-  (items, opts) =>
-    ipcRenderer.invoke(channel, items, opts) as SendResult
+  (channel: string) =>
+  (items?: unknown[], opts?: CsocketSendOpts): Promise<CppAckResult> =>
+    ipcRenderer.invoke(channel, items, opts)
 
 /** preload 仅转发业务 IPC；WebSocket 连接生命周期由 main 管理 */
 export const createCsocketApi = () => ({
@@ -83,7 +80,7 @@ export const createCsocketApi = () => ({
   allStopPlc: invokeOptionalSend(CSOCKET_CHANNELS.allStopPlc),
   busResetPlc: invokeSend(CSOCKET_CHANNELS.busResetPlc),
   resetPlc: invokeOptionalSend(CSOCKET_CHANNELS.resetPlc),
-  actionStop: invokeOptionalSend(CSOCKET_CHANNELS.actionStop),
+  actionStop: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionStop),
   ruleStartPlc: invokeSend(CSOCKET_CHANNELS.ruleStartPlc),
   ruleDeletePlc: invokeOptionalSend(CSOCKET_CHANNELS.ruleDeletePlc),
   addMotorPlc: invokeSend(CSOCKET_CHANNELS.addMotorPlc),
@@ -93,10 +90,10 @@ export const createCsocketApi = () => ({
   deleteModelPlc: invokeSend(CSOCKET_CHANNELS.deleteModelPlc),
   downloadPlcInfoPlc: invokeSend(CSOCKET_CHANNELS.downloadPlcInfoPlc),
   clearConfigPlc: invokeOptionalSend(CSOCKET_CHANNELS.clearConfigPlc),
-  actionReady: invokeSend(CSOCKET_CHANNELS.actionReady) as ActionDataSaveFn,
-  actionCancelPrepare: invokeSend(CSOCKET_CHANNELS.actionCancelPrepare),
-  actionGo: invokeSend(CSOCKET_CHANNELS.actionGo),
-  actionSpeedScale: invokeSend(CSOCKET_CHANNELS.actionSpeedScale),
+  actionReady: invokeSend<CppAckResult[], ActionDataSaveItem>(CSOCKET_CHANNELS.actionReady),
+  actionCancelPrepare: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionCancelPrepare),
+  actionGo: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionGo),
+  actionSpeedScale: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionSpeedScale),
   disconnectMotionConfigPlc: invokeSend(CSOCKET_CHANNELS.disconnectMotionConfigPlc),
 
   // PLC 读取 / 状态查询
@@ -129,6 +126,9 @@ export const createCsocketApi = () => ({
     ipcRenderer.invoke(CSOCKET_CHANNELS.getModelInfoSnapshot) as Promise<CppAckResult>,
   getAxisInfoSnapshot: () =>
     ipcRenderer.invoke(CSOCKET_CHANNELS.getAxisInfoSnapshot) as Promise<CppAckResult>,
+  setAxisDetailSelection: (deviceIds: number[], diagnosticIds: number[]): Promise<void> =>
+    ipcRenderer.invoke(CSOCKET_CHANNELS.setAxisDetailSelection, deviceIds, diagnosticIds),
+  onAxisDetailFrame: (cb: (frame: AxisDetailFrame) => void) => onChannel(CSOCKET_CHANNELS.axisDetailFrame, cb),
 
   onReadMasterStatusPolling: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.readMasterStatusPolling, cb),
   onReadModelInfoPolling: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.readModelInfoPolling, cb),

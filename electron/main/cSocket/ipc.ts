@@ -11,6 +11,7 @@ import type {
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
 import type { LicenseActivateItem } from '../../../shared/csocket/license'
 import type {
+  CppAckResult,
   CsocketConfigureContext,
   CsocketSendOpts,
 } from '../../../shared/csocket/types'
@@ -54,12 +55,12 @@ async function exportCurrentProjectLog(event: IpcMainInvokeEvent): Promise<LogEx
 type ItemsHandler = (
   items: unknown[],
   opts?: CsocketSendOpts,
-) => ReturnType<CsocketApiService['openProject']>
+) => Promise<CppAckResult | CppAckResult[]>
 
 type OptionalItemsHandler = (
   items?: unknown[],
   opts?: CsocketSendOpts,
-) => ReturnType<CsocketApiService['openProject']>
+) => Promise<CppAckResult>
 
 const handleItems = (channel: string, fn: ItemsHandler) => {
   ipcMain.handle(channel, async (_e, items: unknown[], opts?: CsocketSendOpts) =>
@@ -241,7 +242,7 @@ export const registerCppSocketIpc = (api: CsocketApiService): void => {
   handleOptionalItems(CSOCKET_CHANNELS.resetPlc, (items, opts) =>
     api.resetPlc(items as Parameters<CsocketApiService['resetPlc']>[0], opts),
   )
-  handleOptionalItems(CSOCKET_CHANNELS.actionStop, (items, opts) =>
+  handleItems(CSOCKET_CHANNELS.actionStop, (items, opts) =>
     api.actionStop(items as Parameters<CsocketApiService['actionStop']>[0], opts),
   )
   handleItems(CSOCKET_CHANNELS.ruleStartPlc, (items, opts) =>
@@ -345,6 +346,22 @@ export const registerCppSocketIpc = (api: CsocketApiService): void => {
   )
   ipcMain.handle(CSOCKET_CHANNELS.getModelInfoSnapshot, () => api.getModelInfoSnapshot())
   ipcMain.handle(CSOCKET_CHANNELS.getAxisInfoSnapshot, () => api.getAxisInfoSnapshot())
+
+  const watched = new WeakSet<Electron.WebContents>()
+  ipcMain.handle(CSOCKET_CHANNELS.setAxisDetailSelection, ({ sender }, ids: number[], diagnosticIds: number[]) => {
+    const owner = sender.id
+    if (!Array.isArray(ids) || !Array.isArray(diagnosticIds)) throw new TypeError('电机选择应为数组')
+    if (!watched.has(sender)) {
+      watched.add(sender)
+      const release = () => api.setAxisDetailSelection(owner, [], [], () => {})
+      sender.on('did-navigate', release)
+      sender.on('render-process-gone', release)
+      sender.once('destroyed', release)
+    }
+    api.setAxisDetailSelection(owner, ids, diagnosticIds, frame => {
+      if (!sender.isDestroyed()) sender.send(CSOCKET_CHANNELS.axisDetailFrame, frame)
+    })
+  })
 
   // 软件授权
   handleOptionalItems(CSOCKET_CHANNELS.authLocalStatus, (items, opts) => api.authLocalStatus(items, opts))

@@ -93,6 +93,8 @@ export type MotorModelConfig = {
   configAttributes: DisplayAttribute[]
   stateAttributes: DisplayAttribute[]
   variableOperation: DisplayOperation[]
+  /** 型号描述的 Monitoring 中声明了按 deviceId 读取的 0x0031 诊断指令。 */
+  supportsAxisDiagnostics?: boolean
 }
 
 export type PlcModelConfig = {

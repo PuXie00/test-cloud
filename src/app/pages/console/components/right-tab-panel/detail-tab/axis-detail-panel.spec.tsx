@@ -1,0 +1,85 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AxisDetailPanel } from "./axis-detail-panel";
+import type { AxisDetailSample } from "./axis-detail-series";
+
+vi.mock("@/app/project/display-length-unit-provider", () => ({ useSessionDisplayLengthUnit: () => "cm" }));
+afterEach(cleanup);
+
+const axes = [{ id: 12, name: "左前" }, { id: 19, name: "右后" }];
+const now = 100_000;
+const sample = (at: number, values: Record<string, number>, source: AxisDetailSample["source"] = "diagnostic"): AxisDetailSample =>
+  ({ at, values, source });
+const series = new Map([
+  [12, [
+    sample(now - 30_001, { motorPhaseCurrent: 700 }),
+    sample(now - 501, { motorPhaseCurrent: 3.6, commandSpeed: 10 }),
+    sample(now - 100, { motorPhaseCurrent: 4.8, ioInputState: 2 ** 31 + 1, ioOutputState: 0, driveStatusWord: 23 }),
+    sample(now, { actualSpeed: 240 }, "base"),
+  ]],
+  [19, [sample(now - 501, { motorPhaseCurrent: 4 }), sample(now - 200, { motorPhaseCurrent: 6 })]],
+]);
+
+describe("multi-axis monitoring detail", () => {
+  it("opens a centered dialog with the same selection, independent speed metric and synchronized cursor", () => {
+    render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
+    const selector = screen.getByRole("combobox", { name: "趋势指标" });
+    expect(screen.getByText("近 30 秒")).toBeDefined();
+    expect(screen.getAllByLabelText(/相电流 · 电机/)).toHaveLength(2);
+    expect(screen.queryByText("700.0")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "在弹窗中查看监控详情" }));
+    const modal = within(screen.getByRole("dialog", { name: "监控详情" }));
+    fireEvent.keyDown(modal.getByRole("slider"), { key: "ArrowLeft" });
+    expect(modal.getByText("3.6 A")).toBeDefined();
+    expect(modal.getByText("4.0 A")).toBeDefined();
+    fireEvent.change(modal.getByRole("combobox"), { target: { value: "actualSpeed" } });
+    expect(modal.getAllByLabelText(/实际速度 · 电机/)).toHaveLength(1);
+    expect(modal.queryByLabelText(/指令速度 · 电机/)).toBeNull();
+    expect(modal.queryByRole("checkbox")).toBeNull();
+    fireEvent.click(modal.getByRole("tab", { name: "运动" }));
+    expect(modal.getByRole("cell", { name: "24.00" })).toBeDefined();
+    fireEvent.click(modal.getByRole("button", { name: /^指令速度/ }));
+    expect(modal.getByLabelText("指令速度 · 电机 12")).toBeDefined();
+    fireEvent.click(modal.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect((selector as HTMLSelectElement).value).toBe("commandSpeed");
+  });
+
+  it("shows unsigned 32-bit I/O words and distinguishes missing data from zero", () => {
+    render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
+    fireEvent.click(screen.getByRole("tab", { name: "I/O" }));
+    expect(screen.getByText("0x80000001")).toBeDefined();
+    expect(screen.getByText("0x00000000")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "展开左前 #12 的 I/O 位状态" }));
+    expect(screen.getByLabelText("输入 31 = 1")).toBeDefined();
+    expect(screen.getByLabelText("输入 1 = 0")).toBeDefined();
+    expect(screen.getByText("0x0017")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "展开右后 #19 的 I/O 位状态" }));
+    expect(screen.getByLabelText("输入 31 = —")).toBeDefined();
+  });
+
+  it("leaves a gap after an interrupted source and keeps other source data and selected-axis colors", () => {
+    const gap: AxisDetailSample = { at: now - 400, source: "diagnostic", values: {}, reset: true };
+    const samples = new Map([[12, [sample(now - 600, {motorPhaseCurrent: 5}), gap, sample(now, {motorPhaseCurrent: 0})]], [19, [sample(now, {motorPhaseCurrent: 6})]]]);
+    const view = render(<AxisDetailPanel axes={axes} now={now} samples={samples} />);
+    const path = screen.getByLabelText("相电流 · 电机 12");
+    expect(path.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+    const remainingColor = screen.getByLabelText("相电流 · 电机 19").getAttribute("stroke");
+    view.rerender(<AxisDetailPanel axes={[axes[1]]} now={now} samples={samples} />);
+    expect(screen.queryByLabelText("相电流 · 电机 12")).toBeNull();
+    expect(screen.getByLabelText("相电流 · 电机 19").getAttribute("stroke")).toBe(remainingColor);
+  });
+
+  it("labels unsupported, waiting, stale and interrupted diagnostic sources separately", () => {
+    const history = new Map<number, AxisDetailSample[]>([[12, [sample(now - 20_000, { motorPhaseCurrent: 4.2 })]]]);
+    const panel = (ids: Set<number>) => <AxisDetailPanel axes={axes} now={now} samples={history} diagnosticIds={ids} />;
+    const view = render(panel(new Set([12])));
+    expect(screen.getByRole("img", { name: "诊断数据已过期" })).toBeDefined();
+    expect(screen.getByRole("img", { name: "该型号不支持单轴诊断" })).toBeDefined();
+    history.set(12, [{ at: now, source: "diagnostic", values: {}, reset: true }]);
+    view.rerender(panel(new Set([12, 19])));
+    expect(screen.getByRole("img", { name: "诊断数据已中断" })).toBeDefined();
+    expect(screen.getByRole("img", { name: "等待诊断数据" })).toBeDefined();
+  });
+});

@@ -53,6 +53,17 @@ const { selectMock, toggleMultiMock, replaceSelectionMock, mockSnapshots, mockMo
     };
   });
 const selectedIds = vi.hoisted(() => [] as number[]);
+const selection = vi.hoisted(() => ({
+  motorIds: [] as number[],
+  replaceMotors: vi.fn(),
+  activateTab: vi.fn(),
+  togglePanel: vi.fn(),
+}));
+vi.mock("../../hooks/use-control-layout", () => ({
+  useControlLayout: () => ({
+    setActiveRightTab: selection.activateTab, rightPanelVisible: false, toggleRightPanel: selection.togglePanel,
+  }),
+}));
 
 vi.mock("../../hooks/use-controlled-objects", () => ({
   useControlledObjects: () => ({
@@ -64,8 +75,10 @@ vi.mock("../../hooks/use-controlled-objects", () => ({
 
 vi.mock("../../hooks/use-project-store", () => ({
   useProjectStore: () => ({
-    objects: mockSnapshots.map(({ descriptor }) => ({ id: descriptor.id })),
-    motors: [{ id: 7 }],
+    objects: mockSnapshots.map(({ descriptor }) => ({ id: descriptor.id, axes: [{ key: "X" }] })),
+    motors: mockMotorSnapshots.map(m => ({
+      id: m.id, plcId: 5, busNo: 0, productModel: m.productModel, controlledObjectId: m.id === 7 ? 1 : null, axisKey: "X",
+    })),
   }),
 }));
 
@@ -78,6 +91,8 @@ vi.mock("@/app/project/use-project-document", () => ({
 vi.mock("../../hooks/use-selection", () => ({
   useSelection: () => ({
     multiSelectedIds: selectedIds,
+    multiSelectedMotorIds: selection.motorIds,
+    replaceMotorSelection: selection.replaceMotors,
     select: selectMock,
     toggleMulti: toggleMultiMock,
     replaceSelection: replaceSelectionMock,
@@ -97,6 +112,11 @@ describe("MonitorGrid", () => {
     toggleMultiMock.mockClear();
     replaceSelectionMock.mockClear();
     mockSnapshots.splice(1);
+    mockMotorSnapshots.splice(1);
+    selection.motorIds.length = 0;
+    selection.replaceMotors.mockClear();
+    selection.activateTab.mockClear();
+    selection.togglePanel.mockClear();
     selectedIds.length = 0;
   });
 
@@ -117,14 +137,34 @@ describe("MonitorGrid", () => {
     expect(selectMock).toHaveBeenCalledWith(1);
   });
 
-  it("switches to motor table without card toggle and does not select on row click", () => {
+  it("opens detail and selects the clicked motor from the table", () => {
     render(createElement(MonitorGrid));
     fireEvent.click(screen.getByRole("button", { name: "电机" }));
     expect(screen.getByText("负载率")).toBeTruthy();
     expect(screen.getByText("报警码")).toBeTruthy();
     expect(screen.queryByLabelText("物体布局")).toBeNull();
     fireEvent.click(screen.getByText("7"));
-    expect(selectMock).not.toHaveBeenCalled();
+    expect(selection.replaceMotors).toHaveBeenCalledWith([7]);
+    expect(selection.activateTab).toHaveBeenCalledWith("detail");
+    expect(selection.togglePanel).toHaveBeenCalledOnce();
+  });
+
+  it("carries model axes into checkbox selection and uses displayed motor order for keyboard ranges", () => {
+    for (const id of [5, 8, 9]) mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id, displayName: `电机-${id}` });
+    selectedIds.push(1);
+    render(<MonitorGrid />);
+    fireEvent.click(screen.getByRole("button", { name: "电机" }));
+    expect((screen.getByRole("checkbox", { name: "选择电机 7 电机-A" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择电机 5 电机-5" }));
+    expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 5]);
+    expect(selection.replaceMotors).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "ID" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择电机 9 电机-9" }), { shiftKey: true });
+    expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8, 9]);
+    fireEvent.keyDown(screen.getByText("8").closest("tr")!, { key: "Enter", shiftKey: true });
+    expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
+    fireEvent.click(screen.getByText("7"), { ctrlKey: true });
+    expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
   });
 
   it("sorts table names naturally, follows displayed rows for Shift and preserves the order across views", () => {

@@ -42,8 +42,9 @@ vi.mock("@/app/project/use-project-document", () => ({
   }),
 }));
 vi.mock("../../hooks/use-selection", () => ({
-  useSelection: () => ({ multiSelectedIds: [], select: vi.fn(), toggleMulti: vi.fn(), replaceSelection: vi.fn() }),
+  useSelection: () => ({ multiSelectedIds: [], multiSelectedMotorIds: [], select: vi.fn(), toggleMulti: vi.fn(), replaceSelection: vi.fn() }),
 }));
+vi.mock("../../hooks/use-control-layout", () => ({ useControlLayout: () => ({}) }));
 vi.mock("@/app/project/display-length-unit-provider", () => ({
   useSessionDisplayLengthUnit: () => "mm" as const,
 }));

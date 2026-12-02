@@ -3,7 +3,9 @@ import { useProjectDocument } from "@/app/project/use-project-document";
 import { cn } from "@/app/components/ui/utils";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../hooks/use-project-store";
-import { idsInRange, resolveSelectionMode } from "../../hooks/selection-range";
+import { idsInRange, resolveSelectionMode, type SelectionMode } from "../../hooks/selection-range";
+import { useControlLayout } from "../../hooks/use-control-layout";
+import { useDetailAxes } from "../right-tab-panel/detail-tab/use-detail-axes";
 import { useSelection } from "../../hooks/use-selection";
 import { MonitorEmptyGuide } from "./monitor-empty-guide";
 import { MonitorGridToolbar } from "./monitor-grid-toolbar";
@@ -20,7 +22,10 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const { snapshots, motorSnapshots } = useControlledObjects();
   const { objects, motors } = useProjectStore();
   const document = useProjectDocument();
-  const { multiSelectedIds, select, toggleMulti, replaceSelection } = useSelection();
+  const { multiSelectedIds, multiSelectedMotorIds, select, toggleMulti, replaceSelection, replaceMotorSelection } = useSelection();
+  const { rightPanelVisible, toggleRightPanel, setActiveRightTab } = useControlLayout();
+  const detailAxes = useDetailAxes();
+  const selectedMotorIds = useMemo(() => detailAxes.map(axis => axis.id), [detailAxes]);
   const [entity, setEntity] = useState<"object" | "motor">("object");
   const [objectLayout, setObjectLayout] = useState<"card" | "table">("card");
   const [search, setSearch] = useState("");
@@ -93,6 +98,21 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const showCardLayout = entity === "object" && objectLayout === "card";
   const filteredCount = entity === "object" ? filteredObjects.length : filteredMotors.length;
 
+  const handleMotorSelect = (id: number, mode: SelectionMode, visibleIds: readonly number[]) => {
+    if (mode === "range") {
+      const anchor = multiSelectedMotorIds.at(-1) ?? selectedMotorIds.at(-1);
+      replaceMotorSelection(idsInRange(visibleIds, anchor, id));
+    } else if (mode === "toggle") {
+      replaceMotorSelection(selectedMotorIds.includes(id)
+        ? selectedMotorIds.filter(selected => selected !== id)
+        : [...selectedMotorIds, id]);
+    } else {
+      replaceMotorSelection([id]);
+    }
+    setActiveRightTab("detail");
+    if (!rightPanelVisible) toggleRightPanel();
+  };
+
   return (
     <section className={cn("flex min-h-0 flex-col rounded-lg bg-card", className)}>
       <MonitorGridToolbar
@@ -129,7 +149,8 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
             {entity === "object" ? "无符合条件的受控物体" : "无符合条件的电机"}
           </p>
         ) : entity === "motor" ? (
-          <MotorMonitorTable motors={filteredMotors} sort={motorSort} onSort={onMotorSort} />
+          <MotorMonitorTable motors={filteredMotors} sort={motorSort} onSort={onMotorSort}
+            selectedIds={selectedMotorIds} onSelect={handleMotorSelect} />
         ) : objectLayout === "table" ? (
           <ObjectMonitorTable
             snapshots={visibleObjects}

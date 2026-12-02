@@ -620,7 +620,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   /** 主动取消准备：先通知 PLC，成功后再清掉该节目项的已准备 */
   const handleCancelReady = (itemKey: string) => {
     const sequenceId = slotForItem(itemKey)?.sequence?.id;
-    const authored = currentProject?.document.motion.actionSequences.find(
+    const authored = currentProject?.document?.motion.actionSequences.find(
       (entry) => entry.id === sequenceId,
     );
     void (async () => {

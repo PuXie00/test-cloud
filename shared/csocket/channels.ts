@@ -96,6 +96,8 @@ export const CSOCKET_CHANNELS = {
   getMasterStatusSnapshot: 'csocket:get-master-status-snapshot',
   getModelInfoSnapshot: 'csocket:get-model-info-snapshot',
   getAxisInfoSnapshot: 'csocket:get-axis-info-snapshot',
+  setAxisDetailSelection: 'csocket:set-axis-detail-selection',
+  axisDetailFrame: 'csocket:event:axis-detail-frame',
   readMasterStatusPolling: 'csocket:event:read-master-status-polling',
   readModelInfoPolling: 'csocket:event:read-model-info-polling',
   readAxisInfoPolling: 'csocket:event:read-axis-info-polling',

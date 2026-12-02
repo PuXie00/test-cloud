@@ -32,6 +32,7 @@ import type {
   UpdateStatus,
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
+import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
 import type {
@@ -129,8 +130,7 @@ export type ProjectAPI = {
   }
 }
 
-type CsocketSendResult = Promise<CppAckResult>
-type CsocketSendFn = (items: unknown[], opts?: CsocketSendOpts) => CsocketSendResult
+type CsocketSendFn<Result = CppAckResult, Item = unknown> = (items: Item[], opts?: CsocketSendOpts) => Promise<Result>
 
 /** C++ Socket 域门面：window.csocketApi（连接由 main 常驻维护） */
 export type CsocketAPI = {
@@ -180,7 +180,7 @@ export type CsocketAPI = {
   allStopPlc: CsocketSendFn
   busResetPlc: CsocketSendFn
   resetPlc: CsocketSendFn
-  actionStop: CsocketSendFn
+  actionStop: CsocketSendFn<CppAckResult[]>
   ruleStartPlc: CsocketSendFn
   ruleDeletePlc: CsocketSendFn
   addMotorPlc: CsocketSendFn
@@ -190,10 +190,10 @@ export type CsocketAPI = {
   deleteModelPlc: CsocketSendFn
   downloadPlcInfoPlc: CsocketSendFn
   clearConfigPlc: CsocketSendFn
-  actionReady: (items: ActionDataSaveItem[], opts?: CsocketSendOpts) => CsocketSendResult
-  actionCancelPrepare: CsocketSendFn
-  actionGo: CsocketSendFn
-  actionSpeedScale: CsocketSendFn
+  actionReady: CsocketSendFn<CppAckResult[], ActionDataSaveItem>
+  actionCancelPrepare: CsocketSendFn<CppAckResult[]>
+  actionGo: CsocketSendFn<CppAckResult[]>
+  actionSpeedScale: CsocketSendFn<CppAckResult[]>
   disconnectMotionConfigPlc: CsocketSendFn
 
   // PLC 读取 / 状态查询
@@ -230,6 +230,8 @@ export type CsocketAPI = {
   onReadMasterStatusPolling: (cb: (msg: CppAckResult) => void) => () => void
   onReadModelInfoPolling: (cb: (msg: CppAckResult) => void) => () => void
   onReadAxisInfoPolling: (cb: (msg: CppAckResult) => void) => () => void
+  setAxisDetailSelection: (deviceIds: number[], diagnosticIds: number[]) => Promise<void>
+  onAxisDetailFrame: (cb: (frame: AxisDetailFrame) => void) => () => void
   onReadActionRun: (cb: (msg: CppAckResult) => void) => () => void
   onVerifyProject: (cb: (msg: CppAckResult) => void) => () => void
   onClockSync: (cb: (msg: CppAckResult) => void) => () => void

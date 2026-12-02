@@ -30,5 +30,11 @@ export const parseMotorDescription = (
     configAttributes: filterDefaultAttrs(attribute.configurationAttributes),
     stateAttributes: filterDefaultAttrs(attribute.stateAttributes),
     variableOperation: filterVariableOperationAttrs(raw.Operation),
+    supportsAxisDiagnostics: Array.isArray(raw.Monitoring) && raw.Monitoring.some(
+      (operation: unknown) => isRecord(operation)
+        && operation.id === 'readAxisDiagnosticsPolling'
+        && operation.transport === 'udp'
+        && Number(operation.addr) === 0x0031,
+    ),
   }
 }
