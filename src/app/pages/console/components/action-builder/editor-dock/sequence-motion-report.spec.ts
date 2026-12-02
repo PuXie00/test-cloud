@@ -19,10 +19,15 @@ const objects: ControlledObject[] = ids.map(id => ({
 const resolved = resolveActionSequence(draft);
 
 describe("buildSequenceMotionReport", () => {
-  it("preserves track order and scopes speed leaders to participating selected models", () => {
+  it("summarizes each metric from participating selected models in track order", () => {
     const report = buildSequenceMotionReport(draft, resolved, objects, [3, 1]);
     expect(report.models.map(model => model.id)).toEqual([1, 3]);
-    expect(report.leaders).toMatchObject([{ objectId: 3, incomplete: false }]);
+    expect(report.overview).toHaveLength(1);
+    expect(report.overview[0]!.rows).toMatchObject([
+      { key: "max", objectId: 3, value: 300 },
+      { key: "min", objectId: 1, value: 0 },
+      { key: "speed", objectId: 3 }, { key: "accel", objectId: 3 }, { key: "decel", objectId: 3 },
+    ]);
     expect(report.models[0]!.axes[0]!.rows.find(row => row.key === "speed")).toMatchObject({ exceeded: true, limit: 1 });
   });
   it("distinguishes all participants from a selection outside the sequence", () => {
@@ -32,7 +37,7 @@ describe("buildSequenceMotionReport", () => {
   it("groups rotation separately and preserves results without limits", () => {
     const mixed = objects.map(o => o.id === 3 ? { ...o, controlType: "singlePointRotation" as const, maxSpeedByAxis: {} } : o);
     const report = buildSequenceMotionReport(draft, resolved, mixed, null);
-    expect(report.leaders).toHaveLength(2);
+    expect(report.overview).toMatchObject([{ axis: "v1", label: "升降", unit: "mm" }, { axis: "v1", label: "旋转", unit: "°" }]);
     expect(report.models[2]!.axes[0]!.rows.find(row => row.key === "speed")).toMatchObject({ limit: null, exceeded: false });
   });
   it("retains a known out-of-range position even when the segment's speed cannot be calculated", () => {
@@ -47,14 +52,17 @@ describe("buildSequenceMotionReport", () => {
       [{ ...model!, rangeByAxis: { v1: { min: 0, max: 100 } } }], null);
     const axis = report.models[0]!.axes[0]!;
     expect(axis.rows.find(row => row.key === "max")).toMatchObject({
-      value: 120, exceeded: true, times: [{ startMs: 300, endMs: 300 }],
+      value: 120, exceeded: true, location: { atMs: 300, sourceId: "a->b" },
     });
     expect(axis.rows.find(row => row.key === "speed")?.value).toBeNull();
-    expect(report.leaders[0]?.incomplete).toBe(true);
+    expect(report.models[0]!.incomplete).toBe(true);
+    expect(report.incomplete).toBe(true);
+    expect(report.overview[0]).toMatchObject({ status: "incomplete", fault: { objectId: 1, atMs: 0, sourceId: "a->b" } });
+    expect(report.overview[0]!.rows.find(row => row.key === "speed")?.location).toBeNull();
   });
   it("uses the earliest model for mathematically equal speeds from different durations", () => {
     const equal: ActionSequenceConfig = { ...draft, blocks: [], segments: [] };
-    for (const [id, start, duration, travel] of [[1, 0, 400, 30], [2, 1000, 1200, 110]]) {
+    for (const [id, start, duration, travel] of [[1, 1000, 1200, 110], [2, 0, 400, 30]]) {
       const a = id + "a", b = id + "b";
       equal.blocks.push({ id: a, kind: "pose", objectId: id, atMs: start, pose: { v1: 0 } },
         { id: b, kind: "pose", objectId: id, atMs: start + duration, pose: { v1: travel } });
@@ -62,6 +70,71 @@ describe("buildSequenceMotionReport", () => {
         v1: { kind: "trapezoid", params: { accelMs: 100, decelMs: 100 } }, v2: { kind: "idle" }, v3: { kind: "idle" },
       } } });
     }
-    expect(buildSequenceMotionReport(equal, resolveActionSequence(equal), objects, null).leaders[0]?.objectId).toBe(1);
+    const report = buildSequenceMotionReport(equal, resolveActionSequence(equal), objects, null);
+    expect(report.overview[0]!.rows.find(row => row.key === "speed")).toMatchObject({
+      objectId: 2, location: { atMs: 100, sourceId: "2a->2b" },
+    });
+  });
+  it("keeps the limit and source of the greatest value while counting a different object's violation", () => {
+    const limits = objects.map(o => ({ ...o, maxSpeedByAxis: {}, rangeByAxis: { v1: { min: 0, max: o.id === 1 ? 50 : 500 } } }));
+    const report = buildSequenceMotionReport(draft, resolved, limits, null);
+    expect(report.overview[0]!.rows.find(row => row.key === "max")).toMatchObject({
+      objectId: 3, modelName: "3", value: 300, limit: 500, exceeded: false,
+      location: { objectId: 3, atMs: 1200, sourceId: "3-0->3-1200", metricLabel: "升降最大位置" },
+    });
+    expect(report.models.map(model => model.exceededCount)).toEqual([1, 0, 0]);
+    expect(report.exceededCount).toBe(1);
+    expect(report.incomplete).toBe(false);
+  });
+  it("uses the first instant of the first plateau for repeated peaks", () => {
+    const repeated: ActionSequenceConfig = {
+      ...draft,
+      blocks: [0, 1200, 2400].map((atMs, i) => ({ id: String(i), kind: "pose", objectId: 1, atMs, pose: { v1: i === 1 ? 100 : 0 } })),
+      segments: [0, 1].map(i => ({
+        fromRef: String(i), toRef: String(i + 1), settings: { profiles: {
+          v1: { kind: "trapezoid", params: { accelMs: 200, decelMs: 200 } }, v2: { kind: "idle" }, v3: { kind: "idle" },
+        } },
+      })),
+    };
+    const report = buildSequenceMotionReport(repeated, resolveActionSequence(repeated), objects, null);
+    const speed = report.models[0]!.axes[0]!.rows.find(row => row.key === "speed")!;
+    expect(speed.location).toEqual({ atMs: 200, objectId: 1, sourceId: "0->1", metricLabel: "升降最大速度" });
+    expect(report.overview[0]!.rows.find(row => row.key === "speed")?.location).toEqual(speed.location);
+  });
+  it("reports an absent configuration without discarding known overview values", () => {
+    const report = buildSequenceMotionReport(draft, resolved, objects.slice(0, 1), null);
+    expect(report.incomplete).toBe(true);
+    expect(report.models[0]!.incomplete).toBe(false);
+    expect(report.models[1]).toMatchObject({ name: "模型 2", message: "缺少模型配置", incomplete: true });
+    expect(report.overview[0]!.rows.find(row => row.key === "max")?.value).toBe(100);
+  });
+  it("chooses the lower minimum and uses track order when equal peaks first occur together", () => {
+    const equal: ActionSequenceConfig = { ...draft, blocks: [2, 1].flatMap(objectId => [
+      { id: objectId + "a", kind: "pose" as const, objectId, atMs: 0, pose: { v1: -10 * objectId } },
+      { id: objectId + "b", kind: "pose" as const, objectId, atMs: 1200, pose: { v1: 100 } },
+    ]) };
+    const report = buildSequenceMotionReport(equal, resolveActionSequence(equal), [...objects].reverse(), [2, 1]);
+    const rows = report.overview[0]!.rows;
+    expect(rows.find(row => row.key === "max")).toMatchObject({ value: 100, objectId: 1, location: { atMs: 1200 } });
+    expect(rows.find(row => row.key === "min")).toMatchObject({ value: -20, objectId: 2, location: { atMs: 0 } });
+  });
+  it("retains single-pose and uncontrolled groups without fabricating a motion time", () => {
+    const poses: ActionSequenceConfig = { ...draft, blocks: [
+      { id: "p", kind: "pose", objectId: 1, atMs: 500, pose: { v1: 7 } },
+    ] };
+    const report = buildSequenceMotionReport(poses, resolveActionSequence(poses), [{ ...objects[0]!, enabledAxes: ["v1", "v2"] }], null);
+    expect(report.overview).toMatchObject([{ axis: "v1", status: "single-pose" }, { axis: "v2", status: "uncontrolled" }]);
+    expect(report.overview[0]!.rows.find(row => row.key === "max")).toMatchObject({ value: 7, location: { atMs: 0, sourceId: "p" } });
+    expect(report.overview[0]!.rows.find(row => row.key === "speed")).toMatchObject({ value: null, location: null });
+    expect(report.incomplete).toBe(false);
+  });
+  it("recognizes an instruction-only model as having no motion without marking its report incomplete", () => {
+    const instructions: ActionSequenceConfig = { ...draft, blocks: [{
+      id: "enable", kind: "instruction", presetId: "set-enabled", objectId: 1, atMs: 100, instr: { enabled: true },
+    }] };
+    const report = buildSequenceMotionReport(instructions, resolveActionSequence(instructions), objects, null);
+    expect(report.models).toMatchObject([{ id: 1, message: "无运动数据", axes: [], incomplete: false }]);
+    expect(report.overview).toEqual([]);
+    expect(report.incomplete).toBe(false);
   });
 });

@@ -66,7 +66,7 @@ export const useManualGoHandles = (
       const object = objects.find(({ id }) => String(id) === objectId);
       if (!object) return [];
       const { controlType } = object;
-      const values = draft.get(objectId) ?? manualGoHandleValues(participant, armed.get(objectId));
+      const values = manualGoHandleValues(participant, armed.get(objectId), draft.get(objectId));
       const kinds = poseHandleKindsFor(controlType, axes);
       if (!values || kinds.length === 0) return [];
       const axisLabels: Partial<Record<VirtualAxisId, string>> = {};

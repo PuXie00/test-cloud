@@ -1,13 +1,15 @@
-import { Fragment, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Button } from "@/app/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
+import { cn } from "@/app/components/ui/utils";
+import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { formatLengthFamily, type DisplayLengthUnit } from "@/app/project/display-length-units";
-import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import type { MotionOccurrence } from "@/app/project/action-sequence/sequence-motion-extrema";
-import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { ControlledObject } from "../timeline/timeline-data";
-import { buildSequenceMotionReport, type ReportLocation, type ReportRow } from "./sequence-motion-report";
+import { virtualAxisLabel } from "../virtual-axis-edit";
+import { buildSequenceMotionReport, type ReportAxis, type ReportLocation, type ReportRow } from "./sequence-motion-report";
 
 type Props = {
   sequence: ActionSequenceConfig;
@@ -19,116 +21,157 @@ type Props = {
   onLocate: (location: ReportLocation) => void;
 };
 
-const seconds = (ms: number) => String(Number((ms / 1000).toFixed(6)));
-const timeText = ({ startMs, endMs }: MotionOccurrence) =>
-  startMs === endMs ? seconds(startMs) : seconds(startMs) + "～" + seconds(endMs);
 const quantity = (value: number, row: ReportRow, display: DisplayLengthUnit) =>
   formatLengthFamily(value, row.unit, display, { canonicalPrecision: 2 });
-const cell = "border-b border-border/50 px-3 py-1.5 text-left tabular-nums";
-const timeButton = "rounded text-left font-mono text-primary hover:underline focus-visible:outline";
-const scopeButton = "rounded px-3 py-1 text-body-sm hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground";
+const cell = "border-b border-border/60 px-3 py-1.5 text-left whitespace-nowrap";
+const scopeButton = "rounded px-2.5 py-1 text-body-sm text-muted-foreground hover:bg-accent aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm";
 
-function Times({ times, whole, onTime }: {
-  times: MotionOccurrence[]; whole: boolean; onTime: (when: MotionOccurrence) => void;
+function TimeLink({ location, onLocate }: { location: ReportLocation; onLocate: Props["onLocate"] }) {
+  return (
+    <button type="button" className="rounded-sm font-mono text-primary hover:underline focus-visible:outline"
+      onClick={() => onLocate(location)}>
+      {Number((location.atMs / 1000).toFixed(6))}
+    </button>
+  );
+}
+
+function MetricTable({ axes, overview, onLocate }: {
+  axes: ReportAxis[]; overview: boolean; onLocate: Props["onLocate"];
 }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!times.length) return <>—</>;
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-    {(expanded ? times : times.slice(0, 1)).map((when, index) => (
-      <button key={index} type="button" className={timeButton} onClick={() => onTime(when)}>
-        {whole ? "全程 " : ""}{timeText(when)}
-      </button>
-    ))}
-    {times.length > 1 && <button type="button" className="text-xs text-muted-foreground hover:underline"
-      aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "收起" : "另有 " + (times.length - 1) + " 处"}
-    </button>}
-  </div>;
+  const display = useSessionDisplayLengthUnit();
+  const columns = ["校验项目", "发生时间（s）", "计算值", "对应限值"];
+  if (overview) columns.push("来源模型");
+
+  return (
+    <table className="w-full border-separate border-spacing-0 text-body-sm tabular-nums">
+      <thead className="sticky top-0 z-10 bg-muted text-muted-foreground">
+        <tr>{columns.map(label => <th key={label} scope="col" className={cn(cell, "h-9 font-medium")}>{label}</th>)}</tr>
+      </thead>
+      {axes.map(axis => (
+        <tbody key={axis.axis + axis.label}>
+          <tr>
+            <th scope="rowgroup" colSpan={columns.length} className="border-b border-border bg-muted/55 px-3 py-1.5 text-left font-semibold">
+              {virtualAxisLabel(axis.axis)} · {axis.label}
+            </th>
+          </tr>
+          {axis.status === "uncontrolled" || axis.status === "no-data" ? (
+            <tr><td className={cn(cell, "text-muted-foreground")} colSpan={columns.length}>
+              {axis.status === "uncontrolled" ? "未控制" : "无运动数据"}
+            </td></tr>
+          ) : axis.rows.map(row => (
+            <tr key={row.key} className={cn("hover:bg-muted/30", row.exceeded && "bg-warning-surface text-warning")}>
+              <th scope="row" className={cn(cell, "font-normal")}>{row.label}</th>
+              <td className={cell}>{row.location ? <TimeLink location={row.location} onLocate={onLocate} /> :
+                axis.status === "single-pose" && row.value === null ? "无运动区间" : "—"}</td>
+              <td className={cell}>
+                {row.value === null ? "—" :
+                  (axis.status === "incomplete" ? "已知 " : "") + quantity(row.value, row, display)}
+                {row.exceeded && <span className="ml-2 font-medium">超限</span>}
+              </td>
+              <td className={cell}>{overview && row.value === null ? "—" : row.limit === null ? "未配置" :
+                (row.key === "min" ? "≥ " : "≤ ") + quantity(row.limit, row, display)}</td>
+              {overview && <td className={cn(cell, "max-w-48 truncate")} title={row.value !== null ? row.modelName : undefined}>
+                {row.value !== null ? row.modelName : "—"}
+              </td>}
+            </tr>
+          ))}
+          {axis.status === "incomplete" && <tr><td colSpan={columns.length} className={cn(cell, "text-warning")}>
+            此轴未完整校验{axis.fault && <> · <TimeLink location={axis.fault} onLocate={onLocate} /></>}
+          </td></tr>}
+        </tbody>
+      ))}
+    </table>
+  );
 }
 
 export function SequenceMotionReportDialog({ sequence, resolved, error, objects, selectedIds, onClose, onLocate }: Props) {
   const [all, setAll] = useState(selectedIds.length === 0);
-  const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
-  const display = useSessionDisplayLengthUnit();
-  const report = useMemo(() => resolved && buildSequenceMotionReport(sequence, resolved, objects, all ? null : selectedIds),
-    [sequence, resolved, objects, all, selectedIds]);
-  const locate = (objectId: number, metricLabel: string, when: MotionOccurrence) => {
-    onLocate({ objectId, metricLabel, atMs: when.startMs, sourceId: when.sourceId });
-    onClose();
-  };
-  function toggle(id: number) {
-    setCollapsed(current => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const [modelId, setModelId] = useState<number | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const report = useMemo(
+    () => resolved && buildSequenceMotionReport(sequence, resolved, objects, all ? null : selectedIds),
+    [sequence, resolved, objects, all, selectedIds],
+  );
+  const models = report?.models ?? [];
+  const modelIndex = models.findIndex(model => model.id === modelId);
+  const model = models[modelIndex];
+  const axes = model?.axes ?? report?.overview ?? [];
+  const notices = model ? (model.message ? [model] : []) : models.filter(item => item.message);
+  const pageIndex = modelIndex + 1;
+  const pageCount = models.length + 1;
+  const exceededCount = model?.exceededCount ?? report?.exceededCount;
+  const incomplete = model?.incomplete ?? report?.incomplete;
+  const pages = [{ id: null, name: "总览", exceededCount: 0 }, ...models];
+
+  useEffect(() => {
+    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [pageIndex]);
+
+  function changeScope(nextAll: boolean) {
+    setAll(nextAll);
+    setModelId(null);
   }
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="flex max-h-[85vh] w-[min(94vw,58rem)] max-w-none flex-col gap-3 overflow-hidden sm:max-w-none">
-      <DialogHeader>
-        <DialogTitle>整体校验</DialogTitle>
-        <DialogDescription>{sequence.name} · 编程速度 100%</DialogDescription>
-      </DialogHeader>
-      {selectedIds.length > 0 && <div className="flex gap-1" aria-label="查看范围">
-        <button type="button" className={scopeButton} aria-pressed={!all} onClick={() => setAll(false)}>已选模型</button>
-        <button type="button" className={scopeButton} aria-pressed={all} onClick={() => setAll(true)}>整个序列</button>
-      </div>}
-      {error && <p role="alert" className="text-warning">未完整校验 · {error}</p>}
-      {report?.models.length === 0 && <p className="text-muted-foreground">{all ? "此序列没有参与模型" : "选中的模型未参与此序列"}</p>}
-      {report && report.models.length > 1 && report.leaders.length > 0 && (
-        <div className="flex flex-wrap gap-2" aria-label="各运动最大速度">
-          {report.leaders.map(leader => <div key={leader.label} className="rounded border border-border px-2 py-1 text-body-sm">
-            最快{leader.label}　{leader.incomplete ? <span className="text-warning">未完整校验</span> :
-              <><strong>{quantity(leader.row.value!, leader.row, display)}</strong> · {leader.model} ·{" "}
-                <button type="button" className={timeButton}
-                  onClick={() => locate(leader.objectId, leader.label + "最大速度", leader.row.times[0]!)}>
-                  {timeText(leader.row.times[0]!)} s
-                </button></>}
-          </div>)}
-        </div>
-      )}
-      {report && report.models.length > 0 && <div className="custom-scrollbar min-h-0 overflow-auto rounded border border-border">
-        <table className="w-full border-separate border-spacing-0 text-body-sm">
-          <thead className="sticky top-0 z-20 bg-muted text-muted-foreground">
-            <tr>{["运动", "指标", "最大值", "发生时间（s）", "对应限值"].map(label =>
-              <th key={label} scope="col" className={cell + " h-9 whitespace-nowrap font-medium"}>{label}</th>)}</tr>
-          </thead>
-          {report.models.map(model => <tbody key={model.id}>
-            <tr><th colSpan={5} scope="rowgroup" className="sticky top-9 z-10 bg-muted px-2 py-1 text-left">
-              <button type="button" aria-expanded={!collapsed.has(model.id)} className="flex items-center gap-1 py-1"
-                onClick={() => toggle(model.id)}>
-                {collapsed.has(model.id) ? <ChevronRight size={15} /> : <ChevronDown size={15} />}{model.name}
+  function locate(location: ReportLocation) {
+    onLocate(location);
+    onClose();
+  }
+
+  return (
+    <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="flex h-[min(86vh,44rem)] w-[min(96vw,64rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
+        <DialogHeader className="flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-muted/50 py-3 pr-12 pl-4 text-left">
+          <div className="min-w-0">
+            <DialogTitle>整体校验</DialogTitle>
+            <DialogDescription className="mt-1 truncate text-body-sm">{sequence.name} · 编程速度 100%</DialogDescription>
+          </div>
+          {selectedIds.length > 0 && <div role="group" aria-label="查看范围" className="flex shrink-0 rounded-md border border-border bg-muted p-0.5">
+            <button type="button" className={scopeButton} aria-pressed={!all} onClick={() => changeScope(false)}>已选模型</button>
+            <button type="button" className={scopeButton} aria-pressed={all} onClick={() => changeScope(true)}>整个序列</button>
+          </div>}
+        </DialogHeader>
+
+        <div className="flex min-h-0 flex-1 gap-2 p-2 sm:gap-4 sm:p-4">
+          <nav ref={navRef} aria-label="校验视图" className="custom-scrollbar flex w-[clamp(6rem,23%,13rem)] shrink-0 flex-col gap-1 overflow-y-auto rounded-md border border-border bg-muted/25 p-1.5">
+            {pages.map((page, index) => (
+              <button key={page.id ?? "overview"} type="button" aria-current={index === pageIndex ? "page" : undefined}
+                aria-label={page.name} aria-description={page.exceededCount > 0 ? page.exceededCount + " 项超限" : undefined}
+                title={page.name} onClick={() => setModelId(page.id)}
+                className="flex w-full shrink-0 items-center justify-between gap-1 rounded px-2 py-2 text-left text-body-sm hover:bg-accent aria-[current=page]:bg-primary aria-[current=page]:font-medium aria-[current=page]:text-primary-foreground sm:px-3">
+                <span className="truncate">{page.name}</span>
+                {page.exceededCount > 0 && <span aria-hidden="true" className="shrink-0 rounded bg-warning-surface px-1.5 font-mono text-xs"
+                  title={page.exceededCount + " 项超限"}>{page.exceededCount}</span>}
               </button>
-            </th></tr>
-            {!collapsed.has(model.id) && <>
-              {model.message && <tr><td colSpan={5} className={cell}>{model.message}</td></tr>}
-              {model.axes.map(axis => <Fragment key={axis.axis}>
-                {axis.status === "uncontrolled" ? <tr><th scope="row" className={cell}>{axis.label}</th>
-                  <td colSpan={4} className={cell + " text-muted-foreground"}>未控制</td></tr> :
-                  axis.rows.map((row, index) => <tr key={row.key} className={row.exceeded ? "bg-warning-surface text-warning" : ""}>
-                    {index === 0 && <th rowSpan={axis.rows.length} className={cell + " align-top font-medium"}>{axis.label}</th>}
-                    <th scope="row" className={cell + " font-normal"}>{row.label}</th>
-                    <td className={cell}>{row.value === null ? "—" :
-                      (axis.status === "incomplete" ? "已知 " : "") + quantity(row.value, row, display)}{row.exceeded && " · 超限"}</td>
-                    <td className={cell}>
-                      {axis.status === "single-pose" && row.value === null ? "无运动区间" :
-                        <Times times={row.times} whole={row.value === 0 && row.key === "speed" && row.times.length === 1 &&
-                          row.times[0]!.startMs === 0 && row.times[0]!.endMs === report.totalMs}
-                          onTime={when => locate(model.id, axis.label + row.label, when)} />}
-                    </td>
-                    <td className={cell}>{row.limit === null ? "未配置" :
-                      (row.key === "min" ? "≥ " : "≤ ") + quantity(row.limit, row, display)}</td>
-                  </tr>)}
-                {axis.status === "incomplete" && <tr><td colSpan={5} className={cell + " text-warning"}>
-                  {axis.label} · 未完整校验　<Times times={axis.faults} whole={false}
-                    onTime={when => locate(model.id, axis.label + "未完整校验", when)} />
-                </td></tr>}
-              </Fragment>)}
-            </>}
-          </tbody>)}
-        </table>
-      </div>}
-    </DialogContent>
-  </Dialog>;
+            ))}
+          </nav>
+
+          <section aria-label="校验明细" className="flex min-h-0 min-w-0 flex-1 flex-col rounded-md border border-border bg-card">
+            <h3 className="shrink-0 truncate border-b border-border px-3 py-2 font-semibold" title={model?.name}>{model?.name ?? "总览"}</h3>
+            <div key={model?.id ?? "overview"} className="custom-scrollbar min-h-0 flex-1 overflow-auto">
+              {error && <p role="alert" className="px-3 py-2 text-warning">未完整校验 · {error}</p>}
+              {report && models.length === 0 && <p className="px-3 py-4 text-body-sm text-muted-foreground">
+                {all ? "此序列没有参与模型" : "选中的模型未参与此序列"}
+              </p>}
+              {notices.map(item => <p key={item.id} className="px-3 py-2 text-body-sm text-muted-foreground">
+                {model ? item.message : item.name + " · " + item.message}
+              </p>)}
+              {axes.length > 0 && <MetricTable axes={axes} overview={!model} onLocate={locate} />}
+            </div>
+          </section>
+        </div>
+
+        <footer className="grid min-h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-t border-border bg-muted/40 px-3 py-1.5 sm:px-4">
+          <span className={cn("text-body-sm tabular-nums", exceededCount ? "text-warning" : "text-muted-foreground")}>
+            异常数量：{exceededCount ?? "—"}{incomplete && <span className="text-warning"> · 未完整校验</span>}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="ghost" size="icon" aria-label="上一页" className="size-7" disabled={pageIndex === 0}
+              onClick={() => setModelId(pages[pageIndex - 1]!.id)}><ChevronLeft /></Button>
+            <span aria-live="polite" className="min-w-10 text-center font-mono text-body-sm tabular-nums">{pageIndex + 1} / {pageCount}</span>
+            <Button type="button" variant="ghost" size="icon" aria-label="下一页" className="size-7" disabled={pageIndex + 1 >= pageCount}
+              onClick={() => setModelId(pages[pageIndex + 1]!.id)}><ChevronRight /></Button>
+          </div>
+        </footer>
+      </DialogContent>
+    </Dialog>
+  );
 }

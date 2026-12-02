@@ -181,7 +181,11 @@ export class PoseHandleController {
   }
 
   setTargets(targets: readonly PoseHandleTarget[]): void {
+    const lostShadow = this.drag?.members.some(({ objectId }) =>
+      this.targetOf(objectId)?.onShadow && !targets.some(target => target.objectId === objectId && target.onShadow),
+    );
     this.targets = [...targets];
+    if (lostShadow) this.cancel();
     if (this.targets.length === 0) {
       this.pending = null;
       this.setHovered(null);

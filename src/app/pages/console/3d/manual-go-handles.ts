@@ -7,12 +7,19 @@ import {
 } from "../components/right-tab-panel/manual-control-tab/dimension-edit";
 import { positionsToAxisValues, type GoReadyEntry } from "../hooks/go-ready";
 
+export const hasPendingShadowTarget = (
+  entry: GoReadyEntry | undefined,
+  axes: readonly VirtualAxisId[],
+): entry is GoReadyEntry =>
+  !!entry && !entry.dispatched && axes.some((axis) => Number.isFinite(entry.target[axis]));
+
 export const manualGoHandleValues = (
   participant: DimensionParticipant,
   entry?: GoReadyEntry,
+  draft?: VirtualAxisValues,
 ): VirtualAxisValues | null => {
-  if (entry?.dispatched) return null;
-  const values = { ...entry?.current, ...positionsToAxisValues(participant.snapshot.positions), ...entry?.target };
+  if (!hasPendingShadowTarget(entry, participant.axes)) return null;
+  const values = draft ?? { ...entry.current, ...positionsToAxisValues(participant.snapshot.positions), ...entry.target };
   const enabled: VirtualAxisValues = {};
   for (const axis of participant.axes) {
     const value = values[axis];
@@ -32,14 +39,14 @@ export const buildManualGoDragEntries = (
   return updates.flatMap(({ objectId, values }) => {
     const participant = byId.get(objectId);
     const value = values[axis];
-    if (!participant || value === undefined || !Number.isFinite(value)) return [];
     const armedEntry = armed.get(objectId);
+    if (!participant || !armedEntry || value === undefined || !Number.isFinite(value)) return [];
     const start = manualGoHandleValues(participant, armedEntry);
     if (!start) return [];
     const { entries: [entry] } = buildDimensionEntries(
       [participant],
       { mode: "abs", axis, value: roundProjectCoordinate(value) },
-      armedEntry ? { [objectId]: armedEntry.target } : {},
+      { [objectId]: armedEntry.target },
     );
     const changed = entry?.target[axis];
     if (changed === undefined || changed === start[axis]) return [];

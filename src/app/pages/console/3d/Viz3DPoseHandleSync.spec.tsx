@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   sequence: null as ActionSequenceConfig | null,
   selection: null as SequenceSelection,
   selectionIds: [1, 2],
+  multiSelectedIds: [] as number[],
   snapshots: [] as ControlledObjectSnapshot[],
   poseStart: vi.fn(() => true),
   poseUpdate: vi.fn(),
@@ -55,7 +56,7 @@ vi.mock("../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: 
 vi.mock("../hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: state.mode, isLocked: false }) }));
 vi.mock("../hooks/use-control-layout", () => ({ useControlLayout: () => ({ manualPanelVisible: state.manualPanelVisible }) }));
 vi.mock("../hooks/use-sequence-preview", () => ({ useSequencePreview: () => ({ sequenceId: state.previewId }) }));
-vi.mock("../hooks/use-selection", () => ({ useSelection: () => ({ selectedId: 1, multiSelectedIds: [] }) }));
+vi.mock("../hooks/use-selection", () => ({ useSelection: () => ({ selectedId: 1, multiSelectedIds: state.multiSelectedIds }) }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects }) }));
 vi.mock("../hooks/use-controlled-objects", () => ({
   useControlledObjects: () => ({
@@ -106,6 +107,7 @@ const move = (v1: number) => act(() => engine.events.emit("poseHandleDrag", {
 }));
 const finish = (cancelled: boolean) => act(() => engine.events.emit("poseHandleDragEnd", { cancelled }));
 const shadow = (v1: number) => [{ objectId: "engine-1", target: { v1 } }];
+const setTarget = (v1: number) => act(() => go.arm([{ objectId: "1", current: { v1: 100 }, target: { v1 } }], "abs"));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -117,24 +119,34 @@ beforeEach(() => {
   state.previewId = null;
   state.sequence = null;
   state.selection = null;
+  state.multiSelectedIds = [];
   state.snapshots = [snapshot(1), snapshot(2)];
 });
 afterEach(cleanup);
 
 describe("3D manual GO axis handles", () => {
-  it("previews a clamped shadow from the live position and queues it only when released", () => {
+  it("only shows handles on selected objects with a target, including a target of zero", () => {
+    state.multiSelectedIds = [1, 2];
     render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    start();
+    move(150);
+    finish(false);
+    expect(go.state.entries).toEqual([]);
+    setTarget(0);
     expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({
-      objectId: "engine-1", values: { v1: 100 }, kinds: ["lift"],
+      objectId: "engine-1", values: { v1: 0 }, kinds: ["lift"], onShadow: true,
     })]);
     start();
     move(230);
     expect(setShadows).toHaveBeenLastCalledWith(shadow(200));
-    expect(go.state.phase).toBe("idle");
+    expect(go.state.entries[0]?.target).toEqual({ v1: 0 });
     finish(false);
     expect(go.state.entries).toEqual([expect.objectContaining({ objectId: "1", target: { v1: 200 } })]);
     expect(go.state.phase).toBe("armed");
     expect(setShadows).toHaveBeenLastCalledWith(shadow(200));
+    act(() => go.cancel(["1"]));
+    expect(setHandles).toHaveBeenLastCalledWith([]);
   });
 
   it("restores the earlier target when a drag is cancelled", () => {
@@ -151,6 +163,7 @@ describe("3D manual GO axis handles", () => {
 
   it("preserves a newer panel target entered before the drag is released", () => {
     render(scene());
+    setTarget(130);
     start();
     move(180);
     act(() => go.arm([{ objectId: "1", current: { v1: 100 }, target: { v1: 150 } }], "abs"));
@@ -159,11 +172,24 @@ describe("3D manual GO axis handles", () => {
     expect(setShadows).toHaveBeenLastCalledWith(shadow(150));
   });
 
-  it("stages a manual target on the action page when no pose is selected", () => {
+  it("clearing the target during a drag hides the handle and prevents release from re-arming it", () => {
+    render(scene());
+    setTarget(130);
+    start();
+    move(180);
+    act(() => go.cancel(["1"]));
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    finish(false);
+    expect(go.state.entries).toEqual([]);
+  });
+
+  it("edits an existing manual target on the action page when no pose is selected", () => {
     state.nav = "sequences";
     state.liveMode = true;
     state.sequence = { blocks: [], segments: [] } as unknown as ActionSequenceConfig;
     render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    setTarget(130);
     start();
     move(170);
     finish(false);
@@ -180,14 +206,31 @@ describe("3D manual GO axis handles", () => {
     } as unknown as ActionSequenceConfig;
     state.selection = selectionFromBlockIds(["selected"]);
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    start();
+    expect(state.poseStart).not.toHaveBeenCalled();
+    act(() => go.bind(new Map([["1", { current: { v1: 100 }, target: { v1: 115 } }]])));
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1", onShadow: true })]);
     start();
     move(190);
     finish(false);
     expect(state.poseStart).toHaveBeenCalledWith([{ objectId: 1, blockId: "selected", atMs: 0 }]);
     expect(state.poseUpdate).toHaveBeenCalledWith([{ objectId: 1, values: { v1: 190 } }]);
     expect(state.poseEnd).toHaveBeenCalledWith(true);
-    expect(go.state.phase).toBe("idle");
+    expect(go.state.entries[0]?.target).toEqual({ v1: 115 });
+  });
+
+  it("keeps offline sequence pose handles available without a GO target", () => {
+    state.nav = "sequences";
+    state.sequence = {
+      blocks: [{ id: "selected", kind: "pose", atMs: 0, objectId: 1, pose: { v1: 115 } }],
+      segments: [],
+    } as unknown as ActionSequenceConfig;
+    state.selection = selectionFromBlockIds(["selected"]);
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith(expect.arrayContaining([
+      expect.objectContaining({ objectId: "engine-1", onShadow: false }),
+    ]));
   });
 
   it.each([
@@ -199,7 +242,7 @@ describe("3D manual GO axis handles", () => {
   ] as const)("withholds manual handles with %s", (_name, block) => {
     block();
     render(scene());
+    setTarget(130);
     expect(setHandles).toHaveBeenLastCalledWith([]);
-    expect(go.state.phase).toBe("idle");
   });
 });

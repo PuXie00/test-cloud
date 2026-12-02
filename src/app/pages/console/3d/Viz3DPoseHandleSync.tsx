@@ -4,7 +4,7 @@ import { usePermissions } from "@/app/auth/permissions";
 import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ModelPose, PoseBlock } from "@/app/project/action-sequence/types";
-import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
+import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { PoseFormationEvent } from "@/app/viz3d/pose-handles/pose-formation";
 import {
@@ -30,6 +30,7 @@ import { useConsoleMode } from "../hooks/use-console-mode";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useControlLayout } from "../hooks/use-control-layout";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
+import { hasPendingShadowTarget } from "./manual-go-handles";
 import { useActionPreviewPoses } from "./use-action-preview-poses";
 import { useManualGoHandles } from "./use-manual-go-handles";
 import { useViz3DContext } from "./Viz3DProvider";
@@ -98,6 +99,14 @@ export const Viz3DPoseHandleSync = () => {
   const handlesActive = pickActive && canEdit && !timelinePlaying &&
     (!manualPanel || (liveSelection.kind === "poses" && manual.available));
 
+  const shadowEntryFor = useMemo(() => {
+    const entries = new Map(goState.entries.map(entry => [entry.objectId, entry]));
+    return (objectId: number) => {
+      const id = String(objectId);
+      return entries.get(id) ?? entries.get(engine.resolveObjectId(id) ?? id);
+    };
+  }, [engine, goState.entries]);
+
   const editTargets = useMemo(
     (): PoseHandleEditTarget[] =>
       handlesActive && sequence
@@ -111,9 +120,11 @@ export const Viz3DPoseHandleSync = () => {
               const object = getTimelineObject(objectId);
               return object ? { controlType: object.controlType, enabledAxes: object.enabledAxes } : undefined;
             },
-          }).filter((target) => livePoseIds === undefined || target.blockId !== null)
+          }).filter(target => livePoseIds === undefined || (
+            target.blockId !== null && hasPendingShadowTarget(shadowEntryFor(target.objectId), target.kinds.map(poseHandleAxisOf))
+          ))
         : [],
-    [handlesActive, sequence, selection, livePoseIds, selectedObjectIds, cursorMs, liveMode, getTimelineObject],
+    [handlesActive, sequence, selection, livePoseIds, selectedObjectIds, cursorMs, liveMode, getTimelineObject, shadowEntryFor],
   );
 
   const resolved = useMemo(() => {
@@ -124,11 +135,6 @@ export const Viz3DPoseHandleSync = () => {
       return null;
     }
   }, [sequence, editTargets.length]);
-
-  const shadowTargets = useMemo(
-    () => new Map<string, VirtualAxisValues>(goState.entries.map((entry) => [entry.objectId, entry.target])),
-    [goState.entries],
-  );
 
   const engineTargets = useMemo((): PoseHandleTarget[] => {
     const evaluatedByTime = new Map<number, Map<number, ModelPose>>();
@@ -148,7 +154,7 @@ export const Viz3DPoseHandleSync = () => {
       const start = poseHandleStartValues({
         block,
         liveMode,
-        shadow: shadowTargets.get(engineId) ?? shadowTargets.get(String(target.objectId)),
+        shadow: shadowEntryFor(target.objectId)?.target,
         shown: shown.get(target.objectId),
         evaluated: evaluatedAt(target.atMs).get(target.objectId),
         live: getLivePose(target.objectId),
@@ -173,7 +179,7 @@ export const Viz3DPoseHandleSync = () => {
           `${getVirtualAxisMeta(axis, controlType).label} ${format(axis, value)} ${delta < 0 ? "−" : "+"}${format(axis, Math.abs(delta))}`,
       };
     });
-  }, [editTargets, sequence, resolved, liveMode, shadowTargets, shown, getLivePose, getTimelineObject, display, engine]);
+  }, [editTargets, sequence, resolved, liveMode, shadowEntryFor, shown, getLivePose, getTimelineObject, display, engine]);
 
   const visibleTargets = manualGoRoute ? manual.targets : engineTargets;
   useEffect(() => {
@@ -211,7 +217,7 @@ export const Viz3DPoseHandleSync = () => {
         const target = targets.find((entry) => entry.objectId === toProjectId(id));
         return target ? [{ objectId: target.objectId, blockId: target.blockId, atMs: target.atMs }] : [];
       });
-      if (current.handlePoseHandleDragStart(picked)) dragRoute = "pose";
+      if (picked.length > 0 && current.handlePoseHandleDragStart(picked)) dragRoute = "pose";
       else engine.cancelPoseHandleDrag();
     };
     const onDrag = ({ updates }: PoseHandleDragEvent) => {

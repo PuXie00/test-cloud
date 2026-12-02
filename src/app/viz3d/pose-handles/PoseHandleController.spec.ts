@@ -147,6 +147,21 @@ describe("PoseHandleController", () => {
     expect(controller.isDragging()).toBe(false);
   });
 
+  it("ends a shadow drag when one of its members loses its target", () => {
+    const a = target("a", { onShadow: true });
+    const b = target("b", { onShadow: true });
+    const { host, controller, arrow } = setup([a, b]);
+    controller.pointerDown(arrow, 1);
+    controller.pointerMove({ x: arrow.x, y: arrow.y - 30 }, 1, false);
+    expect(controller.isDragging()).toBe(true);
+    controller.setTargets([a]);
+    controller.render();
+    expect(handleKeys(slot)).toEqual(["a:lift"]);
+    expect(controller.isDragging()).toBe(false);
+    controller.pointerUp(1);
+    expect(host.onDragEnd.mock.calls).toEqual([[{ cancelled: true }]]);
+  });
+
   it("reports why a blocked handle can't be dragged instead of starting a box select", () => {
     const { host, controller, arrow } = setup([target("a", { blockedReason: "游标在预设里：先拆开再拖" })]);
     expect(controller.pointerDown(arrow, 1)).toBe(true);

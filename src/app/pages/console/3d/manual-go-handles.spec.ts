@@ -18,14 +18,25 @@ describe("manual GO axis handles", () => {
       v1: 160,
       v2: 5,
     });
-    expect(manualGoHandleValues(participant())).toEqual({ v1: 100, v2: 5 });
+    expect(manualGoHandleValues(participant(), { objectId: "1", current: {}, target: { v1: 0 } }))
+      .toEqual({ v1: 0, v2: 5 });
+  });
+
+  it("requires a queued finite target on an enabled axis, even with live or draft values", () => {
+    const item = participant();
+    expect(manualGoHandleValues(item)).toBeNull();
+    expect(manualGoHandleValues(item, undefined, { v1: 140, v2: 5 })).toBeNull();
+    for (const target of [{}, { v3: 90 }, { v1: Infinity }]) {
+      expect(manualGoHandleValues(item, { objectId: "1", current: { v1: 120 }, target })).toBeNull();
+    }
   });
 
   it("withholds handles when an enabled axis position is missing or a target has been dispatched", () => {
-    expect(manualGoHandleValues(participant({ h: 100 }))).toBeNull();
-    expect(manualGoHandleValues(participant(), {
-      objectId: "1", current: {}, target: { v1: 110 }, dispatched: true,
-    })).toBeNull();
+    expect(manualGoHandleValues(participant({ h: 100 }), { objectId: "1", current: {}, target: { v1: 80 } }))
+      .toBeNull();
+    const sent = { objectId: "1", current: {}, target: { v1: 110 }, dispatched: true };
+    expect(manualGoHandleValues(participant(), sent)).toBeNull();
+    expect(manualGoHandleValues(participant(), sent, { v1: 140, v2: 5 })).toBeNull();
   });
 
   it("clamps each axis drag and holds untouched axes in the returned GO target", () => {
@@ -35,13 +46,12 @@ describe("manual GO axis handles", () => {
     expect(buildManualGoDragEntries(participants, new Map([["1", entry]]), "v1", updates)).toEqual([
       { objectId: "1", target: { v1: 200, v2: -10 }, current: { v1: 100, v2: 5 } },
     ]);
-    expect(buildManualGoDragEntries(participants, new Map(), "v1", updates)).toEqual([
-      { objectId: "1", target: { v1: 200, v2: 5 }, current: { v1: 100, v2: 5 } },
-    ]);
+    expect(buildManualGoDragEntries(participants, new Map(), "v1", updates)).toEqual([]);
   });
 
   it("leaves GO readiness untouched for a zero-distance, unknown, or non-finite drag", () => {
-    expect(buildManualGoDragEntries([participant()], new Map(), "v1", [
+    const armed = new Map([["1", { objectId: "1", current: {}, target: { v1: 100 } }]]);
+    expect(buildManualGoDragEntries([participant()], armed, "v1", [
       { objectId: "2", values: { v1: 140 } },
       { objectId: "1", values: { v1: Infinity } },
       { objectId: "1", values: { v1: 100 } },
@@ -50,13 +60,15 @@ describe("manual GO axis handles", () => {
 
   it("includes only enabled axes in the committed target", () => {
     const lift = { ...participant({ h: 100, p: 44, y: -30 }), axes: ["v1"] as const };
-    expect(buildManualGoDragEntries([lift], new Map(), "v1", [{ objectId: "1", values: { v1: 150 } }])[0]?.target)
+    const armed = new Map([["1", { objectId: "1", current: {}, target: { v1: 105 } }]]);
+    expect(buildManualGoDragEntries([lift], armed, "v1", [{ objectId: "1", values: { v1: 150 } }])[0]?.target)
       .toEqual({ v1: 150 });
   });
 
   it("does not move an untouched axis that is already outside its configured range", () => {
     const swing = participant({ h: 100, p: 22 });
-    expect(buildManualGoDragEntries([swing], new Map(), "v1", [{ objectId: "1", values: { v1: 150 } }])[0]?.target)
+    const armed = new Map([["1", { objectId: "1", current: {}, target: { v1: 105 } }]]);
+    expect(buildManualGoDragEntries([swing], armed, "v1", [{ objectId: "1", values: { v1: 150 } }])[0]?.target)
       .toEqual({ v1: 150, v2: 22 });
   });
 });

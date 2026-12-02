@@ -2,7 +2,7 @@ import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuratio
 import type { ControlType } from "@/app/project/configuration-types";
 import type { ModelPose } from "@/app/project/action-sequence/types";
 import type { DisplayLengthUnit } from "@/app/project/display-length-units";
-import { formatVirtualAxesCompact } from "../components/action-builder/virtual-axis-display";
+import { formatDimensionAxisLabel } from "./virtual-axis-label-values";
 
 export type ActionPageLabelObject = {
   id: number;
@@ -27,7 +27,7 @@ export const collectActionPageDriveUnitLabels = (
       continue;
     }
     const pose = poses.get(object.id) ?? INSTALL_POSE;
-    const text = formatVirtualAxesCompact(axes, pose, display, undefined, object.controlType);
+    const text = formatDimensionAxisLabel(object.controlType, display, pose);
     labels.set(id, text || null);
   }
   return labels;
