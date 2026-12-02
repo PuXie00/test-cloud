@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
-/** 仅供硬件子进程。由部署方按该批固件的已确认协议显式配置。 */
+/** 仅供硬件子进程，当前板卡的回包默认为 MD5 十六进制文本。 */
 export interface BoardProfile {
   algorithm: 'md5' | 'sha256' | 'sha512'
   digest: 'binary' | 'hex'
@@ -9,8 +9,8 @@ export interface BoardProfile {
 }
 
 export function readBoardProfile(env: NodeJS.ProcessEnv): BoardProfile | null {
-  const algorithm = env.YZ_PANEL_AUTH_ALGORITHM
-  const digest = env.YZ_PANEL_AUTH_DIGEST
+  const algorithm = env.YZ_PANEL_AUTH_ALGORITHM ?? 'md5'
+  const digest = env.YZ_PANEL_AUTH_DIGEST ?? 'hex'
   const challenge = env.YZ_PANEL_AUTH_CHALLENGE
   const secret = env.YZ_PANEL_AUTH_SECRET
   if (algorithm !== 'md5' && algorithm !== 'sha256' && algorithm !== 'sha512') return null

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import { once } from 'node:events'
 import { expect, it, vi } from 'vitest'
+import { readBoardProfile } from '../electron/hardware-service/auth'
 import { openPanelWorker } from '../electron/hardware-service/udp'
 import type { PanelWorkerMessage } from '../shared/panel/types'
 
@@ -17,7 +18,29 @@ const send = (socket: Socket, data: Buffer, peer: RemoteInfo) => new Promise<voi
   socket.send(data, peer.port, loopback, (err) => err ? reject(err) : resolve())
 })
 
-it('随机回环端口完成 worker 授权、过滤来源/畸形帧、按键上报及 RGB 往返', async () => {
+const fixtureSecret = 'udp-test-fixture'
+const boards = [
+  {
+    name: '默认 MD5 十六进制',
+    env: { YZ_PANEL_AUTH_CHALLENGE: 'digits8' },
+    boardDigest(nonce: Buffer) {
+      expect(nonce.toString('latin1')).toMatch(/^\d{8}$/)
+      const hex = createHash('md5').update(nonce).update(fixtureSecret).digest('hex')
+      return Buffer.from(hex, 'ascii')
+    },
+  },
+  {
+    name: '显式 SHA-256 二进制',
+    env: { YZ_PANEL_AUTH_CHALLENGE: 'raw8', YZ_PANEL_AUTH_ALGORITHM: 'sha256', YZ_PANEL_AUTH_DIGEST: 'binary' },
+    boardDigest(nonce: Buffer) {
+      return createHash('sha256').update(nonce).update(fixtureSecret).digest()
+    },
+  },
+]
+
+it.each(boards)('$name 回环授权、过滤来源/畸形帧、按键上报及 RGB 往返', async ({ env, boardDigest }) => {
+  const profile = readBoardProfile({ ...env, YZ_PANEL_AUTH_SECRET: fixtureSecret })
+  expect(profile).not.toBeNull()
   const board = createSocket('udp4')
   const foreign = createSocket('udp4')
   const boardPort = await bindEphemeral(board)
@@ -27,7 +50,6 @@ it('随机回环端口完成 worker 授权、过滤来源/畸形帧、按键上�
   const messages: PanelWorkerMessage[] = []
   let notifyClose!: () => void
   const closed = new Promise<void>(resolve => { notifyClose = resolve })
-  const profile = { algorithm: 'sha256', digest: 'binary', challenge: 'raw8', secret: 'udp-test-fixture' } as const
   const worker = openPanelWorker({
     hostPort: 0, boardPort, profile, consoleId: 'test-desk', session: 10,
     publish: m => messages.push(m), closed: notifyClose,
@@ -38,8 +60,9 @@ it('随机回环端口完成 worker 授权、过滤来源/畸形帧、按键上�
     const { data: challenge, peer } = packets[0]
     expect(challenge.subarray(0, 6).toString()).toBe('check+')
     expect(challenge.length).toBe(14)
-    const digest = createHash('sha256').update(challenge.subarray(6)).update(profile.secret).digest()
-    await send(board, Buffer.concat([Buffer.from([6]), digest]), peer)
+    const response = Buffer.concat([Buffer.from([0x06]), boardDigest(challenge.subarray(6))])
+    expect(response).toHaveLength(33)
+    await send(board, response, peer)
     await wait(() => expect(packets.some(p => p.data.toString() === 'key+request')).toBe(true))
 
     const snapshot = Buffer.alloc(256)
