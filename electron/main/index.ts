@@ -1,7 +1,7 @@
-import './app-env'
+import { panelWorkerEnv } from './app-env'
 import { app, BrowserWindow, Menu, shell } from 'electron'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import os from 'node:os'
 import fs from 'node:fs'
@@ -18,6 +18,7 @@ import { shutdownAiAgent, startAiAgent } from './ai-agent'
 import { startRendererServer, stopRendererServer } from './renderer-server'
 import { registerUpdateHandlers, reportLastInstallOnStartup } from './update/index'
 import { registerHaHandlers, shutdownHa } from './ha'
+import { observePanelFallbackStop, panelMotionFence, resetPanelRenderer, registerPanelHandlers, shutdownPanel } from './panel'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -62,6 +63,7 @@ if (!app.requestSingleInstanceLock()) {
 
 
 let win: BrowserWindow | null = null
+let rendererUrl = VITE_DEV_SERVER_URL || ''
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
@@ -93,6 +95,11 @@ async function createWindow() {
   win.setMenuBarVisibility(false)
   attachAiBridgeWindow(win)
   attachCloseGuard(win)
+  win.webContents.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) resetPanelRenderer()
+  })
+  win.webContents.on('render-process-gone', resetPanelRenderer)
+  win.on('closed', resetPanelRenderer)
 
   // ── 渲染进程崩溃 / 白屏自动恢复 ──
   // const reloadPage = () => {
@@ -115,9 +122,11 @@ async function createWindow() {
     }, 3500)
   } else {
     try {
-      win.loadURL(await startRendererServer(RENDERER_DIST))
+      rendererUrl = await startRendererServer(RENDERER_DIST)
+      win.loadURL(rendererUrl)
     } catch (err) {
       console.error(`[renderer] ${err instanceof Error ? err.message : String(err)}`)
+      rendererUrl = pathToFileURL(indexHtml).href
       win.loadFile(indexHtml)
     }
   }
@@ -154,7 +163,9 @@ app.whenReady().then(async () => {
   })
   registerProjectHandlers()
   registerAssetHandlers()
-  registerCppSocketHandlers()
+  const panel = registerPanelHandlers(() => win, () => rendererUrl, panelWorkerEnv)
+  getCsocketApiService().setPanelStatusSource(() => panel.status.state, panelMotionFence)
+  registerCppSocketHandlers(observePanelFallbackStop)
   // 主备热备：接进本机 C++ 的指令收发；每次启动都是关的，在主备页手动开启
   registerHaHandlers(getCsocketApiService())
   registerKinematicsHandlers()
@@ -171,6 +182,7 @@ app.whenReady().then(async () => {
 })
 
 app.on('before-quit', () => {
+  shutdownPanel()
   shutdownHa()
   shutdownCppSocket()
   shutdownKinematics()
@@ -180,6 +192,7 @@ app.on('before-quit', () => {
 })
 
 app.on('will-quit', () => {
+  shutdownPanel()
   shutdownCppSocket()
   shutdownKinematics()
   shutdownAiBridge()

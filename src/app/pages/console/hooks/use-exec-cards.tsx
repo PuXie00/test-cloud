@@ -10,13 +10,16 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import { panel } from "@/app/panel/panel-events";
 import { advanceRunningCards } from "./advance-running-cards";
 import {
+  ACTION_RUN_STALE_MS,
   addLaunchedCard,
   applyActionRunReports,
   canCloseExecCard,
   execCardActionId,
   fallbackActionCardSeed,
+  hasFreshMotionReport,
   isExecCardAtRest,
   isExecCardInTransition,
   parseActionRunReports,
@@ -129,7 +132,8 @@ type ExecCardsProviderProps = {
 const RUN_SETTLE_CHECK_MS = 100;
 
 const isStoppable = (card: ExecCard) =>
-  card.status === "running" || card.status === "stopping" || card.status === "paused";
+  card.status === "running" || card.status === "stopping" || card.status === "paused" ||
+  (panel.isHardwareEnabled() && (card.emergencyStopped || card.status === "error") && hasFreshMotionReport(card, Date.now()));
 
 const hasActiveRunningCard = (cards: ExecCard[]) =>
   cards.some((card) => card.status === "running" && !card.emergencyStopped);
@@ -164,13 +168,22 @@ export const ExecCardsProvider = ({
   }, [listenActionReports]);
 
   const hasUnsettledCard = cards.some((card) => card.plcActive || card.status === "stopping");
+  const missedReports = useRef(false);
   useEffect(() => {
+    if (panel.isHardwareEnabled() && !listenActionReports) {
+      missedReports.current = true;
+      return;
+    }
     if (!hasUnsettledCard) return;
+    // 全场异常时订阅会暂停，不能用没有监听到的时间判定一条任务已停。恢复后先等一轮真实遥测。
+    const settleAfter = missedReports.current ? Date.now() + ACTION_RUN_STALE_MS : 0;
+    missedReports.current = false;
     const timer = setInterval(() => {
+      if (Date.now() < settleAfter) return;
       setCards((current) => settleSilentCards(current, Date.now()) ?? current);
     }, RUN_SETTLE_CHECK_MS);
     return () => clearInterval(timer);
-  }, [hasUnsettledCard]);
+  }, [hasUnsettledCard, listenActionReports]);
 
   const stopLoop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -267,6 +280,7 @@ export const ExecCardsProvider = ({
   const stop = useCallback((id: string) => {
     const card = cardsRef.current.find((entry) => entry.id === id);
     if (!card || !isStoppable(card)) return;
+    const stopRequestedAt = Date.now();
     if (card.sequenceHandle) {
       void stopSequence(
         {
@@ -275,9 +289,16 @@ export const ExecCardsProvider = ({
           deviceId: card.sequenceHandle.deviceId ?? [],
         },
         getSequenceTransport(),
-      ).catch(() => undefined);
+      ).catch((error: unknown) => {
+        if (!panel.isHardwareEnabled()) return;
+        toast.error(`动作停止未确认：${error instanceof Error ? error.message : String(error)}`);
+        setCards((current) => current.map((entry) =>
+          entry.id === id && entry.status === "stopping" && entry.stopRequestedAt === stopRequestedAt && !entry.emergencyStopped
+            ? { ...entry, status: card.status, stopRequestedAt: undefined }
+            : entry,
+        ));
+      });
     }
-    const stopRequestedAt = Date.now();
     setCards((current) =>
       current.map((entry) =>
         entry.id === id && isStoppable(entry)

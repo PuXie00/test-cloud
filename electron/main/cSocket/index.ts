@@ -1,6 +1,6 @@
 import { CsocketApiService } from './api'
 import { CppSocketClient } from './client'
-import { registerCppSocketIpc } from './ipc'
+import { registerCppSocketIpc, type ObservePlcStop } from './ipc'
 import { startCppRuntime, stopCppRuntime } from './process'
 
 /** 可用环境变量 YZ_CPP_WS_URL 覆盖 */
@@ -57,8 +57,8 @@ const startPersistentConnection = (url: string): void => {
 }
 
 /** 注册业务 IPC，启动 C++ 运行时并建立常驻 WebSocket */
-export const registerCppSocketHandlers = (): void => {
-  registerCppSocketIpc(getCsocketApiService())
+export const registerCppSocketHandlers = (observeStop?: ObservePlcStop): void => {
+  registerCppSocketIpc(getCsocketApiService(), observeStop)
 
   const started = startCppRuntime()
   if (!started.ok) {

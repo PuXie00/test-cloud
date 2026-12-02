@@ -366,6 +366,7 @@ export const createProject = async (
     })
     await writeProjectDocument(name, document)
     currentProjectName = name
+    notifyCurrentProject({ name, id: document.meta.id })
     return ok(await buildSummary(name))
   } catch (err) {
     return fail('CREATE_FAILED', err instanceof Error ? err.message : String(err))

@@ -24,6 +24,28 @@ const pressAllStop = async () => {
 };
 
 describe("useAllStop", () => {
+  it.each([true, false])("waits for a hardware stop already sent and never resends it (ack %s)", async (ack) => {
+    allStopAll.mockResolvedValue(false);
+    let acknowledge!: (accepted: boolean) => void;
+    const sent = new Promise<boolean>((resolve) => { acknowledge = resolve; });
+    const { result } = renderHook(() => useAllStop());
+    act(() => result.current(sent));
+    expect(emergencyStopAll).toHaveBeenCalledOnce();
+    expect(allStopAll).not.toHaveBeenCalled();
+    expect(clearAll).not.toHaveBeenCalled();
+    await act(async () => acknowledge(ack));
+    expect(clearAll).toHaveBeenCalledTimes(ack ? 1 : 0);
+    expect(resetAllSlots).toHaveBeenCalledTimes(ack ? 1 : 0);
+  });
+
+  it("sends the normal stop when React passes a click event", async () => {
+    allStopAll.mockResolvedValue(true);
+    const { result } = renderHook(() => useAllStop());
+    const click: (event: Event) => void = result.current;
+    await act(async () => click(new MouseEvent("click")));
+    expect(allStopAll).toHaveBeenCalledOnce();
+    expect(clearAll).toHaveBeenCalledOnce();
+  });
   it("clears the task cards and every fader slot once the PLC accepts the all-stop", async () => {
     allStopAll.mockResolvedValue(true);
     await pressAllStop();

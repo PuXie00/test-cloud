@@ -1,4 +1,5 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
+import { panel } from "@/app/panel/panel-events";
 import type { ActionDataSaveItem } from "@shared/csocket/action-data-save";
 import { toActionPrepareDevices, type ActionPrepareDevice } from "@shared/csocket/action-sync-prepare";
 import type { CppAckResult, CsocketResult } from "@shared/csocket/types";
@@ -346,12 +347,21 @@ export class PlcCommandError extends Error {
   }
 }
 
-/**
- * PLC 明确拒绝了指令（有应答但 success=false，或下载有错误）。
- * 没连上 / 没应答 / 通道异常这一阶段仍按本地模拟成功处理，不算拒绝。
- */
+/** 实体控台须收到成功应答。纯软件模式保留离线排练，仅明确的 PLC 拒绝使操作失败。 */
 export const isPlcRejection = (error: unknown): boolean =>
-  error instanceof PlcCommandError && error.code !== PLC_UNREACHABLE_CODE;
+  panel.isHardwareEnabled() || (error instanceof PlcCommandError && error.code !== PLC_UNREACHABLE_CODE);
+
+const missingPlc = async (): Promise<never> => {
+  throw new PlcCommandError("PLC 未连接或不支持该指令", PLC_UNREACHABLE_CODE);
+};
+
+const unavailablePlcTransport: SequenceExecutionTransport = {
+  saveAction: missingPlc,
+  syncCall: missingPlc,
+  stopAction: missingPlc,
+  cancelPrepare: missingPlc,
+  setSpeed: missingPlc,
+};
 
 /**
  * actionReady / actionGo / actionStop 在主进程里按模式拆成多条指令，返回的是应答数组；
@@ -443,7 +453,7 @@ export const createCsocketSequenceTransport = (
     );
   },
   cancelPrepare: async (input) => {
-    if (!api.actionCancelPrepare) return;
+    if (!api.actionCancelPrepare) return panel.isHardwareEnabled() ? missingPlc() : undefined;
     requireSuccessfulAcks(
       await api.actionCancelPrepare([
         {
@@ -456,7 +466,7 @@ export const createCsocketSequenceTransport = (
     );
   },
   setSpeed: async (input) => {
-    if (!api.actionSpeedScale) return;
+    if (!api.actionSpeedScale) return panel.isHardwareEnabled() ? missingPlc() : undefined;
     requireSuccessfulAcks(await api.actionSpeedScale([input]), "actionSpeedScale");
   },
 });
@@ -474,7 +484,7 @@ const hasSequenceCsocketApi = (value: unknown): value is SequenceCsocketClient =
 export const getSequenceTransport = (): SequenceExecutionTransport => {
   const api = typeof window !== "undefined" ? window.csocketApi : undefined;
   if (hasSequenceCsocketApi(api)) return createCsocketSequenceTransport(api);
-  return getLocalSequenceTransport();
+  return panel.isHardwareEnabled() ? unavailablePlcTransport : getLocalSequenceTransport();
 };
 
 export type LocalSequenceFailure = {

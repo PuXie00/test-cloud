@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+const hardware = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@/app/panel/panel-events", () => ({ panel: { isHardwareEnabled: () => hardware.enabled } }));
 import { compilePlcAction } from "@/app/project/action-sequence/compile-plc-action";
 import { createDefaultAxisProfiles } from "@/app/project/action-sequence/motion-profile";
 import { toActionDataSaveItems } from "@/app/project/action-sequence/plc-action-payload";
@@ -450,6 +452,22 @@ describe("readySequence", () => {
 });
 
 describe("readySequence PLC rejection", () => {
+  it.each(["missing", "disconnected", "malformed"])("hardware mode rejects %s PLC acknowledgements for Ready and GO", async (failure) => {
+    const api = createMockCsocketApi(failure === "malformed" ? [] : { ok: false, message: "PLC offline" });
+    api.actionGo.mockResolvedValue(failure === "malformed" ? [] : { ok: false, message: "PLC offline" });
+    api.actionCancelPrepare.mockResolvedValue(failure === "malformed" ? [] : { ok: false, message: "PLC offline" });
+    hardware.enabled = true;
+    vi.stubGlobal("window", failure === "missing" ? {} : { csocketApi: api });
+    try {
+      const args = { document: documentWithSequence(validSequence), sequenceId: validSequence.id };
+      expect(await readySequence(args)).toMatchObject({ ok: false });
+      expect(await goSequence(args)).toMatchObject({ ok: false });
+      expect(await cancelPreparedSequence({ actionId: validSequence.id, trajectoryMode: true, deviceId: [1] })).toMatchObject({ ok: false });
+    } finally {
+      hardware.enabled = false;
+      vi.unstubAllGlobals();
+    }
+  });
   it("reports a Ready the PLC rejects instead of marking it ready", async () => {
     const api = createMockCsocketApi([{ success: false, code: 3, message: "物体未耦合" }]);
     vi.stubGlobal("window", { csocketApi: api });

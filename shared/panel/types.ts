@@ -1,0 +1,59 @@
+export interface PanelStatus {
+  state: 'disabled' | 'offline' | 'authenticating' | 'unverified' | 'online'
+  consoleId: string
+  session: number
+  detail?: string
+  /** 在线会话的物理键盘锁电平。首次同步前视为锁定。 */
+  keyLocked?: boolean
+  stopBlocked?: boolean
+  stopGeneration?: number
+  /** 窗口重新装载时恢复消费最近一次实体总停。 */
+  pendingStop?: { id: string; project: string }
+}
+
+export interface PanelInput {
+  type: 'keydown' | 'keyup' | 'faderchange' | 'encoderturn' | 'joystickchange'
+  control: string
+  value: number
+  consoleId: string
+  session: number
+  stopRequest?: { id: string; project: string }
+  /** 输入到达主进程当时处于诊断或未认证状态，仅用于观察。 */
+  diagnosticOnly?: boolean
+}
+
+export interface PanelLamp {
+  control: string
+  rgb: [number, number, number]
+}
+
+export interface PanelApi {
+  getStatus(): Promise<PanelStatus>
+  onStatus(listener: (status: PanelStatus) => void): () => void
+  onInput(listener: (input: PanelInput) => void): () => void
+  /** 完整灯光快照，省略的灯应熄灭。 */
+  setLights(lamps: PanelLamp[]): void
+  setStopTargets(project: string, plcIds: number[]): void
+  getStopResult(id: string): Promise<boolean>
+  setDiagnostic(active: boolean): void
+}
+
+export interface PanelStopScope { project: string; generation: number }
+
+export type PanelMainMessage = { type: 'lights'; lamps: PanelLamp[] } | { type: 'shutdown' }
+export type PanelWorkerMessage =
+  | { type: 'status'; status: PanelStatus }
+  | { type: 'input'; input: PanelInput }
+  | { type: 'heartbeat'; session: number; consoleId: string }
+
+export const PANEL_CHANNELS = {
+  getStatus: 'panel:get-status',
+  status: 'panel:status',
+  input: 'panel:input',
+  lights: 'panel:lights',
+  stopScope: 'panel:stop-scope',
+  getStopScope: 'panel:get-stop-scope',
+  stopTargets: 'panel:stop-targets',
+  stopResult: 'panel:stop-result',
+  diagnostic: 'panel:diagnostic',
+} as const

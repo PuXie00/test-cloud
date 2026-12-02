@@ -75,7 +75,11 @@ const handleOptionalItems = (channel: string, fn: OptionalItemsHandler) => {
   )
 }
 
-export const registerCppSocketIpc = (api: CsocketApiService): void => {
+export type ObservePlcStop = (
+  event: IpcMainInvokeEvent, targets: unknown, send: () => Promise<CppAckResult>,
+) => Promise<CppAckResult>
+
+export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: ObservePlcStop): void => {
   if (registered) return
   registered = true
 
@@ -233,9 +237,10 @@ export const registerCppSocketIpc = (api: CsocketApiService): void => {
       opts,
     ),
   )
-  handleOptionalItems(CSOCKET_CHANNELS.allStopPlc, (items, opts) =>
-    api.allStopPlc(items as Parameters<CsocketApiService['allStopPlc']>[0], opts),
-  )
+  ipcMain.handle(CSOCKET_CHANNELS.allStopPlc, (event, items, opts) => {
+    const send = () => api.allStopPlc(items, opts)
+    return observeStop && opts?.waitAck !== false ? observeStop(event, items, send) : send()
+  })
   handleItems(CSOCKET_CHANNELS.busResetPlc, (items, opts) =>
     api.busResetPlc(items as Parameters<CsocketApiService['busResetPlc']>[0], opts),
   )

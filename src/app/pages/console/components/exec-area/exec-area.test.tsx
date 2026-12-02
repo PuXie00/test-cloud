@@ -39,6 +39,7 @@ import {
 import type { ChapterItem, Program } from "../program-panel/program-data";
 import { PageSection } from "../program-panel/page-section";
 import { FaderSlot } from "./executors/fader-slot";
+import { beginAllStop } from "../../hooks/all-stop-generation";
 
 const {
   toastWarning,
@@ -1192,6 +1193,37 @@ describe("ExecArea launch guard", () => {
     expect(launchMock).not.toHaveBeenCalled();
     expect(toastWarning).toHaveBeenCalled();
     expect(String(toastWarning.mock.calls[0]?.[0])).toMatch(/待修复|待编排|无目标|无轨道/);
+  });
+
+  it("discards a late preparation acknowledgement after all-stop", async () => {
+    let finish!: (result: unknown) => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    expect(readySequenceMock).toHaveBeenCalledTimes(1);
+    beginAllStop()();
+    finish({ ok: true, fingerprint: "fp-15", speedPercent: 100 });
+    await waitFor(() => expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("requires a fresh preparation if a member moves while the PLC acknowledgement is pending (returned=%s)", async (returned) => {
+    let finish!: (result: unknown) => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { rerender } = render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 Ready" }));
+    expect(readySequenceMock.mock.calls[0]?.[0].telemetryByObjectId.get(1).h).toBe(10);
+    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 25, p: 0, y: 0 } }];
+    rerender(withMode(<ExecArea />));
+    if (returned) {
+      snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 10, p: 0, y: 0 } }];
+      rerender(withMode(<ExecArea />));
+    }
+    finish({ ok: true, fingerprint: "fp-15", speedPercent: 100 });
+    await waitFor(() => expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "重新准备" })).toBeTruthy();
   });
 
   it("blocks Ready and toasts when a member object is not coupled", () => {

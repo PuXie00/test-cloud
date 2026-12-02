@@ -1,4 +1,5 @@
 import type { RecordingAPI } from '../../shared/recording'
+import type { PanelApi } from '../../shared/panel/types'
 /**
  * 渲染进程 Window API
  * 数据契约见 shared/project/types
@@ -299,6 +300,7 @@ export type ToolAPI = {
 
 declare global {
   interface Window {
+    panelApi?: PanelApi
     assetAPI: AssetReadAPI
     projectAPI: ProjectAPI
     csocketApi: CsocketAPI

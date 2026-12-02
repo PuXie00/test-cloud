@@ -15,6 +15,7 @@ const LONG_PRESS_MS = 400;
 const LONG_PRESS_MOVE_PX = 8;
 
 type FaderSlotProps = {
+  hardwareOnline?: boolean;
   slot: FaderSlotState;
   repairMessage?: string | null;
   /** 动作页里有没保存的修改；提示优先于待修复，不拦 Ready / GO（运行上次保存的版本） */
@@ -31,6 +32,7 @@ type FaderSlotProps = {
 };
 
 export const FaderSlot = ({
+  hardwareOnline,
   slot,
   repairMessage,
   unsaved = false,
@@ -259,15 +261,23 @@ export const FaderSlot = ({
           </PopoverContent>
         </Popover>
       )}
-      <span
-        className={cn(
-          "pointer-events-none relative z-[1] line-clamp-2 min-h-8 text-left text-body-sm",
+      <div className="relative z-[1] flex min-h-8 items-start gap-1 pointer-events-none">
+        {hardwareOnline && !isEmpty && canRun ? (
+          <button type="button" data-panel-go-target={slot.itemKey} disabled={!isReady || slot.isBusy || !!repairMessage}
+            aria-label={`选为执行键目标：${slot.label} ${slot.sequence?.name}`}
+            title="选为实体执行键目标"
+            className="pointer-events-auto shrink-0 rounded-sm bg-muted px-1 font-mono text-mono-sm text-muted-foreground focus:bg-primary focus:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-40">
+            {slot.label}
+          </button>
+        ) : null}
+        <span className={cn(
+          "line-clamp-2 min-h-8 text-left text-body-sm",
           isPreviewing ? "text-primary" : "text-foreground",
           repairMessage && "opacity-60",
-        )}
-      >
-        {slot.sequence?.name}
-      </span>
+        )}>
+          {slot.sequence?.name}
+        </span>
+      </div>
       {notice ? (
         <span id={reasonId} className="pointer-events-none relative z-[1] line-clamp-2 text-body-sm text-warning">
           {notice}

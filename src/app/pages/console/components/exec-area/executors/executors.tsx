@@ -10,13 +10,14 @@ import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
 
 type ExecutorsProps = {
+  hardwareOnline?: boolean;
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
   /** 传节目项身份 FaderSlotState.itemKey */
   onCancelReady: (itemKey: string) => void;
 };
 
 /** ExecArea 跟着任务卡每帧重渲染；推子槽只随自己的数据变化 */
-export const Executors = memo(({ onTriggerSequence, onCancelReady }: ExecutorsProps) => {
+export const Executors = memo(({ onTriggerSequence, onCancelReady, hardwareOnline }: ExecutorsProps) => {
   const { faderSlots, setFaderValue, setSlotRunOptions } = useExecutorSlots();
   const { program, reorderItemInChapter, moveItemAcrossChapter, currentChapterId, currentPageIndex } =
     useProgram();
@@ -61,7 +62,8 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady }: ExecutorsPr
                   : null;
               return (
                 <FaderSlot
-                  key={slot.index}
+                  key={slot.itemKey}
+                  hardwareOnline={hardwareOnline}
                   slot={slot}
                   repairMessage={repairMessage}
                   unsaved={slot.sequence ? draftSequenceIds.has(slot.sequence.id) : false}

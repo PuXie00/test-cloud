@@ -2,19 +2,24 @@ import { useCallback } from "react";
 import { usePlcRuntime } from "./plc-runtime-provider";
 import { useExecCardActions } from "./use-exec-cards";
 import { useExecutorSlotActions } from "./use-executor-slots";
+import { beginAllStop } from "./all-stop-generation";
 
-/** 总停止：先停任务卡上的动作再下发 AllStop；成功后清掉任务卡，推子槽全部回到未准备 */
-export const useAllStop = (): (() => void) => {
+/** 鼠标可直接绑定无参形式；物理总停由主进程先发送，界面只等待该次应答。 */
+type AllStop = { (): void; (alreadySent: Promise<boolean>): void };
+
+export const useAllStop = (): AllStop => {
   const { emergencyStopAll, clearAll } = useExecCardActions();
   const { resetAllSlots } = useExecutorSlotActions();
   const { allStopAll } = usePlcRuntime();
 
-  return useCallback(() => {
+  return useCallback((alreadySent?: Promise<boolean>) => {
+    const end = beginAllStop();
     emergencyStopAll();
-    void allStopAll().then((stopped) => {
+    const confirmation = typeof alreadySent?.then === "function" ? alreadySent : allStopAll();
+    void confirmation.catch(() => false).then((stopped) => {
       if (!stopped) return;
       clearAll();
       resetAllSlots();
-    });
+    }).finally(end);
   }, [emergencyStopAll, allStopAll, clearAll, resetAllSlots]);
 };

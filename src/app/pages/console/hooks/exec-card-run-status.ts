@@ -188,6 +188,10 @@ export const addLaunchedCard = (cards: ExecCard[], launched: ExecCard): ExecCard
 const isReported = (card: ExecCard, now: number): boolean =>
   card.run !== undefined && now - card.run.reportedAt <= ACTION_RUN_STALE_MS;
 
+export const hasFreshMotionReport = (card: ExecCard, now: number): boolean =>
+  card.plcActive === true && isReported(card, now) &&
+  (card.run?.state === ACTION_RUN_STATE.transition || card.run?.state === ACTION_RUN_STATE.running);
+
 /**
  * 运行中的动作不再上报：最后一次上报已在轨迹上、且不是无限循环，视为正常结束；
  * 回迹中、无限循环不会自己结束，是在别处被停下的。

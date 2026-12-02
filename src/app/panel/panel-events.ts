@@ -1,0 +1,158 @@
+import type { PanelApi, PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
+
+type Details = Record<PanelInput['type'], PanelInput> & {
+  connectionchange: PanelStatus
+  contextchange: { keyLocked: boolean; diagnostic: boolean }
+  diagnosticinput: PanelInput
+}
+type Listener<K extends keyof Details> = (event: CustomEvent<Details[K]>) => void
+const disabled: PanelStatus = { state: 'disabled', consoleId: '', session: 0 }
+
+export class PanelEvents {
+  private readonly target = new EventTarget()
+  private status = disabled
+  private api?: PanelApi
+  private readonly held = new Map<string, PanelInput>()
+  private readonly lamps = new Map<string, PanelLamp>()
+  private diagnostic = false
+  private keyLocked = false
+  private testedLamp: number | null = null
+  private pendingLights = false
+
+  constructor(private readonly getApi: () => PanelApi | undefined) {}
+
+  connect() {
+    if (this.api) return
+    const api = this.getApi()
+    if (!api) return
+    this.api = api
+    this.status = { state: 'offline', consoleId: '', session: 0, detail: '正在读取面板状态' }
+    let pushed = false
+    api.onStatus(status => {
+      pushed = true
+      this.updateStatus(status)
+    })
+    api.onInput(input => this.receive(input))
+    void api.getStatus().then(status => {
+      if (!pushed) this.updateStatus(status)
+    }).catch(() => { /* 主进程重启后的状态推送会恢复连接。 */ })
+  }
+
+  addEventListener<K extends keyof Details>(type: K, listener: Listener<K>) {
+    this.target.addEventListener(type, listener as EventListener)
+  }
+
+  removeEventListener<K extends keyof Details>(type: K, listener: Listener<K>) {
+    this.target.removeEventListener(type, listener as EventListener)
+  }
+
+  readonly getStatus = () => this.status
+  readonly subscribeStatus = (notify: () => void) => {
+    this.addEventListener('connectionchange', notify)
+    return () => this.removeEventListener('connectionchange', notify)
+  }
+  isHardwareEnabled() { return this.status.state !== 'disabled' }
+  isKeyLocked() { return this.keyLocked }
+
+  private emit<K extends keyof Details>(type: K, detail: Details[K]) {
+    this.target.dispatchEvent(new CustomEvent(type, { detail }))
+  }
+
+  private releaseHeld() {
+    for (const input of this.held.values()) {
+      this.emit('keyup', { ...input, type: 'keyup', value: 0 })
+    }
+    this.held.clear()
+  }
+
+  private updateStatus(next: PanelStatus) {
+    const reset = next.state !== this.status.state || next.session !== this.status.session ||
+      next.consoleId !== this.status.consoleId
+    this.status = next
+    if (next.state === 'online') this.updateLock(next.keyLocked ?? true)
+    if (reset) {
+      this.releaseHeld()
+      this.lamps.clear()
+      this.testedLamp = null
+    }
+    this.emit('connectionchange', next)
+    if (reset && next.state === 'online') this.flush()
+  }
+
+  private updateLock(locked: boolean) {
+    if (this.keyLocked === locked) return
+    this.keyLocked = locked
+    if (locked) this.releaseHeld()
+    this.emit('contextchange', { keyLocked: locked, diagnostic: this.diagnostic })
+  }
+
+  private receive(input: PanelInput) {
+    if (this.status.session !== input.session || this.status.consoleId !== input.consoleId) return
+    this.emit('diagnosticinput', input)
+    if (input.diagnosticOnly) return
+    if (this.status.state !== 'online') return
+    if (input.control === 'KeyboardLock') {
+      this.updateLock(input.value !== 0)
+    }
+    if (this.diagnostic) return
+    if (input.type === 'keyup') {
+      const wasHeld = this.held.delete(input.control)
+      if (wasHeld || input.control === 'KeyboardLock') this.emit(input.type, input)
+      return
+    }
+    if (this.keyLocked && !['StopAll', 'KeyboardLock'].includes(input.control)) return
+    if (input.type === 'keydown' && input.control !== 'KeyboardLock') {
+      if (this.held.has(input.control)) return
+      this.held.set(input.control, input)
+    }
+    this.emit(input.type, input)
+  }
+
+  /** 每个生产者只更新自己的灯位；桥接层始终收到完整画面。 */
+  setLights(lamps: readonly PanelLamp[]) {
+    if (this.status.state !== 'online') return
+    let changed = false
+    for (const lamp of lamps) {
+      const prev = this.lamps.get(lamp.control)
+      if (lamp.rgb.every(value => value === 0)) {
+        changed = this.lamps.delete(lamp.control) || changed
+      } else if (!prev || prev.rgb.some((value, i) => value !== lamp.rgb[i])) {
+        this.lamps.set(lamp.control, lamp)
+        changed = true
+      }
+    }
+    if (changed && !this.diagnostic && !this.pendingLights) {
+      this.pendingLights = true
+      queueMicrotask(() => {
+        this.pendingLights = false
+        if (!this.diagnostic) this.flush()
+      })
+    }
+  }
+
+  setDiagnostic(active: boolean) {
+    if (active === this.diagnostic) return
+    this.releaseHeld()
+    this.diagnostic = active
+    this.api?.setDiagnostic(active)
+    this.testedLamp = null
+    this.emit('contextchange', { keyLocked: this.keyLocked, diagnostic: active })
+    this.flush()
+  }
+
+  testLamp(index: number | null) {
+    if (!this.diagnostic || (index !== null && (!Number.isInteger(index) || index < 0 || index >= 116))) return
+    this.testedLamp = index
+    this.flush()
+  }
+
+  private flush() {
+    if (this.status.state !== 'online') return
+    if (!this.diagnostic) { this.api?.setLights([...this.lamps.values()]); return }
+    const number = this.testedLamp
+    this.api?.setLights(number === null ? [] : [{ control: 'Light.' + number, rgb: [80, 80, 80] }])
+  }
+}
+
+export const panel = new PanelEvents(() => typeof window === 'undefined' ? undefined : window.panelApi)
+panel.connect()

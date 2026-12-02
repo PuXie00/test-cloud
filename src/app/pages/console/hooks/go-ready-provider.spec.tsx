@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import type { GoBinding } from "./go-ready";
 import { GoReadyProvider, useGoReady } from "./go-ready-provider";
+import { panel } from "@/app/panel/panel-events";
+import { beginAllStop } from "./all-stop-generation";
+
+const physical = vi.hoisted(() => ({ session: Symbol("PLC") as symbol | null }));
+vi.mock("./plc-runtime-provider", () => ({ usePhysicalPlcSession: () => physical.session }));
 
 const { live } = vi.hoisted(() => ({
   live: { snapshots: [] as ControlledObjectSnapshot[] },
@@ -88,6 +93,27 @@ it("retains the last known position of each axis when re-arming from partial tel
     current: { v1: 120, v2: 10 },
     target: { v1: 400, v2: 25 },
   });
+});
+
+it("clears real manual targets on total stop and before reusing a new hardware session", async () => {
+  const mode = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+  const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+  const arm = () => result.current.arm([{ objectId: "1", target: { v1: 300 }, current: { v1: 100 } }], "abs");
+  let end: (() => void) | undefined;
+  try {
+    act(arm);
+    await act(async () => { end = beginAllStop(); await result.current.go(); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+    expect(result.current.state.phase).toBe("idle");
+    act(() => { end?.(); end = undefined; });
+    act(arm);
+    physical.session = Symbol("new panel");
+    rerender();
+    expect(result.current.state.phase).toBe("idle");
+  } finally {
+    end?.();
+    mode.mockRestore();
+  }
 });
 
 describe("GO bound to selected poses", () => {

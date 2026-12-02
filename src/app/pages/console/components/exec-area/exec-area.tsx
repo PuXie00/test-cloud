@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { cn } from "@/app/components/ui/utils";
 import {
@@ -39,6 +39,10 @@ import { useBuildDebug } from "../build-debug/build-debug-context";
 import { ExecCards } from "./exec-cards/exec-cards";
 import { Executors } from "./executors/executors";
 import { PreparedPoseDialog } from "./prepared-pose-dialog";
+import { panel } from "@/app/panel/panel-events";
+import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
+import { PanelExecutors } from "./panel-executors";
+import { executionGeneration } from "../../hooks/all-stop-generation";
 import {
   StartEntryDialog,
   type StartEntryIntent,
@@ -63,6 +67,12 @@ type EntryDialogState = {
 };
 
 type PreparedPoseAlert = { itemKey: string; sequenceId: number };
+
+const matchesCurrentPosition = (...args: Parameters<typeof preparedPosesMatchTelemetry>): boolean => {
+  const [prepared, , telemetry] = args;
+  if (panel.isHardwareEnabled() && Object.keys(prepared).some((id) => !telemetry.has(Number(id)))) return false;
+  return preparedPosesMatchTelemetry(...args);
+};
 
 const POSITION_CHANGED_NOTICE = "设备位置在弹窗打开后变了，已按现在的位置重新计算，请再确认一次。";
 
@@ -101,12 +111,27 @@ const reportSequenceResult = (result: { toast: "warning" | "error"; message: str
 export const ExecArea = ({ className }: ExecAreaProps) => {
   const { faderSlots, setSlotBusy, setSlotRunning, syncRunningSlots, markSlotReady, clearSlotReady } =
     useExecutorSlots();
+  const visibleSlots = useRef(faderSlots);
+  visibleSlots.current = faderSlots;
   const { cards, launch, close } = useExecCards();
   const { program, currentChapterId } = useProgram();
   const { currentProject } = useProject();
   const { coupledObjectIds } = useBuildDebug();
   const { snapshots } = useControlledObjects();
   const { stopPreview } = useSequencePreview();
+  const physicalSession = usePhysicalPlcSession();
+  const panelStatus = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
+  const physicalRef = useRef(physicalSession);
+  useLayoutEffect(() => {
+    physicalRef.current = physicalSession;
+    return () => { physicalRef.current = null; };
+  }, [physicalSession]);
+  const isCurrentPhysicalSession = () => {
+    const board = panel.getStatus();
+    return !!physicalSession && physicalRef.current === physicalSession && board.state === "online" && !board.stopBlocked &&
+      board.consoleId === panelStatus.consoleId && board.session === panelStatus.session;
+  };
+  const pending = useRef(new Set<number>());
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
   const poseConfirmLockRef = useRef(false);
@@ -114,12 +139,35 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const telemetryByObjectId = useMemo(() => {
     const map = new Map<number, HpyPose>();
     for (const snapshot of snapshots) {
+      if (!snapshot.positions) continue;
       map.set(snapshot.descriptor.id, hpyFromPositions(snapshot.positions));
     }
     return map;
   }, [snapshots]);
   const telemetryRef = useRef(telemetryByObjectId);
   telemetryRef.current = telemetryByObjectId;
+  const pendingPoseChecks = useRef(new Set<(poses: ReadonlyMap<number, HpyPose>) => void>());
+  useLayoutEffect(() => {
+    for (const check of pendingPoseChecks.current) check(telemetryByObjectId);
+  }, [telemetryByObjectId]);
+
+  useEffect(() => {
+    if (!panel.isHardwareEnabled()) return;
+    for (const slot of faderSlots) {
+      if (slot.phase === "ready" && (!physicalSession || slot.readyPhysicalSession !== physicalSession)) clearSlotReady(slot.itemKey);
+    }
+  }, [physicalSession, faderSlots, clearSlotReady]);
+
+  const claim = (itemKey: string, sequenceId: number) => {
+    if (pending.current.has(sequenceId)) return false;
+    pending.current.add(sequenceId);
+    setSlotBusy(itemKey, true);
+    return true;
+  };
+  const relinquish = (itemKey: string, sequenceId: number) => {
+    pending.current.delete(sequenceId);
+    setSlotBusy(itemKey, false);
+  };
 
   useEffect(() => {
     if (!poseDialog) poseConfirmLockRef.current = false;
@@ -186,31 +234,68 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     sequenceId: number,
     startPlan: NearestStartPlan | null,
     options: ReadySlotOptions,
+    plannedFrom = telemetryRef.current,
   ): Promise<SlotReadied | false> => {
     const document = currentProject?.document;
-    if (!document) return false;
-    const speedCap = resolveSequenceSpeedCap(document, sequenceId, telemetryRef.current);
+    const generation = executionGeneration();
+    if (!document || generation === null) return false;
+    if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
+      toast.warning("动作准备需要已认证的控台和实机在线的主控");
+      return false;
+    }
+    const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
+    const members = authored ? [...sequenceObjectIds(authored)] : [];
+    const atSend = telemetryRef.current;
+    const preparedPoses = capturePreparedPoses(members, plannedFrom);
+    const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
+      (!panel.isHardwareEnabled() || members.every((id) => plannedFrom.has(id))) &&
+      matchesCurrentPosition(preparedPoses, document.setup.controlledObjects, current);
+    if (!poseStillValid(atSend)) {
+      clearSlotReady(itemKey);
+      toast.warning("设备位置未确认，请按当前实机位置重新准备");
+      return false;
+    }
+    const speedCap = resolveSequenceSpeedCap(document, sequenceId, atSend);
     const faderPercent =
       options.speedPercent ??
       (options.faderValue !== undefined
         ? faderToSpeedPercent(options.faderValue, speedCap.maxPercent)
         : undefined);
+    let movedWhilePreparing = false;
+    const observe = (poses: ReadonlyMap<number, HpyPose>) => {
+      if (!movedWhilePreparing && !poseStillValid(poses)) movedWhilePreparing = true;
+    };
+    pendingPoseChecks.current.add(observe);
     const readied = await readySequence({
       document,
       sequenceId,
       startPlan,
-      telemetryByObjectId: telemetryRef.current,
+      telemetryByObjectId: atSend,
       safeGroup: options.safeGroup,
       runDirection: options.runDirection,
       ...(faderPercent !== undefined ? { faderPercent } : {}),
       maxSpeedPercent: speedCap.maxPercent,
-    });
+    }).finally(() => pendingPoseChecks.current.delete(observe));
+    if (executionGeneration() !== generation) return false;
     if (!readied.ok) {
       clearSlotReady(itemKey);
       reportSequenceResult(readied);
       return false;
     }
-    const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
+    if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
+      clearSlotReady(itemKey);
+      toast.warning("主控状态已变化，请重新准备");
+      return false;
+    }
+    if (movedWhilePreparing || !poseStillValid(telemetryRef.current)) {
+      clearSlotReady(itemKey);
+      if (visibleSlots.current.some((slot) => slot.itemKey === itemKey && slot.sequence?.id === sequenceId)) {
+        setPreparedPoseAlert({ itemKey, sequenceId });
+      } else {
+        toast.warning("设备位置已变化，需要重新准备");
+      }
+      return false;
+    }
     if (!speedCap.ok) toast.warning(speedCap.message);
     else if (speedCap.maxPercent !== null && speedCap.maxPercent < PROGRAMMED_SPEED_PERCENT) {
       toast.warning(`该动作最高只能 ${speedCap.maxPercent}%，低于编程速度`);
@@ -223,9 +308,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       sequenceId,
       readied.fingerprint,
       startPlan,
-      capturePreparedPoses(authored ? sequenceObjectIds(authored) : [], telemetryRef.current),
+      preparedPoses,
       speedCap.maxPercent,
       readied.speedPercent,
+      ...(physicalSession && panel.isHardwareEnabled() ? [physicalSession] as const : []),
     );
     return { maxSpeedPercent: speedCap.maxPercent, speedPercent: readied.speedPercent };
   };
@@ -243,7 +329,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     run?: { speedPercent: number; reverse: boolean },
   ): Promise<boolean> => {
     const document = currentProject?.document;
-    if (!document) return false;
+    const generation = executionGeneration();
+    if (!document || generation === null || (panel.isHardwareEnabled() && !isCurrentPhysicalSession())) return false;
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
     const forcedReadySpeed =
       authored?.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
@@ -260,6 +347,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       startPlan,
       maxSpeedPercent: ready.maxSpeedPercent,
     });
+    if (executionGeneration() !== generation || (panel.isHardwareEnabled() && !isCurrentPhysicalSession())) return false;
     if (!started.ok) {
       reportSequenceResult(started);
       return false;
@@ -290,12 +378,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     options: ReadySlotOptions,
   ) => {
     if (!currentProject?.document) return;
-    setSlotBusy(itemKey, true);
+    if (!claim(itemKey, sequenceId)) return;
     void (async () => {
       try {
         await readySlot(itemKey, sequenceId, startPlan, options);
       } finally {
-        setSlotBusy(itemKey, false);
+        relinquish(itemKey, sequenceId);
       }
     })();
   };
@@ -312,9 +400,11 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     sequenceId: number,
     startPlan: NearestStartPlan | null,
   ) => {
-    if (!currentProject?.document) return;
+    const generation = executionGeneration();
+    const plannedFrom = telemetryRef.current;
+    if (!currentProject?.document || generation === null) return;
     const card = cards.find((entry) => entry.id === cardId);
-    setSlotBusy(slot.itemKey, true);
+    if (!claim(slot.itemKey, sequenceId)) return;
     void (async () => {
       try {
         if (card?.sequenceHandle && !card.emergencyStopped) {
@@ -328,12 +418,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
             return;
           }
         }
-        const readied = await readySlot(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot));
+        if (generation !== executionGeneration()) return;
+        const readied = await readySlot(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot), plannedFrom);
         if (!readied) return;
         close(cardId, { release: false });
         await goSlot(slot, sequenceId, startPlan, readied);
       } finally {
-        setSlotBusy(slot.itemKey, false);
+        relinquish(slot.itemKey, sequenceId);
       }
     })();
   };
@@ -353,7 +444,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!currentProject?.document) return;
     const card = cards.find((entry) => entry.id === cardId);
     if (!card || !canRerunExecCard(card)) return;
-    setSlotBusy(slot.itemKey, true);
+    if (!claim(slot.itemKey, sequenceId)) return;
     void (async () => {
       try {
         // if (card.sequenceHandle) {
@@ -379,7 +470,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         });
         if (!started) clearSlotReady(slot.itemKey);
       } finally {
-        setSlotBusy(slot.itemKey, false);
+        relinquish(slot.itemKey, sequenceId);
       }
     })();
   };
@@ -395,7 +486,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       sequenceObjectIds(entryRequest.input.sequence),
       poseDialog.telemetryByObjectId,
     );
-    if (!preparedPosesMatchTelemetry(atOpen, entryRequest.input.objects, telemetryRef.current)) {
+    if (!matchesCurrentPosition(atOpen, entryRequest.input.objects, telemetryRef.current)) {
       setPoseDialog({
         ...poseDialog,
         telemetryByObjectId: new Map(telemetryRef.current),
@@ -572,7 +663,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const handleTriggerSequence = (slotIndex: number, sequenceId: number) => {
     const slot = faderSlots[slotIndex];
     const sequence = slot?.sequence;
-    if (!slot || !sequence || slot.isBusy || slot.phase === "running") return;
+    if (!slot || !sequence || sequence.id !== sequenceId || slot.isBusy || pending.current.has(sequenceId) || slot.phase === "running") return;
     const document = currentProject?.document;
     const issue = resolveMotionLaunchBlock(document, "sequence", sequenceId);
     if (issue) {
@@ -588,10 +679,15 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
 
     if (slot.phase === "ready") {
+      if (panel.isHardwareEnabled() && slot.readyPhysicalSession !== (physicalSession ?? undefined)) {
+        clearSlotReady(slot.itemKey);
+        toast.warning("主控状态已变化，请重新准备");
+        return;
+      }
       if (
         authored &&
         slot.preparedPoses &&
-        !preparedPosesMatchTelemetry(
+        !matchesCurrentPosition(
           slot.preparedPoses,
           document.setup.controlledObjects,
           telemetryByObjectId,
@@ -600,7 +696,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         setPreparedPoseAlert({ itemKey: slot.itemKey, sequenceId });
         return;
       }
-      setSlotBusy(slot.itemKey, true);
+      if (!claim(slot.itemKey, sequenceId)) return;
       void (async () => {
         try {
           await goSlot(slot, sequenceId, slot.startPlan, {
@@ -608,7 +704,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
             speedPercent: slot.readySpeedPercent,
           });
         } finally {
-          setSlotBusy(slot.itemKey, false);
+          relinquish(slot.itemKey, sequenceId);
         }
       })();
       return;
@@ -620,6 +716,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   /** 主动取消准备：先通知 PLC，成功后再清掉该节目项的已准备 */
   const handleCancelReady = (itemKey: string) => {
     const sequenceId = slotForItem(itemKey)?.sequence?.id;
+    if (sequenceId === undefined || !claim(itemKey, sequenceId)) return;
     const authored = currentProject?.document?.motion.actionSequences.find(
       (entry) => entry.id === sequenceId,
     );
@@ -637,7 +734,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       }
       clearSlotReady(itemKey);
       setPreparedPoseAlert((current) => (current?.itemKey === itemKey ? null : current));
-    })();
+    })().finally(() => relinquish(itemKey, sequenceId));
   };
 
   /** 准备后设备被移动过：撤掉准备，按现在的位置重新走 Ready（需要时弹接入点选择） */
@@ -658,6 +755,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
 
   return (
     <section className={cn("flex min-h-0 overflow-hidden rounded-lg bg-card", className)}>
+      {panelStatus.state === "online" ? (
+        <PanelExecutors physicalSession={physicalSession} onTrigger={handleStableTriggerSequence} onCancel={handleCancelReady}
+          poseValid={(slot) => !!slot.preparedPoses && !!currentProject?.document && matchesCurrentPosition(
+            slot.preparedPoses, currentProject.document.setup.controlledObjects, telemetryByObjectId,
+          )} />
+      ) : null}
       <div className="flex h-full w-[330px] shrink-0 flex-col">
         <ExecCards
           onNextSequence={handleNextSequence}
@@ -667,6 +770,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       </div>
       <div data-guide="console-action-faders" className="min-w-0 flex-1">
         <Executors
+          hardwareOnline={panelStatus.state === "online"}
           onTriggerSequence={handleStableTriggerSequence}
           onCancelReady={handleCancelReady}
         />

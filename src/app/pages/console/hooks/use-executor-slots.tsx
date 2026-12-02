@@ -57,6 +57,7 @@ export type FaderSlotState = {
   maxSpeedPercent: number | null;
   /** 准备时下发的速度（百分比）：强制轨迹的 1006 在准备时就按它发了，GO 沿用它；只在已准备时有 */
   readySpeedPercent: number | null;
+  readyPhysicalSession?: symbol;
 };
 
 type SlotReadyRecord = {
@@ -65,6 +66,7 @@ type SlotReadyRecord = {
   startPlan: NearestStartPlan | null;
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
+  physicalSession?: symbol;
 };
 
 /** 准备时算出的调速上限；GO 后准备记录清掉了，运行中仍按它封顶 */
@@ -87,6 +89,7 @@ type ExecutorSlotsValue = {
     preparedPoses: PreparedPoses,
     maxSpeedPercent?: number | null,
     readySpeedPercent?: number | null,
+    physicalSession?: symbol,
   ) => void;
   clearSlotReady: (itemKey: string) => void;
 };
@@ -203,6 +206,7 @@ export const ExecutorSlotsProvider = ({
           preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
           maxSpeedPercent,
           readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
+          readyPhysicalSession: phase === "ready" ? ready?.physicalSession : undefined,
         };
       }),
     [
@@ -264,10 +268,11 @@ export const ExecutorSlotsProvider = ({
       preparedPoses: PreparedPoses,
       maxSpeedPercent: number | null = null,
       readySpeedPercent: number | null = null,
+      physicalSession?: symbol,
     ) => {
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent },
+        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, physicalSession },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,
