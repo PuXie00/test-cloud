@@ -635,7 +635,7 @@ describe("FaderSlot Ready/GO gate", () => {
     const sequence = { id: 15, name: "重复动作", durationMs: 2000 };
     const slot = makeFaderSlot({
       index: 0, sequence, nextSequence: sequence, queuePosition: 1, queueLength: 3,
-      itemNote: "第一次返场", nextItemNote: "第二次返场",
+      channelNote: "舞监左手位", itemNote: "第一次返场", nextItemNote: "第二次返场",
     });
     render(withMode(<FaderSlot slot={slot} isPreviewing={false} onPreviewToggle={vi.fn()}
       onPreviewHoldStart={vi.fn()} onPreviewHoldEnd={vi.fn()} onGo={vi.fn()}
@@ -644,6 +644,9 @@ describe("FaderSlot Ready/GO gate", () => {
     expect(screen.getByText("3/3")).toBeTruthy();
     expect(screen.getByTitle("重复动作 · 第一次返场")).toBeTruthy();
     expect(screen.getByTitle("重复动作 · 第二次返场")).toBeTruthy();
+    expect(screen.queryByText(/舞监左手位/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
+    expect(screen.getByText(/舞监左手位/)).toBeTruthy();
   });
   it("disables Ready for a repair-required sequence and exposes the warning reason", () => {
     const seqSlot = makeFaderSlot({
@@ -1703,7 +1706,7 @@ describe("ExecArea launch guard", () => {
   it("prepares the next entry from the channel controls and waits for its own GO", async () => {
     armStoppedChapter("completed");
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "准备下一条" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "F1" })).getByRole("button", { name: "准备下一条" }));
     await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
     expect(readySequenceMock).toHaveBeenCalledTimes(1);
     expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
@@ -1716,8 +1719,7 @@ describe("ExecArea launch guard", () => {
     faderSlotsRef.current[0] = { ...faderSlotsRef.current[0]!, sequence: slot.sequence };
     execCardsRef.current[0] = { ...execCardsRef.current[0]!, sequenceId: 15, sequenceHandle: { actionId: 15 } };
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
-    fireEvent.click(screen.getByRole("button", { name: "执行下一条" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "F1" })).getByRole("button", { name: "执行下一条" }));
     await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
     expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
       sequenceId: 15, source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" },

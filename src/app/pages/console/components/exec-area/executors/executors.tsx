@@ -11,7 +11,7 @@ import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
-import { ChannelTask, type ChannelTaskProps } from "./channel-task";
+import { ChannelTask, UnavailableChannelShortcuts, type ChannelTaskProps } from "./channel-task";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 
 type ExecutorsProps = {
@@ -89,8 +89,8 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
         <div ref={railRef} onScroll={measureScroll} className="custom-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [&::-webkit-scrollbar]:h-2">
           <div
             data-guide="console-action-exec-cards"
-            className="grid h-full min-h-[264px] w-full gap-1"
-            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(88px, 1fr))` }}
+            className="grid h-full w-full gap-1"
+            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(92px, 1fr))` }}
           >
             {faderSlots.map((slot) => {
               const task = attached[slot.index];
@@ -120,7 +120,10 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNextSequenc
                   slot={slot}
                   task={task}
                   taskControls={taskActions ? <ChannelTask {...taskActions} /> : undefined}
-                  taskMenu={taskActions ? <ChannelTask {...taskActions} menu /> : undefined}
+                  taskShortcuts={taskActions
+                    ? <ChannelTask {...taskActions} placement="shortcuts" />
+                    : slot.sequence && <UnavailableChannelShortcuts hasNext={Boolean(slot.nextSequence)} />}
+                  taskMenu={taskActions ? <ChannelTask {...taskActions} placement="menu" /> : undefined}
                   faderPosition={task ? speedPercentToFader(task.speedPercent, maxPercent) : slot.faderValue}
                   onTaskSpeedChange={task ? (percent) => {
                     setSpeed(task.id, percent);

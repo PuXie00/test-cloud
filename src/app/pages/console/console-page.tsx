@@ -181,7 +181,7 @@ const ConsoleContent = ({
           )}
         </div>
 
-        {isControl && <ExecArea className="h-[clamp(320px,38vh,356px)] shrink-0" />}
+        {isControl && <ExecArea className="h-[clamp(384px,44vh,424px)] shrink-0" />}
         {isSequences && <EditorDock />}
       </section>
 

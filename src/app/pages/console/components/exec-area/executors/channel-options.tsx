@@ -4,11 +4,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/pop
 import { cn } from "@/app/components/ui/utils";
 import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
 import { speedTopPercent } from "../../../hooks/speed-cap";
+import { ChannelCueTime } from "./channel-cue-time";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
 type ChannelOptionsProps = {
   slot: FaderSlotState;
   task?: ExecCard;
+  status: string;
   canChangeOptions: boolean;
   speedDisabled: boolean;
   notice?: string | null;
@@ -24,14 +26,16 @@ const options = [
   { key: "reverse", name: "反向" },
 ] as const;
 
-export function ChannelOptions({slot, task, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice}: ChannelOptionsProps) {
+export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice}: ChannelOptionsProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button type="button" className="channel-strip-heading" aria-label={`${slot.label} 通道选项`} title={`${slot.label} 通道选项`}>
           <b className="channel-strip-number">{slot.label}</b>
-          <span className="min-w-0 flex-1 truncate text-left text-body-sm">{slot.channelNote}</span>
+          <span className={cn("channel-state", notice && !task && "text-warning")} title={notice ? `${status} · ${notice}` : status}>
+            <i aria-hidden />{notice && !task ? notice : status}
+          </span>
           <Ellipsis className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -39,6 +43,7 @@ export function ChannelOptions({slot, task, canChangeOptions, speedDisabled, tas
         <div className="px-2 pb-2">
           <div className="text-body-sm text-muted-foreground">{slot.label} {slot.channelNote}</div>
           <div className="break-words font-semibold">{slot.sequence?.name}</div>
+          {slot.sequence && <ChannelCueTime detail task={task} durationMs={slot.sequence.durationMs} />}
           {slot.itemNote && <div className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{slot.itemNote}</div>}
           {slot.nextSequence && <div className="mt-1 break-words text-body-sm text-muted-foreground">下一条 · {slot.nextSequence.name}{slot.nextItemNote && ` · ${slot.nextItemNote}`}</div>}
           {notice && <div className="text-body-sm text-warning">{notice}</div>}

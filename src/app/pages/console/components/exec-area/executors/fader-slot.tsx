@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Clock3, CornerDownRight, Loader2, Play, Repeat2, Shield } from "lucide-react";
+import { ArrowDownToLine, CornerDownRight, Loader2, Play, Repeat2, Shield } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
+import { ChannelCueTime } from "./channel-cue-time";
 import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -13,8 +14,7 @@ import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
-import { loopText, runTimeText } from "../exec-cards/exec-card";
-import { formatExecTime } from "../../../hooks/sequence-run-status";
+import { loopText } from "../exec-cards/exec-card";
 
 const LONG_PRESS_MS = 400;
 const LONG_PRESS_MOVE_PX = 8;
@@ -35,6 +35,7 @@ type FaderSlotProps = {
   onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
   task?: ExecCard;
   taskControls?: ReactNode;
+  taskShortcuts?: ReactNode;
   taskMenu?: ReactNode;
   faderPosition?: number;
   onTaskSpeedChange?: (percent: number) => void;
@@ -55,6 +56,7 @@ export const FaderSlot = ({
   onAssignFromDrag,
   task,
   taskControls,
+  taskShortcuts,
   taskMenu,
   faderPosition,
   onTaskSpeedChange,
@@ -191,10 +193,9 @@ export const FaderSlot = ({
   if (isEmpty) {
     return (
       <div {...groupProps} className="channel-strip channel-strip-empty" data-drop={dropOver || undefined}
-        title={canDropSequence ? `${slot.label} · 可从节目列表拖入动作` : slot.label}>
+        title={[slot.label, slot.channelNote, canDropSequence && "可从节目列表拖入动作"].filter(Boolean).join(" · ")}>
         <div className="channel-strip-heading">
           <b className="channel-strip-number">{slot.label}</b>
-          {slot.channelNote && <span className="truncate text-body-sm">{slot.channelNote}</span>}
         </div>
         <span aria-hidden className="channel-empty-mark">{dropOver ? "+" : "—"}</span>
       </div>
@@ -205,11 +206,8 @@ export const FaderSlot = ({
     running: "运行中", stopped: "已停止", stopping: "停止中", completed: "已结束", paused: "已暂停", error: "异常",
   }[task.status];
   const phase = task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
-  const warning = Boolean(notice);
   const status = taskState ?? (slot.isBusy ? "处理中" : isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
   const currentName = task?.name ?? slot.sequence!.name;
-  const time = task ? runTimeText(task) : formatExecTime(slot.sequence!.durationMs);
-  const [elapsed, total] = time.split(" / ");
   const speed = task?.speedPercent ?? slot.speedPercent;
   const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
   const nextName = slot.nextSequence?.name;
@@ -219,6 +217,7 @@ export const FaderSlot = ({
         key={slot.itemKey}
         slot={slot}
         task={task}
+        status={status}
         taskMenu={taskMenu}
         notice={notice}
         canChangeOptions={canSetRunOptions}
@@ -228,16 +227,14 @@ export const FaderSlot = ({
         onSpeedChange={canRun ? onTaskSpeedChange : undefined}
       />
       <div className="channel-strip-cues">
-        <div className="channel-cue-meta">
-          <span className={cn("channel-state", warning && !task && "text-warning")} title={notice ? `${status} · ${notice}` : status}>
-            <i aria-hidden />{notice && !task ? notice : status}
-          </span>
-          {notice && <span id={reasonId} className="sr-only">{notice}</span>}
+        <div className="channel-cue-meta channel-current-row">
+          <button type="button" {...previewHandlers} aria-pressed={isPreviewing} aria-label={`预览 ${currentName}${isForced ? "，强制轨迹" : ""}`}
+            disabled={Boolean(repairMessage)} title={[currentName, slot.itemNote].filter(Boolean).join(" · ")}
+            className={cn("channel-current-cue", isPreviewing && "text-primary")}>{currentName}</button>
           <span aria-label={`当前第 ${slot.queuePosition + 1} 条，共 ${slot.queueLength} 条`}>{slot.queuePosition + 1}/{slot.queueLength}</span>
         </div>
-        <button type="button" {...previewHandlers} aria-pressed={isPreviewing} aria-label={`预览 ${currentName}${isForced ? "，强制轨迹" : ""}`}
-          disabled={Boolean(repairMessage)} title={[currentName, slot.itemNote].filter(Boolean).join(" · ")}
-          className={cn("channel-current-cue", isPreviewing && "text-primary")}>{currentName}</button>
+        {notice && <span id={reasonId} className="sr-only">{notice}</span>}
+        <ChannelCueTime task={task} durationMs={slot.sequence!.durationMs} />
         <div className="channel-next-cue" title={[nextName, slot.nextItemNote].filter(Boolean).join(" · ") || "没有下一条"}>
           <div className="channel-cue-meta">
             <span className="inline-flex items-center gap-1"><CornerDownRight size={12} aria-hidden />下一条</span>
@@ -252,21 +249,18 @@ export const FaderSlot = ({
         <div className="channel-strip-readings">
           <div className="channel-speed" title="速度">{speed}%</div>
           {maxSpeed < SPEED_CEILING_PERCENT && <small className="text-warning">上限 {maxSpeed}%</small>}
-          <div className="channel-time" title={task ? "运行时间 / 序列时长" : "序列时长"} aria-label={time}>
-            <Clock3 size={12} aria-hidden />
-            <span>{elapsed}{total && <small> / {total}</small>}</span>
-          </div>
           {task && <span aria-label="循环次数" className="channel-loop"><Repeat2 size={12} aria-hidden />{loopText(task)}</span>}
-        </div>
-        <div className="channel-flags">
-          {isForced && <ForcedTrajectoryBadge />}
-          {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
-          <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
-          {nearestOn && <NearestBadge />}
-          {reverseOn && <ReverseBadge />}
-          {slot.sequence?.loop && <LoopBadge />}
+          <div className="channel-flags">
+            {isForced && <ForcedTrajectoryBadge />}
+            {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
+            <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+            {nearestOn && <NearestBadge />}
+            {reverseOn && <ReverseBadge />}
+            {slot.sequence?.loop && <LoopBadge />}
+          </div>
         </div>
       </div>
+      <div className="channel-strip-shortcuts">{taskShortcuts}</div>
       <div className="channel-strip-action">
         {taskControls ?? <button type="button" disabled={isBlocked || !canRun} aria-busy={slot.isBusy || undefined}
           aria-label={`${slot.label} ${actionLabel}`} aria-describedby={notice ? reasonId : undefined}

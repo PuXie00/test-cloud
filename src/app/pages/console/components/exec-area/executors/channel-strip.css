@@ -2,7 +2,7 @@
 .channel-strip {
   --phase-color: var(--muted-foreground);
   display: grid;
-  grid-template-rows: 40px 80px minmax(0, 1fr) 40px;
+  grid-template-rows: 40px 70px minmax(0, 1fr) 86px 40px;
   container-type: inline-size;
   min-width: 0;
   min-height: 0;
@@ -44,7 +44,7 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 .channel-strip-cues {
   min-width: 0;
   margin: 0 1px;
-  padding: 3px 4px 0;
+  padding: 0 4px;
   background: var(--input-background);
   border-radius: 3px;
 }
@@ -56,7 +56,7 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   min-width: 0;
   color: var(--muted-foreground);
   font-size: 11px;
-  line-height: 15px;
+  line-height: 13px;
 }
 .channel-cue-meta > :last-child:not(:first-child) {
   flex-shrink: 0;
@@ -64,7 +64,11 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   font-variant-numeric: tabular-nums;
 }
 .channel-state {
+  flex: 1;
   min-width: 0;
+  text-align: left;
+  font-size: 11px;
+  line-height: 15px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -82,23 +86,40 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 }
 .channel-current-cue {
   display: block;
+  min-width: 0;
   width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: left;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 22px;
+  line-height: 18px;
 }
+.channel-current-row .channel-current-cue:not(.text-primary) { color: var(--foreground); }
 .channel-current-cue:enabled:hover { color: var(--primary); }
-.channel-next-cue { margin-top: 3px; font-size: 12px; line-height: 18px; }
+.channel-next-cue { margin-top: 3px; font-size: 12px; line-height: 16px; }
+.channel-cue-time { padding: 1px 0; }
+.channel-cue-clock {
+  font: 11px/14px var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.channel-cue-clock strong { font-weight: 500; color: var(--foreground); }
+.channel-progress-track {
+  height: 3px;
+  margin-top: 1px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.channel-progress-track > div { height: 100%; background: var(--phase-color); }
 .channel-strip-instrument {
   display: grid;
   grid-template-columns: minmax(36px, 2fr) minmax(0, 3fr);
-  grid-template-rows: minmax(0, 1fr) 14px;
   min-height: 0;
-  padding: 10px 1px 4px;
+  padding: 7px 1px 5px;
 }
 .channel-strip-readings {
   min-width: 0;
@@ -111,11 +132,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 }
 .channel-speed { color: var(--foreground); font-size: 14px; line-height: 19px; font-weight: 600; }
 .channel-strip-readings small { display: block; font-size: 10px; line-height: 12px; }
-.channel-time, .channel-loop { display: flex; gap: 3px; align-items: baseline; white-space: nowrap; }
-.channel-time { margin-top: 4px; color: var(--foreground); }
-.channel-time small { color: var(--muted-foreground); }
-.channel-time > svg, .channel-loop > svg { flex-shrink: 0; align-self: flex-start; }
-.channel-flags { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.channel-loop { display: flex; gap: 3px; align-items: baseline; white-space: nowrap; }
+.channel-loop > svg { flex-shrink: 0; align-self: flex-start; }
+.channel-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .channel-loop { margin-top: 2px; }
 .channel-fader {
   position: relative;
@@ -161,6 +180,7 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   background: var(--background);
 }
 .channel-strip-action, .channel-strip-action > button { width: 100%; min-width: 0; }
+.channel-strip-shortcuts { min-width: 0; min-height: 0; padding-bottom: 4px; }
 .channel-main-key, .channel-menu-row, .channel-step-button {
   display: flex;
   height: 40px;
@@ -177,7 +197,6 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 .channel-strip-empty .channel-strip-number { background: transparent; color: var(--muted-foreground); }
 .channel-empty-mark { grid-row: 2 / -1; place-self: center; color: var(--border); }
 @container (max-width: 112px) {
-  .channel-time > svg { display: none; }
   .channel-strip-heading { gap: 3px; }
   .channel-strip-heading > svg { width: 13px; }
 }
