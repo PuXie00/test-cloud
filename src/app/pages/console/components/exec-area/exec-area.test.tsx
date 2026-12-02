@@ -657,9 +657,10 @@ describe("FaderSlot Ready/GO gate", () => {
       onPreviewHoldStart={vi.fn()} onPreviewHoldEnd={vi.fn()} onGo={vi.fn()}
       onFaderChange={vi.fn()} onAssignFromDrag={vi.fn()} />));
     expect(screen.getByText("2/3")).toBeTruthy();
-    expect(screen.getByText("3/3")).toBeTruthy();
+    expect(screen.queryByText("3/3")).toBeNull();
     expect(screen.getByTitle("重复动作 · 第一次返场")).toBeTruthy();
-    expect(screen.getByTitle("重复动作 · 第二次返场")).toBeTruthy();
+    const upcoming = screen.getByTitle("下一条 · 重复动作 · 第二次返场");
+    expect(within(upcoming).getByText("重复动作")).toBeTruthy();
     expect(screen.queryByText(/舞监左手位/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "F1 通道选项" }));
     expect(screen.getByText(/舞监左手位/)).toBeTruthy();

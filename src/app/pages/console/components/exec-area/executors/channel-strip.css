@@ -2,7 +2,7 @@
 .channel-strip {
   --phase-color: var(--muted-foreground);
   display: grid;
-  grid-template-rows: 40px 70px 44px minmax(0, 1fr) 40px;
+  grid-template-rows: 40px 58px 44px minmax(0, 1fr) 40px;
   container-type: inline-size;
   min-width: 0;
   min-height: 0;
@@ -98,7 +98,14 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 }
 .channel-current-row .channel-current-cue:not(.text-primary) { color: var(--foreground); }
 .channel-current-cue:enabled:hover { color: var(--primary); }
-.channel-next-cue { margin-top: 3px; font-size: 12px; line-height: 16px; }
+.channel-next-cue {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 16px;
+}
 .channel-cue-time { padding: 1px 0; }
 .channel-cue-clock {
   font: 11px/14px var(--font-mono, monospace);

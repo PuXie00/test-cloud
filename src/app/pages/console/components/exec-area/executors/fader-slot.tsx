@@ -261,12 +261,10 @@ export const FaderSlot = ({
         </div>
         {notice && <span id={reasonId} className="sr-only">{notice}</span>}
         <ChannelCueTime task={task} durationMs={slot.sequence!.durationMs} />
-        <div className="channel-next-cue" title={[nextName, slot.nextItemNote].filter(Boolean).join(" · ") || "没有下一条"}>
-          <div className="channel-cue-meta">
-            <span className="inline-flex items-center gap-1"><CornerDownRight size={12} aria-hidden />下一条</span>
-            {nextName && <span>{slot.queuePosition + 2}/{slot.queueLength}</span>}
-          </div>
-          <div className="truncate">{nextName ?? "—"}</div>
+        <div className="channel-next-cue" title={nextName ? ["下一条", nextName, slot.nextItemNote].filter(Boolean).join(" · ") : "没有下一条"}>
+          <CornerDownRight size={12} className="shrink-0 text-muted-foreground" aria-hidden />
+          <span className="sr-only">{nextName ? "下一条：" : "没有下一条"}</span>
+          <span className="truncate" aria-hidden={nextName ? undefined : true}>{nextName ?? "—"}</span>
         </div>
       </div>
       <div className="channel-strip-navigation">
