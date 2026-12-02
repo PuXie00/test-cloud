@@ -6,29 +6,37 @@ const FRAME_LENGTH = 256
 // 输入是状态表的字节偏移，灯号是另一张布线图，两者完全独立。
 const keyOffsets = new Map<number, string>([
   [12, 'Decimal'], [13, 'Enter'], [14, 'Backspace'], [15, 'Sign'], [16, 'Delete'], [17, 'Escape'],
-  [20, 'FootSwitch'], [24, 'StopAll'], [25, 'KeyboardLock'], [26, 'Show'], [27, 'Control'],
+  [20, 'FootSwitch'], [24, 'StopAll'], [25, 'KeyboardLock'], [26, 'Show'], [27, 'Control'], [28, 'Build'],
   [29, 'Program'], [30, 'Couple'], [31, 'Reset'], [32, 'Enable'], [33, 'Focus'],
   [34, 'Undo'], [35, 'Copy'], [36, 'Paste'], [42, 'Redo'], [44, 'NextPage'],
   [46, 'Check'], [47, 'Save'], [48, 'Record'], [49, 'Info'], [50, 'PrevChapter'], [51, 'NextChapter'],
   [52, 'V1Stop'], [54, 'Select'], [55, 'PrevPage'], [70, 'V1Enable'],
   [74, 'V2Enable'], [75, 'V2Stop'], [76, 'V2Home'], [77, 'V3Enable'], [78, 'V3Stop'],
-  [79, 'V3Home'], [80, 'Talk'],
+  [79, 'V3Home'], [80, 'Talk'], [81, 'Go'],
 ])
 
-// 未命名、旧面板功能及与实物冲突的按键只能用于逐键联调。搭建在协议原表写作 282。
+// 其余输入用偏移标识，保留逐键诊断。
 for (let offset = 18; offset <= 81; offset += 1) {
   if (!keyOffsets.has(offset) && (offset < 71 || offset > 73)) keyOffsets.set(offset, `Key.${offset}`)
 }
 for (let digit = 0; digit <= 9; digit += 1) keyOffsets.set(2 + digit, `Digit${digit}`)
 for (let offset = 161; offset <= 250; offset += 1) keyOffsets.set(offset, `Key.${offset}`)
 
-// 图纸存在版本差异，仅使用位置与功能可对应的灯。其余保留原始单灯诊断入口。
+// 灯号按协议灯位图的物理位置，名称按实体面板的键帽。Usb 和 R/Y 环分区只有灯光输出。
 const lampNumbers = new Map<string, number>([
+  ['Couple', 66], ['Reset', 65], ['Enable', 64], ['Focus', 63], ['Go', 52], ['Usb', 57],
   ['Undo', 7], ['Redo', 0], ['Copy', 6], ['Paste', 1], ['Check', 5], ['Save', 2],
-  ['Record', 4], ['Info', 3], ['Backspace', 8], ['Sign', 9], ['Delete', 10], ['Escape', 11],
-  ['Enter', 12], ['Decimal', 19], ['Digit0', 20], ['Digit4', 22], ['Digit5', 17], ['Digit6', 14],
-  ['Couple', 66], ['Reset', 65], ['StopAll', 58], ['Select', 53], ['Talk', 91],
+  ['Record', 4], ['Info', 3],
+  ['Digit1', 23], ['Digit2', 16], ['Digit3', 15], ['Backspace', 8],
+  ['Digit4', 22], ['Digit5', 17], ['Digit6', 14], ['Sign', 9],
+  ['Digit7', 21], ['Digit8', 18], ['Digit9', 13], ['Delete', 10],
+  ['Decimal', 19], ['Digit0', 20], ['Escape', 11], ['Enter', 12],
+  ['PrevChapter', 48], ['NextChapter', 49], ['PrevPage', 50], ['NextPage', 51],
+  ['StopAll', 58], ['Show', 62], ['Control', 61], ['Build', 60], ['Program', 59], ['Select', 53],
+  ['Talk', 91], ['V1Stop', 54],
   ['V2Home', 67], ['V2Stop', 68], ['V3Home', 69], ['V3Stop', 70],
+  ['RTopLeft', 71], ['RTopRight', 72], ['RBottomRight', 73], ['RBottomLeft', 74],
+  ['YTopLeft', 75], ['YTopRight', 76], ['YBottomRight', 77], ['YBottomLeft', 78],
 ])
 for (let column = 1; column <= 12; column += 1) {
   keyOffsets.set(160 + column, `A${column}`)
@@ -45,38 +53,8 @@ for (let column = 1; column <= 12; column += 1) {
   lampNumbers.set(`D${column}`, 103 + column)
 }
 
-type SiteControl = 'Go' | 'Build'
-export interface PanelBindings {
-  inputs: ReadonlyMap<number, SiteControl>
-  lamps: ReadonlyMap<SiteControl, number>
-}
-type SiteMappings = Partial<Record<SiteControl, { input?: string; lamp?: string }>>
-
-/** 同一端子的两个声明一并作废。原始 Key./Light. 标识始终可用于未确认的现场。 */
-export function confirmPanelBindings(raw: SiteMappings): PanelBindings {
-  const inputs = new Map<number, SiteControl>()
-  const lamps = new Map<SiteControl, number>()
-  for (const name of ['Go', 'Build'] as const) {
-    const settings = raw[name]
-    if (!settings) continue
-    const other = raw[name === 'Go' ? 'Build' : 'Go']
-    const input = settings.input
-    if (input && input !== other?.input) {
-      const offset = Number(input.slice(4))
-      if (input === `Key.${offset}` && keyOffsets.get(offset) === input) inputs.set(offset, name)
-    }
-    const lamp = settings.lamp
-    if (lamp?.startsWith('Light.') && lamp !== other?.lamp) {
-      const index = lampIndex(lamp)
-      if (index !== undefined && !Array.from(lampNumbers.values()).includes(index)) lamps.set(name, index)
-    }
-  }
-  return { inputs, lamps }
-}
-
-export function lampIndex(control: string, bindings?: PanelBindings): number | undefined {
+export function lampIndex(control: string): number | undefined {
   if (typeof control !== 'string') return undefined
-  if (control === 'Go' || control === 'Build') return bindings?.lamps.get(control)
   if (!control.startsWith('Light.')) return lampNumbers.get(control)
   const raw = control.slice(6)
   if (!/^(0|[1-9]\d{0,2})$/.test(raw)) return undefined
@@ -85,10 +63,10 @@ export function lampIndex(control: string, bindings?: PanelBindings): number | u
 }
 
 /** 绑定到当前会话的完整 RGB 图。未提供的灯位默认为黑。 */
-export function encodeLights(lamps: readonly PanelLamp[], bindings?: PanelBindings): Uint8Array {
+export function encodeLights(lamps: readonly PanelLamp[]): Uint8Array {
   const frame = new Uint8Array(LAMP_COUNT * 3)
   for (const lamp of lamps) {
-    const index = lampIndex(lamp?.control, bindings)
+    const index = lampIndex(lamp?.control)
     const rgb = lamp?.rgb
     if (index === undefined || !Array.isArray(rgb) || rgb.length !== 3) continue
     if (rgb.every(v => Number.isInteger(v) && v >= 0 && v <= 255)) frame.set(rgb, index * 3)
@@ -103,12 +81,11 @@ const joystick = ['JoystickY', 'JoystickX', 'JoystickTwist']
 export class KeySnapshots {
   private previous?: Uint8Array
   private readonly heldAtConnect = new Set<number>()
-  constructor(private readonly bindings?: PanelBindings) {}
 
   accept(bytes: Uint8Array): Change[] | null {
     if (bytes.length !== FRAME_LENGTH || bytes[0] !== 0x02) return null
     for (const [offset, control] of keyOffsets) {
-      if ((!control.startsWith('Key.') || this.bindings?.inputs.has(offset)) && bytes[offset] > 1) return null
+      if (!control.startsWith('Key.') && bytes[offset] > 1) return null
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     if (joystick.some((_, i) => Math.abs(view.getInt8(71 + i)) > 100)) return null
@@ -119,8 +96,7 @@ export class KeySnapshots {
     if (!previous || previous[25] !== bytes[25]) {
       changes.push({ type: bytes[25] ? 'keydown' : 'keyup', control: 'KeyboardLock', value: bytes[25] })
     }
-    for (const [offset, protocolName] of keyOffsets) {
-      const control = this.bindings?.inputs.get(offset) ?? protocolName
+    for (const [offset, control] of keyOffsets) {
       const value = bytes[offset]
       if (offset === 25 || value > 1) continue
       if (!previous) {

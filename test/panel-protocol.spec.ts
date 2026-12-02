@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { confirmPanelBindings, encodeLights, KeySnapshots, lampIndex } from '../shared/panel/mapping'
+import { encodeLights, KeySnapshots, lampIndex } from '../shared/panel/mapping'
 import { createBoardChallenge, readBoardProfile } from '../electron/hardware-service/auth'
 import { PanelSession } from '../electron/hardware-service/session'
 import type { PanelWorkerMessage } from '../shared/panel/types'
@@ -29,7 +29,12 @@ describe('按键板协议', () => {
     expect(Array.from(frame.slice(79 * 3, 80 * 3))).toEqual([50, 60, 70])
     expect(Array.from(frame.slice(-3))).toEqual([7, 8, 9])
     expect([lampIndex('A12'), lampIndex('C12'), lampIndex('B1'), lampIndex('D1')]).toEqual([24, 25, 92, 104])
-    expect(lampIndex('Go')).toBeUndefined()
+    expect(lampIndex('KeyboardLock')).toBeUndefined()
+    expect(lampIndex('Usb')).toBe(57)
+    expect(lampIndex('Key.56')).toBeUndefined()
+    expect(['RTopLeft', 'RTopRight', 'RBottomRight', 'RBottomLeft',
+      'YTopLeft', 'YTopRight', 'YBottomRight', 'YBottomLeft'].map(key => lampIndex(key)))
+      .toEqual([71, 72, 73, 74, 75, 76, 77, 78])
     expect(encodeLights([{ control: 'Light.116', rgb: [1, 2, 3] }, { control: 'A1', rgb: [-1, 2, 3] }]).some(Boolean)).toBe(false)
   })
 
@@ -59,8 +64,8 @@ describe('按键板协议', () => {
     data[28] = 1
     data[81] = 1
     expect(inputs.accept(data)).toEqual(expect.arrayContaining([
-      { type: 'keyup', control: 'A1', value: 0 }, { type: 'keydown', control: 'Key.28', value: 1 },
-      { type: 'keydown', control: 'Key.81', value: 1 },
+      { type: 'keyup', control: 'A1', value: 0 }, { type: 'keydown', control: 'Build', value: 1 },
+      { type: 'keydown', control: 'Go', value: 1 },
     ]))
   })
 
@@ -121,7 +126,7 @@ describe('按键板协议', () => {
       state[81] = 1
       session.receive(state, 24_010)
       expect(messages.filter(m => m.type === 'status').at(-1)).toMatchObject({ status: { state: 'unverified' } })
-      expect(messages.at(-1)).toMatchObject({ input: { type: 'keydown', control: 'Key.81' } })
+      expect(messages.at(-1)).toMatchObject({ input: { type: 'keydown', control: 'Go' } })
       expect(messages.some(m => m.type === 'status' && m.status.state === 'online')).toBe(false)
       session.lights([{ control: 'Light.0', rgb: [255, 255, 255] }])
       session.shutdown()
@@ -231,27 +236,32 @@ describe('按键板协议', () => {
     expect(pulses()).toHaveLength(2)
   })
 
-  it('现场确认绑定只使用空闲数字输入和灯位，重复或冲突不覆盖已有控件', () => {
-    const verified = confirmPanelBindings({
-      Go: { input: 'Key.81', lamp: 'Light.52' }, Build: { input: 'Key.28', lamp: 'Light.60' },
-    })
-    const input = new KeySnapshots(verified)
+  it('实体键帽按输入表解码，按灯位图相同位置点亮唯一的灯', () => {
+    const points: [string, number, number][] = [
+      ['Digit1', 3, 23], ['Digit2', 4, 16], ['Digit3', 5, 15], ['Backspace', 14, 8],
+      ['Digit4', 6, 22], ['Digit5', 7, 17], ['Digit6', 8, 14], ['Sign', 15, 9],
+      ['Digit7', 9, 21], ['Digit8', 10, 18], ['Digit9', 11, 13], ['Delete', 16, 10],
+      ['Decimal', 12, 19], ['Digit0', 2, 20], ['Escape', 17, 11], ['Enter', 13, 12],
+      ['Couple', 30, 66], ['Reset', 31, 65], ['Enable', 32, 64], ['Focus', 33, 63], ['Go', 81, 52],
+      ['Undo', 34, 7], ['Redo', 42, 0], ['Copy', 35, 6], ['Paste', 36, 1],
+      ['Check', 46, 5], ['Save', 47, 2], ['Record', 48, 4], ['Info', 49, 3],
+      ['Show', 26, 62], ['Control', 27, 61], ['Build', 28, 60], ['Program', 29, 59],
+      ['PrevChapter', 50, 48], ['NextChapter', 51, 49], ['PrevPage', 55, 50], ['NextPage', 44, 51],
+      ['StopAll', 24, 58], ['Select', 54, 53], ['Talk', 80, 91], ['V1Stop', 52, 54],
+      ['V2Home', 76, 67], ['V2Stop', 75, 68], ['V3Home', 79, 69], ['V3Stop', 78, 70],
+    ]
+    const input = new KeySnapshots()
     const frame = snapshot()
     input.accept(frame)
-    frame[81] = frame[28] = 1
-    expect(input.accept(frame)).toEqual(expect.arrayContaining([
-      { type: 'keydown', control: 'Go', value: 1 }, { type: 'keydown', control: 'Build', value: 1 },
-    ]))
-    expect(lampIndex('Go', verified)).toBe(52)
-    expect(encodeLights([{ control: 'Build', rgb: [1, 2, 3] }], verified).slice(180, 183)).toEqual(Uint8Array.of(1, 2, 3))
-    for (const raw of [
-      { Go: { input: 'Key.162', lamp: 'Light.47' }, Build: { input: 'Key.112', lamp: 'Light.196' } },
-      { Go: { input: 'Key.81', lamp: 'Light.52' }, Build: { input: 'Key.81', lamp: 'Light.52' } },
-    ]) {
-      const invalid = confirmPanelBindings(raw)
-      expect(invalid.inputs.size).toBe(0)
-      expect(invalid.lamps.size).toBe(0)
-      expect(lampIndex('A1', invalid)).toBe(47)
+    for (const [control, offset, index] of points) {
+      frame[offset] = 1
+      expect(input.accept(frame)).toEqual([{ type: 'keydown', control, value: 1 }])
+      frame[offset] = 0
+      expect(input.accept(frame)).toEqual([{ type: 'keyup', control, value: 0 }])
+      expect(lampIndex(control), control).toBe(index)
+      const expected = new Uint8Array(348)
+      expected.set([1, 2, 3], index * 3)
+      expect(encodeLights([{ control, rgb: [1, 2, 3] }])).toEqual(expected)
     }
   })
 })

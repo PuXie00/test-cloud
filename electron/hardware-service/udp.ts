@@ -1,7 +1,6 @@
 import { createSocket } from 'node:dgram'
 import { performance } from 'node:perf_hooks'
 import type { PanelMainMessage, PanelWorkerMessage } from '../../shared/panel/types'
-import type { PanelBindings } from '../../shared/panel/mapping'
 import type { BoardProfile } from './auth'
 import { PanelSession } from './session'
 
@@ -11,7 +10,6 @@ interface Options {
   profile: BoardProfile | null
   hostPort: number
   boardPort: number
-  bindings?: PanelBindings
   publish(message: PanelWorkerMessage): void
   closed(): void
 }
@@ -54,7 +52,7 @@ export function openPanelWorker(options: Options) {
       if (inFlight === 0) closeSocket()
       else drainTimeout = setTimeout(closeSocket, 200)
     },
-  }, options.bindings)
+  })
 
   socket.on('error', () => session.offline('无法使用按键板 UDP 端口'))
   socket.on('message', (packet, peer) => {

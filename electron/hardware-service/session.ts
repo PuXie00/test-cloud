@@ -1,4 +1,4 @@
-import { encodeLights, KeySnapshots, LAMP_COUNT, type PanelBindings } from '../../shared/panel/mapping'
+import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mapping'
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
@@ -26,7 +26,7 @@ export class PanelSession {
   private sawInvalidReply = false
   private authDeadline = 0
   private verified = false
-  private snapshots: KeySnapshots
+  private snapshots = new KeySnapshots()
   private lastKeys = 0
   private lastHeartbeat = -Infinity
   private lastPoll = 0
@@ -38,8 +38,7 @@ export class PanelSession {
     private readonly session: number,
     private readonly profile: BoardProfile | null,
     private readonly io: Transport,
-    private readonly bindings?: PanelBindings,
-  ) { this.snapshots = new KeySnapshots(bindings) }
+  ) {}
 
   private status(state: PanelStatus['state'], detail?: string) {
     this.state = state
@@ -74,7 +73,7 @@ export class PanelSession {
     this.challenge = undefined
     this.authDeadline = now + AUTH_RETRY_BACKOFF_MS
     this.lastKeys = now
-    this.snapshots = new KeySnapshots(this.bindings)
+    this.snapshots = new KeySnapshots()
     this.status('unverified', detail)
     this.poll(now)
   }
@@ -89,7 +88,7 @@ export class PanelSession {
       }
       this.challenge = undefined
       this.verified = true
-      this.snapshots = new KeySnapshots(this.bindings)
+      this.snapshots = new KeySnapshots()
       this.lastKeys = now
       this.poll(now)
       return
@@ -150,7 +149,7 @@ export class PanelSession {
 
   lights(lamps: readonly PanelLamp[]) {
     if (this.stopped || this.state !== 'online' || !Array.isArray(lamps)) return
-    const next = Buffer.from(encodeLights(lamps, this.bindings))
+    const next = Buffer.from(encodeLights(lamps))
     if (this.lightsFrame.equals(next)) return
     this.lightsFrame = next
     this.io.send(next)
@@ -168,7 +167,7 @@ export class PanelSession {
     this.challenge = undefined
     if (this.verified) this.io.send(blackout)
     this.verified = false
-    this.snapshots = new KeySnapshots(this.bindings)
+    this.snapshots = new KeySnapshots()
     this.lightsFrame = blackout
     this.io.disconnect()
   }

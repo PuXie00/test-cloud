@@ -7,7 +7,7 @@ import pkg from './package.json'
 import tailwindcss from '@tailwindcss/vite'
 
 export function buildMainDefaults(fileEnv: Record<string, string>) {
-  // 板卡身份、授权和键位校准均由各台设备的运行环境提供。
+  // 控台编号和板卡授权参数由各台设备的运行环境提供。
   const defaults = Object.fromEntries(Object.entries(fileEnv).filter(([key]) =>
     key.startsWith('YZ_') && !key.toUpperCase().startsWith('YZ_PANEL_') && key !== 'YZ_PROJECT_SCHEMA_VERSION',
   ))

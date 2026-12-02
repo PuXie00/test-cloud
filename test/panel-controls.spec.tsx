@@ -4,6 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConsolePanelControls } from '../src/app/panel/console-panel-controls'
 import type { PanelStatus } from '../shared/panel/types'
+import { KeySnapshots } from '../shared/panel/mapping'
 
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
@@ -64,6 +65,34 @@ it('respects operator permissions and a login overlay, while keeping StopAll ava
   key('Show'); key('StopAll')
   expect(props.onShow).not.toHaveBeenCalled()
   expect(props.onStop).toHaveBeenCalledTimes(1)
+})
+
+it('routes the physical Build and GO switches independently of the numeric keypad', async () => {
+  render(<ConsolePanelControls {...props} />)
+  const input = document.createElement('input')
+  document.body.append(input)
+  const decoder = new KeySnapshots()
+  const frame = new Uint8Array(256)
+  frame[0] = 2
+  decoder.accept(frame)
+  const press = (offset: number) => {
+    frame[offset] = 1
+    for (const change of decoder.accept(frame) ?? []) {
+      if (change.type === 'keydown') key(change.control)
+    }
+    frame[offset] = 0
+    decoder.accept(frame)
+  }
+  input.focus()
+  press(3)
+  press(9)
+  expect(input.value).toBe('17')
+  expect(context.go).not.toHaveBeenCalled()
+  input.blur()
+  press(28)
+  expect(context.navigate).toHaveBeenCalledWith('devices')
+  await act(async () => { press(81) })
+  expect(context.go).toHaveBeenCalledTimes(1)
 })
 
 it('consumes an already-issued total stop only once when a window mounts and receives the same edge', async () => {
