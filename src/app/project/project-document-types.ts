@@ -11,6 +11,7 @@ import type { ControlTypeCode } from "./control-type-code";
 import type { MotionSpeedControl } from "./motion-speed";
 import type { MultiLevelConfig } from "./multi-level-hoist";
 import type { SavedView } from "./saved-view";
+import type { ProgramEntryPlacement } from "./program-channels";
 
 export type { SavedView } from "./saved-view";
 export type { ControlTypeCode } from "./control-type-code";
@@ -251,7 +252,7 @@ export type ProgramItemRunOptions = {
   safeGroup?: boolean;
 };
 
-export type ProgramItemRef = {
+export type ProgramItemRef = ProgramEntryPlacement & {
   kind: "sequence";
   refId: number;
   /** 这一次编排的备注，同一序列的多次引用可分别填写。 */
@@ -269,6 +270,8 @@ export type ProgramChapterConfig = {
   id: string;
   name: string;
   note?: string;
+  /** 通道备注，数组下标 0–11 对应 F1–F12。 */
+  channelNotes?: string[];
   items: ProgramItemRef[];
 };
 

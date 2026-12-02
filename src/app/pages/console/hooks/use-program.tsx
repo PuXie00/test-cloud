@@ -13,12 +13,9 @@ import type {
 import { legacyProgramToMotion } from "@/app/project/motion-persist";
 import { useProject } from "@/app/project/use-project";
 import { motionProgramToLegacyProgram, resolveProgramChapterItems } from "../components/program-panel/resolve-program-motion";
-import { isControlProgramEmpty, programPageCount, sliceProgramPage } from "../components/program-panel/program-utils";
-import {
-  PROGRAM_SLOTS_PER_PAGE,
-  type ChapterItem,
-  type Program,
-} from "../components/program-panel/program-data";
+import { isControlProgramEmpty } from "../components/program-panel/program-utils";
+import { createProgramEntryId, normalizeProgramChapter, programChannelIndex, programEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import type { Program } from "../components/program-panel/program-data";
 import { ProgramContext, type ProgramContextValue } from "./program-context";
 
 export type { PageItems } from "./program-context";
@@ -49,15 +46,13 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   const [currentChapterId, setCurrentChapterId] = useState<string>(
     () => resolveProgramFromDocument(currentProject?.document).chapters[0]?.id ?? "",
   );
-  const [currentPageIndex, setCurrentPageIndex] = useState(0);
+  const [chapterCursors, setChapterCursors] = useState<Record<string, Record<number, string>>>({});
   const [lastPersistError, setLastPersistError] = useState<string | null>(null);
 
   const programRef = useRef(program);
   programRef.current = program;
   const currentChapterIdRef = useRef(currentChapterId);
   currentChapterIdRef.current = currentChapterId;
-  const currentPageIndexRef = useRef(currentPageIndex);
-  currentPageIndexRef.current = currentPageIndex;
   const hydratingRef = useRef(false);
   const hydratedProjectIdRef = useRef<string | null>(null);
   const hydratedMotionRef = useRef<ProjectMotion | null>(null);
@@ -72,7 +67,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
         programRef.current = empty;
         setProgram(empty);
         setCurrentChapterId("");
-        setCurrentPageIndex(0);
+        setChapterCursors({});
         hydratingRef.current = false;
       }
       return;
@@ -99,19 +94,12 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     )
       ? currentChapterIdRef.current
       : (nextProgram.chapters[0]?.id ?? "");
-    const chapter =
-      nextProgram.chapters.find((item) => item.id === nextChapterId) ??
-      nextProgram.chapters[0];
-    const total = programPageCount(chapter?.items ?? []);
-    const nextPage = projectChanged
-      ? 0
-      : Math.min(currentPageIndexRef.current, total - 1);
 
     hydratingRef.current = true;
     programRef.current = nextProgram;
     setProgram(nextProgram);
     setCurrentChapterId(nextChapterId);
-    setCurrentPageIndex(nextPage);
+    if (projectChanged) setChapterCursors({});
     hydratedProjectIdRef.current = currentProject.id;
     hydratedMotionRef.current = document.motion;
     hydratingRef.current = false;
@@ -122,15 +110,15 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     [program.chapters, currentChapterId]
   );
 
-  const totalPages = useMemo(() => programPageCount(currentChapter?.items ?? []), [currentChapter]);
-
   const pageItems = useMemo(
     () => ({
       chapterId: currentChapter?.id ?? "",
-      startIndex: currentPageIndex * PROGRAM_SLOTS_PER_PAGE,
-      sequences: sliceProgramPage(currentChapter?.items ?? [], currentPageIndex),
+      startIndex: 0,
+      sequences: currentChapter?.items ?? [],
+      channelNotes: currentChapter?.channelNotes,
+      selectedEntries: currentChapter && chapterCursors[currentChapter.id],
     }),
-    [currentChapter, currentPageIndex]
+    [currentChapter, chapterCursors]
   );
 
   const isProgramEmpty = useMemo(
@@ -172,8 +160,8 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
 
   // 控制页只投影能解析的序列。改动作备注或章节名时，保留工程里的完整条目。
   const updateProgramMetadata = useCallback(
-    (programId: string, update: (program: ProgramConfig, motion: ProjectMotion) => ProgramConfig): boolean => {
-      if (!can("program.edit") || hydratingRef.current || programId !== programRef.current.id) {
+    (programId: string, update: (program: ProgramConfig, motion: ProjectMotion) => ProgramConfig, permission: "program.edit" | "control.run" = "program.edit"): boolean => {
+      if (!can(permission) || hydratingRef.current || programId !== programRef.current.id) {
         return false;
       }
       let nextMotion: ProjectMotion | undefined;
@@ -204,7 +192,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   );
 
   const setProgramItemNote = useCallback(
-    (programId: string, chapterId: string, index: number, refId: number, text: string) => {
+    (programId: string, chapterId: string, index: number, refId: number, text: string, entryId?: string) => {
       const note = text.trim() || undefined;
       return updateProgramMetadata(programId, (program, motion) => {
         const chapter = program.chapters.find((candidate) => candidate.id === chapterId);
@@ -212,6 +200,9 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
         const row = resolveProgramChapterItems(motion, chapter.items)[index];
         if (!row || row.sequence.id !== refId) throw new Error("动作条目已变更");
         const item = chapter.items[row.sourceIndex]!;
+        if (entryId !== undefined && programEntryId(item, chapterId, row.sourceIndex) !== entryId) {
+          throw new Error("动作条目已变更");
+        }
         if (item.note === note) return program;
         const items = chapter.items.slice();
         items[row.sourceIndex] = { ...item, note };
@@ -226,15 +217,39 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
 
   const setCurrentChapter = useCallback((chapterId: string) => {
     setCurrentChapterId(chapterId);
-    setCurrentPageIndex(0);
   }, []);
 
-  const nextPage = useCallback(() => {
-    setCurrentPageIndex((current) => Math.min(totalPages - 1, current + 1));
-  }, [totalPages]);
+  const moveItemToChannel = useCallback((
+    fromChapterId: string, fromIndex: number, toChapterId: string, channelIndex: number, expectedEntryId?: string,
+  ) => {
+    if (!Number.isInteger(channelIndex) || channelIndex < 0 || channelIndex >= PROGRAM_CHANNEL_COUNT) return;
+    updateProgramMetadata(programRef.current.id, (program, motion) => {
+      const source = program.chapters.find(chapter => chapter.id === fromChapterId);
+      if (!source || !program.chapters.some(chapter => chapter.id === toChapterId)) return program;
+      const row = resolveProgramChapterItems(motion, source.items)[fromIndex];
+      if (!row) return program;
+      const original = source.items[row.sourceIndex]!;
+      const moved = { ...original, channelIndex, entryId: programEntryId(original, source.id, row.sourceIndex) };
+      if (expectedEntryId !== undefined && moved.entryId !== expectedEntryId) return program;
+      const chapters = program.chapters.map(chapter => {
+        if (chapter.id !== fromChapterId && chapter.id !== toChapterId) return chapter;
+        const items = normalizeProgramChapter(chapter).items.filter((_, index) =>
+          chapter.id !== fromChapterId || index !== row.sourceIndex,
+        );
+        if (chapter.id === toChapterId) items.push(moved);
+        return { ...chapter, items };
+      });
+      return { ...program, chapters };
+    });
+  }, [updateProgramMetadata]);
 
-  const prevPage = useCallback(() => {
-    setCurrentPageIndex((current) => Math.max(0, current - 1));
+  const selectChannelEntry = useCallback((chapterId: string, channelIndex: number, entryId: string) => {
+    const chapter = programRef.current.chapters.find((candidate) => candidate.id === chapterId);
+    if (!chapter?.items.some((item, index) => programChannelIndex(item, index) === channelIndex &&
+      programEntryId(item, chapterId, index) === entryId)) return;
+    setChapterCursors((current) => current[chapterId]?.[channelIndex] === entryId ? current : ({
+      ...current, [chapterId]: { ...current[chapterId], [channelIndex]: entryId },
+    }));
   }, []);
 
   const addChapter = useCallback(() => {
@@ -277,56 +292,6 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     [updateProgramMetadata],
   );
 
-  const reorderItemInChapter = useCallback(
-    (chapterId: string, fromIndex: number, toIndex: number) => {
-      mutateProgram((current) => ({
-        ...current,
-        chapters: current.chapters.map((chapter) => {
-          if (chapter.id !== chapterId) return chapter;
-          const items = chapter.items.slice();
-          const [removed] = items.splice(fromIndex, 1);
-          items.splice(toIndex, 0, removed);
-          return { ...chapter, items };
-        }),
-      }));
-    },
-    [mutateProgram],
-  );
-
-  const moveItemAcrossChapter = useCallback(
-    (fromChapterId: string, fromIndex: number, toChapterId: string, toIndex: number) => {
-      mutateProgram((current) => {
-        const fromChapter = current.chapters.find((chapter) => chapter.id === fromChapterId);
-        if (!fromChapter) return current;
-        const item = fromChapter.items[fromIndex];
-        if (!item) return current;
-        return {
-          ...current,
-          chapters: current.chapters.map((chapter) => {
-            if (chapter.id === fromChapterId && chapter.id === toChapterId) {
-              const items = chapter.items.slice();
-              items.splice(fromIndex, 1);
-              items.splice(toIndex, 0, item);
-              return { ...chapter, items };
-            }
-            if (chapter.id === fromChapterId) {
-              const items = chapter.items.slice();
-              items.splice(fromIndex, 1);
-              return { ...chapter, items };
-            }
-            if (chapter.id === toChapterId) {
-              const items = chapter.items.slice();
-              items.splice(toIndex, 0, item);
-              return { ...chapter, items };
-            }
-            return chapter;
-          }),
-        };
-      });
-    },
-    [mutateProgram],
-  );
-
   const addSequence = useCallback(
     (chapterId: string) => {
       if (hydratingRef.current) return;
@@ -352,7 +317,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
             ...chapter,
             items: [
               ...chapter.items,
-              { kind: "sequence", sequence: { id, name, durationMs: 5000 } },
+              { kind: "sequence", entryId: createProgramEntryId(), channelIndex: 0, sequence: { id, name, durationMs: 5000 } },
             ],
           };
         }),
@@ -431,6 +396,8 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
               ...chapter.items,
               {
                 kind: "sequence",
+                entryId: createProgramEntryId(),
+                channelIndex: 0,
                 sequence: {
                   id: createdSequence.id,
                   name: createdSequence.name,
@@ -482,42 +449,39 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   );
 
   const setItemRunOptions = useCallback(
-    (chapterId: string, index: number, runOptions: ProgramItemRunOptions | undefined) => {
-      mutateProgram((current) => {
-        const item = current.chapters.find((chapter) => chapter.id === chapterId)?.items[index];
-        if (!item) return current;
-        const { runOptions: _previous, ...rest } = item;
-        const nextItem: ChapterItem = runOptions ? { ...rest, runOptions } : rest;
+    (chapterId: string, index: number, runOptions: ProgramItemRunOptions | undefined, expectedEntryId?: string) => {
+      updateProgramMetadata(programRef.current.id, (current, motion) => {
+        const chapter = current.chapters.find((candidate) => candidate.id === chapterId);
+        if (!chapter) return current;
+        const row = resolveProgramChapterItems(motion, chapter.items)[index];
+        if (!row) return current;
+        if (expectedEntryId !== undefined && programEntryId(chapter.items[row.sourceIndex]!, chapterId, row.sourceIndex) !== expectedEntryId) return current;
+        const items = chapter.items.map((item, at) => {
+          if (at !== row.sourceIndex) return item;
+          const { runOptions: _previous, ...rest } = item;
+          return runOptions ? { ...rest, runOptions } : rest;
+        });
         return {
           ...current,
-          chapters: current.chapters.map((chapter) => {
-            if (chapter.id !== chapterId) return chapter;
-            const items = chapter.items.slice();
-            items[index] = nextItem;
-            return { ...chapter, items };
-          }),
+          chapters: current.chapters.map((candidate) => candidate === chapter ? { ...chapter, items } : candidate),
         };
-      });
+      }, "control.run");
     },
-    [mutateProgram],
+    [updateProgramMetadata],
   );
 
   const value = useMemo(
     (): ProgramContextValue => ({
       program,
       currentChapterId,
-      currentPageIndex,
-      totalPages,
       pageItems,
       setProgramItemNote,
       setCurrentChapter,
-      nextPage,
-      prevPage,
+      selectChannelEntry,
+      moveItemToChannel,
       addChapter,
       removeChapter,
       renameChapter,
-      reorderItemInChapter,
-      moveItemAcrossChapter,
       addSequence,
       addCapturedPoseSequence,
       removeItem,
@@ -529,18 +493,14 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       program,
       isProgramEmpty,
       currentChapterId,
-      currentPageIndex,
-      totalPages,
       pageItems,
       setProgramItemNote,
       setCurrentChapter,
-      nextPage,
-      prevPage,
+      selectChannelEntry,
+      moveItemToChannel,
       addChapter,
       removeChapter,
       renameChapter,
-      reorderItemInChapter,
-      moveItemAcrossChapter,
       addSequence,
       addCapturedPoseSequence,
       removeItem,

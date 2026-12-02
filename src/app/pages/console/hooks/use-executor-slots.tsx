@@ -2,12 +2,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { PROGRAM_SLOTS_PER_PAGE } from "../components/program-panel/program-data";
+import { programChannelIndex, programEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import type { ChapterItem } from "../components/program-panel/program-data";
 import type { PageItems } from "./program-context";
 import type { PreparedPoses } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
@@ -22,16 +24,13 @@ export { DEFAULT_SLOT_RUN_OPTIONS, type SlotRunOptions } from "@/app/project/pro
 
 export type FaderSlotPhase = "idle" | "ready" | "running";
 
-/**
- * 推子槽上挂的节目项的身份：章节 + 章节内第几项 + 序列。
- * 推子槽按章节分页复用，槽位序号在不同章节、不同页指的是不同的项；
- * 运行、准备、忙、调速上限、推子位置都按它存，换章节、翻页后各项各自显示，同一序列出现在多处也分得开。
- */
 export const programItemKey = (
   chapterId: string,
-  itemIndex: number,
+  entry: string | number,
   sequenceId: number | null,
-): string => `${chapterId}#${itemIndex}#${sequenceId ?? ""}`;
+): string => `${encodeURIComponent(chapterId)}#${encodeURIComponent(entry)}#${sequenceId ?? ""}`;
+
+type QueueItem = { item: ChapterItem; itemIndex: number; entryId: string; key: string };
 
 export type FaderSlotState = {
   /** 当前页上的槽位（0–11），只用于显示 F1–F12 */
@@ -43,6 +42,13 @@ export type FaderSlotState = {
   itemIndex: number;
   /** 节目项身份，见 programItemKey；推子槽的状态都按它存取 */
   itemKey: string;
+  entryId?: string;
+  channelNote: string;
+  itemNote?: string;
+  nextItemNote?: string;
+  queuePosition: number;
+  queueLength: number;
+  nextSequence: ActionSequence | null;
   sequence: ActionSequence | null;
   /** 推子位置 0–200 */
   faderValue: number;
@@ -62,6 +68,7 @@ export type FaderSlotState = {
 type SlotReadyRecord = {
   sequenceId: number;
   fingerprint: string;
+  settings?: string;
   startPlan: NearestStartPlan | null;
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
@@ -73,6 +80,9 @@ type SlotSpeedCap = { sequenceId: number; maxPercent: number | null };
 /** 以下操作都传 FaderSlotState.itemKey：异步的准备 / GO 回来时可能已翻页或换章节，按槽位序号会落到别的项上 */
 type ExecutorSlotsValue = {
   faderSlots: FaderSlotState[];
+  nextFaderSlot: (slot: FaderSlotState) => FaderSlotState | null;
+  slotForProgramItem: (itemKey: string) => FaderSlotState | undefined;
+  occupiedSlotForSequence: (sequenceId: number, exceptItemKey: string) => boolean;
   setFaderValue: (itemKey: string, value: number) => void;
   setSlotRunning: (itemKey: string, running: boolean) => void;
   /** 按任务卡整体同步哪些节目项在运行（含不在当前页的），不在集合里的都不算运行 */
@@ -102,9 +112,10 @@ const ExecutorSlotActionsContext = createContext<ExecutorSlotActions | null>(nul
 type ExecutorSlotsProviderProps = {
   children: ReactNode;
   pageItems: PageItems;
+  entrySettings?: ReadonlyMap<string, string>;
   sequenceFingerprints: Readonly<Record<number, string>>;
   /** 运行选项存于节目条目；改动交给节目写回工程（章节 + 章节内序号） */
-  onSlotRunOptionsChange?: (chapterId: string, itemIndex: number, runOptions: SlotRunOptions) => void;
+  onSlotRunOptionsChange?: (chapterId: string, itemIndex: number, runOptions: SlotRunOptions, entryId?: string) => void;
 };
 
 export const deriveFaderSlotPhase = (args: {
@@ -149,6 +160,7 @@ const sameKeys = (left: ReadonlySet<string>, right: ReadonlySet<string>): boolea
 export const ExecutorSlotsProvider = ({
   children,
   pageItems,
+  entrySettings,
   sequenceFingerprints,
   onSlotRunOptionsChange,
 }: ExecutorSlotsProviderProps) => {
@@ -158,7 +170,22 @@ export const ExecutorSlotsProvider = ({
   const runningSlotsRef = useRef<ReadonlySet<string>>(EMPTY_KEYS);
   const [runningSlots, setRunningSlots] = useState<ReadonlySet<string>>(EMPTY_KEYS);
   const [busySlots, setBusySlots] = useState<ReadonlySet<string>>(EMPTY_KEYS);
+  const busySlotsRef = useRef(busySlots);
   const [readyBySlot, setReadyBySlot] = useState<Record<string, SlotReadyRecord>>({});
+  // Entries can be removed or their direction/entry options edited from another view while prepared.
+  useEffect(() => {
+    if (!entrySettings) return;
+    setReadyBySlot(current => {
+      const stale = Object.entries(current).filter(([key, ready]) =>
+        !entrySettings.has(key) || entrySettings.get(key) !== ready.settings ||
+        sequenceFingerprints[ready.sequenceId] !== ready.fingerprint,
+      );
+      if (!stale.length) return current;
+      const next = { ...current };
+      for (const [key] of stale) delete next[key];
+      return next;
+    });
+  }, [entrySettings, sequenceFingerprints]);
   const [speedCapBySlot, setSpeedCapBySlot] = useState<Record<string, SlotSpeedCap>>({});
   const commitRunningSlots = useCallback((next: ReadonlySet<string>) => {
     if (next === runningSlotsRef.current) return;
@@ -167,56 +194,90 @@ export const ExecutorSlotsProvider = ({
   }, []);
 
   const { chapterId, startIndex } = pageItems;
-  const faderSlots = useMemo<FaderSlotState[]>(
-    () =>
-      Array.from({ length: PROGRAM_SLOTS_PER_PAGE }, (_, idx) => {
-        const item = pageItems.sequences[idx];
-        const sequence = item?.kind === "sequence" ? item.sequence : null;
-        const itemIndex = startIndex + idx;
-        const itemKey = programItemKey(chapterId, itemIndex, sequence?.id ?? null);
-        const fingerprint = sequence ? sequenceFingerprints[sequence.id] ?? null : null;
-        const ready = readyBySlot[itemKey] ?? null;
-        const isRunning = sequence !== null && runningSlots.has(itemKey);
-        const phase = deriveFaderSlotPhase({
-          sequenceId: sequence?.id ?? null,
-          fingerprint,
-          ready,
-          isRunning,
-        });
-        const cap = speedCapBySlot[itemKey];
-        const maxSpeedPercent =
-          phase !== "idle" && cap && cap.sequenceId === sequence?.id ? cap.maxPercent : null;
-        const faderValue = faderValues[itemKey] ?? 100;
-        return {
-          index: idx,
-          label: `F${idx + 1}`,
-          chapterId,
-          itemIndex,
-          itemKey,
-          sequence,
-          faderValue,
-          speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
-          phase,
-          isBusy: sequence !== null && busySlots.has(itemKey),
-          runOptions: resolveSlotRunOptions(item?.runOptions),
-          startPlan: phase === "ready" && ready ? ready.startPlan : null,
-          preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
-          maxSpeedPercent,
-          readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
-        };
-      }),
-    [
-      pageItems.sequences,
+  const queues = useMemo(() => {
+    const channels = Array.from({ length: PROGRAM_CHANNEL_COUNT }, (): QueueItem[] => []);
+    pageItems.sequences.forEach((item, index) => {
+      const itemIndex = startIndex + index;
+      const entryId = programEntryId(item, chapterId, itemIndex);
+      channels[programChannelIndex(item, itemIndex)]!.push({
+        item, itemIndex, entryId, key: programItemKey(chapterId, item.entryId ?? itemIndex, item.sequence.id),
+      });
+    });
+    return channels;
+  }, [chapterId, startIndex, pageItems.sequences]);
+
+  const makeSlot = useCallback((index: number, position: number): FaderSlotState => {
+    const queue = queues[index]!;
+    const entry = queue[position];
+    const sequence = entry?.item.sequence ?? null;
+    const itemKey = entry?.key ?? programItemKey(chapterId, index, null);
+    const fingerprint = sequence ? sequenceFingerprints[sequence.id] ?? null : null;
+    const record = readyBySlot[itemKey];
+    const ready = record && (!entrySettings || entrySettings.get(itemKey) === record.settings) ? record : null;
+    const isRunning = sequence !== null && runningSlots.has(itemKey);
+    const phase = deriveFaderSlotPhase({
+      sequenceId: sequence?.id ?? null,
+      fingerprint,
+      ready,
+      isRunning,
+    });
+    const cap = speedCapBySlot[itemKey];
+    const maxSpeedPercent =
+      phase !== "idle" && cap && cap.sequenceId === sequence?.id ? cap.maxPercent : null;
+    const faderValue = faderValues[itemKey] ?? 100;
+    return {
+      index,
+      label: `F${index + 1}`,
       chapterId,
-      startIndex,
-      sequenceFingerprints,
-      faderValues,
-      runningSlots,
-      busySlots,
-      readyBySlot,
-      speedCapBySlot,
-    ],
-  );
+      channelNote: pageItems.channelNotes?.[index] ?? "",
+      itemNote: entry?.item.note,
+      nextItemNote: queue[position + 1]?.item.note,
+      entryId: entry?.entryId,
+      itemIndex: entry?.itemIndex ?? -1,
+      itemKey,
+      sequence,
+      queueLength: queue.length,
+      queuePosition: position,
+      nextSequence: queue[position + 1]?.item.sequence ?? null,
+      faderValue,
+      speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
+      phase,
+      isBusy: sequence !== null && busySlots.has(itemKey),
+      runOptions: resolveSlotRunOptions(entry?.item.runOptions),
+      startPlan: phase === "ready" && ready ? ready.startPlan : null,
+      preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
+      maxSpeedPercent,
+      readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
+    };
+  }, [queues, chapterId, pageItems.channelNotes, sequenceFingerprints, entrySettings, faderValues, runningSlots,
+    busySlots, readyBySlot, speedCapBySlot]);
+
+  const faderSlots = useMemo(() => queues.map((queue, index) => {
+    const selected = pageItems.selectedEntries?.[index];
+    const position = selected ? queue.findIndex(entry => entry.entryId === selected) : 0;
+    return makeSlot(index, Math.max(0, position));
+  }), [queues, pageItems.selectedEntries, makeSlot]);
+
+  const slotForProgramItem = useCallback((itemKey: string) => {
+    for (const [index, queue] of queues.entries()) {
+      const position = queue.findIndex(entry => entry.key === itemKey);
+      if (position >= 0) return makeSlot(index, position);
+    }
+  }, [queues, makeSlot]);
+
+  const nextFaderSlot = useCallback((slot: FaderSlotState) => {
+    if (slot.chapterId !== chapterId) return null;
+    const queue = queues[slot.index];
+    const position = queue?.findIndex(entry => entry.key === slot.itemKey) ?? -1;
+    return position >= 0 && queue?.[position + 1] ? makeSlot(slot.index, position + 1) : null;
+  }, [queues, chapterId, makeSlot]);
+
+  const occupiedSlotForSequence = useCallback((sequenceId: number, exceptItemKey: string) => {
+    const busy = [...busySlotsRef.current].some(key => key !== exceptItemKey && key.endsWith(`#${sequenceId}`));
+    return busy || Object.entries(readyBySlot).some(([key, ready]) => key !== exceptItemKey &&
+      ready.sequenceId === sequenceId && ready.fingerprint === sequenceFingerprints[sequenceId] &&
+      (!entrySettings || (entrySettings.has(key) && entrySettings.get(key) === ready.settings)));
+  }, [readyBySlot, sequenceFingerprints, entrySettings]);
 
   const setFaderValue = useCallback((itemKey: string, value: number) => {
     setFaderValues((current) => ({ ...current, [itemKey]: value }));
@@ -239,20 +300,20 @@ export const ExecutorSlotsProvider = ({
   );
 
   const setSlotBusy = useCallback((itemKey: string, busy: boolean) => {
-    setBusySlots((current) => toggleKey(current, itemKey, busy));
+    busySlotsRef.current = toggleKey(busySlotsRef.current, itemKey, busy);
+    setBusySlots(busySlotsRef.current);
   }, []);
 
   const setSlotRunOptions = useCallback(
     (itemKey: string, patch: Partial<SlotRunOptions>) => {
       const slot = faderSlots.find((entry) => entry.itemKey === itemKey);
-      const item = slot ? pageItems.sequences[slot.index] : undefined;
-      if (!slot || !item) return;
+      if (!slot?.sequence || slot.isBusy || slot.phase !== "idle") return;
       onSlotRunOptionsChange?.(slot.chapterId, slot.itemIndex, {
-        ...resolveSlotRunOptions(item.runOptions),
+        ...slot.runOptions,
         ...patch,
-      });
+      }, slot.entryId);
     },
-    [faderSlots, pageItems.sequences, onSlotRunOptionsChange],
+    [faderSlots, onSlotRunOptionsChange],
   );
 
   const markSlotReady = useCallback(
@@ -267,14 +328,14 @@ export const ExecutorSlotsProvider = ({
     ) => {
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent },
+        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, settings: entrySettings?.get(itemKey) },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,
         [itemKey]: { sequenceId, maxPercent: maxSpeedPercent },
       }));
     },
-    [],
+    [entrySettings],
   );
 
   const clearSlotReady = useCallback((itemKey: string) => {
@@ -297,6 +358,7 @@ export const ExecutorSlotsProvider = ({
   const value = useMemo(
     () => ({
       faderSlots,
+      nextFaderSlot, slotForProgramItem, occupiedSlotForSequence,
       setFaderValue,
       setSlotRunning,
       syncRunningSlots,
@@ -307,6 +369,7 @@ export const ExecutorSlotsProvider = ({
     }),
     [
       faderSlots,
+      nextFaderSlot, slotForProgramItem, occupiedSlotForSequence,
       setFaderValue,
       setSlotRunning,
       syncRunningSlots,

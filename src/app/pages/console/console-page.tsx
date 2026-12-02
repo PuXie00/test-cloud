@@ -18,8 +18,8 @@ import { LogStreamProvider } from "./hooks/use-log-stream";
 import { useActionCardSeed } from "./hooks/action-card-seed";
 import { ExecCardsProvider } from "./hooks/use-exec-cards";
 import { useAllStop } from "./hooks/use-all-stop";
-import { ExecutorSlotsProvider, type SlotRunOptions } from "./hooks/use-executor-slots";
-import { compactSlotRunOptions } from "@/app/project/program-item-run-options";
+import { ExecutorSlotsProvider, programItemKey, type SlotRunOptions } from "./hooks/use-executor-slots";
+import { compactSlotRunOptions, resolveSlotRunOptions } from "@/app/project/program-item-run-options";
 import { sequenceReadyFingerprint } from "./hooks/sequence-execution";
 import { ProgramProvider, useProgram } from "./hooks/use-program";
 import { useProject } from "@/app/project/use-project";
@@ -85,9 +85,19 @@ const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
 };
 
 const ProgramScopedProviders = ({ children }: { children: ReactNode }) => {
-  const { pageItems, setItemRunOptions } = useProgram();
+  const { program, pageItems, setItemRunOptions } = useProgram();
   const { currentProject } = useProject();
   const sequences = currentProject?.document?.motion.actionSequences;
+  const entrySettings = useMemo(() => {
+    const settings = new Map<string, string>();
+    for (const chapter of program.chapters) {
+      chapter.items.forEach((item, index) => {
+        const key = programItemKey(chapter.id, item.entryId ?? index, item.sequence.id);
+        settings.set(key, JSON.stringify(resolveSlotRunOptions(item.runOptions)));
+      });
+    }
+    return settings;
+  }, [program.chapters]);
   const sequenceFingerprints = useMemo(() => {
     const fingerprints: Record<number, string> = {};
     for (const sequence of sequences ?? []) {
@@ -96,14 +106,16 @@ const ProgramScopedProviders = ({ children }: { children: ReactNode }) => {
     return fingerprints;
   }, [sequences]);
   const handleSlotRunOptionsChange = useCallback(
-    (chapterId: string, itemIndex: number, runOptions: SlotRunOptions) => {
-      setItemRunOptions(chapterId, itemIndex, compactSlotRunOptions(runOptions));
+    (chapterId: string, itemIndex: number, runOptions: SlotRunOptions, entryId?: string) => {
+      setItemRunOptions(chapterId, itemIndex, compactSlotRunOptions(runOptions), entryId);
     },
     [setItemRunOptions],
   );
   return (
     <ExecutorSlotsProvider
+      key={currentProject?.id ?? "no-project"}
       pageItems={pageItems}
+      entrySettings={entrySettings}
       sequenceFingerprints={sequenceFingerprints}
       onSlotRunOptionsChange={handleSlotRunOptionsChange}
     >
@@ -166,7 +178,7 @@ const ConsoleContent = ({
           </div>
         </div>
 
-        {isControl && <ExecArea className="h-[300px]" />}
+        {isControl && <ExecArea className="h-[clamp(300px,36vh,420px)] shrink-0" />}
         {isSequences && <EditorDock />}
       </section>
 

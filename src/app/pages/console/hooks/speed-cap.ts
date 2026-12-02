@@ -34,3 +34,12 @@ export const faderToSpeedPercent = (
   const ratio = (position - PROGRAMMED_SPEED_PERCENT) / (FADER_MAX - PROGRAMMED_SPEED_PERCENT);
   return Math.round(PROGRAMMED_SPEED_PERCENT + ratio * (top - PROGRAMMED_SPEED_PERCENT));
 };
+
+/** 将任务的实际速度还原成推子的位置，包含调速上限和编程速度刻度。 */
+export const speedPercentToFader = (percent: number, maxPercent: number | null | undefined): number => {
+  const top = speedTopPercent(maxPercent);
+  const speed = Math.max(0, Math.min(top, percent));
+  if (speed <= PROGRAMMED_SPEED_PERCENT) return speed;
+  return Math.round(PROGRAMMED_SPEED_PERCENT + (speed - PROGRAMMED_SPEED_PERCENT) *
+    (FADER_MAX - PROGRAMMED_SPEED_PERCENT) / (top - PROGRAMMED_SPEED_PERCENT));
+};

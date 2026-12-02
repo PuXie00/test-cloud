@@ -175,6 +175,12 @@ describe("addLaunchedCard", () => {
     const another = card({ id: "b", sequenceId: undefined, sequenceHandle: undefined });
     expect(addLaunchedCard([anonymous], another)).toEqual([another, anonymous]);
   });
+
+  it("does not show the previous run's final time on a new reference to the same action", () => {
+    const completed = { ...seeded, status: "completed" as const, plcActive: false };
+    const [again] = addLaunchedCard([completed], launched);
+    expect(again).toEqual({ ...launched, id: completed.id });
+  });
 });
 
 describe("settleSilentCards", () => {

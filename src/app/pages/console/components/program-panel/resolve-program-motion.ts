@@ -7,8 +7,9 @@ import {
   type ProjectMotion,
 } from "@/app/project/project-document-types";
 import type { Chapter, ChapterItem, Program } from "./program-data";
+import { programEntryPlacement, type ProgramEntryPlacement } from "@/app/project/program-channels";
 
-export type ResolvedChapterItem = {
+export type ResolvedChapterItem = ProgramEntryPlacement & {
   kind: "sequence";
   sourceIndex: number;
   sequence: ActionSequenceConfig;
@@ -30,6 +31,8 @@ export const resolveProgramChapterItems = (
         kind: "sequence" as const,
         sourceIndex,
         sequence,
+        ...(item.entryId !== undefined ? { entryId: item.entryId } : {}),
+        ...(item.channelIndex !== undefined ? { channelIndex: item.channelIndex } : {}),
         ...(item.note !== undefined ? { note: item.note } : {}),
         ...(item.runOptions ? { runOptions: item.runOptions } : {}),
       },
@@ -45,9 +48,10 @@ const sequenceDisplayDurationMs = (sequence: ActionSequenceConfig): number => {
   }
 };
 
-const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] =>
+const resolvedToChapterItems = (resolved: ResolvedChapterItem[], chapterId: string): ChapterItem[] =>
   resolved.map((item) => ({
     kind: "sequence",
+    ...programEntryPlacement(item, chapterId, item.sourceIndex),
     ...(item.note !== undefined ? { note: item.note } : {}),
     sequence: {
       id: item.sequence.id,
@@ -74,7 +78,8 @@ export const motionProgramToLegacyProgram = (
     id: chapter.id,
     name: chapter.name,
     note: chapter.note,
-    items: resolvedToChapterItems(resolveProgramChapterItems(motion, chapter.items)),
+    ...(chapter.channelNotes ? { channelNotes: [...chapter.channelNotes] } : {}),
+    items: resolvedToChapterItems(resolveProgramChapterItems(motion, chapter.items), chapter.id),
   }));
 
   return {

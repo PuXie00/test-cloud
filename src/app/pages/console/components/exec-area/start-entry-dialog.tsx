@@ -23,7 +23,7 @@ import {
 } from "@/app/project/action-sequence/start-entry";
 
 /** fader：推子槽 Ready；next：任务卡下一条；rerun：任务卡继续 / 反向回（后两种确认后直接 GO） */
-export type StartEntryIntent = "fader" | "next" | "rerun";
+export type StartEntryIntent = "fader" | "next" | "prepare-next" | "rerun";
 
 export type StartEntryRequest = {
   intent: StartEntryIntent;
@@ -192,7 +192,7 @@ const StartEntryBody = ({
   const totalMs = frames?.totalMs ?? 0;
   const percentOf = (ms: number) => (totalMs > 0 ? Math.min(100, Math.max(0, (ms / totalMs) * 100)) : 0);
   const targetMs = outcome.ok ? outcome.plan.targetFrameMs : null;
-  const chained = intent !== "fader";
+  const chained = intent === "next" || intent === "rerun";
 
   const consequence = (() => {
     if (!outcome.ok) return null;

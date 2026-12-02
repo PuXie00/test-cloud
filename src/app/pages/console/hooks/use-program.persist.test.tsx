@@ -88,12 +88,15 @@ describe("ProgramProvider document persist", () => {
       expect(result.current.program.setProgramItemNote(id, source, 0, refId + 1, "过期动作")).toBe(false);
       expect(result.current.program.setProgramItemNote(id, source, 0, refId, "等灯光")).toBe(true);
     });
-    act(() => result.current.program.moveItemAcrossChapter(source, 0, destination, 0));
+    act(() => result.current.program.moveItemToChannel(source, 0, destination, 4));
     act(() => result.current.program.setItemRunOptions(destination, 0, { reverse: true }));
 
     const stored = result.current.project.currentProject!.document!.motion.programs[0]!.chapters;
     expect(stored[0]!.items).toEqual([]);
-    expect(stored[1]!.items).toEqual([{ kind: "sequence", refId, note: "等灯光", runOptions: { reverse: true } }]);
+    expect(stored[1]!.items).toEqual([{
+      kind: "sequence", refId, entryId: expect.any(String), channelIndex: 4,
+      note: "等灯光", runOptions: { reverse: true },
+    }]);
   });
 
   it("addCapturedPoseSequence appends a t=0 pose sequence to the current chapter", async () => {

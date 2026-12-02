@@ -7,6 +7,7 @@ import type {
 } from "@/types/electron";
 import { migrateActionSequenceProfiles } from "./action-sequence/migrate-motion-profiles";
 import { assertProjectDocumentStructure } from "./project-document-assert";
+import { normalizeProgramChapter } from "./program-channels";
 import {
   PROJECT_SCHEMA_VERSION,
   type ProjectDocument,
@@ -112,5 +113,8 @@ export const hydrateDocument = (raw: ProjectDocumentLike): ProjectDocument => {
     );
   }
   assertProjectDocumentStructure(cloned);
+  for (const program of cloned.motion.programs) {
+    program.chapters = program.chapters.map(normalizeProgramChapter);
+  }
   return cloned;
 };

@@ -1,6 +1,6 @@
-import { useMemo, useState, type Dispatch, type DragEvent, type SetStateAction } from "react";
+import { useMemo, useRef, useState, type DragEvent } from "react";
 import { usePermissions } from "@/app/auth/permissions";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, NotebookPen, Plus } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
 import { cn } from "@/app/components/ui/utils";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
@@ -19,12 +19,13 @@ import {
 import { formatDurationSeconds, type ProgramNode } from "../action-builder/timeline/timeline-data";
 import { useActionBuilder } from "../action-builder/use-action-builder";
 import { isForcedTrajectory } from "../forced-trajectory-badge";
-import { PROGRAM_SLOTS_PER_PAGE } from "./program-data";
-import { ProgramPageHeader } from "./program-page-header";
+import { programEntryId } from "@/app/project/program-channels";
+import { ProgramChannelSelector } from "./program-channel-selector";
+import { groupProgramIndices } from "./program-utils";
+import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { ChapterRenameButton } from "./chapter-rename-button";
-import { programPageCount } from "./program-utils";
-import { useProgramNoteItem, type ReadProgramNoteItem } from "./use-program-note-item";
+import { useProgramNoteItem } from "./use-program-note-item";
 
 type ItemMeta = {
   kind: "sequence";
@@ -39,252 +40,119 @@ type AuthoredChapterSectionProps = {
   programId: string;
   chapter: ProgramNode;
   onRename: (name: string) => boolean;
-  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
+  onSaveChannelNote: (channel: number, text: string) => boolean;
+  onSaveItemNote: (index: number, sequenceId: number, text: string, entryId: string) => boolean;
   itemMetaById: Map<string, ItemMeta>;
-  onInsert: (chapterId: string, item: ProgramItemInput, index?: number) => void;
-  onRemove: (chapterId: string, index: number) => void;
-  onMove: (chapterId: string, fromIndex: number, toIndex: number) => void;
+  onInsert: (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => void;
+  onRemove: (chapterId: string, index: number, programId?: string) => void;
+  onMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => void;
   previewSequenceId: number | null;
   onPreview: (sequenceId: number) => void;
   onPreviewHoldStart: (sequenceId: number) => void;
   onPreviewHoldEnd: () => void;
-};
-
-const AuthoredPageSection = ({
-  chapterId,
-  chapterName,
-  readNoteItem,
-  pageIndex,
-  pageTotal,
-  items,
-  itemIndexOffset,
-  itemMetaById,
-  dragOverIndex,
-  acceptDrag,
-  setDragOverIndex,
-  handleDropAt,
-  previewSequenceId,
-  onPreview,
-  onPreviewHoldStart,
-  onPreviewHoldEnd,
-  onSaveItemNote,
-  onRemove,
-}: {
-  chapterId: string;
-  chapterName: string;
-  readNoteItem: ReadProgramNoteItem;
-  pageIndex: number;
-  pageTotal: number;
-  items: ProgramNode[];
-  itemIndexOffset: number;
-  itemMetaById: Map<string, ItemMeta>;
-  dragOverIndex: number | null;
-  acceptDrag: (event: DragEvent) => boolean;
-  setDragOverIndex: Dispatch<SetStateAction<number | null>>;
-  handleDropAt: (index: number) => (event: DragEvent) => void;
-  previewSequenceId: number | null;
-  onPreview: (sequenceId: number) => void;
-  onPreviewHoldStart: (sequenceId: number) => void;
-  onPreviewHoldEnd: () => void;
-  onSaveItemNote: AuthoredChapterSectionProps["onSaveItemNote"];
-  onRemove: (chapterId: string, index: number) => void;
-}) => {
-  const [expanded, setExpanded] = useState(true);
-  const canEdit = usePermissions().can("program.edit");
-
-  return (
-    <div className="flex flex-col">
-      <ProgramPageHeader
-        pageIndex={pageIndex}
-        pageTotal={pageTotal}
-        isCurrent={false}
-        expanded={expanded}
-        onToggle={(event) => {
-          event.stopPropagation();
-          setExpanded((current) => !current);
-        }}
-        onSelect={() => setExpanded(true)}
-      />
-      {expanded &&
-        items.map((item, pageItemIndex) => {
-          const index = itemIndexOffset + pageItemIndex;
-          const sequenceId = Number(item.id);
-          const meta = itemMetaById.get(`${item.type}:${item.id}`);
-          const name = meta?.name ?? item.name;
-          return (
-            <ProgramSequenceRow
-              key={`${chapterId}:${index}:${item.id}`}
-              name={name}
-              sequenceId={sequenceId}
-              note={item.note}
-              chapterName={chapterName}
-              itemIndex={index}
-              readNoteItem={readNoteItem}
-              onSaveNote={canEdit ? (text) => onSaveItemNote(index, sequenceId, text) : undefined}
-              durationLabel={
-                meta && meta.durationMs !== null ? formatDurationSeconds(meta.durationMs) : null
-              }
-              forced={meta?.forced === true}
-              loop={meta?.loop === true}
-              safeGroup={item.runOptions?.safeGroup === true}
-              nearest={item.runOptions?.nearest === true}
-              reverse={item.runOptions?.reverse === true}
-              draggable={canEdit}
-              dropActive={dragOverIndex === index}
-              striped={pageItemIndex % 2 !== 0}
-              ariaSelected={meta?.refId === previewSequenceId}
-              onDragStart={(event) =>
-                writeProgramItemDrag(event.dataTransfer, { chapterId, index })
-              }
-              onDragOver={(event) => {
-                if (acceptDrag(event)) setDragOverIndex(index);
-              }}
-              onDragLeave={() =>
-                setDragOverIndex((current) => (current === index ? null : current))
-              }
-              onDrop={handleDropAt(index)}
-              onClick={() => {
-                if (meta) onPreview(meta.refId);
-              }}
-              onPreviewHoldStart={meta ? () => onPreviewHoldStart(meta.refId) : undefined}
-              onPreviewHoldEnd={onPreviewHoldEnd}
-              onRemove={canEdit ? () => onRemove(chapterId, index) : undefined}
-            />
-          );
-        })}
-    </div>
-  );
 };
 
 const AuthoredChapterSection = ({
-  programId,
-  chapter,
-  onRename,
-  onSaveItemNote,
-  itemMetaById,
-  onInsert,
-  onRemove,
-  onMove,
-  previewSequenceId,
-  onPreview,
-  onPreviewHoldStart,
-  onPreviewHoldEnd,
+  programId, chapter, onRename, onSaveChannelNote, onSaveItemNote, itemMetaById,
+  onInsert, onRemove, onMove, previewSequenceId, onPreview, onPreviewHoldStart, onPreviewHoldEnd,
 }: AuthoredChapterSectionProps) => {
   const [expanded, setExpanded] = useState(true);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
-  // 没有「节目编排」只能浏览、预览：不接收拖入，不显示移除
+  const [channel, setChannel] = useState(0);
+  const [dropTarget, setDropTarget] = useState<{ channel: number; index?: number } | null>(null);
+  const [noteDraft, setNoteDraft] = useState<{ channel: number; original: string } | null>(null);
+  const noteButton = useRef<HTMLButtonElement>(null);
   const canEdit = usePermissions().can("program.edit");
   const readNoteItem = useProgramNoteItem(programId, chapter.id, "authoring");
   const items = chapter.children ?? [];
-  const totalPages = programPageCount(items);
-  const pages = Array.from({ length: totalPages }, (_, pageIndex) =>
-    items.slice(pageIndex * PROGRAM_SLOTS_PER_PAGE, (pageIndex + 1) * PROGRAM_SLOTS_PER_PAGE),
-  );
+  const channels = groupProgramIndices(items);
+  const indices = channels[channel]!;
+  const note = chapter.channelNotes?.[channel] ?? "";
+  const location = `${chapter.name} · F${channel + 1}`;
 
-  const acceptDrag = (event: DragEvent) => {
-    if (!canEdit) return false;
-    if (!isLibraryDrag(event.dataTransfer) && !isProgramItemDrag(event.dataTransfer)) return false;
+  const dragOver = (dest: number, event: DragEvent, index?: number) => {
+    if (!canEdit || (!isLibraryDrag(event.dataTransfer) && !isProgramItemDrag(event.dataTransfer))) return;
     event.preventDefault();
-    return true;
+    event.stopPropagation();
+    setDropTarget({ channel: dest, index });
   };
 
-  const handleDropAt = (index: number) => (event: DragEvent) => {
+  const drop = (dest: number, event: DragEvent, index = items.length) => {
     if (!canEdit) return;
     event.preventDefault();
     event.stopPropagation();
-    setDragOverIndex(null);
-
-    const libraryPayload = readLibraryDrag(event.dataTransfer);
-    const programItem = libraryPayload ? sequenceProgramItemFromLibrary(libraryPayload) : null;
-    if (programItem) {
-      onInsert(chapter.id, programItem, index);
-      return;
+    setDropTarget(null);
+    const library = readLibraryDrag(event.dataTransfer);
+    if (library) {
+      const input = sequenceProgramItemFromLibrary(library);
+      if (input) onInsert(chapter.id, { ...input, channelIndex: dest }, index, programId);
+    } else {
+      const source = readProgramItemDrag(event.dataTransfer);
+      if (!source || source.chapterId !== chapter.id || source.programId !== programId) return;
+      const from = items.findIndex((item, i) => programEntryId(item, chapter.id, i) === source.entryId);
+      if (from < 0) return;
+      onMove(chapter.id, from, index, dest, programId);
     }
-    const programPayload = readProgramItemDrag(event.dataTransfer);
-    if (programPayload && programPayload.chapterId === chapter.id) {
-      onMove(chapter.id, programPayload.index, index);
-    }
+    setChannel(dest);
   };
 
   return (
     <div className="mb-1 rounded-md bg-muted/60">
-      <div className="flex h-9 w-full items-center gap-1.5 pr-2 text-foreground transition-colors hover:bg-muted">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(true)}
-          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left"
-        >
-          <span
-            onClick={(event) => {
-              event.stopPropagation();
-              setExpanded((current) => !current);
-            }}
-            className="flex h-4 w-4 items-center justify-center"
-          >
-            {expanded ? (
-              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-            )}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-body-md font-medium text-foreground">
-            {chapter.name}
-          </span>
+      <div className="flex h-9 w-full items-center gap-1.5 pr-2 hover:bg-muted">
+        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          className="flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 text-left">
+          {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+          <span className="truncate text-body-md font-medium">{chapter.name}</span>
         </button>
         {canEdit && <ChapterRenameButton name={chapter.name} onRename={onRename} />}
-        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-          {pages.length}页·{items.length}项
-        </span>
+        <small className="font-mono text-mono-sm text-muted-foreground">{items.length} 项</small>
       </div>
-
-      {expanded && (
-        <div className="flex flex-col pb-1">
-          {pages.map((pageItems, pageIndex) => (
-            <AuthoredPageSection
-              key={pageIndex}
-              chapterId={chapter.id}
-              chapterName={chapter.name}
-              readNoteItem={readNoteItem}
-              pageIndex={pageIndex}
-              pageTotal={pages.length}
-              items={pageItems}
-              itemIndexOffset={pageIndex * PROGRAM_SLOTS_PER_PAGE}
-              itemMetaById={itemMetaById}
-              dragOverIndex={dragOverIndex}
-              acceptDrag={acceptDrag}
-              setDragOverIndex={setDragOverIndex}
-              handleDropAt={handleDropAt}
-              previewSequenceId={previewSequenceId}
-              onPreview={onPreview}
-              onPreviewHoldStart={onPreviewHoldStart}
-              onPreviewHoldEnd={onPreviewHoldEnd}
-              onSaveItemNote={onSaveItemNote}
-              onRemove={onRemove}
-            />
-          ))}
-
-          {canEdit && (
-          <div
-            onDragOver={(event) => {
-              if (acceptDrag(event)) setDragOverIndex(items.length);
-            }}
-            onDragLeave={() =>
-              setDragOverIndex((current) => (current === items.length ? null : current))
-            }
-            onDrop={handleDropAt(items.length)}
-            className={cn(
-              "mx-1 mt-0.5 flex h-8 items-center justify-center rounded-sm border border-dashed text-body-sm text-muted-foreground transition-colors",
-              dragOverIndex === items.length
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-border/60",
-            )}
-          >
-            拖入动作序列（可重复）
-          </div>
-          )}
+      {expanded && <>
+        <ProgramChannelSelector channels={channels} notes={chapter.channelNotes} selected={channel}
+          onSelect={setChannel} dropTarget={dropTarget?.index === undefined ? dropTarget?.channel : null}
+          onDragOver={dragOver} onDragLeave={() => setDropTarget(null)} onDrop={drop} />
+        <div className="mx-2 flex min-h-8 items-center gap-2">
+          <b className="font-mono text-mono-sm">F{channel + 1}</b>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</span>
+          {canEdit && <button type="button" ref={noteButton} title="编辑通道备注" aria-label={`编辑通道备注 ${location}`}
+            onClick={() => setNoteDraft({ channel, original: note })}
+            className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent">
+            <NotebookPen className="size-3.5" aria-hidden />
+          </button>}
         </div>
-      )}
+        {indices.map((index, position) => {
+          const item = items[index]!;
+          const sequenceId = Number(item.id);
+          const meta = itemMetaById.get(`${item.type}:${item.id}`);
+          const id = programEntryId(item, chapter.id, index);
+          return (
+            <ProgramSequenceRow key={id} entryId={id} name={meta?.name ?? item.name} sequenceId={sequenceId}
+              note={item.note} chapterName={location} itemIndex={index} queueIndex={position}
+              readNoteItem={readNoteItem} onSaveNote={canEdit ? (text) => onSaveItemNote(index, sequenceId, text, id) : undefined}
+              durationLabel={meta?.durationMs != null ? formatDurationSeconds(meta.durationMs) : null}
+              forced={meta?.forced} loop={meta?.loop} safeGroup={item.runOptions?.safeGroup}
+              nearest={item.runOptions?.nearest} reverse={item.runOptions?.reverse}
+              draggable={canEdit} dropActive={dropTarget?.index === index} striped={position % 2 !== 0}
+              ariaSelected={meta?.refId === previewSequenceId}
+              onDragStart={(event) => writeProgramItemDrag(event.dataTransfer, { chapterId: chapter.id, programId, index, entryId: id })}
+              onDragOver={(event) => dragOver(channel, event, index)} onDragLeave={() => setDropTarget(null)}
+              onDrop={(event) => drop(channel, event, index)} onClick={meta && (() => onPreview(meta.refId))}
+              onPreviewHoldStart={meta && (() => onPreviewHoldStart(meta.refId))} onPreviewHoldEnd={onPreviewHoldEnd}
+              onMoveUp={canEdit && position > 0 ? () => onMove(chapter.id, index, indices[position - 1]!, channel, programId) : undefined}
+              onMoveDown={canEdit && position + 1 < indices.length ? () => onMove(chapter.id, index, indices[position + 1]! + 1, channel, programId) : undefined}
+              onRemove={canEdit ? () => onRemove(chapter.id, index, programId) : undefined}
+            />
+          );
+        })}
+        {canEdit && <div onDragOver={(event) => dragOver(channel, event, items.length)}
+          onDragLeave={() => setDropTarget(null)} onDrop={(event) => drop(channel, event)}
+          className={cn("mx-1 mt-1 flex min-h-8 items-center justify-center rounded-sm border border-dashed text-body-sm text-muted-foreground",
+            dropTarget?.index === items.length ? "border-primary bg-primary/10 text-primary" : "border-border/60")}>
+          拖入 F{channel + 1} 队尾
+        </div>}
+        {noteDraft && canEdit && <ProgramItemNoteDialog title={`通道备注 · ${chapter.name} · F${noteDraft.channel + 1}`}
+          subject="通道" note={noteDraft.original} itemChanged={(chapter.channelNotes?.[noteDraft.channel] ?? "") !== noteDraft.original}
+          trigger={noteButton.current} onSave={(text) => onSaveChannelNote(noteDraft.channel, text)} onClose={() => setNoteDraft(null)} />}
+      </>}
     </div>
   );
 };
@@ -296,6 +164,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
     programs,
     sequences,
     handleProgramItemNoteChange,
+    handleChannelNoteChange,
     handleChapterAdd,
     handleChapterRename,
     handleProgramItemInsert,
@@ -356,7 +225,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
         {programs.length === 0 && (
           <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
             <p className="text-body-sm text-muted-foreground">
-              {canEdit ? "暂无节目。新建章节后，把动作序列库的动作序列拖入章节即可编排。" : "暂无节目。"}
+              {canEdit ? "暂无节目。新建章节后，把动作序列库的动作序列拖入章节的 F 通道即可编排。" : "暂无节目。"}
             </p>
             {canEdit && <button
               data-guide="console-chapter-create"
@@ -399,8 +268,9 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                     programId={program.id}
                     chapter={chapter}
                     onRename={(name) => handleChapterRename(program.id, chapter.id, name)}
-                    onSaveItemNote={(index, sequenceId, text) =>
-                      handleProgramItemNoteChange(program.id, chapter.id, index, sequenceId, text)
+                    onSaveChannelNote={(channel, text) => handleChannelNoteChange(program.id, chapter.id, channel, text)}
+                    onSaveItemNote={(index, sequenceId, text, entryId) =>
+                      handleProgramItemNoteChange(program.id, chapter.id, index, sequenceId, text, entryId)
                     }
                     itemMetaById={itemMetaById}
                     onInsert={handleProgramItemInsert}

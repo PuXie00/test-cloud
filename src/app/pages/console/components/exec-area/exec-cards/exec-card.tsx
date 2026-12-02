@@ -1,4 +1,4 @@
-import { Loader2, MoreVertical, Play, SkipForward, Square, Minus, Plus, X, Undo2 } from "lucide-react";
+import { Loader2, Play, SkipForward, Square, Minus, Plus, X, Undo2 } from "lucide-react";
 import { usePermissions } from "@/app/auth/permissions";
 import { cn } from "@/app/components/ui/utils";
 import type { ExecCard, ExecCardSource } from "../../../hooks/use-exec-cards";
@@ -17,15 +17,16 @@ type ExecCardProps = {
   hasNextSequence: boolean;
   /** 继续 / 反向回正在准备（所在推子槽忙） */
   busy?: boolean;
+  detached?: boolean;
   onStop: () => void;
-  onContinue: () => void;
-  onReverseBack: () => void;
-  onSkipNext: () => void;
+  onContinue?: () => void;
+  onReverseBack?: () => void;
+  onSkipNext?: () => void;
   onSetSpeed: (percent: number) => void;
   onClose: () => void;
 };
 
-const sourceLabel = (source: ExecCardSource) => {
+export const sourceLabel = (source: ExecCardSource) => {
   switch (source.kind) {
     case "fader":
       return `F${source.slotIndex + 1}`;
@@ -42,7 +43,7 @@ const NO_TIME = "--:--.-";
 const NO_VALUE = "—";
 
 /** 运行时间 / 序列时长；过渡状态时前半段显示“回迹中”；PLC 还没上报时留空位 */
-const runTimeText = (card: ExecCard): string => {
+export const runTimeText = (card: ExecCard): string => {
   const total = card.totalMs !== undefined ? formatExecTime(card.totalMs) : NO_TIME;
   if (isExecCardInTransition(card)) return `回迹中 / ${total}`;
   const elapsed = card.run ? formatExecTime(card.run.runTimeMs) : NO_TIME;
@@ -50,7 +51,7 @@ const runTimeText = (card: ExecCard): string => {
 };
 
 /** 当前第几次 / 设定次数；设定为 0 表示无限循环 */
-const loopText = (card: ExecCard): string => {
+export const loopText = (card: ExecCard): string => {
   if (!card.run) return NO_VALUE;
   const set = card.run.loopCountSet > 0 ? String(card.run.loopCountSet) : "∞";
   return `${card.run.loopCount} / ${set}`;
@@ -63,6 +64,7 @@ export const ExecCardView = ({
   card,
   hasNextSequence,
   busy = false,
+  detached = false,
   onStop,
   onContinue,
   onReverseBack,
@@ -79,7 +81,7 @@ export const ExecCardView = ({
   const closeDisabled = busy || !canCloseExecCard(card);
   const closeTitle = closeDisabled && !busy ? "动作停下来后才能关闭" : undefined;
   const isError = card.status === "error" || card.emergencyStopped;
-  const rerunDisabled = busy || !canRerunExecCard(card);
+  const rerunDisabled = detached || busy || !canRerunExecCard(card);
   const skipDisabled = busy || !isExecCardAtRest(card) || !hasNextSequence || isError;
   const speedDisabled = !canRun || isError || isStopping || isExecCardInTransition(card);
   // 调速范围封顶，不超过系统上限
@@ -117,13 +119,6 @@ export const ExecCardView = ({
         <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
           {sourceLabel(card.source)}
         </span>
-        <button
-          type="button"
-          aria-label="更多操作"
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <MoreVertical className="h-3 w-3" />
-        </button>
         {canRun && (
           <button
             type="button"
@@ -187,7 +182,7 @@ export const ExecCardView = ({
 
       {!isError && (
         <div className="flex gap-1.5">
-          {canRun && (
+          {canRun && !detached && (
             <button
               type="button"
               aria-label="反向回"
@@ -217,7 +212,7 @@ export const ExecCardView = ({
               <X className="h-3.5 w-3.5" aria-hidden /> 关闭
             </button>
           ) : isStopped ? (
-            canRun && <button
+            canRun && !detached && <button
               type="button"
               disabled={rerunDisabled}
               onClick={onContinue}
@@ -234,7 +229,7 @@ export const ExecCardView = ({
               <Square className="h-3.5 w-3.5" /> {isStopping ? "停止中" : "停止"}
             </button>
           )}
-          {canRun && (
+          {canRun && !detached && (
             <button
               type="button"
               aria-label="下一条"

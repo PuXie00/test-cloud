@@ -11,6 +11,7 @@ import { Textarea } from "@/app/components/ui/textarea";
 
 type ProgramItemNoteDialogProps = {
   title: string;
+  subject?: "动作" | "通道";
   note?: string;
   itemChanged: boolean;
   onSave: (text: string) => boolean | "item-changed";
@@ -20,6 +21,7 @@ type ProgramItemNoteDialogProps = {
 
 export const ProgramItemNoteDialog = ({
   title,
+  subject = "动作",
   note,
   itemChanged,
   onSave,
@@ -30,8 +32,8 @@ export const ProgramItemNoteDialog = ({
   const [saveError, setSaveError] = useState<false | "item-changed" | null>(null);
   const stale = itemChanged || saveError === "item-changed";
   const errorMessage = stale
-    ? "动作条目已变更，请重新打开要编辑的条目。"
-    : saveError === false ? "动作备注保存失败" : null;
+    ? (subject === "动作" ? "动作条目已变更，请重新打开要编辑的条目。" : "通道备注已变更，请重新打开。")
+    : saveError === false ? `${subject}备注保存失败` : null;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -57,7 +59,7 @@ export const ProgramItemNoteDialog = ({
           }}
         >
           <Textarea
-            aria-label="动作备注"
+            aria-label={`${subject}备注`}
             autoFocus
             rows={4}
             className="max-h-64 overflow-y-auto"

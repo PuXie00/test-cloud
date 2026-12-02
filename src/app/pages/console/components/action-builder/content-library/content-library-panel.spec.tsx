@@ -175,6 +175,21 @@ describe("content library copy / paste", () => {
     return screen.findByRole("menu");
   };
 
+  it("从序列右键菜单选择节目章节和 F 通道后追加", async () => {
+    const insert = vi.fn();
+    mockBuilder({ handleProgramItemInsert: insert, programs: [
+      { id: "p1", name: "上半场", children: [{ type: "chapter", id: "c", name: "开场" }] },
+      { id: "p2", name: "下半场", children: [{ type: "chapter", id: "c", name: "返场" }] },
+    ] });
+    render(<ContentLibraryPanel />);
+    await openMenuOn(screen.getByRole("button", { name: "共享斜面" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "加入节目通道" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "目标章节" }), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "F12" }));
+    fireEvent.click(screen.getByRole("button", { name: "加入 F12 队尾" }));
+    expect(insert).toHaveBeenCalledWith("c", { kind: "sequence", refId: 1, channelIndex: 11 }, undefined, "p2");
+  });
+
   it("copies the right-clicked sequence from the context menu", async () => {
     mockBuilder({ handleSequenceCopy, handleSequencePaste, canPasteSequence: false });
     render(<ContentLibraryPanel />);

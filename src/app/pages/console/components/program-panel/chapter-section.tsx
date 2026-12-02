@@ -2,9 +2,13 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { usePermissions } from "@/app/auth/permissions";
 import { useState } from "react";
 import { cn } from "@/app/components/ui/utils";
-import { PROGRAM_SLOTS_PER_PAGE, type Chapter, type ChapterItem } from "./program-data";
-import { programPageCount, sliceProgramPage } from "./program-utils";
-import { PageSection } from "./page-section";
+import type { Chapter, ChapterItem } from "./program-data";
+import { programEntryId } from "@/app/project/program-channels";
+import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
+import { useProject } from "@/app/project/use-project";
+import { ChapterItemRow } from "./chapter-item-row";
+import { ProgramChannelSelector } from "./program-channel-selector";
+import { groupProgramIndices } from "./program-utils";
 import { ChapterRenameButton } from "./chapter-rename-button";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useProgramNoteItem } from "./use-program-note-item";
@@ -14,12 +18,10 @@ type ChapterSectionProps = {
   chapter: Chapter;
   /** 已加载的章节：推子槽里是它的内容 */
   isCurrent: boolean;
-  currentPageIndex: number;
   /** 点「加载」才选中章节；点章节名只展开 / 收起 */
   onLoadChapter: () => void;
   onRename: (name: string) => boolean;
-  onSaveItemNote: (index: number, sequenceId: number, text: string) => boolean;
-  onSelectPage: (pageIndex: number) => void;
+  onSaveItemNote: (index: number, sequenceId: number, text: string, entryId: string) => boolean;
   onItemDragStart: (
     chapterId: string,
     item: ChapterItem,
@@ -36,11 +38,9 @@ export const ChapterSection = ({
   programId,
   chapter,
   isCurrent,
-  currentPageIndex,
   onLoadChapter,
   onRename,
   onSaveItemNote,
-  onSelectPage,
   onItemDragStart,
   onDoubleClickItem,
   onClickItem,
@@ -54,10 +54,11 @@ export const ChapterSection = ({
   const { can } = usePermissions();
   const canLoad = can("control.run");
   const canRename = useConsoleMode().mode === "rehearsal" && can("program.edit");
-  const totalPages = programPageCount(chapter.items);
-  const pages = Array.from({ length: totalPages }, (_, pageIndex) =>
-    sliceProgramPage(chapter.items, pageIndex),
-  );
+  const [channel, setChannel] = useState(0);
+  const document = useProject().currentProject?.document;
+  const channels = groupProgramIndices(chapter.items);
+  const queue = channels[channel]!;
+  const note = chapter.channelNotes?.[channel];
 
   return (
     <div className="mb-1 rounded-md bg-muted/60">
@@ -101,7 +102,7 @@ export const ChapterSection = ({
           </button>
         )}
         <span className="shrink-0 font-mono text-mono-sm text-muted-foreground">
-          {pages.length}页·{chapter.items.length}项
+          {chapter.items.length} 项
         </span>
       </div>
 
@@ -113,30 +114,27 @@ export const ChapterSection = ({
 
       {expanded && (
         <div className="flex flex-col pb-1">
-          {pages.map((sequences, pageIndex) => (
-            <PageSection
-              key={pageIndex}
-              chapterId={chapter.id}
-              chapterName={chapter.name}
-              readNoteItem={readNoteItem}
-              pageIndex={pageIndex}
-              pageTotal={pages.length}
-              isCurrent={isCurrent && currentPageIndex === pageIndex}
-              sequences={sequences}
-              onSaveItemNote={onSaveItemNote}
-              // 没加载的章节只能看，不能切页；加载后才能选页
-              onClickHeader={() => {
-                if (isCurrent) onSelectPage(pageIndex);
-              }}
-              onItemDragStart={onItemDragStart}
-              onDoubleClickItem={onDoubleClickItem}
-              onClickItem={onClickItem}
-              onPreviewHoldStart={onPreviewHoldStart}
-              onPreviewHoldEnd={onPreviewHoldEnd}
-              activeSequenceId={activeSequenceId}
-              itemIndexOffset={pageIndex * PROGRAM_SLOTS_PER_PAGE}
-            />
-          ))}
+          <ProgramChannelSelector channels={channels} notes={chapter.channelNotes} selected={channel} onSelect={setChannel} />
+          <div className="mx-2 flex min-h-7 items-center gap-2 text-body-sm">
+            <b className="font-mono text-mono-sm">F{channel + 1}</b>
+            {note && <span className="whitespace-pre-wrap break-words text-muted-foreground">{note}</span>}
+            {queue.length === 0 && <span className="text-muted-foreground">空</span>}
+          </div>
+          {queue.map((index, position) => {
+            const item = chapter.items[index]!;
+            const issue = document && getMotionItemRepairIssue(document, "sequence", item.sequence.id);
+            const entryId = programEntryId(item, chapter.id, index);
+            return (
+              <ChapterItemRow key={entryId} item={item} entryId={entryId}
+                chapterName={`${chapter.name} · F${channel + 1}`} itemIndex={index} queueIndex={position}
+                readNoteItem={readNoteItem} onSaveNote={canRename ? (text) => onSaveItemNote(index, item.sequence.id, text, entryId) : undefined}
+                isActive={item.sequence.id === activeSequenceId} hasWarning={Boolean(issue)} warningMessage={issue?.message}
+                draggable={canRename} striped={position % 2 !== 0} onDragStart={onItemDragStart(chapter.id, item, index)}
+                onClick={() => onClickItem?.(item)} onDoubleClick={() => onDoubleClickItem?.(item)}
+                onPreviewHoldStart={onPreviewHoldStart && (() => onPreviewHoldStart(item))}
+                onPreviewHoldEnd={onPreviewHoldEnd} />
+            );
+          })}
         </div>
       )}
     </div>

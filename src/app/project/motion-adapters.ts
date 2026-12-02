@@ -16,6 +16,7 @@ import { decodeControlType } from "./control-type-code";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
 import { migrateActionSequenceProfiles } from "./action-sequence/migrate-motion-profiles";
 import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
+import { programEntryPlacement } from "./program-channels";
 
 export const motionToProgramNodes = (motion: ProjectMotion): ProgramNode[] => {
   const seqById = new Map(motion.actionSequences.map((s) => [s.id, s]));
@@ -30,7 +31,8 @@ export const motionToProgramNodes = (motion: ProjectMotion): ProgramNode[] => {
       name: chapter.name,
       type: "chapter" as const,
       ...(chapter.note !== undefined ? { note: chapter.note } : {}),
-      children: chapter.items.flatMap((item) => {
+      ...(chapter.channelNotes ? { channelNotes: [...chapter.channelNotes] } : {}),
+      children: chapter.items.flatMap((item, index) => {
         if (!isSequenceProgramItemRef(item)) return [];
         const sequence = seqById.get(item.refId);
         return [
@@ -38,6 +40,7 @@ export const motionToProgramNodes = (motion: ProjectMotion): ProgramNode[] => {
             id: String(item.refId),
             name: sequence?.name ?? String(item.refId),
             type: "sequence" as const,
+            ...programEntryPlacement(item, chapter.id, index),
             ...(item.note !== undefined ? { note: item.note } : {}),
             ...(item.runOptions ? { runOptions: item.runOptions } : {}),
           },

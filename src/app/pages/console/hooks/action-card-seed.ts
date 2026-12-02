@@ -29,7 +29,9 @@ export const buildActionCardSeed = (
 ): ActionCardSeed => {
   const sequence = document?.motion.actionSequences.find((entry) => entry.id === actionId);
   if (!sequence) return fallbackActionCardSeed(actionId);
-  const slot = faderSlots.find((entry) => entry.sequence?.id === actionId);
+  const candidates = faderSlots.filter((entry) => entry.sequence?.id === actionId);
+  const active = candidates.filter((entry) => entry.phase === "ready" || entry.phase === "running");
+  const slot = active.length === 1 ? active[0] : candidates.length === 1 ? candidates[0] : undefined;
   const totalMs = sequenceTotalMs(sequence);
   return {
     name: sequence.name,

@@ -9,6 +9,10 @@ import {
 } from "react";
 import { ArrowLeftRight, ListClock, Plus, Search, X } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
+import { Button } from "@/app/components/ui/button";
+import { ProgramChannelSelector } from "../../program-panel/program-channel-selector";
+import { groupProgramIndices } from "../../program-panel/program-utils";
 import { cn } from "@/app/components/ui/utils";
 import { useActionBuilder } from "../use-action-builder";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
@@ -214,10 +218,44 @@ const TransitionPanel = ({
   );
 };
 
-const collectChapters = (programs: ProgramNode[]): ProgramNode[] =>
-  programs.flatMap((program) =>
-    (program.children ?? []).filter((node) => node.type === "chapter"),
+const collectChapters = (programs: ProgramNode[]) =>
+  programs.flatMap((program) => (program.children ?? [])
+    .filter((node) => node.type === "chapter")
+    .map((chapter) => ({ program, chapter })));
+
+const AddToProgramDialog = ({ entry, programs, onClose, onInsert }: {
+  entry: ActionSequenceConfig;
+  programs: ProgramNode[];
+  onClose: () => void;
+  onInsert: (programId: string, chapterId: string, channel: number) => void;
+}) => {
+  const chapters = collectChapters(programs);
+  const [target, setTarget] = useState(() => chapters[0]);
+  const [channel, setChannel] = useState(0);
+  const selected = chapters.findIndex(({ program, chapter }) =>
+    program.id === target?.program.id && chapter.id === target?.chapter.id);
+  const destination = chapters[selected];
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-sm">
+        <DialogHeader><DialogTitle>加入节目 · {entry.name}</DialogTitle></DialogHeader>
+        {destination ? <>
+          <select aria-label="目标章节" value={selected} onChange={(event) => setTarget(chapters[Number(event.target.value)])}
+            className="w-full rounded-sm bg-input-background p-2 text-body-sm">
+            {chapters.map(({ program, chapter }, i) => <option key={JSON.stringify([program.id, chapter.id])} value={i}>
+              {program.name} / {chapter.name}
+            </option>)}
+          </select>
+          <ProgramChannelSelector channels={groupProgramIndices(destination.chapter.children ?? [])}
+            notes={destination.chapter.channelNotes} selected={channel} onSelect={setChannel} />
+          <Button onClick={() => { onInsert(destination.program.id, destination.chapter.id, channel); onClose(); }}>
+            加入 F{channel + 1} 队尾
+          </Button>
+        </> : <p className="text-body-sm text-muted-foreground">暂无章节，请先在节目管理中新建</p>}
+      </DialogContent>
+    </Dialog>
   );
+};
 
 export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const {
@@ -258,7 +296,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const pair = transitionPair.filter((id) => sequences.some((sequence) => sequence.id === id));
   const longPressRef = useRef<number | null>(null);
 
-  const chapters = useMemo(() => collectChapters(programs), [programs]);
+  const menuEntry = sequences.find((sequence) => sequence.id === chapterMenuFor);
 
   const entries = useMemo((): LibraryEntry[] => {
     const term = search.trim().toLowerCase();
@@ -296,10 +334,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
     });
 
   const handleRowClick = (entry: LibraryEntry, event?: MouseEvent<HTMLElement>) => {
-    if (chapterMenuFor) {
-      setChapterMenuFor(null);
-      return;
-    }
+    if (chapterMenuFor !== null) return;
     if (event && isAdditiveClick(event)) {
       togglePair(entry.sequence.id);
       return;
@@ -332,37 +367,6 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   };
 
   const menuSequence = sequences.find((sequence) => sequence.id === menuSequenceId);
-
-  const renderChapterMenu = (entry: LibraryEntry) => (
-    <div
-      role="menu"
-      aria-label="添加到章节"
-      className="absolute left-8 right-2 top-full z-50 mt-1 rounded-md bg-card py-1 shadow-[0_4px_24px_rgba(0,0,0,0.4)]"
-    >
-      <p className="px-3 py-1 text-label-caps text-muted-foreground">添加到章节</p>
-      {chapters.length === 0 && (
-        <p className="px-3 py-1.5 text-body-sm text-muted-foreground">暂无章节，请先在节目管理中新建</p>
-      )}
-      {chapters.map((chapter) => (
-        <button
-          key={chapter.id}
-          type="button"
-          role="menuitem"
-          onClick={(event) => {
-            event.stopPropagation();
-            handleProgramItemInsert(
-              chapter.id,
-              { kind: "sequence", refId: entry.sequence.id },
-            );
-            setChapterMenuFor(null);
-          }}
-          className="flex w-full px-3 py-2 text-left text-body-sm text-foreground hover:bg-muted"
-        >
-          {chapter.name}
-        </button>
-      ))}
-    </div>
-  );
 
   const renderRow = (entry: LibraryEntry) => {
     const id = entry.sequence.id;
@@ -450,7 +454,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           </div>
         </div>
 
-        {chapterMenuFor === id && renderChapterMenu(entry)}
+
       </div>
     );
   };
@@ -501,6 +505,10 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         // 序列只走右键菜单；Ctrl+C / V 留给时间轴动作块
         showShortcuts={false}
         actions={[
+          ...(canProgram ? [{
+            label: "加入节目通道", disabled: !menuSequence,
+            onSelect: () => { if (menuSequence) setChapterMenuFor(menuSequence.id); },
+          }] : []),
           ...(canEdit
             ? [
                 {
@@ -565,6 +573,11 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           }}
         />
       ) : null}
+      {canProgram && menuEntry && <AddToProgramDialog entry={menuEntry} programs={programs}
+        onClose={() => setChapterMenuFor(null)}
+        onInsert={(programId, chapterId, channelIndex) => handleProgramItemInsert(
+          chapterId, { kind: "sequence", refId: menuEntry.id, channelIndex }, undefined, programId,
+        )} />}
       <SequenceRenameDialog
         open={renameSequenceId !== null}
         onOpenChange={(open) => {

@@ -1,4 +1,5 @@
 import { cn } from "@/app/components/ui/utils";
+import { programEntryId } from "@/app/project/program-channels";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useProgram } from "../../hooks/use-program";
@@ -21,11 +22,8 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
     program,
     setProgramItemNote,
     currentChapterId,
-    currentPageIndex,
     setCurrentChapter,
     renameChapter,
-    nextPage,
-    prevPage,
     addChapter,
     isProgramEmpty,
   } = useProgram();
@@ -44,19 +42,10 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
     (event: React.DragEvent) => {
       event.dataTransfer.setData(
         "application/x-console-item",
-        JSON.stringify({ chapterId, index, kind: item.kind }),
+        JSON.stringify({ chapterId, index, kind: item.kind, entryId: programEntryId(item, chapterId, index) }),
       );
       event.dataTransfer.effectAllowed = "move";
     };
-
-  /** 只能在已加载的章节里切页，ChapterSection 不会为没加载的章节调用它 */
-  const handleSelectPage = (pageIndex: number) => {
-    if (pageIndex > currentPageIndex) {
-      for (let i = currentPageIndex; i < pageIndex; i += 1) nextPage();
-    } else if (pageIndex < currentPageIndex) {
-      for (let i = currentPageIndex; i > pageIndex; i -= 1) prevPage();
-    }
-  };
 
   return (
     <div
@@ -81,13 +70,11 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
               programId={program.id}
               chapter={chapter}
               isCurrent={chapter.id === currentChapterId}
-              currentPageIndex={currentPageIndex}
               onLoadChapter={() => setCurrentChapter(chapter.id)}
               onRename={(name) => renameChapter(chapter.id, name)}
-              onSaveItemNote={(index, sequenceId, text) =>
-                setProgramItemNote(program.id, chapter.id, index, sequenceId, text)
+              onSaveItemNote={(index, sequenceId, text, entryId) =>
+                setProgramItemNote(program.id, chapter.id, index, sequenceId, text, entryId)
               }
-              onSelectPage={handleSelectPage}
               onItemDragStart={handleItemDragStart}
               onClickItem={(item) => togglePreview(item.sequence.id)}
               onPreviewHoldStart={(item) =>

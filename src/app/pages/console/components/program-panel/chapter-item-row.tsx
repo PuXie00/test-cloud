@@ -6,8 +6,10 @@ import type { ReadProgramNoteItem } from "./use-program-note-item";
 
 type ChapterItemRowProps = {
   item: ChapterItem;
+  entryId?: string;
   chapterName: string;
   itemIndex: number;
+  queueIndex?: number;
   readNoteItem?: ReadProgramNoteItem;
   onSaveNote?: (text: string) => boolean;
   isActive?: boolean;
@@ -24,8 +26,10 @@ type ChapterItemRowProps = {
 
 export const ChapterItemRow = ({
   item,
+  entryId,
   chapterName,
   itemIndex,
+  queueIndex,
   readNoteItem,
   onSaveNote,
   isActive,
@@ -48,9 +52,11 @@ export const ChapterItemRow = ({
       role="treeitem"
       name={name}
       sequenceId={item.sequence.id}
+      entryId={entryId}
       note={item.note}
       chapterName={chapterName}
       itemIndex={itemIndex}
+      queueIndex={queueIndex}
       readNoteItem={readNoteItem}
       onSaveNote={onSaveNote}
       durationLabel={formatDurationSeconds(durationMs)}

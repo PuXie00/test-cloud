@@ -37,7 +37,6 @@ import {
   type FaderSlotState,
 } from "../../hooks/use-executor-slots";
 import type { ChapterItem, Program } from "../program-panel/program-data";
-import { PageSection } from "../program-panel/page-section";
 import { FaderSlot } from "./executors/fader-slot";
 
 const {
@@ -65,6 +64,9 @@ const {
   setSlotRunOptionsMock,
   realSlotsRef,
   execCardsRef,
+  nextSlotRef,
+  selectChannelEntryMock,
+  stopCardMock,
   closeMock,
   coupledObjectIdsRef,
   snapshotsRef,
@@ -121,6 +123,9 @@ const {
     current: [] as ExecCard[],
   },
   closeMock: vi.fn(),
+  selectChannelEntryMock: vi.fn(),
+  stopCardMock: vi.fn(),
+  nextSlotRef: { current: null as FaderSlotState | null },
   coupledObjectIdsRef: {
     current: new Set<number>([1]),
   },
@@ -226,7 +231,7 @@ vi.mock("../../hooks/use-exec-cards", async () => {
       launch: launchMock,
       pause: vi.fn(),
       resume: vi.fn(),
-      stop: vi.fn(),
+      stop: stopCardMock,
       skipNext: vi.fn(),
       setSpeed: vi.fn(),
       emergencyStopAll: vi.fn(),
@@ -246,6 +251,9 @@ vi.mock("../../hooks/use-executor-slots", async () => {
         ? actual.useExecutorSlots()
         : {
       faderSlots: faderSlotsRef.current,
+      nextFaderSlot: (slot: FaderSlotState) => slot.itemKey === F1_KEY ? nextSlotRef.current : null,
+      slotForProgramItem: (key: string) => nextSlotRef.current?.itemKey === key ? nextSlotRef.current : faderSlotsRef.current.find((slot) => slot.itemKey === key),
+      occupiedSlotForSequence: (id: number, key: string) => faderSlotsRef.current.some((slot) => slot.itemKey !== key && slot.sequence?.id === id && (slot.isBusy || slot.phase === "ready")),
       setFaderValue: vi.fn(),
       setSlotRunning: (...args: unknown[]) => setSlotRunningMock(...args),
       syncRunningSlots: (...args: unknown[]) => syncRunningSlotsMock(...args),
@@ -266,6 +274,8 @@ vi.mock("../build-debug/build-debug-context", () => ({
 vi.mock("../../hooks/use-program", () => ({
   useProgram: () => ({
     program: programState.current,
+    selectChannelEntry: selectChannelEntryMock,
+    moveItemToChannel: vi.fn(),
     reorderItemInChapter: vi.fn(),
     moveItemAcrossChapter: vi.fn(),
     currentChapterId: programState.current.chapters[0]?.id ?? "ch-1",
@@ -283,32 +293,8 @@ vi.mock("../../hooks/use-selection", () => ({
   useSelection: () => ({ clearSelection: vi.fn() }),
 }));
 
-vi.mock("./exec-cards/exec-cards", () => ({
-  ExecCards: ({
-    onNextSequence,
-    onContinue,
-    onReverseBack,
-  }: {
-    onNextSequence?: (cardId: string) => void;
-    onContinue?: (cardId: string) => void;
-    onReverseBack?: (cardId: string) => void;
-  }) => (
-    <div data-testid="exec-cards">
-      <button type="button" onClick={() => onNextSequence?.("card-stopped")}>
-        下一条
-      </button>
-      <button type="button" onClick={() => onContinue?.("card-stopped")}>
-        继续
-      </button>
-      <button type="button" onClick={() => onReverseBack?.("card-stopped")}>
-        反向回
-      </button>
-    </div>
-  ),
-}));
-
-vi.mock("./executors/executor-pagination-bar", () => ({
-  ExecutorPaginationBar: () => <div data-testid="executor-pagination" />,
+vi.mock("../program-panel/go-to-sequences-button", () => ({
+  GoToSequencesButton: () => <button type="button">编排动作</button>,
 }));
 
 vi.mock("./executors/executors", async () => {
@@ -316,13 +302,14 @@ vi.mock("./executors/executors", async () => {
     "./executors/executors",
   );
   return {
-    Executors: (props: {
-      onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
-    }) => {
+    Executors: (props: React.ComponentProps<typeof actual.Executors>) => {
       capturedTriggers.onTriggerSequence = props.onTriggerSequence;
       return (
         <>
           <actual.Executors {...props} />
+          <button type="button" onClick={() => props.onNextSequence("card-stopped")}>force-next</button>
+          <button type="button" onClick={() => props.onContinue("card-stopped")}>force-continue</button>
+          <button type="button" onClick={() => props.onReverseBack("card-stopped")}>force-back</button>
           <button
             type="button"
             onClick={() => props.onTriggerSequence(0, 14)}
@@ -416,6 +403,8 @@ const makeFaderSlot = (overrides: Partial<FaderSlotState> & { index: number }): 
   label: `F${overrides.index + 1}`,
   chapterId: "ch-1",
   itemIndex: overrides.index,
+  entryId: `entry-${overrides.index}`,
+  channelNote: "", nextSequence: null, queuePosition: 0, queueLength: 1,
   itemKey: slotKey(overrides.index, overrides.sequence?.id ?? null),
   sequence: null,
   faderValue: 100,
@@ -574,6 +563,9 @@ afterEach(() => {
   execCardsRef.current = [];
   realSlotsRef.current = false;
   closeMock.mockClear();
+  selectChannelEntryMock.mockClear();
+  stopCardMock.mockClear();
+  nextSlotRef.current = null;
   coupledObjectIdsRef.current = new Set([1]);
   capturedTriggers.onTriggerSequence = null;
   documentRef.current = null;
@@ -639,6 +631,20 @@ describe("project-motion-readiness (pure)", () => {
 });
 
 describe("FaderSlot Ready/GO gate", () => {
+  it("distinguishes repeated queue entries by position and their own notes", () => {
+    const sequence = { id: 15, name: "重复动作", durationMs: 2000 };
+    const slot = makeFaderSlot({
+      index: 0, sequence, nextSequence: sequence, queuePosition: 1, queueLength: 3,
+      itemNote: "第一次返场", nextItemNote: "第二次返场",
+    });
+    render(withMode(<FaderSlot slot={slot} isPreviewing={false} onPreviewToggle={vi.fn()}
+      onPreviewHoldStart={vi.fn()} onPreviewHoldEnd={vi.fn()} onGo={vi.fn()}
+      onFaderChange={vi.fn()} onAssignFromDrag={vi.fn()} />));
+    expect(screen.getByText("2/3")).toBeTruthy();
+    expect(screen.getByText("3/3")).toBeTruthy();
+    expect(screen.getByTitle("重复动作 · 第一次返场")).toBeTruthy();
+    expect(screen.getByTitle("重复动作 · 第二次返场")).toBeTruthy();
+  });
   it("disables Ready for a repair-required sequence and exposes the warning reason", () => {
     const seqSlot = makeFaderSlot({
       index: 0,
@@ -862,7 +868,7 @@ describe("FaderSlot Ready/GO gate", () => {
       ),
     );
     expect(screen.getByText("强制")).toBeTruthy();
-    expect(screen.queryByText("F1")).toBeNull();
+    expect(screen.getByText("F1")).toBeTruthy();
     expect(screen.getByRole("button", { name: "预览 开幕A，强制轨迹" })).toBeTruthy();
   });
 
@@ -1247,7 +1253,7 @@ describe("ExecArea launch guard", () => {
     });
     expect(goSequenceMock.mock.calls[0]?.[0]).toMatchObject({
       sequenceId: 15,
-      faderPercent: 150,
+      faderPercent: 400,
     });
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(launchMock).toHaveBeenCalledTimes(1);
@@ -1255,7 +1261,7 @@ describe("ExecArea launch guard", () => {
       kind: "sequence",
       name: "正常序列",
       durationMs: null,
-      speedPercent: 150,
+      speedPercent: 400,
       source: { kind: "fader", slotIndex: 1, itemKey: F2_KEY },
     });
     expect(stopPreviewMock).toHaveBeenCalledTimes(1);
@@ -1341,6 +1347,28 @@ describe("ExecArea launch guard", () => {
     expect(launchMock).not.toHaveBeenCalled();
     expect(clearSlotReadyMock).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledWith("动作序列启动失败");
+  });
+
+  it("blocks GO and a repeated cancellation until the PLC responds, then permits a retry", async () => {
+    let rejectCancel!: (result: { ok: false; toast: "warning"; message: string }) => void;
+    cancelPreparedSequenceMock.mockImplementationOnce(() => new Promise((resolve) => { rejectCancel = resolve; }));
+    faderSlotsRef.current[1] = { ...faderSlotsRef.current[1]!, phase: "ready" };
+    render(withMode(<ExecArea />));
+    const cancel = () => {
+      fireEvent.click(screen.getByRole("button", { name: "正常序列 标记" }));
+      fireEvent.click(screen.getByRole("button", { name: "取消准备" }));
+    };
+    cancel();
+    fireEvent.click(screen.getByRole("button", { name: "F2 GO" }));
+    cancel();
+    expect(cancelPreparedSequenceMock).toHaveBeenCalledTimes(1);
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    expect(clearSlotReadyMock).not.toHaveBeenCalled();
+    rejectCancel({ ok: false, toast: "warning", message: "撤销失败" });
+    await waitFor(() => expect(toastWarning).toHaveBeenCalledWith("撤销失败"));
+    cancel();
+    await waitFor(() => expect(clearSlotReadyMock).toHaveBeenCalledWith(F2_KEY));
+    expect(cancelPreparedSequenceMock).toHaveBeenCalledTimes(2);
   });
 
   it("marks the fader slot running while its card is locally stopped", () => {
@@ -1552,6 +1580,7 @@ describe("ExecArea launch guard", () => {
   });
 
   const armStoppedChapter = (status: "stopped" | "paused" | "completed" = "stopped") => {
+    nextSlotRef.current = { ...faderSlotsRef.current[1]!, itemKey: "ch-1#entry-next#15", index: 0, entryId: "entry-next" };
     execCardsRef.current = [
       {
         id: "card-stopped",
@@ -1588,7 +1617,7 @@ describe("ExecArea launch guard", () => {
   it("runs ready then go on the next sequence's fader slot", async () => {
     armStoppedChapter();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1626,17 +1655,18 @@ describe("ExecArea launch guard", () => {
     });
     // 槽状态和手动操作 F2 一致：先“已准备”，GO 成功后转“启动”
     expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
-    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 3)).toEqual([F2_KEY, 15, "fp-15"]);
-    expect(clearSlotReadyMock).toHaveBeenCalledWith(F2_KEY);
-    expect(setSlotRunningMock).toHaveBeenCalledWith(F2_KEY, true);
-    expect(setSlotBusyMock).toHaveBeenCalledWith(F2_KEY, true);
-    expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false);
+    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 3)).toEqual(["ch-1#entry-next#15", 15, "fp-15"]);
+    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
+    expect(setSlotRunningMock).toHaveBeenCalledWith("ch-1#entry-next#15", true);
+    expect(setSlotBusyMock).toHaveBeenCalledWith("ch-1#entry-next#15", true);
+    expect(setSlotBusyMock).toHaveBeenLastCalledWith("ch-1#entry-next#15", false);
     expect(readySequenceMock.mock.invocationCallOrder[0]).toBeLessThan(markSlotReadyMock.mock.invocationCallOrder[0]!);
     expect(markSlotReadyMock.mock.invocationCallOrder[0]).toBeLessThan(closeMock.mock.invocationCallOrder[0]!);
-    expect(closeMock.mock.invocationCallOrder[0]).toBeLessThan(goSequenceMock.mock.invocationCallOrder[0]!);
+    expect(goSequenceMock.mock.invocationCallOrder[0]).toBeLessThan(closeMock.mock.invocationCallOrder[0]!);
+    expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next");
     expect(launchMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        source: { kind: "fader", slotIndex: 1, itemKey: F2_KEY },
+        source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" },
         sequenceId: 15,
         speedPercent: 100,
       }),
@@ -1647,13 +1677,9 @@ describe("ExecArea launch guard", () => {
 
   it("uses the next slot's fader value and run options", async () => {
     armStoppedChapter();
-    faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
-      slot.index === 1
-        ? { ...slot, faderValue: 60, runOptions: { nearest: false, reverse: true, safeGroup: true } }
-        : slot,
-    );
+    nextSlotRef.current = { ...nextSlotRef.current!, faderValue: 60, runOptions: { nearest: false, reverse: true, safeGroup: true } };
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1668,17 +1694,39 @@ describe("ExecArea launch guard", () => {
       reverse: true,
     });
     expect(launchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { kind: "fader", slotIndex: 1, itemKey: F2_KEY }, speedPercent: 60, reverse: true }),
+      expect.objectContaining({ source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" }, speedPercent: 60, reverse: true }),
     );
+  });
+
+  it("prepares the next entry from the channel controls and waits for its own GO", async () => {
+    armStoppedChapter("completed");
+    render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "准备下一条" }));
+    await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
+    expect(readySequenceMock).toHaveBeenCalledTimes(1);
+    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("advances to a second reference to the same sequence without closing its reused task", async () => {
+    armStoppedChapter();
+    const slot = faderSlotsRef.current[1]!;
+    faderSlotsRef.current[0] = { ...faderSlotsRef.current[0]!, sequence: slot.sequence };
+    execCardsRef.current[0] = { ...execCardsRef.current[0]!, sequenceId: 15, sequenceHandle: { actionId: 15 } };
+    render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "执行下一条" }));
+    await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "entry-next"));
+    expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({
+      sequenceId: 15, source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" },
+    }));
+    expect(closeMock).not.toHaveBeenCalled();
   });
 
   it("prepares the next slot again even when it is already ready", async () => {
     armStoppedChapter();
-    faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
-      slot.index === 1 ? { ...slot, phase: "ready" as const } : slot,
-    );
+    nextSlotRef.current = { ...nextSlotRef.current!, phase: "ready" as const };
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1688,9 +1736,9 @@ describe("ExecArea launch guard", () => {
     );
     expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
     expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
-    expect(clearSlotReadyMock).toHaveBeenCalledWith(F2_KEY);
+    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
     expect(launchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { kind: "fader", slotIndex: 1, itemKey: F2_KEY }, sequenceId: 15 }),
+      expect.objectContaining({ source: { kind: "fader", slotIndex: 0, itemKey: "ch-1#entry-next#15" }, sequenceId: 15 }),
     );
   });
 
@@ -1702,42 +1750,36 @@ describe("ExecArea launch guard", () => {
       message: "上一条动作释放失败：动作不存在",
     });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(toastError).toHaveBeenCalledWith("上一条动作释放失败：动作不存在");
     });
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(goSequenceMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
-    expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false);
+    expect(setSlotBusyMock).toHaveBeenLastCalledWith("ch-1#entry-next#15", false);
   });
 
   it("does nothing while the next slot is busy or already running", () => {
     armStoppedChapter();
-    faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
-      slot.index === 1 ? { ...slot, phase: "running" as const } : slot,
-    );
+    nextSlotRef.current = { ...nextSlotRef.current!, phase: "running" as const };
     const { unmount } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     unmount();
-    faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
-      slot.index === 1 ? { ...slot, phase: "idle" as const, isBusy: true } : slot,
-    );
+    nextSlotRef.current = { ...nextSlotRef.current!, phase: "idle" as const, isBusy: true };
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(goSequenceMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
   });
 
-  it("warns when the next sequence has no fader slot on the current page", () => {
+  it("keeps the original queue position when there is no next sequence", () => {
     armStoppedChapter();
-    faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
-      slot.index === 1 ? { ...slot, sequence: null } : slot,
-    );
+    nextSlotRef.current = { ...nextSlotRef.current!, sequence: null };
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
-    expect(toastWarning).toHaveBeenCalledWith("下一条序列不在当前页的推子槽中");
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
   });
@@ -1746,7 +1788,7 @@ describe("ExecArea launch guard", () => {
     armStoppedChapter();
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(await screen.findByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
     expect(screen.getByText(/确认后立即开始/)).toBeTruthy();
     expect(readySequenceMock).not.toHaveBeenCalled();
@@ -1763,7 +1805,7 @@ describe("ExecArea launch guard", () => {
     armStoppedChapter();
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(await screen.findByRole("heading", { name: "选择从哪里开始" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => {
@@ -1777,7 +1819,7 @@ describe("ExecArea launch guard", () => {
     armStoppedChapter();
     coupledObjectIdsRef.current = new Set();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(toastWarning).toHaveBeenCalledWith("未耦合");
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
@@ -1791,7 +1833,7 @@ describe("ExecArea launch guard", () => {
       message: "动作序列校验失败，无法下载",
     });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(readySequenceMock).toHaveBeenCalled();
     });
@@ -1801,7 +1843,7 @@ describe("ExecArea launch guard", () => {
     expect(toastWarning).toHaveBeenCalledWith("动作序列校验失败，无法下载");
   });
 
-  it("closes the current card and leaves the slot ready when the following go fails", async () => {
+  it("keeps the current card and withdraws the next preparation when GO fails", async () => {
     armStoppedChapter();
     goSequenceMock.mockResolvedValueOnce({
       ok: false,
@@ -1809,22 +1851,23 @@ describe("ExecArea launch guard", () => {
       message: "动作序列启动失败",
     });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalled();
     });
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
+    expect(closeMock).not.toHaveBeenCalled();
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
     expect(launchMock).not.toHaveBeenCalled();
-    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 2)).toEqual([F2_KEY, 15]);
-    expect(clearSlotReadyMock).not.toHaveBeenCalled();
-    expect(setSlotRunningMock).not.toHaveBeenCalledWith(F2_KEY, true);
+    expect(markSlotReadyMock.mock.calls[0]?.slice(0, 2)).toEqual(["ch-1#entry-next#15", 15]);
+    expect(clearSlotReadyMock).toHaveBeenCalledWith("ch-1#entry-next#15");
+    expect(setSlotRunningMock).not.toHaveBeenCalledWith("ch-1#entry-next#15", true);
     expect(toastError).toHaveBeenCalledWith("动作序列启动失败");
   });
 
   it("runs the next sequence from a card that ended normally", async () => {
     armStoppedChapter("completed");
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -1836,7 +1879,7 @@ describe("ExecArea launch guard", () => {
   it("does not prepare the next sequence while the card is paused", () => {
     armStoppedChapter("paused");
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
 
@@ -1859,7 +1902,7 @@ describe("ExecArea launch guard", () => {
       },
     ];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "下一条" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-next" }));
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
 });
@@ -1920,7 +1963,7 @@ describe("ExecArea start entry choices", () => {
     expect(screen.getByTestId("entry-transition-time").textContent).toBe("无需移动");
     expect(screen.getByTestId("entry-run-time").textContent).toBe("1.0 秒");
     expect(screen.getByText("跳过前 1.0 秒")).toBeTruthy();
-    expect(screen.getByText("确认后只把方案发给 PLC 准备，设备不会动；按 GO 时从 1.0 秒开始动作。")).toBeTruthy();
+    expect(screen.getByText("确认后准备，设备不会动；按 GO 时从 1.0 秒开始动作。")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "确认，从 1.0 秒开始" }));
     await waitFor(() => {
       expect(markSlotReadyMock).toHaveBeenCalledTimes(1);
@@ -2065,7 +2108,7 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2099,7 +2142,7 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2116,14 +2159,14 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard({ reverse: true });
     const { unmount } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
     expect(goSequenceMock.mock.calls[0]?.[0]).toMatchObject({ reverse: false });
     unmount();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(2);
     });
@@ -2138,7 +2181,7 @@ describe("ExecArea continue / reverse back", () => {
     ];
     armCard();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2149,7 +2192,7 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard({ reverse: true });
     const { unmount } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2161,7 +2204,7 @@ describe("ExecArea continue / reverse back", () => {
     unmount();
     readySequenceMock.mockClear();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(2);
     });
@@ -2175,7 +2218,7 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard({ run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 500, reportedAt: 0 } });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2185,7 +2228,7 @@ describe("ExecArea continue / reverse back", () => {
   it("continues a non-forced action from the next keyframe after the runTime", async () => {
     armCard();
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2196,7 +2239,7 @@ describe("ExecArea continue / reverse back", () => {
     forced();
     armCard({ status: "completed", run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 2000, reportedAt: 0 } });
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
@@ -2209,7 +2252,7 @@ describe("ExecArea continue / reverse back", () => {
     armCard();
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     expect(await screen.findByRole("alertdialog")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /^从停下处继续/ }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("停下处 1.5 秒")).toBeTruthy();
@@ -2228,8 +2271,8 @@ describe("ExecArea continue / reverse back", () => {
       slot.index === 1 ? { ...slot, sequence: null } : slot,
     );
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
-    expect(toastWarning).toHaveBeenCalledWith("该动作不在当前页的推子槽中，翻到它所在的页再操作");
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
+    expect(toastWarning).toHaveBeenCalledWith("请切换到该任务所属章节再操作");
     expect(releaseSequenceMock).not.toHaveBeenCalled();
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
@@ -2237,14 +2280,14 @@ describe("ExecArea continue / reverse back", () => {
   it("does nothing while the slot is busy or the PLC still reports the action", () => {
     armCard({ plcActive: true });
     const { unmount } = render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "继续" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     unmount();
     armCard();
     faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
       slot.index === 1 ? { ...slot, isBusy: true } : slot,
     );
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     expect(releaseSequenceMock).not.toHaveBeenCalled();
     expect(readySequenceMock).not.toHaveBeenCalled();
   });
@@ -2254,7 +2297,7 @@ describe("ExecArea continue / reverse back", () => {
     armCard();
     goSequenceMock.mockResolvedValueOnce({ ok: false, toast: "error", message: "动作启动失败：PLC 拒绝" } as never);
     render(withMode(<ExecArea />));
-    fireEvent.click(screen.getByRole("button", { name: "反向回" }));
+    fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {
       expect(toastError).toHaveBeenCalledWith("动作启动失败：PLC 拒绝");
     });
@@ -2311,8 +2354,7 @@ describe("ExecArea running slots across chapters", () => {
   /** 运行中的推子槽按钮显示 GO 且不可按；未准备的显示 Ready */
   const runningSlots = () =>
     ["F1", "F2", "F3", "F4"].filter((label) => {
-      const go = screen.queryByRole("button", { name: `${label} GO` }) as HTMLButtonElement | null;
-      return go?.disabled === true;
+      return within(screen.getByRole("group", { name: label })).queryByRole("button", { name: "停止" }) !== null;
     });
 
   beforeEach(() => {
@@ -2324,6 +2366,8 @@ describe("ExecArea running slots across chapters", () => {
   it("shows only the open chapter's running items and follows chapter switches", () => {
     const { rerender } = render(onChapter("ch-1"));
     expect(runningSlots()).toEqual(["F1"]);
+    fireEvent.click(screen.getByRole("button", { name: "停止 F4 16" }));
+    expect(stopCardMock).toHaveBeenCalledWith("card-ch-2-3");
     // 同序列在第 1 章节第 4 项上，但运行的是第 2 章节那一项
     expect(screen.getByRole("button", { name: "F4 Ready" })).toBeTruthy();
 
@@ -2349,29 +2393,21 @@ describe("ExecArea running slots across chapters", () => {
   });
 });
 
-describe("PageSection readiness wiring", () => {
+describe("章节通道动作状态", () => {
   it("derives hasWarning/warningMessage from authoritative document", () => {
     documentRef.current = makeDocument();
-    render(
-      withMode(
-        <PageSection
-          chapterId="ch-1"
-          chapterName="章节 1"
-          pageIndex={0}
-          pageTotal={1}
-          isCurrent
-          sequences={[emptySequenceItem, okSequenceItem]}
-          onClickHeader={vi.fn()}
-          onItemDragStart={() => vi.fn()}
-          itemIndexOffset={0}
-        />,
-      ),
-    );
+    programState.current = {
+      id: "program-a", name: "节目 A", chapters: [
+        { id: "ch-1", name: "章节 1", items: [emptySequenceItem, okSequenceItem] },
+      ],
+    };
+    render(withMode(<ProgramPanel variant="control" />));
 
     const emptySeqRow = screen.getByRole("treeitem", { name: /空序列/i });
     expect(emptySeqRow.getAttribute("aria-label")).toMatch(/待修复|待编排|无轨道/);
     expect(emptySeqRow.getAttribute("title")).toMatch(/待修复|待编排|无轨道/);
 
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
     const okSeqRow = screen.getByRole("treeitem", { name: /^正常序列$/i });
     expect(okSeqRow.getAttribute("aria-label")).toBe("正常序列");
     expect(okSeqRow.getAttribute("title")).toBeFalsy();
@@ -2419,6 +2455,7 @@ describe("program panel launch guards", () => {
     ).toBeTruthy();
 
     fireEvent.doubleClick(screen.getByRole("treeitem", { name: /空序列/i }));
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
     fireEvent.doubleClick(screen.getByRole("treeitem", { name: /^正常序列$/i }));
     await waitFor(() => {
       expect(screen.getByRole("treeitem", { name: /^正常序列$/i })).toBeTruthy();
@@ -2432,6 +2469,7 @@ describe("program panel launch guards", () => {
 
   it("control ProgramPanel row click toggles sequence preview", () => {
     render(withMode(<ProgramPanel variant="control" />));
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
     fireEvent.click(screen.getByRole("treeitem", { name: /^正常序列$/i }));
     expect(togglePreviewMock).toHaveBeenCalledWith(15);
   });
@@ -2443,6 +2481,7 @@ describe("program panel launch guards", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
 
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
     fireEvent.click(screen.getByText("正常序列"));
     expect(togglePreviewMock).toHaveBeenCalledWith(15);
     expect(launchMock).not.toHaveBeenCalled();

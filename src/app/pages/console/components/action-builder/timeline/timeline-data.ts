@@ -3,6 +3,7 @@ import type {
   ProgramItemRunOptions,
   VirtualAxisId,
 } from "@/app/project/project-document-types";
+import type { ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export const VIRTUAL_AXIS_IDS: VirtualAxisId[] = ["v1", "v2", "v3"];
 
@@ -29,11 +30,12 @@ export type ControlledObject = {
   controlType?: ControlType;
 };
 
-export type ProgramNode = {
+export type ProgramNode = ProgramEntryPlacement & {
   id: string;
   name: string;
   type?: "program" | "chapter" | "sequence";
   children?: ProgramNode[];
+  channelNotes?: string[];
   /** 节目、章节或本次动作条目的备注。 */
   note?: string;
   /** sequence 节点：节目条目的推子槽运行选项，动作页改节目时原样带回 */

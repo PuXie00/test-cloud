@@ -31,7 +31,7 @@ import type {
 /** 编辑坞形态：随动作序列库选中项变化 */
 export type EditorDockMode = "sequence" | "empty";
 
-export type ProgramItemInput = { kind: "sequence"; refId: number };
+export type ProgramItemInput = { kind: "sequence"; refId: number; channelIndex?: number };
 
 /** 3D 手柄开始拖时每台物体改哪个位姿；blockId 为 null 时在 atMs 给它加一个 */
 export type PoseHandleDragTarget = { objectId: number; blockId: string | null; atMs: number };
@@ -219,12 +219,13 @@ export type ActionBuilderContextValue = {
   handleApplyStaticPreset: (presetId: string, objectIds: number[]) => void;
   handleApplyDynamicPreset: (presetId: string, objectIds: number[]) => void;
   handleProgramNodeSelect: (nodeId: string) => void;
-  handleProgramItemNoteChange: (programId: string, chapterId: string, index: number, refId: number, text: string) => boolean;
+  handleProgramItemNoteChange: (programId: string, chapterId: string, index: number, refId: number, text: string, entryId?: string) => boolean;
   handleChapterAdd: () => void;
   handleChapterRename: (programId: string, chapterId: string, name: string) => boolean;
-  handleProgramItemInsert: (chapterId: string, item: ProgramItemInput, index?: number) => void;
-  handleProgramItemRemove: (chapterId: string, index: number) => void;
-  handleProgramItemMove: (chapterId: string, fromIndex: number, toIndex: number) => void;
+  handleChannelNoteChange: (programId: string, chapterId: string, channel: number, text: string) => boolean;
+  handleProgramItemInsert: (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => void;
+  handleProgramItemRemove: (chapterId: string, index: number, programId?: string) => void;
+  handleProgramItemMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => void;
   /** 把选中序列的草稿保存到节目列表（不是保存工程）；待修复时提示先修复 */
   handleSave: () => void;
   /** 保存所有能保存的草稿（离开动作页时）；待修复的、动作正在运行的不保存、留着草稿 */

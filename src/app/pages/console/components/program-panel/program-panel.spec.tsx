@@ -51,10 +51,12 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
           id: string;
           name: string;
           type: "chapter";
-          children: Array<{ id: string; name: string; type: "sequence"; note?: string }>;
+          channelNotes?: string[];
+          children: Array<{ channelIndex?: number; entryId?: string; id: string; name: string; type: "sequence"; note?: string }>;
         }>;
       }>,
       handleProgramItemNoteChange: vi.fn(() => true),
+      handleChannelNoteChange: vi.fn(() => true),
       handleChapterAdd: vi.fn(),
       handleChapterRename: vi.fn(() => true),
       handleProgramItemInsert: vi.fn(),
@@ -171,9 +173,31 @@ afterEach(() => {
 });
 
 describe("ProgramPanel variants", () => {
+  it("序列可拖到指定行前，同一引用拖到另一 F 编号保留其身份", () => {
+    actionBuilderState.current.sequences = [okSequence];
+    actionBuilderState.current.programs = [{ id: "p", name: "节目", type: "program", children: [{
+      id: "c", name: "开场", type: "chapter", children: [{ id: "15", name: "正常序列", type: "sequence" }],
+    }] }];
+    render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+    const payload = new Map([["application/x-library-item", JSON.stringify({ kind: "sequence", id: 15 })]]);
+    const dataTransfer = {
+      get types() { return [...payload.keys()]; },
+      getData: (key: string) => payload.get(key) ?? "",
+      setData: (key: string, value: string) => payload.set(key, value),
+    };
+    fireEvent.drop(screen.getByLabelText("正常序列"), { dataTransfer });
+    expect(actionBuilderState.current.handleProgramItemInsert)
+      .toHaveBeenCalledWith("c", { kind: "sequence", refId: 15, channelIndex: 0 }, 0, "p");
+    payload.clear();
+    fireEvent.dragStart(screen.getByRole("button", { name: "拖动 正常序列" }), { dataTransfer });
+    fireEvent.drop(screen.getByRole("button", { name: "F12" }), { dataTransfer });
+    expect(actionBuilderState.current.handleProgramItemMove).toHaveBeenCalledWith("c", 0, 1, 11, "p");
+    expect(screen.getByRole("button", { name: "F12", pressed: true })).toBeTruthy();
+  });
+
   it("编排页给同一序列的第二个条目单独填写多行备注", () => {
     setNoteProject("b", "chapter", [15, 15]).items[0]!.note = "先升幕";
-    const item = { id: "15", type: "sequence" as const, name: okSequence.name };
+    const item = { id: "15", type: "sequence" as const, name: okSequence.name, channelIndex: 0 };
     actionBuilderState.current.sequences = [okSequence];
     actionBuilderState.current.programs = [
       { id: "a", type: "program", name: "上半场", children: [] },
@@ -183,19 +207,19 @@ describe("ProgramPanel variants", () => {
     ];
     render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
     expect(screen.getByText("先升幕")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 正常序列（谢幕 · 第 2 项）" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 正常序列（谢幕 · F1 · 第 2 项）" }));
     expect(screen.getByRole("dialog", { name: /谢幕.*第 2 项.*正常序列/ })).toBeTruthy();
     const field = screen.getByRole("textbox", { name: "动作备注" }) as HTMLTextAreaElement;
     expect(field.value).toBe("");
     fireEvent.change(field, { target: { value: "候场\n等音乐" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
     expect(actionBuilderState.current.handleProgramItemNoteChange)
-      .toHaveBeenCalledWith("b", "chapter", 1, 15, "候场\n等音乐");
+      .toHaveBeenCalledWith("b", "chapter", 1, 15, "候场\n等音乐", "legacy:chapter:1");
     expect(togglePreviewMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("控制页第二页的动作可取消编辑或清空备注，备注按钮和弹窗均不触发动作预览", () => {
+  it("控制页 F1 的第二条动作可取消编辑或清空备注，备注按钮和弹窗均不触发动作预览", () => {
     const items = makeChapterItems(12);
     const chapter = setNoteProject("program-a", "ch-1", [...items.map((item) => item.sequence.id), 1]);
     chapter.items[12]!.note = "开场倒计时";
@@ -203,8 +227,7 @@ describe("ProgramPanel variants", () => {
       id: "ch-1", name: "开场", items: [...items, { ...items[0]!, note: "开场倒计时" }],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "页 2/2" }));
-    const edit = screen.getByRole("button", { name: "编辑动作备注 S1（开场 · 第 13 项）" });
+    const edit = screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 2 项）" });
     vi.useFakeTimers();
     fireEvent.pointerDown(edit, { button: 0, clientX: 4, clientY: 4 });
     vi.advanceTimersByTime(450);
@@ -212,7 +235,7 @@ describe("ProgramPanel variants", () => {
     vi.useRealTimers();
     expect(startPreviewMock).not.toHaveBeenCalled();
     fireEvent.click(edit);
-    expect(screen.getByRole("dialog", { name: /开场.*第 13 项.*S1/ })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: /开场.*第 2 项.*S1/ })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "彩排" } });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(programActions.setProgramItemNote).not.toHaveBeenCalled();
@@ -220,15 +243,15 @@ describe("ProgramPanel variants", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("开场倒计时");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
-    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "ch-1", 12, 1, "");
+    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "ch-1", 12, 1, "", "legacy:ch-1:12");
     expect(togglePreviewMock).not.toHaveBeenCalled();
   });
 
   it.each(["authoring", "control"] as const)("阻止 %s 页把备注草稿保存到换序后的同名动作", (variant) => {
     const persistedChapter = setNoteProject(variant === "control" ? "program-a" : "p", "c", [1, 1]);
-    const item = makeChapterItems(1)[0]!;
+    const item = { ...makeChapterItems(1)[0]!, channelIndex: 0 };
     const controlItems = [item, { ...item }];
-    const node = { id: "1", name: "S1", type: "sequence" as const };
+    const node = { id: "1", name: "S1", type: "sequence" as const, channelIndex: 0 };
     const authoringItems = [node, { ...node }];
     const controlChapter = { id: "c", name: "开场", items: controlItems };
     const authoringChapter = { id: "c", name: "开场", type: "chapter" as const, children: authoringItems };
@@ -236,7 +259,7 @@ describe("ProgramPanel variants", () => {
     actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", children: [authoringChapter] }];
     const panel = () => <ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>;
     const { rerender } = render(panel());
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · 第 2 项）" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 2 项）" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "第二次出场" } });
 
     persistedChapter.items = persistedChapter.items.slice().reverse();
@@ -261,15 +284,32 @@ describe("ProgramPanel variants", () => {
     programState.current.chapters = [{ id: "c", name: "开场", items: [item] }];
     const panel = () => <ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>;
     const { rerender } = render(panel());
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · 第 1 项）" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "等灯光" } });
 
     programState.current.chapters = [{ id: "c", name: "开场", items: [{ ...item }] }];
     rerender(panel());
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
 
-    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "c", 0, 1, "等灯光");
+    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "c", 0, 1, "等灯光", "legacy:c:0");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["authoring", "control"] as const)("同一个序列的两个无备注引用被对调，%s 的旧行不得误写", (variant) => {
+    const chapter = setNoteProject("program-a", "c", [1, 1]);
+    chapter.items = [{ ...chapter.items[0]!, entryId: "b" }, { ...chapter.items[1]!, entryId: "a" }];
+    const ids = ["a", "b"];
+    programState.current.chapters = [{ id: "c", name: "开场",
+      items: ids.map((entryId) => ({ ...makeChapterItems(1)[0]!, entryId, channelIndex: 0 })) }];
+    actionBuilderState.current.programs = [{ id: "program-a", name: "晚会", type: "program", children: [{
+      id: "c", name: "开场", type: "chapter", children: ids.map((entryId) => ({
+        entryId, channelIndex: 0, id: "1", name: "S1", type: "sequence",
+      })),
+    }] }];
+    render(<ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/条目已变更/);
+    expect((screen.getByRole("button", { name: "保存备注" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("工程已更新但动作行尚未刷新时，旧动作行不能打开另一条目的备注", () => {
@@ -280,7 +320,7 @@ describe("ProgramPanel variants", () => {
       id: "c", name: "开场", items: [{ ...item, note: "第一次出场" }, item],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · 第 1 项）" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
 
     expect(screen.getByRole("alert").textContent).toMatch(/条目已变更/);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("第一次出场");
@@ -316,7 +356,7 @@ describe("ProgramPanel variants", () => {
     expect(screen.queryByRole("button", { name: /编辑动作备注/ })).toBeNull();
   });
 
-  it("control variant shows current chapter and current page", () => {
+  it("control variant shows the loaded chapter and twelve channels", () => {
     programState.current = {
       id: "program-a",
       name: "节目 A",
@@ -331,8 +371,8 @@ describe("ProgramPanel variants", () => {
       </ConsoleModeProvider>,
     );
     expect(screen.getByText("当前")).toBeTruthy();
-    expect(screen.getByText("页 1/2 · 当前页")).toBeTruthy();
-    expect(screen.getByText("2页·13项")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "F1", pressed: true })).toBeTruthy();
+    expect(screen.getByText("13 项")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
     expect(screen.queryByRole("button", { name: "序列" })).toBeNull();
     expect(screen.queryByText("强制")).toBeNull();
@@ -377,6 +417,7 @@ describe("ProgramPanel variants", () => {
       </ConsoleModeProvider>,
     );
     expect(screen.getByRole("treeitem", { name: "非强制A" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
     expect(screen.getByRole("treeitem", { name: "强制B，强制轨迹" })).toBeTruthy();
     expect(screen.getByText("强制")).toBeTruthy();
     expect(screen.queryByText("循环")).toBeNull();
@@ -408,7 +449,7 @@ describe("ProgramPanel variants", () => {
     expect(screen.getByText("循环")).toBeTruthy();
   });
 
-  it("authoring variant shows pages without current chapter or page", () => {
+  it("authoring shows all twelve channel targets and the selected queue", () => {
     actionBuilderState.current.sequences = [okSequence];
     actionBuilderState.current.programs = [
       {
@@ -436,8 +477,8 @@ describe("ProgramPanel variants", () => {
     );
     expect(screen.queryByText("当前")).toBeNull();
     expect(screen.queryByText("当前页")).toBeNull();
-    expect(screen.getByText("页 1/2")).toBeTruthy();
-    expect(screen.getByText("2页·13项")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^F\d+$/ })).toHaveLength(12);
+    expect(screen.getByText("13 项")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
     expect(screen.getByRole("button", { name: "拖动 S1" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "拖动 S1" }).getAttribute("draggable")).toBe("true");
@@ -488,9 +529,9 @@ describe("ProgramPanel chapter loading", () => {
   it("点章节名只展开 / 收起，不选中章节", () => {
     twoChapters();
     renderControl();
-    expect(screen.queryByText("页 1/2")).toBeNull();
+    expect(screen.getAllByRole("group", { name: "章节通道" })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "章节 2" }));
-    expect(screen.getAllByText(/^页 \d\/2/).length).toBeGreaterThan(1);
+    expect(screen.getAllByRole("group", { name: "章节通道" })).toHaveLength(2);
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "章节 2" }));
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
@@ -513,22 +554,23 @@ describe("ProgramPanel chapter loading", () => {
     expect(screen.getByRole("button", { name: "加载章节 章节 2" })).toBeTruthy();
   });
 
-  it("没加载的章节点页标题不会切换章节", () => {
+  it("没加载的章节点通道可查看队列且保留已加载章节", () => {
     twoChapters();
     renderControl();
     fireEvent.click(screen.getByRole("button", { name: "章节 2" }));
-    const pageHeaders = screen.getAllByRole("button", { name: /^页 \d\/2/ });
-    fireEvent.click(pageHeaders[pageHeaders.length - 1]!);
+    fireEvent.click(screen.getAllByRole("button", { name: "F12" })[1]!);
+    expect(screen.getByRole("treeitem", { name: "S12" })).toBeTruthy();
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
     expect(programActions.nextPage).not.toHaveBeenCalled();
     expect(programActions.prevPage).not.toHaveBeenCalled();
   });
 
-  it("已加载的章节点页标题仍然切页", () => {
+  it("已加载章节内查看不同队列只切换面板显示", () => {
     twoChapters();
     renderControl();
-    fireEvent.click(screen.getAllByRole("button", { name: /^页 2\/2/ })[0]!);
-    expect(programActions.nextPage).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
+    expect(screen.getByRole("treeitem", { name: "S2" })).toBeTruthy();
+    expect(programActions.nextPage).not.toHaveBeenCalled();
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
   });
 
@@ -543,6 +585,24 @@ describe("ProgramPanel chapter loading", () => {
     expect(programActions.renameChapter).toHaveBeenCalledWith("ch-2", "谢幕");
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "章节 2", expanded: false })).toBeTruthy();
+  });
+
+  it("同一 F 编号在不同章节显示各自的备注，清空只保存到所选章节", () => {
+    actionBuilderState.current.programs = [{
+      id: "program-a", name: "晚会", type: "program", children: [
+        { id: "c1", name: "开场", type: "chapter", channelNotes: ["听音乐"], children: [] },
+        { id: "c2", name: "谢幕", type: "chapter", channelNotes: ["等导演"], children: [] },
+      ],
+    }];
+    render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "编辑通道备注 谢幕 · F1" }));
+    const field = screen.getByRole("textbox", { name: "通道备注" }) as HTMLTextAreaElement;
+    expect(field.value).toBe("等导演");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
+    expect(actionBuilderState.current.handleChannelNoteChange).toHaveBeenCalledWith("program-a", "c2", 0, "");
+    fireEvent.click(screen.getByRole("button", { name: "编辑通道备注 开场 · F1" }));
+    expect((screen.getByRole("textbox", { name: "通道备注" }) as HTMLTextAreaElement).value).toBe("听音乐");
   });
 
   it("在编排页按节目和章节重命名，禁止空名称，取消不修改", () => {

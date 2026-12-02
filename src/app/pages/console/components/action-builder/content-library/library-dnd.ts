@@ -9,6 +9,8 @@ export type LibraryDragPayload = { kind: "sequence"; id: number };
 export type ProgramItemDragPayload = {
   chapterId: string;
   index: number;
+  programId?: string;
+  entryId?: string;
 };
 
 export const writeLibraryDrag = (dataTransfer: DataTransfer, payload: LibraryDragPayload): void => {
@@ -59,7 +61,11 @@ export const readProgramItemDrag = (
   try {
     const parsed = JSON.parse(raw) as Partial<ProgramItemDragPayload>;
     if (typeof parsed.chapterId === "string" && typeof parsed.index === "number") {
-      return { chapterId: parsed.chapterId, index: parsed.index };
+      return {
+        chapterId: parsed.chapterId, index: parsed.index,
+        ...(typeof parsed.programId === "string" ? { programId: parsed.programId } : {}),
+        ...(typeof parsed.entryId === "string" ? { entryId: parsed.entryId } : {}),
+      };
     }
   } catch {
     return null;

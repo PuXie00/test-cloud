@@ -17,6 +17,11 @@ const slot = (overrides: Partial<FaderSlotState> = {}): FaderSlotState => ({
   chapterId: "ch-2",
   itemIndex: 14,
   itemKey: `ch-2#14#${sequence.id}`,
+  entryId: "entry-14",
+  channelNote: "",
+  nextSequence: null,
+  queuePosition: 0,
+  queueLength: 1,
   sequence: { id: sequence.id, name: sequence.name, durationMs: totalMs },
   faderValue: 80,
   phase: "idle",
@@ -25,6 +30,7 @@ const slot = (overrides: Partial<FaderSlotState> = {}): FaderSlotState => ({
   startPlan: null,
   preparedPoses: null,
   maxSpeedPercent: null,
+  readySpeedPercent: null,
   speedPercent: 80,
   ...overrides,
 });
@@ -37,6 +43,12 @@ describe("sequenceTotalMs", () => {
 });
 
 describe("buildActionCardSeed", () => {
+  it("only assigns repeated references to a uniquely identifiable executor", () => {
+    const other = slot({ index: 0, itemKey: "other" });
+    expect(buildActionCardSeed(sequence.id, document, [other, slot()]).source).toEqual({ kind: "external" });
+    expect(buildActionCardSeed(sequence.id, document, [other, slot({ phase: "ready" })]).source)
+      .toEqual({ kind: "fader", slotIndex: 2, itemKey: `ch-2#14#${sequence.id}` });
+  });
   it("takes name, duration and devices from the sequence, and source, speed and direction from its slot", () => {
     expect(buildActionCardSeed(sequence.id, document, [slot()])).toEqual({
       name: sequence.name,

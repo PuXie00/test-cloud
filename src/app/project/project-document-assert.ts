@@ -12,6 +12,7 @@ import {
   type ControlTypeCode,
 } from "./control-type-code";
 import { PROJECT_SCHEMA_VERSION } from "./project-document-types";
+import { checkProgramChannelFields } from "./program-channels";
 import { VIEW_PRESETS } from "@/app/viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
@@ -766,10 +767,14 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
   a.array(program.chapters, `${path}.chapters`).forEach((item, index) => {
     const chapterPath = indexedPath(`${path}.chapters`, index);
     const chapter = a.record(item, chapterPath);
-    a.string(chapter.id, `${chapterPath}.id`);
+    const chapterId = a.string(chapter.id, `${chapterPath}.id`);
     a.string(chapter.name, `${chapterPath}.name`);
     a.optionalString(chapter.note, `${chapterPath}.note`);
-    a.array(chapter.items, `${chapterPath}.items`).forEach((chapterItem, itemIndex) => {
+    const items = a.array(chapter.items, `${chapterPath}.items`);
+    checkProgramChannelFields(chapterId, chapter.channelNotes, items, (field, message) =>
+      a.fail(`${chapterPath}.${field}`, message),
+    );
+    items.forEach((chapterItem, itemIndex) => {
       const itemPath = indexedPath(`${chapterPath}.items`, itemIndex);
       const reference = a.record(chapterItem, itemPath);
       a.enum(reference.kind, ["sequence"], `${itemPath}.kind`);

@@ -1,4 +1,4 @@
-import { GripVertical, NotebookPen, X } from "lucide-react";
+import { ChevronDown, ChevronUp, GripVertical, NotebookPen, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { ProgramItemRef } from "@/app/project/project-document-types";
@@ -21,9 +21,13 @@ const LONG_PRESS_MOVE_PX = 8;
 export type ProgramSequenceRowProps = {
   name: string;
   sequenceId: number;
+  entryId?: string;
   note?: string;
   chapterName: string;
   itemIndex: number;
+  queueIndex?: number;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
   readNoteItem?: ReadProgramNoteItem;
   onSaveNote?: (text: string) => boolean;
   durationLabel?: string | null;
@@ -53,9 +57,13 @@ export type ProgramSequenceRowProps = {
 export const ProgramSequenceRow = ({
   name,
   sequenceId,
+  entryId,
   note,
   chapterName,
   itemIndex,
+  queueIndex = itemIndex,
+  onMoveUp,
+  onMoveDown,
   readNoteItem,
   onSaveNote,
   durationLabel,
@@ -83,7 +91,7 @@ export const ProgramSequenceRow = ({
   const [editingNote, setEditingNote] = useState<{ item?: ProgramItemRef; note?: string }>();
   const noteButton = useRef<HTMLButtonElement>(null);
   const noteId = useId();
-  const itemNumber = itemIndex + 1;
+  const itemNumber = queueIndex + 1;
   const noteLocation = `${chapterName} · 第 ${itemNumber} 项`;
   const warning = repairMessage ?? undefined;
   const accessibleLabel = [
@@ -226,7 +234,7 @@ export const ProgramSequenceRow = ({
           onClick={(event) => {
             event.stopPropagation();
             // 工程和列表可能先后刷新，先确认工程条目与点击的行一致。
-            const item = readNoteItem(itemIndex, "rendered");
+            const item = readNoteItem(itemIndex, "rendered", entryId);
             const matchesRow = item?.refId === sequenceId && item.note === note
               && (item.runOptions?.safeGroup === true) === safeGroup
               && (item.runOptions?.nearest === true) === nearest
@@ -238,6 +246,18 @@ export const ProgramSequenceRow = ({
         >
           <NotebookPen className="size-3.5" aria-hidden />
         </button>
+      )}
+      {(onMoveUp || onMoveDown) && (
+        <span className="flex shrink-0 flex-col">
+          {([[onMoveUp, ChevronUp, "上移"], [onMoveDown, ChevronDown, "下移"]] as const).map(([move, Icon, label]) => (
+            <button key={label} type="button" data-row-chrome="" disabled={!move}
+              aria-label={`${label} ${name}`} title={label}
+              onClick={(event) => { event.stopPropagation(); move?.(); }}
+              className="inline-flex h-5 w-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30">
+              <Icon className="size-3.5" aria-hidden />
+            </button>
+          ))}
+        </span>
       )}
       {onRemove ? (
         <button
@@ -264,8 +284,8 @@ export const ProgramSequenceRow = ({
         <ProgramItemNoteDialog
           title={`动作备注 · ${noteLocation} · ${name}`}
           note={editingNote.note}
-          itemChanged={!editingNote.item || editingNote.item !== readNoteItem(itemIndex, "rendered")}
-          onSave={(text) => editingNote.item && editingNote.item === readNoteItem(itemIndex, "current")
+          itemChanged={!editingNote.item || editingNote.item !== readNoteItem(itemIndex, "rendered", entryId)}
+          onSave={(text) => editingNote.item && editingNote.item === readNoteItem(itemIndex, "current", entryId)
             ? onSaveNote(text)
             : "item-changed"}
           onClose={() => setEditingNote(undefined)}

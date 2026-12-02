@@ -178,9 +178,8 @@ export const addLaunchedCard = (cards: ExecCard[], launched: ExecCard): ExecCard
   const merged: ExecCard = {
     ...launched,
     id: existing.id,
-    startedAt: existing.startedAt,
-    ...(existing.run ? { run: existing.run } : {}),
-    ...(existing.plcActive !== undefined ? { plcActive: existing.plcActive } : {}),
+    // 新一次 GO 到来之前 PLC 可能已经上报。只接续实时上报，旧任务停稳前的读数属于上次执行。
+    ...(existing.plcActive ? { startedAt: existing.startedAt, run: existing.run, plcActive: true } : {}),
   };
   return cards.map((card, cardIndex) => (cardIndex === index ? merged : card));
 };

@@ -1,7 +1,6 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
 import type { ProgramItemRunOptions } from "@/app/project/project-document-types";
-
-export const PROGRAM_SLOTS_PER_PAGE = 12;
+import type { ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export type ActionSequence = {
   id: number;
@@ -15,7 +14,7 @@ export type ActionSequence = {
   loop?: boolean;
 };
 
-export type ChapterItem = {
+export type ChapterItem = ProgramEntryPlacement & {
   kind: "sequence";
   sequence: ActionSequence;
   note?: string;
@@ -27,6 +26,7 @@ export type Chapter = {
   id: string;
   name: string;
   note?: string;
+  channelNotes?: string[];
   items: ChapterItem[];
 };
 

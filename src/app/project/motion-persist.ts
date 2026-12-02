@@ -7,12 +7,14 @@ import type {
   ProgramItemRef,
   ProjectMotion,
 } from "./project-document-types";
+import { normalizeProgramChapter, programEntryPlacement } from "./program-channels";
 
 const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => ({
   id: node.id,
   name: node.name,
   ...(node.note !== undefined ? { note: node.note } : {}),
-  items: (node.children ?? []).flatMap((child): ProgramItemRef[] => {
+  ...(node.channelNotes ? { channelNotes: [...node.channelNotes] } : {}),
+  items: (node.children ?? []).flatMap((child, index): ProgramItemRef[] => {
     if (child.type === "sequence") {
       const refId = Number(child.id);
       if (!Number.isInteger(refId)) return [];
@@ -20,6 +22,7 @@ const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => ({
         {
           kind: "sequence",
           refId,
+          ...programEntryPlacement(child, node.id, index),
           ...(child.note !== undefined ? { note: child.note } : {}),
           ...(child.runOptions ? { runOptions: child.runOptions } : {}),
         },
@@ -38,28 +41,47 @@ const programNodeToConfig = (node: ProgramNode): ProgramConfig => ({
     .map(programNodeToChapter),
 });
 
-const programToConfig = (program: Program): ProgramConfig => ({
-  id: program.id,
-  name: program.name,
-  note: program.note,
-  chapters: program.chapters.map((ch) => ({
-    id: ch.id,
-    name: ch.name,
-    note: ch.note,
-    items: ch.items.map((item): ProgramItemRef => ({
+const programToConfig = (program: Program, existing: ProjectMotion): ProgramConfig => {
+  const previous = existing.programs.find((item) => item.id === program.id);
+  const sequenceIds = new Set(existing.actionSequences.map((item) => item.id));
+  const chapters = program.chapters.map((ch): ProgramChapterConfig => {
+    const items = ch.items.map((item, index): ProgramItemRef => ({
       kind: "sequence",
       refId: item.sequence.id,
+      ...programEntryPlacement(item, ch.id, index),
       ...(item.note !== undefined ? { note: item.note } : {}),
       ...(item.runOptions ? { runOptions: item.runOptions } : {}),
-    })),
-  })),
-});
+    }));
+    // The control view omits missing sequences. Keep their original references available for repair.
+    const previousChapter = previous?.chapters.find((chapter) => chapter.id === ch.id);
+    if (previousChapter) {
+      normalizeProgramChapter(previousChapter).items.forEach((item, index) => {
+        if (!sequenceIds.has(item.refId) && !items.some((entry) => entry.entryId === item.entryId)) {
+          items.splice(index, 0, item);
+        }
+      });
+    }
+    return {
+      id: ch.id,
+      name: ch.name,
+      note: ch.note,
+      ...(ch.channelNotes ? { channelNotes: [...ch.channelNotes] } : {}),
+      items,
+    };
+  });
+  return {
+    id: program.id,
+    name: program.name,
+    note: program.note,
+    chapters,
+  };
+};
 
 export const legacyProgramToMotion = (program: Program, existing: ProjectMotion): ProjectMotion => {
   const programs =
     existing.programs.length > 0
-      ? existing.programs.map((p, index) => (index === 0 ? programToConfig(program) : p))
-      : [programToConfig(program)];
+      ? existing.programs.map((p, index) => (index === 0 ? programToConfig(program, existing) : p))
+      : [programToConfig(program, existing)];
 
   return {
     actionSequences: structuredClone(existing.actionSequences),

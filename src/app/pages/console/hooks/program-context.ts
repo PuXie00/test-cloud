@@ -4,33 +4,24 @@ import type { ProgramItemRunOptions } from "@/app/project/project-document-types
 import type { ChapterItem, Program } from "../components/program-panel/program-data";
 
 export type PageItems = {
-  /** 这一页所属章节；推子槽按它和章节内序号认节目项 */
   chapterId: string;
-  /** 这一页第一个槽在章节内的序号 */
   startIndex: number;
   sequences: ChapterItem[];
+  channelNotes?: readonly string[];
+  selectedEntries?: Readonly<Record<number, string>>;
 };
 
 export type ProgramContextValue = {
   program: Program;
   currentChapterId: string;
-  currentPageIndex: number;
-  totalPages: number;
   pageItems: PageItems;
-  setProgramItemNote: (programId: string, chapterId: string, index: number, refId: number, text: string) => boolean;
+  setProgramItemNote: (programId: string, chapterId: string, index: number, refId: number, text: string, entryId?: string) => boolean;
   setCurrentChapter: (chapterId: string) => void;
-  nextPage: () => void;
-  prevPage: () => void;
+  selectChannelEntry: (chapterId: string, channelIndex: number, entryId: string) => void;
+  moveItemToChannel: (fromChapterId: string, fromIndex: number, toChapterId: string, channelIndex: number, expectedEntryId?: string) => void;
   addChapter: () => void;
   removeChapter: (chapterId: string) => void;
   renameChapter: (chapterId: string, name: string) => boolean;
-  reorderItemInChapter: (chapterId: string, fromIndex: number, toIndex: number) => void;
-  moveItemAcrossChapter: (
-    fromChapterId: string,
-    fromIndex: number,
-    toChapterId: string,
-    toIndex: number,
-  ) => void;
   addSequence: (chapterId: string) => void;
   addCapturedPoseSequence: (args: {
     objectIds: readonly number[];
@@ -42,6 +33,7 @@ export type ProgramContextValue = {
     chapterId: string,
     index: number,
     runOptions: ProgramItemRunOptions | undefined,
+    expectedEntryId?: string,
   ) => void;
   /** 工程尚无节目/章节，控制界面应显示编排指引 */
   isProgramEmpty: boolean;

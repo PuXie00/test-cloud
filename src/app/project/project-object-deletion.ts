@@ -7,6 +7,7 @@ import {
 } from "./action-sequence/resolve-sequence";
 import { refContentAsSequence } from "./action-sequence/sequence-ref";
 import { remountPose } from "./object-mount";
+import { normalizeProgramChapter } from "./program-channels";
 import type {
   ActionSequenceConfig,
   ControlledObjectConfig,
@@ -252,10 +253,8 @@ const stripDroppedSequenceProgramRefs = (
   const nextPrograms = programs.map((program) => {
     let programChanged = false;
     const chapters = program.chapters.map((chapter) => {
-      const items = chapter.items.filter(
-        (item) => item.kind !== "sequence" || !droppedSequenceIds.has(item.refId),
-      );
-      if (items.length === chapter.items.length) return chapter;
+      if (!chapter.items.some((item) => droppedSequenceIds.has(item.refId))) return chapter;
+      const items = normalizeProgramChapter(chapter).items.filter((item) => !droppedSequenceIds.has(item.refId));
       programChanged = true;
       changed = true;
       return { ...chapter, items };

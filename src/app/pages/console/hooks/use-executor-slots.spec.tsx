@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import { compactSlotRunOptions } from "@/app/project/program-item-run-options";
+import { faderToSpeedPercent, SPEED_CEILING_PERCENT } from "./speed-cap";
 import type { PageItems } from "./program-context";
 import {
   deriveFaderSlotPhase,
@@ -123,7 +124,7 @@ describe("ExecutorSlotsProvider", () => {
     });
     // 推子位置保持不动，上半段按 100%–上限换算
     expect(result.current.faderSlots[0]).toMatchObject({ maxSpeedPercent: 140, faderValue: 150, speedPercent: 120 });
-    expect(result.current.faderSlots[1]).toMatchObject({ maxSpeedPercent: null, faderValue: 150, speedPercent: 150 });
+    expect(result.current.faderSlots[1]).toMatchObject({ maxSpeedPercent: null, faderValue: 150, speedPercent: faderToSpeedPercent(150, null) });
 
     act(() => {
       result.current.clearSlotReady(key(0));
@@ -135,7 +136,7 @@ describe("ExecutorSlotsProvider", () => {
     act(() => {
       result.current.setSlotRunning(key(0), false);
     });
-    expect(result.current.faderSlots[0]).toMatchObject({ phase: "idle", maxSpeedPercent: null, speedPercent: 200 });
+    expect(result.current.faderSlots[0]).toMatchObject({ phase: "idle", maxSpeedPercent: null, speedPercent: SPEED_CEILING_PERCENT });
   });
 
   it("stores the transition while ready and drops it when ready is cleared or the fingerprint changes", () => {
@@ -243,7 +244,7 @@ describe("ExecutorSlotsProvider", () => {
       nearest: true,
       reverse: true,
       safeGroup: false,
-    });
+    }, result.current.faderSlots[0]?.entryId);
     act(() => {
       result.current.setSlotRunOptions(key(0), { safeGroup: true });
     });
@@ -359,5 +360,48 @@ describe("ExecutorSlotsProvider", () => {
     ]);
     expect(result.current.faderSlots[0]?.sequence?.id).toBe(15);
     expect(result.current.faderSlots[1]?.sequence).toBeNull();
+  });
+
+  it("advances each channel by reference, including a second use of the same sequence", () => {
+    const original = pageItemsFor([15, 16, 15, 17]);
+    let bank: PageItems = {
+      ...original, channelNotes: ["换景口令", "候场"],
+      sequences: original.sequences.map((item, i) => ({
+        ...item, entryId: ["first", "turn", "repeat", "exit"][i]!, channelIndex: i === 1 ? 1 : 0,
+      })),
+    };
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ExecutorSlotsProvider, { pageItems: bank, sequenceFingerprints: { 15: "fp", 16: "other" } }, children);
+    const { result, rerender } = renderHook(useExecutorSlots, { wrapper });
+    const first = result.current.faderSlots[0]!;
+    expect(first).toMatchObject({ entryId: "first", queueLength: 3, channelNote: "换景口令" });
+    const repeat = result.current.nextFaderSlot(first)!;
+    expect(repeat).toMatchObject({ index: 0, entryId: "repeat", sequence: { id: 15 }, queuePosition: 1 });
+    expect(repeat.itemKey).not.toBe(first.itemKey);
+    act(() => result.current.markSlotReady(repeat.itemKey, 15, "fp", null, {}));
+    expect(result.current.occupiedSlotForSequence(15, first.itemKey)).toBe(true);
+    bank = { ...bank, selectedEntries: { 0: "repeat" } };
+    rerender();
+    expect(result.current.faderSlots[0]).toMatchObject({ entryId: "repeat", phase: "ready", nextSequence: { id: 17 } });
+    expect(result.current.faderSlots[1]).toMatchObject({ entryId: "turn", queuePosition: 0, channelNote: "候场" });
+    expect(result.current.nextFaderSlot(result.current.faderSlots[1]!)).toBeNull();
+  });
+
+  it("expires the prepared entry when its run settings change elsewhere in the program", () => {
+    const pageItems = pageItemsFor([15]);
+    const key = programItemKey("ch-1", 0, 15);
+    let entrySettings = new Map([[key, "forward"]]);
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(ExecutorSlotsProvider, {
+      pageItems, entrySettings, sequenceFingerprints: { 15: "fp" },
+    }, children);
+    const { result, rerender } = renderHook(useExecutorSlots, { wrapper });
+    act(() => result.current.markSlotReady(key, 15, "fp", null, {}));
+    expect(result.current.faderSlots[0]?.phase).toBe("ready");
+    entrySettings = new Map([[key, "reverse"]]);
+    rerender();
+    expect(result.current.faderSlots[0]?.phase).toBe("idle");
+    entrySettings = new Map([[key, "forward"]]);
+    rerender();
+    expect(result.current.occupiedSlotForSequence(15, "another-entry")).toBe(false);
   });
 });

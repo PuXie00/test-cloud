@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Loader2, Play, Plus, Shield } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Loader2, Minus, Play, Plus, Shield } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -10,6 +10,10 @@ import { SPEED_CEILING_PERCENT, speedTopPercent } from "../../../hooks/speed-cap
 import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajectory-badge";
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
+import type { ExecCard } from "../../../hooks/use-exec-cards";
+import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
+import { loopText, runTimeText } from "../exec-cards/exec-card";
+import { formatExecTime } from "../../../hooks/sequence-run-status";
 
 const LONG_PRESS_MS = 400;
 const LONG_PRESS_MOVE_PX = 8;
@@ -27,7 +31,11 @@ type FaderSlotProps = {
   onCancelReady?: () => void;
   onRunOptionsChange?: (patch: Partial<SlotRunOptions>) => void;
   onFaderChange: (value: number) => void;
-  onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence" }) => void;
+  onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
+  task?: ExecCard;
+  taskControls?: ReactNode;
+  faderPosition?: number;
+  onTaskSpeedChange?: (percent: number) => void;
 };
 
 export const FaderSlot = ({
@@ -43,6 +51,10 @@ export const FaderSlot = ({
   onRunOptionsChange,
   onFaderChange,
   onAssignFromDrag,
+  task,
+  taskControls,
+  faderPosition,
+  onTaskSpeedChange,
 }: FaderSlotProps) => {
   const { mode } = useConsoleMode();
   // Ready / GO、推子、运行选项要「运行动作」（没有时只读显示状态）；拖入序列要「节目编排」
@@ -54,7 +66,7 @@ export const FaderSlot = ({
   const sequenceId = slot.sequence?.id;
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
-  const isRunning = slot.phase === "running";
+  const isRunning = slot.phase === "running" || Boolean(task);
   const isReady = slot.phase === "ready";
   const canSetRunOptions = canRun && !isReady && !isRunning && !slot.isBusy;
   const actionLabel = isReady || isRunning ? "GO" : "Ready";
@@ -63,6 +75,8 @@ export const FaderSlot = ({
   const canDropSequence = isRehearsal && canAssign;
   const reasonId = `fader-slot-repair-${slot.index}`;
   const notice = unsaved ? "未保存" : repairMessage;
+  const speedDisabled = !canRun || (!isReady && !isRunning) ||
+    Boolean(task && (task.emergencyStopped || task.status === "error" || task.status === "stopping" || isExecCardInTransition(task)));
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
@@ -80,7 +94,7 @@ export const FaderSlot = ({
 
   useEffect(() => {
     setMarksOpen(false);
-  }, [sequenceId]);
+  }, [slot.itemKey]);
 
   const cancelHold = () => {
     clearTimer();
@@ -145,15 +159,29 @@ export const FaderSlot = ({
     if (!raw) return;
     try {
       const payload = JSON.parse(raw);
-      if (payload?.kind !== "sequence") return;
+      if (payload?.kind !== "sequence" || typeof payload.chapterId !== "string" ||
+          !Number.isInteger(payload.index) || payload.index < 0 ||
+          (payload.entryId !== undefined && typeof payload.entryId !== "string")) return;
       onAssignFromDrag(payload);
     } catch {
       // ignore
     }
   };
 
+  const previewHandlers = {
+    onClick: handlePreviewClick,
+    onPointerDown: handlePreviewPointerDown,
+    onPointerMove: handlePreviewPointerMove,
+    onPointerUp: handlePreviewPointerUp,
+    onPointerLeave: cancelHold,
+    onPointerCancel: cancelHold,
+    onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
+  };
+
   return (
     <div
+      role="group"
+      aria-label={`${slot.label}${slot.channelNote ? " " + slot.channelNote : ""}`}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className={cn(
@@ -171,6 +199,10 @@ export const FaderSlot = ({
                   : "border-border",
       )}
     >
+      <div className="pointer-events-none relative z-[1] flex min-h-5 items-center gap-1">
+        <strong className="font-mono text-mono-md tabular-nums">{slot.label}</strong>
+        {slot.channelNote && <span title={slot.channelNote} className="truncate text-body-sm text-muted-foreground">{slot.channelNote}</span>}
+      </div>
       {!isEmpty ? (
         <button
           type="button"
@@ -179,15 +211,7 @@ export const FaderSlot = ({
           }
           aria-pressed={isPreviewing}
           disabled={Boolean(repairMessage)}
-          onClick={handlePreviewClick}
-          onPointerDown={handlePreviewPointerDown}
-          onPointerMove={handlePreviewPointerMove}
-          onPointerUp={handlePreviewPointerUp}
-          onPointerLeave={cancelHold}
-          onPointerCancel={cancelHold}
-          onContextMenu={(event) => event.preventDefault()}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
+          {...previewHandlers}
           className="absolute inset-0 z-0 rounded-sm disabled:pointer-events-none"
         />
       ) : null}
@@ -246,6 +270,7 @@ export const FaderSlot = ({
               {isReady && canRun ? (
                 <button
                   type="button"
+                  disabled={slot.isBusy}
                   onClick={() => {
                     onCancelReady?.();
                     setMarksOpen(false);
@@ -259,15 +284,44 @@ export const FaderSlot = ({
           </PopoverContent>
         </Popover>
       )}
+      {!isEmpty && (
+        <div className="pointer-events-none relative z-[1] flex justify-between gap-1 text-label-caps leading-none text-muted-foreground">
+          <span>当前</span>
+          <span className="font-mono tabular-nums">{slot.queuePosition + 1}/{slot.queueLength}</span>
+        </div>
+      )}
       <span
+        {...previewHandlers}
+        title={[task?.name ?? slot.sequence?.name, slot.itemNote].filter(Boolean).join(" · ")}
         className={cn(
-          "pointer-events-none relative z-[1] line-clamp-2 min-h-8 text-left text-body-sm",
+          "relative z-[1] truncate text-left text-body-sm",
           isPreviewing ? "text-primary" : "text-foreground",
           repairMessage && "opacity-60",
         )}
       >
-        {slot.sequence?.name}
+        {task?.name ?? slot.sequence?.name}
       </span>
+      {!isEmpty && (
+        <div className="pointer-events-none relative z-[1] min-w-0">
+          <div className="flex justify-between gap-1 text-label-caps leading-none text-muted-foreground">
+            <span>下一条</span>
+            {slot.nextSequence && <span className="font-mono tabular-nums">{slot.queuePosition + 2}/{slot.queueLength}</span>}
+          </div>
+          <div className="pointer-events-auto truncate text-body-sm" title={[slot.nextSequence?.name, slot.nextItemNote].filter(Boolean).join(" · ")}>
+            {slot.nextSequence?.name ?? "—"}
+          </div>
+        </div>
+      )}
+      {task && (
+        <div className="pointer-events-none relative z-[1] text-label-caps text-muted-foreground">
+          <div title="运行时间 / 序列时长" className="font-mono text-mono-sm tabular-nums text-foreground">{runTimeText(task)}</div>
+          <div className="flex flex-wrap items-center justify-between gap-x-1">
+            <span aria-label="循环次数" className="font-mono tabular-nums">↻ {loopText(task)}</span>
+            <span>{task.emergencyStopped ? "总停" : ({running:"运行中",stopped:"已停止",stopping:"停止中",completed:"已结束",paused:"已暂停",error:"异常"})[task.status]}</span>
+          </div>
+        </div>
+      )}
+      {!task && slot.sequence && <span title="序列时长" className="pointer-events-none relative z-[1] font-mono text-mono-sm tabular-nums text-muted-foreground">{formatExecTime(slot.sequence.durationMs)}</span>}
       {notice ? (
         <span id={reasonId} className="pointer-events-none relative z-[1] line-clamp-2 text-body-sm text-warning">
           {notice}
@@ -275,9 +329,9 @@ export const FaderSlot = ({
       ) : null}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <VerticalFader
-          value={slot.faderValue}
+          value={faderPosition ?? slot.faderValue}
           onChange={onFaderChange}
-          disabled={!canRun || (!isReady && !isRunning)}
+          disabled={speedDisabled}
           aria-label={`${slot.label} 速度`}
         />
         {isEmpty ? (
@@ -286,9 +340,11 @@ export const FaderSlot = ({
             <span className="mt-0.5 text-body-sm">{canDropSequence ? "拖入序列" : "—"}</span>
           </div>
         ) : (
-          <span className="mt-1 text-center font-mono text-mono-sm tabular-nums text-foreground">
-            {slot.speedPercent}%
-          </span>
+          <div className="mt-1 flex items-center justify-center gap-0.5 font-mono text-mono-sm tabular-nums text-foreground">
+            {task && canRun && <button type="button" aria-label="降低速度" title="降低速度" disabled={speedDisabled} className="inline-grid size-5 place-items-center rounded-sm hover:bg-accent disabled:opacity-35" onClick={() => onTaskSpeedChange?.(Math.max(0,task.speedPercent-10))}><Minus className="size-3" /></button>}
+            <span>{task?.speedPercent ?? slot.speedPercent}%</span>
+            {task && canRun && <button type="button" aria-label="提高速度" title="提高速度" disabled={speedDisabled} className="inline-grid size-5 place-items-center rounded-sm hover:bg-accent disabled:opacity-35" onClick={() => onTaskSpeedChange?.(Math.min(speedTopPercent(task.maxSpeedPercent),task.speedPercent+10))}><Plus className="size-3" /></button>}
+          </div>
         )}
         {!isEmpty && speedTopPercent(slot.maxSpeedPercent) < SPEED_CEILING_PERCENT ? (
           <span className="text-center font-mono text-mono-sm tabular-nums text-warning">
@@ -296,7 +352,7 @@ export const FaderSlot = ({
           </span>
         ) : null}
       </div>
-      <button
+      {taskControls ?? <button
         type="button"
         disabled={isBlocked || !canRun}
         aria-busy={slot.isBusy || undefined}
@@ -320,7 +376,7 @@ export const FaderSlot = ({
           <Play className="h-3.5 w-3.5 fill-current" aria-hidden />
         )}
         {actionLabel}
-      </button>
+      </button>}
     </div>
   );
 };

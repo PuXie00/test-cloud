@@ -6,6 +6,7 @@ import {
   setupObjectToTimelineObject,
 } from "./motion-adapters";
 import { actionBuilderStateToMotion, legacyProgramToMotion } from "./motion-persist";
+import { normalizeProgramChapter, programEntryId } from "./program-channels";
 import { motionProgramToLegacyProgram } from "@/app/pages/console/components/program-panel/resolve-program-motion";
 import type {
   ControlledObjectConfig,
@@ -155,10 +156,14 @@ describe("motion-persist authored sequences", () => {
     };
     const { sequences, programs } = hydrateMotionForActionBuilder(motion, { 7: "Obj" });
     const persisted = actionBuilderStateToMotion({ sequences, programs }, motion);
-    expect(persisted.programs).toStrictEqual(motion.programs);
+    const expected = motion.programs.map((program) => ({
+      ...program,
+      chapters: program.chapters.map(normalizeProgramChapter),
+    }));
+    expect(persisted.programs).toStrictEqual(expected);
     const controlProgram = motionProgramToLegacyProgram(motion)!;
     const fromControl = legacyProgramToMotion(controlProgram, motion);
-    expect(fromControl.programs[0]?.chapters[0]?.items).toStrictEqual(motion.programs[0]?.chapters[0]?.items);
+    expect(fromControl.programs[0]?.chapters[0]?.items).toStrictEqual(expected[0]?.chapters[0]?.items);
   });
 
   it("legacy program persist clones existing sequences and does not synthesize tracks", () => {
@@ -244,6 +249,8 @@ describe("motion-persist authored sequences", () => {
     });
     expect(program?.chapters[0]?.items[0]).toEqual({
       kind: "sequence",
+      channelIndex: 0,
+      entryId: programEntryId({}, "ch", 0),
       sequence: { id: 1, name: "Seq", durationMs: 1000, trajectoryMode: false },
     });
   });
@@ -285,6 +292,8 @@ describe("motion-persist authored sequences", () => {
     const program = motionProgramToLegacyProgram(motion);
     expect(program?.chapters[0]?.items[0]).toEqual({
       kind: "sequence",
+      channelIndex: 0,
+      entryId: programEntryId({}, "ch", 0),
       sequence: { id: 1, name: "Seq", durationMs: 0, trajectoryMode: false },
     });
   });

@@ -15,6 +15,7 @@ import {
   setupObjectToTimelineObject,
 } from "@/app/project/motion-adapters";
 import { actionBuilderStateToMotion } from "@/app/project/motion-persist";
+import { PROGRAM_CHANNEL_COUNT, createProgramEntryId, programChannelIndex, programEntryId } from "@/app/project/program-channels";
 import {
   buildCapturedPoseSequence,
   type CapturedPoseRequest,
@@ -2289,7 +2290,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   }, []);
 
   const handleProgramItemNoteChange = useCallback(
-    (programId: string, chapterId: string, index: number, refId: number, text: string) => {
+    (programId: string, chapterId: string, index: number, refId: number, text: string, entryId?: string) => {
       // 编排页会写回完整 motion，先等外部修改同步到编辑器。
       const currentMotion = getCurrentDocument()?.motion;
       if (!currentMotion || currentMotion !== hydratedMotionRef.current) return false;
@@ -2299,6 +2300,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const items = chapter?.children ?? [];
       const item = items[index];
       if (!program || !chapter || !item || item.type !== "sequence" || item.id !== String(refId)) return false;
+      if (entryId !== undefined && programEntryId(item, chapterId, index) !== entryId) return false;
       const note = text.trim() || undefined;
       if (item.note === note) return true;
 
@@ -2353,14 +2355,39 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [updatePrograms],
   );
 
+  const handleChannelNoteChange = useCallback(
+    (programId: string, chapterId: string, channel: number, text: string) => {
+      if (!Number.isInteger(channel) || channel < 0 || channel >= PROGRAM_CHANNEL_COUNT) return false;
+      if (getCurrentDocument()?.motion !== hydratedMotionRef.current) return false;
+      const program = motionRef.current.programs.find((node) => node.id === programId);
+      const chapter = program?.children?.find((node) => node.id === chapterId && node.type === "chapter");
+      if (!program || !chapter) return false;
+      const note = text.trim();
+      if ((chapter.channelNotes?.[channel] ?? "") === note) return true;
+      const channelNotes = Array.from({ length: PROGRAM_CHANNEL_COUNT }, (_, i) =>
+        i === channel ? note : chapter.channelNotes?.[i] ?? "",
+      );
+      const saved = updatePrograms((current) => current.map((node) => node !== program ? node : {
+        ...program,
+        children: program.children?.map((child) => child === chapter ? { ...chapter, channelNotes } : child),
+      }));
+      if (saved) hydratedMotionRef.current = getCurrentDocument()?.motion ?? null;
+      return saved;
+    },
+    [getCurrentDocument, updatePrograms],
+  );
+
   const handleProgramItemInsert = useCallback(
-    (chapterId: string, item: ProgramItemInput, index?: number) => {
+    (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => {
       if (item.kind !== "sequence") return;
       const entity = motionRef.current.sequences.find((seq) => seq.id === item.refId);
       if (!entity) return;
-      const node: ProgramNode = { id: String(item.refId), name: entity.name, type: "sequence" };
+      const node: ProgramNode = {
+        id: String(item.refId), name: entity.name, type: "sequence",
+        channelIndex: item.channelIndex ?? 0, entryId: createProgramEntryId(),
+      };
       updatePrograms((current) =>
-        current.map((program) => ({
+        current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
           children: (program.children ?? []).map((chapter) => {
             if (chapter.id !== chapterId) return chapter;
@@ -2376,9 +2403,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleProgramItemRemove = useCallback(
-    (chapterId: string, index: number) => {
+    (chapterId: string, index: number, programId?: string) => {
       updatePrograms((current) =>
-        current.map((program) => ({
+        current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
           children: (program.children ?? []).map((chapter) => {
             if (chapter.id !== chapterId) return chapter;
@@ -2393,10 +2420,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleProgramItemMove = useCallback(
-    (chapterId: string, fromIndex: number, toIndex: number) => {
-      if (fromIndex === toIndex) return;
+    (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => {
       updatePrograms((current) =>
-        current.map((program) => ({
+        current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
           children: (program.children ?? []).map((chapter) => {
             if (chapter.id !== chapterId) return chapter;
@@ -2404,7 +2430,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
             const [moved] = children.splice(fromIndex, 1);
             if (!moved) return chapter;
             const at = fromIndex < toIndex ? toIndex - 1 : toIndex;
-            children.splice(Math.max(0, Math.min(at, children.length)), 0, moved);
+            const destination = channelIndex ?? programChannelIndex(moved, fromIndex);
+            children.splice(Math.max(0, Math.min(at, children.length)), 0, { ...moved, channelIndex: destination });
             return { ...chapter, children };
           }),
         })),
@@ -2683,6 +2710,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleApplyDynamicPreset,
       handleProgramNodeSelect: setSelectedProgramNodeId,
       handleProgramItemNoteChange,
+      handleChannelNoteChange,
       handleChapterAdd,
       handleChapterRename,
       handleProgramItemInsert,
@@ -2796,6 +2824,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleApplyStaticPreset,
       handleApplyDynamicPreset,
       handleProgramItemNoteChange,
+      handleChannelNoteChange,
       handleChapterAdd,
       handleChapterRename,
       handleProgramItemInsert,
