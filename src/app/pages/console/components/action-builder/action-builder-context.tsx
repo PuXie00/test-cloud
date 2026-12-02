@@ -9,6 +9,7 @@ import {
 import { toast } from "sonner";
 import { useHaProjectSync } from "@/app/hot-standby/ha-project-sync-provider";
 import type { TrajectoryMode } from "@shared/action-sequence";
+import type { SequenceDraftRecovery } from "@shared/project/recovery";
 import {
   hydrateMotionForActionBuilder,
   setupObjectToTimelineObject,
@@ -19,6 +20,8 @@ import {
   type CapturedPoseRequest,
 } from "@/app/project/capture-pose-sequence";
 import { useProject } from "@/app/project/use-project";
+import { areSemanticallyEqual } from "@/app/project/project-configuration-history";
+import { assertActionSequenceStructure } from "@/app/project/project-document-assert";
 import { usePermissions } from "@/app/auth/permissions";
 import { useRunningActionIds } from "@/app/pages/console/hooks/action-run";
 import { runningSequenceMessage } from "@/app/project/running-sequence-lock";
@@ -255,6 +258,7 @@ const sameSequence = (left: ActionSequenceConfig, right: ActionSequenceConfig): 
 type EditorSnapshot = {
   sequences: readonly ActionSequenceConfig[];
   applied: ReadonlyMap<number, ActionSequenceConfig>;
+  drafts: SequenceDrafts;
   programs: ProgramNode[];
 };
 
@@ -288,7 +292,14 @@ const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
 
 export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => {
-  const { currentProject, getCurrentDocument, updateCurrentDocument, documentRevision } = useProject();
+  const {
+    currentProject,
+    getCurrentDocument,
+    updateCurrentDocument,
+    documentRevision,
+    registerSequenceDraftRecovery,
+    notifySequenceDraftChange,
+  } = useProject();
   // 编辑入口的总闸：界面已按权限隐藏，这里再拦一次，快捷键、拖放、右键等漏掉的入口也改不了
   const { can } = usePermissions();
   const canEditRef = useRef(can("action.edit"));
@@ -303,7 +314,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   /** 工程里已保存的序列：节目列表、执行、预览用这一份 */
   const [appliedSequences, setAppliedSequences] = useState<ActionSequenceConfig[]>([]);
   /**
-   * 序列内容（动作块、标记、强制轨迹、循环）的草稿，只在内存里；按「保存」才写进工程。
+   * 序列内容（动作块、标记、强制轨迹、循环）的草稿随工程存档单独留存；按「保存」才写进工程。
    * 重命名、新建、删除、加入节目不走草稿，立即生效。
    */
   const [drafts, setDrafts] = useState<SequenceDrafts>(NO_DRAFTS);
@@ -369,11 +380,18 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
   const draftSequenceIds = useMemo<ReadonlySet<number>>(() => new Set(drafts.keys()), [drafts]);
 
-  const replaceDrafts = useCallback((next: SequenceDrafts) => {
+  /** 正在记的这一步开始前的状态；嵌套操作、拖动从按下到松手都并进这一步 */
+  const pendingStepRef = useRef<EditorSnapshot | null>(null);
+  /** 这一步要等松手（拖动结束或指针抬起）才记 */
+  const openStepRef = useRef(false);
+  const hydratingRef = useRef(false);
+
+  const replaceDrafts = useCallback((next: SequenceDrafts, notify = true) => {
     if (next === draftsRef.current) return;
     draftsRef.current = next;
     setDrafts(next);
-  }, []);
+    if (notify && !openStepRef.current && !hydratingRef.current) notifySequenceDraftChange();
+  }, [notifySequenceDraftChange]);
 
   /** next 为 null 时删掉该序列的草稿 */
   const setDraft = useCallback(
@@ -390,10 +408,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   const editorHistoryRef = useRef<EditorHistory>(EMPTY_EDITOR_HISTORY);
   const [editorHistory, setEditorHistory] = useState<EditorHistory>(EMPTY_EDITOR_HISTORY);
-  /** 正在记的这一步开始前的状态；嵌套操作、拖动从按下到松手都并进这一步 */
-  const pendingStepRef = useRef<EditorSnapshot | null>(null);
-  /** 这一步要等松手（拖动结束或指针抬起）才记 */
-  const openStepRef = useRef(false);
   /** 指针按着：期间的编辑（拖曲线手柄、拖块等）合成一步 */
   const pointerDownRef = useRef(false);
 
@@ -414,6 +428,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     return {
       sequences: drafted.size === 0 ? applied : applied.map((item) => drafted.get(item.id) ?? item),
       applied: new Map(applied.map((item) => [item.id, item])),
+      drafts: drafted,
       programs: motionRef.current.programs,
     };
   }, []);
@@ -442,8 +457,11 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     const before = pendingStepRef.current;
     openStepRef.current = false;
     pendingStepRef.current = null;
-    if (before) pushEditorStep(before);
-  }, [pushEditorStep]);
+    if (before) {
+      pushEditorStep(before);
+      if (before.drafts !== draftsRef.current) notifySequenceDraftChange();
+    }
+  }, [notifySequenceDraftChange, pushEditorStep]);
 
   /** 把一次操作记成一步撤销；指针按着时并进这次按住的一步 */
   const recordEditorStep = useCallback(
@@ -495,7 +513,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       window.removeEventListener("blur", onUp);
     };
   }, [endDragStep]);
-  const hydratingRef = useRef(false);
   const hydratedProjectIdRef = useRef<string | null>(null);
   const hydratedMotionRef = useRef<ProjectMotion | null>(null);
 
@@ -632,6 +649,71 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     hydratedMotionRef.current = document.motion;
     hydratingRef.current = false;
   }, [currentProject?.id, currentProject?.document, documentRevision, replaceDrafts, clearEditorHistory]);
+
+  useEffect(() => {
+    const projectId = currentProject?.id;
+    if (!projectId) return;
+
+    return registerSequenceDraftRecovery({
+      capture: (): SequenceDraftRecovery[] => {
+        if (getCurrentDocument()?.meta.id !== projectId) return [];
+        const before = openStepRef.current ? pendingStepRef.current : null;
+        const drafts = before?.drafts ?? draftsRef.current;
+        if (drafts.size === 0) return [];
+        const applied = before?.applied ?? new Map(
+          motionRef.current.sequences.map((item) => [item.id, item]),
+        );
+        return [...drafts].flatMap(([sequenceId, draft]) => {
+          const base = applied.get(sequenceId);
+          return base ? [{ sequenceId, base, draft }] : [];
+        });
+      },
+      restore: (entries) => {
+        const document = getCurrentDocument();
+        if (document?.meta.id !== projectId) return;
+
+        const applied = new Map(motionRef.current.sequences.map((item) => [item.id, item]));
+        const restored = new Map<number, ActionSequenceConfig>();
+        for (const entry of entries) {
+          const base = applied.get(entry.sequenceId);
+          if (!base || restored.has(entry.sequenceId) ||
+            !areSemanticallyEqual(JSON.parse(JSON.stringify(base)), entry.base)) continue;
+          try {
+            assertActionSequenceStructure(entry.draft);
+          } catch {
+            continue;
+          }
+          const draft = entry.draft as ActionSequenceConfig;
+          // 引用块含自己的内容，源序列删掉后仍可编辑。模型被移除的草稿保留给操作员修复。
+          if (draft.id === entry.sequenceId) restored.set(draft.id, draft);
+        }
+
+        if (entries.length > restored.size) {
+          toast.warning(`${entries.length - restored.size} 个动作草稿与当前工程不匹配`, {
+            id: "action-draft-recovery-conflict",
+          });
+        }
+        clearEditorHistory();
+        replaceDrafts(restored.size > 0 ? restored : NO_DRAFTS, false);
+        const firstRestored = restored.keys().next().value;
+        if (firstRestored !== undefined) {
+          setSelectedSequenceId((previous) =>
+            previous !== null && restored.has(previous) ? previous : firstRestored,
+          );
+          setSelection(null);
+          setCursorMs(0);
+        }
+      },
+    });
+  }, [
+    currentProject?.id,
+    currentProject?.folderName,
+    documentRevision,
+    getCurrentDocument,
+    registerSequenceDraftRecovery,
+    replaceDrafts,
+    clearEditorHistory,
+  ]);
 
   /** 当前工程的物体，按时间轴轨道顺序 */
   const projectClipboardObjects = useCallback(

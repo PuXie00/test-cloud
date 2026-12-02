@@ -11,8 +11,12 @@ import {
 } from '../../../shared/project/project-format'
 import { createEmptyDocument, isProjectDocumentLike } from './empty-document'
 import { appendHistoryEntry } from './history-index'
+import { inFileQueue, publishFile, writeAtomic } from './durable-files'
+import { completePendingRestore, hasAutoRecovery, hasRecoveryHistory } from './recovery'
+import { recoveryDir } from './recovery-assets'
 import {
   MODELS_DIR,
+  COVER_CANDIDATES,
   dirSizeBytes,
   ensureProjectsRoot,
   findCoverPath,
@@ -176,19 +180,22 @@ const backupOlderFormatBeforeWrite = async (name: string): Promise<void> => {
 export const writeProjectDocument = async (
   name: string,
   document: ProjectDocumentLike,
+  publishedName = name,
 ): Promise<void> => {
-  await backupOlderFormatBeforeWrite(name)
   const toWrite: ProjectDocumentLike = {
     ...document,
     snapshots: [],
     meta: {
       ...document.meta,
-      name,
+      name: publishedName,
       modifiedAt: new Date().toISOString(),
     },
   }
   const jsonPath = getProjectJsonPath(name)
-  await fs.writeFile(jsonPath, JSON.stringify(toWrite, null, 2), 'utf8')
+  await inFileQueue(jsonPath, async () => {
+    await backupOlderFormatBeforeWrite(name)
+    await writeAtomic(jsonPath, JSON.stringify(toWrite, null, 2))
+  })
 }
 
 type ProjectInspection = {
@@ -279,6 +286,7 @@ export const buildSummary = async (name: string): Promise<ProjectSummary> => {
   return {
     name,
     id: stringOr(meta.id, `folder:${name}`),
+    hasRecovery: await hasAutoRecovery(name),
     author: stringOr(meta.author, ''),
     createdAt: stringOr(meta.createdAt, fileTime),
     modifiedAt: stringOr(meta.modifiedAt, fileTime),
@@ -304,9 +312,9 @@ const ensureHistoryScaffold = async (name: string): Promise<void> => {
   const historyDir = getHistoryDir(name)
   await fs.mkdir(historyDir, { recursive: true })
   const indexPath = getHistoryIndexPath(name)
-  if (!(await pathExists(indexPath))) {
-    await fs.writeFile(indexPath, '[]', 'utf8')
-  }
+  await inFileQueue(indexPath, async () => {
+    if (!(await pathExists(indexPath))) await writeAtomic(indexPath, '[]')
+  })
 }
 
 export const listProjects = async (): Promise<ProjectResult<ProjectSummary[]>> => {
@@ -318,7 +326,7 @@ export const listProjects = async (): Promise<ProjectResult<ProjectSummary[]>> =
       // .开头的是 C++ 等用的临时目录，不是工程
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue
       const jsonPath = getProjectJsonPath(entry.name)
-      if (!(await pathExists(jsonPath))) continue
+      if (!(await pathExists(jsonPath)) && !(await hasRecoveryHistory(entry.name))) continue
       try {
         // 版本过高、读不了的工程也列出来（带 compat），不再悄悄跳过
         summaries.push(await buildSummary(entry.name))
@@ -372,6 +380,7 @@ export const openProject = async (
     if (nameError) return fail('INVALID_NAME', nameError)
 
     const name = params.name.trim()
+    await completePendingRestore(name)
     if (!(await pathExists(getProjectJsonPath(name)))) {
       return fail('NOT_FOUND', `工程不存在: ${name}`)
     }
@@ -399,50 +408,32 @@ export const saveProject = async (
     }
 
     const name = currentProjectName
-    await writeProjectDocument(name, params.document)
-
-    const writeCoverFromBase64 = async (raw: string): Promise<void> => {
-      const base64 = raw.replace(/^data:image\/png;base64,/i, '')
-      const dest = path.join(getProjectDir(name), 'cover.png')
-      for (const candidate of ['cover.png', 'cover.jpg', 'cover.jpeg', 'cover.webp']) {
-        const full = path.join(getProjectDir(name), candidate)
-        if (await pathExists(full)) {
-          try {
-            await fs.unlink(full)
-          } catch {
-            // ignore
+    await completePendingRestore(name)
+    return await inFileQueue(recoveryDir(name), async () => {
+      const root = getProjectDir(name)
+      let cover: string | null = null
+      const base64 = params.coverPngBase64?.trim()
+      if (base64) {
+        cover = 'cover.png'
+        await writeAtomic(path.join(root, cover), Buffer.from(base64.replace(/^data:image\/png;base64,/i, ''), 'base64'))
+      } else if (params.coverPath) {
+        const source = params.coverPath
+        const ext = path.extname(source).toLowerCase() || '.png'
+        if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return fail('INVALID_COVER', `不支持的封面格式: ${ext}`)
+        cover = 'cover' + (ext === '.jpeg' ? '.jpg' : ext)
+        await publishFile(path.join(root, cover), temporary => fs.copyFile(source, temporary))
+      }
+      if (cover) {
+        for (const candidate of COVER_CANDIDATES) {
+          if (candidate !== cover) {
+            await fs.rm(path.join(root, candidate), { force: true })
           }
         }
       }
-      await fs.writeFile(dest, Buffer.from(base64, 'base64'))
-    }
-
-    const coverWritten = Boolean(params.coverPngBase64?.trim() || params.coverPath)
-    if (params.coverPngBase64?.trim()) {
-      await writeCoverFromBase64(params.coverPngBase64.trim())
-    } else if (params.coverPath) {
-      const ext = path.extname(params.coverPath).toLowerCase() || '.png'
-      const allowed = ['.png', '.jpg', '.jpeg', '.webp']
-      if (!allowed.includes(ext)) {
-        return fail('INVALID_COVER', `不支持的封面格式: ${ext}`)
-      }
-      const dest = path.join(getProjectDir(name), `cover${ext === '.jpeg' ? '.jpg' : ext}`)
-      // 清理其他封面候选
-      for (const candidate of ['cover.png', 'cover.jpg', 'cover.jpeg', 'cover.webp']) {
-        const full = path.join(getProjectDir(name), candidate)
-        if (await pathExists(full)) {
-          try {
-            await fs.unlink(full)
-          } catch {
-            // ignore
-          }
-        }
-      }
-      await fs.copyFile(params.coverPath, dest)
-    }
-
-    emitProjectFileEvent({ kind: 'saved', projectName: name, coverWritten })
-    return ok(await buildSummary(name))
+      await writeProjectDocument(name, params.document)
+      emitProjectFileEvent({ kind: 'saved', projectName: name, coverWritten: cover !== null })
+      return ok(await buildSummary(name))
+    })
   } catch (err) {
     return fail('SAVE_FAILED', err instanceof Error ? err.message : String(err))
   }
@@ -472,7 +463,8 @@ export const saveProjectAs = async (
     // 先读源工程（旧格式在这里升级），读不了就不拷
     const document = await readProjectDocument(currentProjectName)
     const srcDir = getProjectDir(currentProjectName)
-    await fs.cp(srcDir, destDir, { recursive: true })
+    const excluded = recoveryDir(currentProjectName)
+    await fs.cp(srcDir, destDir, { recursive: true, filter: source => source !== excluded })
 
     document.meta.id = randomUUID()
     document.meta.name = newName

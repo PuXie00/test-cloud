@@ -4,6 +4,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { inFileQueue, publishFile, syncDirectory, syncTree } from './durable-files'
+import { recoveryDir } from './recovery-assets'
+import { acceptImportedDrafts, readPortableDrafts } from './recovery'
 import {
   HISTORY_DIR,
   PROJECT_JSON,
@@ -59,6 +62,7 @@ const getParentWindow = (): BrowserWindow | null =>
 const zipProjectExcludingHistory = async (
   projectDir: string,
   destZip: string,
+  replacedFile: string,
 ): Promise<void> => {
   const ZipArchive = await loadZipArchive()
   await fs.mkdir(path.dirname(destZip), { recursive: true })
@@ -77,6 +81,7 @@ const zipProjectExcludingHistory = async (
       for (const entry of entries) {
         if (entry.name === HISTORY_DIR && zipPrefix === '') continue
         const full = path.join(dir, entry.name)
+        if (full === destZip || full === replacedFile) continue
         const zipPath = zipPrefix ? `${zipPrefix}/${entry.name}` : entry.name
         if (entry.isDirectory()) {
           await appendDir(full, zipPath)
@@ -129,6 +134,15 @@ export const exportProject = async (
       return fail('NOT_FOUND', `工程不存在: ${name}`)
     }
 
+    return await exportDirectory(getProjectDir(name), name)
+  } catch (err) {
+    return fail('EXPORT_FAILED', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** Both current-project and selected-version export use the standard portable project format. */
+export const exportDirectory = async (dir: string, name: string): Promise<ProjectResult<{ filePath: string }>> => {
+  try {
     const win = getParentWindow()
     const result = win
       ? await dialog.showSaveDialog(win, {
@@ -150,7 +164,7 @@ export const exportProject = async (
       ? result.filePath
       : `${result.filePath}.yzproj`
 
-    await zipProjectExcludingHistory(getProjectDir(name), filePath)
+    await publishFile(filePath, temporary => zipProjectExcludingHistory(dir, temporary, filePath))
     return ok({ filePath })
   } catch (err) {
     return fail('EXPORT_FAILED', err instanceof Error ? err.message : String(err))
@@ -161,6 +175,8 @@ export const importProject = async (
   params: ImportProjectParams = {},
 ): Promise<ProjectResult<ProjectSummary>> => {
   const tempRoot = path.join(os.tmpdir(), `yz-project-import-${randomUUID()}`)
+  const stagingName = '.import-' + randomUUID()
+  const stage = getProjectDir(stagingName)
   try {
     const win = getParentWindow()
     const result = win
@@ -202,6 +218,7 @@ export const importProject = async (
       )
     }
 
+    const portableDrafts = await readPortableDrafts(contentRoot, parsed.document)
     let targetName = (parsed.document.meta.name || path.basename(contentRoot)).trim()
     const nameError = validateProjectName(targetName)
     if (nameError) {
@@ -210,10 +227,11 @@ export const importProject = async (
 
     await ensureProjectsRoot()
     let renamedAsImport = false
+    let overwrite = false
     const destDir = getProjectDir(targetName)
     if (await pathExists(destDir)) {
       if (params.overwrite === true) {
-        await fs.rm(destDir, { recursive: true, force: true })
+        overwrite = true
       } else {
         const conflict = win
           ? await dialog.showMessageBox(win, {
@@ -241,7 +259,7 @@ export const importProject = async (
           return fail('CANCELLED', '用户取消导入')
         }
         if (conflict.response === 0) {
-          await fs.rm(destDir, { recursive: true, force: true })
+          overwrite = true
         } else {
           targetName = await allocateImportName(targetName)
           renamedAsImport = true
@@ -249,21 +267,38 @@ export const importProject = async (
       }
     }
 
-    await fs.cp(contentRoot, getProjectDir(targetName), { recursive: true })
-    // 确保不带入 History；若包内误含则删除
-    const importedHistory = path.join(getProjectDir(targetName), HISTORY_DIR)
-    if (await pathExists(importedHistory)) {
-      await fs.rm(importedHistory, { recursive: true, force: true })
-    }
-    await ensureProjectScaffold(targetName)
+    // Prepare a complete import, including its editable drafts, before touching the destination.
+    await fs.cp(contentRoot, stage, { recursive: true, filter: source => source !== path.join(contentRoot, HISTORY_DIR) })
+    await ensureProjectScaffold(stagingName)
 
-    const document = await readProjectDocument(targetName)
+    const document = await readProjectDocument(stagingName)
     document.meta.name = targetName
     document.meta.id = renamedAsImport
       ? randomUUID()
       : document.meta.id || randomUUID()
     document.snapshots = []
-    await writeProjectDocument(targetName, document)
+    await writeProjectDocument(stagingName, document, targetName)
+    if (portableDrafts) await acceptImportedDrafts(stagingName, portableDrafts)
+    await syncTree(stage)
+
+    await inFileQueue(recoveryDir(targetName), async () => {
+      const target = getProjectDir(targetName)
+      // A power cut between the two renames leaves the original visible in the project center.
+      const previous = getProjectDir(targetName.slice(0, 78) + '-导入前副本-' + randomUUID())
+      let movedOriginal = false
+      if (await pathExists(target)) {
+        if (!overwrite) throw new Error('目标工程已存在，请重试')
+        await fs.rename(target, previous)
+        movedOriginal = true
+      }
+      try { await fs.rename(stage, target) } catch (err) {
+        if (movedOriginal) await fs.rename(previous, target)
+        throw err
+      }
+      await syncDirectory(getProjectsRoot())
+      if (movedOriginal) await fs.rm(previous, { recursive: true, force: true }).catch(err =>
+        console.warn('[project] 已导入，原工程副本暂留：', previous, err))
+    })
 
     return ok(await buildSummary(targetName))
   } catch (err) {
@@ -271,6 +306,7 @@ export const importProject = async (
   } finally {
     try {
       await fs.rm(tempRoot, { recursive: true, force: true })
+      await fs.rm(stage, { recursive: true, force: true })
     } catch {
       // ignore cleanup errors
     }

@@ -9,6 +9,8 @@ export type ProjectVersionEntry = {
   date: string;
   /** History 快照 id，用于恢复 */
   historyId?: string;
+  kind?: "manual";
+  draftCount?: number;
 };
 
 export type ProjectRecord = {
@@ -42,6 +44,7 @@ export type ProjectRecord = {
   /** 能不能打开，没给当 ok；见 shared/project/types.ts ProjectCompat */
   compat?: ProjectCompat;
   compatMessage?: string;
+  canRecover?: boolean;
 };
 
 export type ProjectFilterTab = "all" | "recent" | "archived";

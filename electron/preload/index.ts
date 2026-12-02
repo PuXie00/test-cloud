@@ -12,6 +12,7 @@ import type {
   SaveAsProjectParams,
   SaveProjectParams,
 } from '../../shared/project/types'
+import type { ProjectRecoveryAPI } from '../../shared/project/recovery'
 import { CONFIG_CHANNELS } from '../../shared/config'
 import { ASSET_CHANNELS, type AssetReadAPI } from '../../shared/asset/types'
 import {
@@ -57,6 +58,16 @@ contextBridge.exposeInMainWorld('projectAPI', {
     ipcRenderer.invoke('project:history:diff', params),
   export: (params?: ExportProjectParams) => ipcRenderer.invoke('project:export', params),
   import: (params?: ImportProjectParams) => ipcRenderer.invoke('project:import', params),
+  recovery: {
+    write: (params) => ipcRenderer.invoke('project:recovery:write', params),
+    latest: (params) => ipcRenderer.invoke('project:recovery:latest', params),
+    discard: (params) => ipcRenderer.invoke('project:recovery:discard', params),
+    backup: (params) => ipcRenderer.invoke('project:recovery:backup', params),
+    read: (params) => ipcRenderer.invoke('project:recovery:read', params),
+    resume: (params) => ipcRenderer.invoke('project:recovery:resume', params),
+    restore: (params) => ipcRenderer.invoke('project:recovery:restore', params),
+    export: (params) => ipcRenderer.invoke('project:recovery:export', params),
+  } satisfies ProjectRecoveryAPI,
   models: {
     list: () => ipcRenderer.invoke('project:models:list'),
     import: (params?: { sourcePath?: string }) =>

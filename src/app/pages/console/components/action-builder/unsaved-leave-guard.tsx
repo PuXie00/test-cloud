@@ -19,7 +19,7 @@ export type UnsavedLeaveGuard = (proceed: () => void) => boolean;
 const quoted = (names: readonly string[]): string => names.map((name) => `「${name}」`).join("");
 
 /**
- * 离开动作页的提醒：有没保存的动作序列时拦一下，可以全部保存后离开、暂不保存（草稿留在内存里）或留下。
+ * 离开动作页的提醒：有没保存的动作序列时拦一下，可以全部保存后离开、带着草稿暂时离开或留下。
  * 单独一个组件订阅动作编辑的状态，免得整个控制台跟着播放头重渲染。
  */
 export const UnsavedLeaveGuard = ({

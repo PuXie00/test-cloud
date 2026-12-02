@@ -8,7 +8,8 @@ import {
   type RenderHookResult,
 } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectRecoveryAPI, RecoveryState } from "@shared/project/recovery";
 import { createEmptyDocument } from "./project-document-empty";
 import { applyDocumentUpdate } from "./project-document-update";
 import type { ProjectDocument } from "./project-document-types";
@@ -16,7 +17,7 @@ import {
   installMemoryProjectAPI,
   uninstallMemoryProjectAPI,
 } from "./install-memory-project-api";
-import { ProjectIpcError } from "./project-ipc";
+import { ProjectIpcError, toDocumentLike } from "./project-ipc";
 import { ProjectProvider } from "./project-provider";
 import type { ProjectRecord } from "./project-types";
 import { createDefaultSavedView } from "./saved-view";
@@ -137,6 +138,113 @@ describe("ProjectProvider configuration history", () => {
   afterEach(() => {
     cleanup();
     uninstallMemoryProjectAPI();
+  });
+
+  it("opens the original project after replacing its saved contents and loads action drafts separately", async () => {
+    const draft = { sequenceId: 4, base: {}, draft: { name: "待恢复草稿" } };
+    const state: RecoveryState = {
+      point: { id: "recovery-point", kind: "auto", createdAt: new Date().toISOString(), baseRevision: null, draftCount: 1 },
+      capture: { document: toDocumentLike(changeMotion(GZ_2025_RECORD.document!)), drafts: [draft] },
+    };
+    let replaced = false;
+    const memoryOpen = api.open;
+    const open = vi.spyOn(api, "open").mockImplementation(async (params) => {
+      const original = await memoryOpen(params);
+      if (!original.ok || !replaced) return original;
+      return { ok: true, data: { ...original.data, document: state.capture.document } };
+    });
+    const resume = vi.fn<ProjectRecoveryAPI["resume"]>().mockImplementation(async () => {
+      replaced = true;
+      return { ok: true, data: state };
+    });
+    api.recovery = {
+      latest: async () => ({ ok: true, data: state }),
+      resume,
+    } as ProjectRecoveryAPI;
+    const openOnController = vi.spyOn(window.csocketApi, "openProject");
+    const { result } = renderProjectHook();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let opening: ReturnType<typeof result.current.openProject> | undefined;
+    act(() => { opening = result.current.openProject(GZ_2025_RECORD.folderName); });
+    await waitFor(() => expect(result.current.pendingRecovery?.point.id).toBe("recovery-point"));
+    expect(openOnController).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.resolveProjectRecovery("resume");
+      await opening;
+    });
+    expect(resume).toHaveBeenCalledWith({ name: GZ_2025_RECORD.folderName, id: "recovery-point" });
+    expect(open).toHaveBeenCalledWith({ name: GZ_2025_RECORD.folderName });
+    expect(result.current.currentProject?.folderName).toBe(GZ_2025_RECORD.folderName);
+    expect(result.current.isDirty).toBe(false);
+    expect(result.current.currentProject?.document?.motion.actionSequences).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 9001, name: "边界序列" })]),
+    );
+    const restore = vi.fn();
+    act(() => {
+      result.current.registerSequenceDraftRecovery({ restore, capture: () => [] });
+    });
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(restore).toHaveBeenCalledWith([draft]);
+    expect(openOnController).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the local recovery point until the project switch actually happens", async () => {
+    const discard = vi.fn<ProjectRecoveryAPI["discard"]>().mockResolvedValue({ ok: true, data: null });
+    api.recovery = {
+      latest: async () => ({ ok: true, data: null }),
+      discard,
+    } as ProjectRecoveryAPI;
+    const { result } = renderProjectHook();
+    await openFixtureProject(result);
+    await act(async () => {
+      await result.current.discardProjectRecovery(true);
+      result.current.cancelRecoveryDiscardOnSwitch();
+    });
+    expect(discard).not.toHaveBeenCalled();
+    await act(async () => {
+      await result.current.discardProjectRecovery(true);
+      await result.current.openProject(SH_BALLET_RECORD.folderName);
+    });
+    expect(discard).toHaveBeenCalledWith({ name: GZ_2025_RECORD.folderName });
+    expect(result.current.currentProject?.folderName).toBe(SH_BALLET_RECORD.folderName);
+  });
+
+  it.each(["open", "cancel"] as const)("does not replace the project when the recovery choice is %s", async (action) => {
+    const state: RecoveryState = {
+      point: { id: "recovery-point", kind: "auto", createdAt: new Date().toISOString(), baseRevision: null, draftCount: 0 },
+      capture: { document: toDocumentLike(changeMotion(GZ_2025_RECORD.document!)), drafts: [] },
+    };
+    const resume = vi.fn();
+    const discard = vi.fn();
+    api.recovery = {
+      latest: async () => ({ ok: true, data: state }),
+      resume,
+      discard,
+    } as ProjectRecoveryAPI;
+    const { result } = renderProjectHook();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let opening: Promise<unknown> | undefined;
+    act(() => {
+      opening = result.current.openProject(GZ_2025_RECORD.folderName).catch((error) => error);
+    });
+    await waitFor(() => expect(result.current.pendingRecovery?.point.id).toBe("recovery-point"));
+    await act(async () => {
+      await result.current.resolveProjectRecovery(action);
+      await opening;
+    });
+    expect(resume).not.toHaveBeenCalled();
+    expect(discard).not.toHaveBeenCalled();
+    expect(result.current.pendingRecovery).toBeNull();
+    if (action === "cancel") {
+      expect(result.current.currentProject).toBeNull();
+      expect(await opening).toMatchObject({ code: "CANCELLED" });
+    } else {
+      expect(result.current.currentProject?.folderName).toBe(GZ_2025_RECORD.folderName);
+      expect(result.current.currentProject?.document?.motion.actionSequences).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 9001 })]),
+      );
+    }
   });
 
   it("tracks commit, undo, redo, branch, and dirty against the saved state", async () => {

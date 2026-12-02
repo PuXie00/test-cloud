@@ -45,6 +45,7 @@ export type ProjectSummary = {
   compat: ProjectCompat
   /** compat 不是 ok 时给人看的说明 */
   compatMessage?: string
+  hasRecovery?: boolean
   sizeBytes: number
   hasCover: boolean
   coverPath: string | null
@@ -62,6 +63,8 @@ export type HistoryEntry = {
   note?: string
   createdAt: string
   author?: string
+  kind?: 'manual'
+  draftCount?: number
 }
 
 export type DiffEntry = {

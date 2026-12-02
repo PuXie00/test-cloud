@@ -47,6 +47,13 @@ import { preloadMotorModelConfigs } from "@/app/pages/console/hooks/motor-config
 import { setLastOpenProjectAck } from "@/app/pages/console/hooks/project-verify";
 import type { CppAckResult } from "@/types/electron";
 import { PROJECT_FORMAT_VERSION } from "@shared/project/project-format";
+import type {
+  RecoveryCapture,
+  RecoveryPoint,
+  RecoveryState,
+  SequenceDraftRecovery,
+} from "@shared/project/recovery";
+import { useProjectAutosave, type ProjectAutosaveStatus } from "./use-project-autosave";
 
 export type DocumentMutationOrigin =
   | "setup"
@@ -72,6 +79,17 @@ export type ProjectUpdateResult =
 export type ProjectHistoryResult =
   | { ok: true; changed: boolean; label?: string }
   | { ok: false; changed: false; reason: string };
+
+type RecoveryAction = "resume" | "open" | "cancel";
+type PendingRecovery = {
+  point: RecoveryPoint;
+  officialReadable: boolean;
+  busy?: boolean;
+};
+type DraftRecoveryBridge = {
+  capture: () => SequenceDraftRecovery[];
+  restore: (drafts: SequenceDraftRecovery[]) => void;
+};
 
 type ProjectContextValue = {
   projects: ProjectRecord[];
@@ -101,6 +119,15 @@ type ProjectContextValue = {
   restoreVersion: (historyId: string) => Promise<void>;
   /** 打不开的工程（版本过高、读不了）直接恢复历史版本，不打开 */
   restoreUnopenableVersion: (folderName: string, historyId: string) => Promise<void>;
+  createProjectBackup: (name: string, label?: string) => Promise<void>;
+  restoreProjectBackup: (name: string, id: string, asCopy: boolean) => Promise<void>;
+  pendingRecovery: PendingRecovery | null;
+  resolveProjectRecovery: (action: RecoveryAction) => Promise<void>;
+  autosaveStatus: ProjectAutosaveStatus;
+  discardProjectRecovery: (onSwitch?: boolean) => Promise<void>;
+  cancelRecoveryDiscardOnSwitch: () => void;
+  registerSequenceDraftRecovery: (bridge: DraftRecoveryBridge) => () => void;
+  notifySequenceDraftChange: () => void;
   currentConfigurationStateId: string | null;
   documentRevision: DocumentRevision;
   canUndo: boolean;
@@ -228,6 +255,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     value: 0,
     origin: "setup",
   });
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [pendingRecovery, setPendingRecovery] = useState<PendingRecovery | null>(null);
 
   const projectsRef = useRef(projects);
   const currentProjectRef = useRef(currentProject);
@@ -242,6 +271,80 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   >("setup");
   const setupLockRef = useRef<string | null>(null);
   const runningSequenceIdsRef = useRef<ReadonlySet<number>>(new Set());
+  const diskRevisionRef = useRef<string | null>(null);
+  const draftBridgeRef = useRef<DraftRecoveryBridge | null>(null);
+  const restoredDraftsRef = useRef<{ name: string; drafts: SequenceDraftRecovery[] } | null>(null);
+  const resolveRecoveryChoice = useRef<((action: RecoveryAction) => void) | null>(null);
+  const recoveryInProgress = useRef(false);
+  const discardedEditsRef = useRef(false);
+  const discardOnSwitchRef = useRef<string | null>(null);
+
+  const notifySequenceDraftChange = useCallback(() => {
+    discardedEditsRef.current = false;
+    setDraftRevision((revision) => revision + 1);
+  }, []);
+
+  const registerSequenceDraftRecovery = useCallback((bridge: DraftRecoveryBridge) => {
+    draftBridgeRef.current = bridge;
+    const pending = restoredDraftsRef.current;
+    if (pending && pending.name === currentProjectRef.current?.folderName) {
+      restoredDraftsRef.current = null;
+      bridge.restore(pending.drafts);
+    }
+    return () => {
+      if (draftBridgeRef.current === bridge) draftBridgeRef.current = null;
+    };
+  }, []);
+
+  const captureProjectRecovery = useCallback((allowTracked = false): RecoveryCapture | undefined => {
+    const current = currentProjectRef.current;
+    const transaction = historyRef.current.activeTransaction;
+    if (!current?.document || (transaction && !allowTracked)) return undefined;
+    const document = transaction
+      ? restoreProjectConfiguration(current.document, transaction.before.snapshot)
+      : current.document;
+    const pending = restoredDraftsRef.current;
+    const drafts = pending?.name === current.folderName
+      ? pending.drafts
+      : draftBridgeRef.current?.capture() ?? [];
+    return { document: toDocumentLike(document), drafts, baseRevision: diskRevisionRef.current };
+  }, []);
+
+  const autosave = useProjectAutosave(
+    currentProject?.folderName,
+    documentRevision.value + draftRevision,
+    isSaving || isRestoringVersion || pendingRecovery !== null,
+    () => {
+      const current = currentProjectRef.current;
+      if (!current || isSavingRef.current || isRestoringVersionRef.current || discardedEditsRef.current) return null;
+      const capture = captureProjectRecovery(true);
+      if (!capture) return null;
+      const completed = historyRef.current.activeTransaction?.before ?? currentConfigurationStateRef.current;
+      const dirty = completed?.id !== historyRef.current.savedStateId;
+      return { name: current.folderName, capture: dirty || capture.drafts.length > 0 ? capture : null };
+    },
+  );
+  const { status: autosaveStatus, reset: resetAutosave, discard: discardAutosave } = autosave;
+
+  const discardProjectRecovery = useCallback(async (onSwitch = false) => {
+    const name = currentProjectRef.current?.folderName;
+    if (!name) return;
+    if (onSwitch) {
+      discardOnSwitchRef.current = name;
+      return;
+    }
+    discardedEditsRef.current = true;
+    try {
+      await discardAutosave(name);
+    } catch (error) {
+      discardedEditsRef.current = false;
+      throw error;
+    }
+  }, [discardAutosave]);
+
+  const cancelRecoveryDiscardOnSwitch = useCallback(() => {
+    discardOnSwitchRef.current = null;
+  }, []);
 
   const setSetupEditLock = useCallback((reason: string | null) => {
     setupLockRef.current = reason;
@@ -291,6 +394,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         { touchModifiedAt },
       );
       if (!result.current) return;
+      discardedEditsRef.current = false;
       projectsRef.current = result.projects;
       currentProjectRef.current = result.current;
       currentConfigurationStateRef.current = configurationState;
@@ -350,8 +454,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     setError(null);
   }, []);
 
-  const openProject = useCallback(
-    async (idOrFolderName: string) => {
+  const openProjectDocument = useCallback(
+    async (idOrFolderName: string, recovered?: RecoveryState) => {
       const api = getProjectAPI();
       const folderName =
         resolveFolderName(projectsRef.current, idOrFolderName) ??
@@ -375,12 +479,32 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       if (epoch !== sessionLoadEpochRef.current) return;
 
       const record = summaryToRecord(summary, document, versionHistory);
+      const previous = currentProjectRef.current?.folderName;
+      if (previous && discardOnSwitchRef.current === previous) {
+        discardOnSwitchRef.current = null;
+        if (previous !== folderName || !recovered) {
+          discardedEditsRef.current = true;
+          try {
+            await discardAutosave(previous);
+          } catch (error) {
+            discardedEditsRef.current = false;
+            toast.warning(error instanceof Error ? error.message : "未能清理之前工程的自动存档");
+          }
+          if (epoch !== sessionLoadEpochRef.current) return;
+        }
+      }
       const nextProjects = [
         record,
         ...projectsRef.current.filter((p) => p.folderName !== folderName),
       ];
       projectsRef.current = nextProjects;
       currentProjectRef.current = record;
+      diskRevisionRef.current = summary.modifiedAt;
+      discardedEditsRef.current = false;
+      restoredDraftsRef.current = recovered
+        ? { name: folderName, drafts: recovered.capture.drafts }
+        : null;
+      resetAutosave(folderName, recovered?.point.kind === "auto" ? recovered.point : undefined);
       setProjects(nextProjects);
       setCurrentProject(record);
       setSelectedProjectId(record.id);
@@ -397,7 +521,54 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       setLastOpenProjectAck(csocketResult);
       return csocketResult;
     },
-    [resetSessionHistory],
+    [discardAutosave, resetAutosave, resetSessionHistory],
+  );
+
+  const resolveProjectRecovery = useCallback(async (action: RecoveryAction) => {
+    const resolve = resolveRecoveryChoice.current;
+    if (!resolve) return;
+    resolveRecoveryChoice.current = null;
+    setPendingRecovery((pending) => pending ? { ...pending, busy: true } : null);
+    resolve(action);
+  }, []);
+
+  const openProject = useCallback(
+    async (idOrFolderName: string) => {
+      const api = getProjectAPI().recovery;
+      const name = resolveFolderName(projectsRef.current, idOrFolderName) ?? idOrFolderName.trim();
+      if (!api || !name || currentProjectRef.current?.folderName === name) {
+        return openProjectDocument(idOrFolderName);
+      }
+      if (recoveryInProgress.current) {
+        throw new ProjectIpcError("CANCELLED", "已在打开工程");
+      }
+      recoveryInProgress.current = true;
+      try {
+        const latest = await api.latest({ name });
+        if (!latest.ok) {
+          toast.warning(`未能读取自动存档：${latest.message}`);
+          return await openProjectDocument(name);
+        }
+        const saved = latest.data;
+        if (!saved) return await openProjectDocument(name);
+
+        const record = projectsRef.current.find((project) => project.folderName === name);
+        const officialReadable = record?.compat !== "invalid" && record?.compat !== "too-new";
+        const action = await new Promise<RecoveryAction>((resolve) => {
+          resolveRecoveryChoice.current = resolve;
+          setPendingRecovery({ point: saved.point, officialReadable });
+        });
+        if (action === "cancel") throw new ProjectIpcError("CANCELLED", "已取消打开工程");
+        if (action === "open") return await openProjectDocument(name);
+        const restored = unwrapResult(await api.resume({ name, id: saved.point.id }));
+        return await openProjectDocument(name, restored);
+      } finally {
+        recoveryInProgress.current = false;
+        resolveRecoveryChoice.current = null;
+        setPendingRecovery(null);
+      }
+    },
+    [openProjectDocument],
   );
 
   const closeProject = useCallback(async () => {
@@ -410,13 +581,17 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     }
     clearStoredCurrentFolderName();
     setLastOpenProjectAck(null);
+    resetAutosave();
+    diskRevisionRef.current = null;
+    restoredDraftsRef.current = null;
+    discardOnSwitchRef.current = null;
     currentProjectRef.current = null;
     currentConfigurationStateRef.current = null;
     historyRef.current = emptyHistory();
     setCurrentProject(null);
     setCurrentConfigurationState(null);
     setHistory(emptyHistory());
-  }, []);
+  }, [resetAutosave]);
 
   const createProject = useCallback(
     async (name: string) => {
@@ -471,6 +646,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
             coverPngBase64: opts?.coverPngBase64 ?? undefined,
           }),
         );
+        diskRevisionRef.current = summary.modifiedAt;
+        discardedEditsRef.current = false;
 
         historyRef.current = {
           ...historyRef.current,
@@ -510,12 +687,22 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         setProjects(projectsRef.current);
         setCurrentProject(next);
         setError(null);
+        const recovery = captureProjectRecovery();
+        if (!keepLatest && recovery?.drafts.length === 0) {
+          try {
+            await discardAutosave(current.folderName);
+          } catch (error) {
+            toast.warning(error instanceof Error ? error.message : "未能清理旧的自动存档");
+          }
+        } else {
+          notifySequenceDraftChange();
+        }
       } finally {
         setIsSaving(false);
         isSavingRef.current = false;
       }
     },
-    [],
+    [captureProjectRecovery, discardAutosave, notifySequenceDraftChange],
   );
 
   const persistManualJog = useCallback(
@@ -676,6 +863,51 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     [selectedProject?.folderName],
   );
 
+  const createProjectBackup = useCallback(async (name: string, label?: string) => {
+    const api = getProjectAPI().recovery;
+    if (!api) throw new ProjectIpcError("NO_API", "当前环境无法创建工程备份");
+    if (isSavingRef.current || isRestoringVersionRef.current) {
+      throw new ProjectIpcError("PROJECT_BUSY", "请等当前工程操作完成");
+    }
+    const isCurrent = currentProjectRef.current?.folderName === name;
+    const capture = isCurrent ? captureProjectRecovery() : undefined;
+    if (isCurrent && !capture) throw new ProjectIpcError("EDIT_IN_PROGRESS", "请先完成当前编辑");
+    unwrapResult(await api.backup({ name, label, capture }));
+    await refreshHistory(name);
+  }, [captureProjectRecovery, refreshHistory]);
+
+  const restoreProjectBackup = useCallback(async (name: string, id: string, asCopy: boolean) => {
+    const api = getProjectAPI().recovery;
+    if (!api) throw new ProjectIpcError("NO_API", "当前环境无法恢复工程备份");
+    if (isSavingRef.current || isRestoringVersionRef.current || recoveryInProgress.current) {
+      throw new ProjectIpcError("PROJECT_BUSY", "请等当前工程操作完成");
+    }
+    const isCurrent = currentProjectRef.current?.folderName === name;
+    if (isCurrent && !asCopy && (setupLockRef.current || runningSequenceIdsRef.current.size > 0)) {
+      throw new ProjectIpcError("PROJECT_BUSY", "请先停止正在运行的动作");
+    }
+    const capture = isCurrent && !asCopy ? captureProjectRecovery() : undefined;
+    if (isCurrent && !asCopy && !capture) {
+      throw new ProjectIpcError("EDIT_IN_PROGRESS", "请先完成当前编辑");
+    }
+    isRestoringVersionRef.current = true;
+    setIsRestoringVersion(true);
+    try {
+      const restored = unwrapResult(await api.restore({ name, id, asCopy, capture }));
+      if (isCurrent && !asCopy) {
+        await openProjectDocument(restored.name, restored.state);
+      } else {
+        await refreshProjects();
+        const record = projectsRef.current.find((project) => project.folderName === restored.name);
+        if (record) setSelectedProjectId(record.id);
+        await refreshHistory(restored.name);
+      }
+    } finally {
+      isRestoringVersionRef.current = false;
+      setIsRestoringVersion(false);
+    }
+  }, [captureProjectRecovery, openProjectDocument, refreshHistory, refreshProjects]);
+
   const restoreVersion = useCallback(
     async (historyId: string) => {
       const api = getProjectAPI();
@@ -731,6 +963,9 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
           projectsRef.current = [record, ...projectsRef.current];
         }
         currentProjectRef.current = record;
+        diskRevisionRef.current = raw.meta.modifiedAt;
+        resetAutosave();
+        restoredDraftsRef.current = { name: folderName, drafts: [] };
         setProjects(projectsRef.current);
         setCurrentProject(record);
         const state = resetSessionHistory(document, true);
@@ -748,7 +983,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         }
       }
     },
-    [selectedProject?.folderName, resetSessionHistory],
+    [selectedProject?.folderName, resetSessionHistory, resetAutosave],
   );
 
   /** 版本过高、读不了的工程打不开：不打开，直接恢复成本软件能读的历史版本，再刷新列表 */
@@ -1217,7 +1452,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
             await openProject(stored);
           } catch (err) {
             clearStoredCurrentFolderName();
-            if (!cancelled) {
+            if (!cancelled && !(err instanceof ProjectIpcError && err.code === "CANCELLED")) {
               setError(err instanceof Error ? err.message : String(err));
             }
           }
@@ -1263,6 +1498,15 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       refreshHistory,
       restoreVersion,
       restoreUnopenableVersion,
+      createProjectBackup,
+      restoreProjectBackup,
+      pendingRecovery,
+      resolveProjectRecovery,
+      autosaveStatus,
+      discardProjectRecovery,
+      cancelRecoveryDiscardOnSwitch,
+      registerSequenceDraftRecovery,
+      notifySequenceDraftChange,
       currentConfigurationStateId: currentConfigurationState?.id ?? null,
       documentRevision,
       canUndo,
@@ -1308,6 +1552,15 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       refreshHistory,
       restoreVersion,
       restoreUnopenableVersion,
+      createProjectBackup,
+      restoreProjectBackup,
+      pendingRecovery,
+      resolveProjectRecovery,
+      autosaveStatus,
+      discardProjectRecovery,
+      cancelRecoveryDiscardOnSwitch,
+      registerSequenceDraftRecovery,
+      notifySequenceDraftChange,
       currentConfigurationState?.id,
       documentRevision,
       canUndo,

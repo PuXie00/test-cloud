@@ -1,24 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
 import { canOpenProject } from "@/app/project/project-compat";
+import { ProjectIpcError } from "@/app/project/project-ipc";
 import { useProject } from "@/app/project/use-project";
 import type { ProjectVersionEntry } from "@/app/project/project-types";
 import { NewProjectDialog } from "./new-project-dialog";
 import { ProjectCardGrid } from "./project-card-grid";
 import { ProjectCenterHeader } from "./project-center-header";
 import { ProjectDetailSidebar } from "./project-detail-sidebar";
+import { CreateProjectBackupDialog, RestoreProjectBackupDialog } from "./project-backup-dialogs";
 
 type ProjectCenterScreenProps = {
   /** page = 独立路由页；overlay = Console 内全屏弹窗 */
   presentation?: "page" | "overlay";
   onDismiss?: () => void;
+  focusHistory?: boolean;
 };
 
 export const ProjectCenterScreen = ({
   presentation = "page",
   onDismiss,
+  focusHistory,
 }: ProjectCenterScreenProps) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -35,6 +39,7 @@ export const ProjectCenterScreen = ({
     deleteProject,
     importProject,
     exportProject,
+    pendingRecovery,
     refreshHistory,
     restoreVersion,
     restoreUnopenableVersion,
@@ -51,6 +56,18 @@ export const ProjectCenterScreen = ({
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [backupTarget, setBackupTarget] = useState<string | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<{ name: string; entry: ProjectVersionEntry } | null>(null);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const startupRecoveryShown = useRef(false);
+
+  useEffect(() => {
+    if (isOverlay) return;
+    if (loading && pendingRecovery) startupRecoveryShown.current = true;
+    if (loading || pendingRecovery || !startupRecoveryShown.current) return;
+    startupRecoveryShown.current = false;
+    if (currentProject && !error) navigate("/console", { replace: true });
+  }, [isOverlay, loading, pendingRecovery, currentProject, error, navigate]);
 
   useEffect(() => {
     if (currentProject) setSelectedProjectId(currentProject.id);
@@ -81,21 +98,21 @@ export const ProjectCenterScreen = ({
     if (
       !selectedProject ||
       selectedProject.status === "archived" ||
-      !canOpenProject(selectedProject) ||
+      (!canOpenProject(selectedProject) && !selectedProject.canRecover) ||
       opening
     ) {
       return;
     }
     setOpening(true);
     try {
-      const result = await openProject(selectedProject.folderName);
-      // if (result.ok)
+      await openProject(selectedProject.folderName);
       if (isOverlay) {
         onDismiss?.();
         return;
       }
       navigate("/console", { replace: true });
     } catch (err) {
+      if (err instanceof ProjectIpcError && err.code === "CANCELLED") return;
       toast.error(err instanceof Error ? err.message : "打开工程失败");
     } finally {
       setOpening(false);
@@ -166,13 +183,18 @@ export const ProjectCenterScreen = ({
   };
 
   const handleRestore = async (entry: ProjectVersionEntry) => {
-    if (!entry.historyId || !selectedProject) return;
+    if (!entry.historyId || !selectedProject || historyBusy) return;
+    if (entry.kind === "manual") {
+      setRestoreTarget({ name: selectedProject.folderName, entry });
+      return;
+    }
     const ok = await window.toolAPI.confirm({
       title: "恢复版本",
       message: `确认恢复到「${entry.version}」？`,
       detail: "当前配置将先自动备份。",
     });
     if (!ok) return;
+    setHistoryBusy(true);
     try {
       if (!canOpenProject(selectedProject)) {
         // 版本过高、读不了的工程打不开，直接恢复成本软件能读的历史版本
@@ -185,7 +207,10 @@ export const ProjectCenterScreen = ({
       }
       toast.success(`已恢复版本「${entry.version}」`);
     } catch (err) {
+      if (err instanceof ProjectIpcError && err.code === "CANCELLED") return;
       toast.error(err instanceof Error ? err.message : "恢复失败");
+    } finally {
+      setHistoryBusy(false);
     }
   };
 
@@ -228,6 +253,7 @@ export const ProjectCenterScreen = ({
         </div>
         <ProjectDetailSidebar
           project={selectedProject}
+          focusHistory={focusHistory}
           opening={opening}
           onOpen={() => void handleOpenProject()}
           onSaveAs={canManageFiles ? () => setSaveAsOpen(true) : undefined}
@@ -235,6 +261,8 @@ export const ProjectCenterScreen = ({
           onDelete={canDelete ? () => void handleDelete() : undefined}
           deleteDisabled={selectedIsOpen}
           onRestore={canManageFiles ? (entry) => void handleRestore(entry) : undefined}
+          onBackup={can("project.save") && selectedProject ? () => setBackupTarget(selectedProject.folderName) : undefined}
+          busy={historyBusy}
         />
       </div>
 
@@ -243,6 +271,8 @@ export const ProjectCenterScreen = ({
         onOpenChange={setNewDialogOpen}
         onCreate={handleCreate}
       />
+      {backupTarget && <CreateProjectBackupDialog name={backupTarget} onClose={() => setBackupTarget(null)} />}
+      {restoreTarget && <RestoreProjectBackupDialog {...restoreTarget} onClose={() => setRestoreTarget(null)} />}
       <NewProjectDialog
         open={saveAsOpen}
         onOpenChange={setSaveAsOpen}

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { ProjectProvider } from "@/app/project/project-provider";
+import { ProjectContext, ProjectProvider } from "@/app/project/project-provider";
 import {
   installMemoryProjectAPI,
   uninstallMemoryProjectAPI,
@@ -49,6 +49,34 @@ const wrapper = ({ children }: { children: ReactNode }) =>
 const renderBuilder = () =>
   renderHook(() => ({ builder: useActionBuilder(), project: useProject() }), { wrapper });
 
+const renderRecoveryBuilder = () => {
+  type Bridge = Parameters<ReturnType<typeof useProject>["registerSequenceDraftRecovery"]>[0];
+  let bridge: Bridge | undefined;
+  const registerSequenceDraftRecovery = (registration: Bridge) => {
+    bridge = registration;
+    return () => { bridge = undefined; };
+  };
+  const notifySequenceDraftChange = vi.fn();
+
+  const ObserveRecovery = ({ children }: { children: ReactNode }) => {
+    const project = useProject();
+    return createElement(ProjectContext.Provider, {
+      value: { ...project, registerSequenceDraftRecovery, notifySequenceDraftChange },
+    }, children);
+  };
+
+  const rendered = renderHook(() => ({ builder: useActionBuilder(), project: useProject() }), {
+    wrapper: ({ children }) => createElement(ProjectProvider, null,
+      createElement(ObserveRecovery, null,
+        createElement(ProjectStoreProvider, null,
+          createElement(ProgramProvider, null, createElement(ActionBuilderProvider, null, children)),
+        ),
+      ),
+    ),
+  });
+  return { ...rendered, bridge: () => bridge!, notifySequenceDraftChange };
+};
+
 type Rendered = ReturnType<typeof renderBuilder>["result"];
 
 const openFixtureProject = async (result: Rendered) => {
@@ -90,6 +118,66 @@ describe("action builder drafts", () => {
   afterEach(() => {
     uninstallMemoryProjectAPI();
     delete window.csocketApi;
+  });
+
+  it("captures only completed draft edits and restores them without promoting them to the saved sequence", async () => {
+    const { result, bridge, notifySequenceDraftChange } = renderRecoveryBuilder();
+    await openFixtureProject(result);
+    const id = createWithTwoPoses(result);
+    const before = bridge().capture();
+    expect(before).toHaveLength(1);
+    expect(before[0]).toMatchObject({ sequenceId: id, base: { blocks: [] } });
+
+    notifySequenceDraftChange.mockClear();
+    act(() => result.current.builder.handleMoveTimelineBlock("a", 2000));
+    expect(result.current.builder.sequence!.blocks[0]).toMatchObject({ id: "a", atMs: 2000 });
+    expect(bridge().capture()).toEqual(before);
+    expect(notifySequenceDraftChange).not.toHaveBeenCalled();
+
+    act(() => result.current.builder.handleShiftTimelineBlocksEnd());
+    expect(bridge().capture()[0]!.draft).toMatchObject({ blocks: [{ atMs: 2000 }, { atMs: 11_000 }] });
+    expect(notifySequenceDraftChange).toHaveBeenCalledTimes(1);
+
+    act(() => bridge().restore(JSON.parse(JSON.stringify(before))));
+    expect(result.current.builder.sequence!.blocks[0]).toMatchObject({ id: "a", atMs: 1000 });
+    expect(result.current.builder.draftSequenceIds.has(id)).toBe(true);
+    expect(saved(result, id).blocks).toEqual([]);
+  });
+
+  it("reports draft conflicts when the saved sequence baseline has changed", async () => {
+    const { result, bridge } = renderRecoveryBuilder();
+    await openFixtureProject(result);
+    const id = createWithTwoPoses(result);
+    const entries = bridge().capture();
+
+    act(() => result.current.builder.handleSave());
+    act(() => bridge().restore(entries));
+
+    expect(result.current.builder.draftSequenceIds.has(id)).toBe(false);
+    expect(saved(result, id).blocks.map((block) => block.id)).toEqual(["a", "b"]);
+    expect(toast.warning).toHaveBeenCalledWith("1 个动作草稿与当前工程不匹配", expect.anything());
+  });
+
+  it("recovers the embedded content of a reference after its source sequence has been removed", async () => {
+    const { result, bridge } = renderRecoveryBuilder();
+    await openFixtureProject(result);
+    const sourceId = createWithTwoPoses(result);
+    act(() => result.current.builder.handleSave());
+    act(() => result.current.builder.handleCreateSequence([]));
+    const draftId = result.current.builder.selectedSequenceId!;
+    act(() => result.current.builder.handleInsertSequenceRef(sourceId));
+    const entries = JSON.parse(JSON.stringify(bridge().capture()));
+
+    act(() => result.current.builder.handleSequenceSelect(sourceId));
+    act(() => result.current.builder.handleDeleteSequence());
+    act(() => bridge().restore(entries));
+
+    expect(saved(result, sourceId)).toBeUndefined();
+    expect(result.current.builder.selectedSequenceId).toBe(draftId);
+    expect(result.current.builder.sequence!.blocks).toEqual([
+      expect.objectContaining({ kind: "sequence-ref", sequenceId: sourceId, content: expect.any(Object) }),
+    ]);
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("keeps content edits as a draft until saved, then applies them to the project", async () => {

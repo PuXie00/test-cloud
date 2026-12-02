@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePermissions } from "@/app/auth/permissions";
+import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -68,7 +69,7 @@ export const runningBlockText = (runs: LocalActiveRuns, reason: ProjectLeaveReas
  * 热备时只看本机启动的：另一台在运行的动作不拦本机退出、切工程。
  */
 export const ProjectLeaveGuardProvider = ({ children }: { children: ReactNode }) => {
-  const { currentProject, isDirty } = useProject();
+  const { currentProject, isDirty, discardProjectRecovery } = useProject();
   const { sequences, draftSequenceIds, handleSaveAll } = useActionBuilder();
   const saveProject = useSaveProject();
   const { can } = usePermissions();
@@ -162,6 +163,18 @@ export const ProjectLeaveGuardProvider = ({ children }: { children: ReactNode })
     }
   };
 
+  const handleDiscard = async () => {
+    setSaving(true);
+    try {
+      await discardProjectRecovery(reason === "manage");
+      settle(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "无法放弃自动存档");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const unsavedParts = [
     isDirty ? `工程「${currentProject?.name ?? ""}」有未保存的修改` : null,
     drafts.length > 0 ? `动作序列${quoted(drafts.map((item) => item.name))}还没保存` : null,
@@ -193,7 +206,10 @@ export const ProjectLeaveGuardProvider = ({ children }: { children: ReactNode })
             <AlertDialogCancel disabled={saving}>取消</AlertDialogCancel>
             <AlertDialogAction
               disabled={saving}
-              onClick={() => settle(true)}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDiscard();
+              }}
               className="border border-border bg-transparent text-foreground hover:bg-accent"
             >
               不保存

@@ -21,6 +21,7 @@ import type {
   SaveAsProjectParams,
   SaveProjectParams,
 } from '../../shared/project/types'
+import type { ProjectRecoveryAPI } from '../../shared/project/recovery'
 import type {
   StoredUpdatePackage,
   UpdateCheckResult,
@@ -117,6 +118,7 @@ export type ProjectAPI = {
   diffHistory: (params: HistoryDiffParams) => Promise<ProjectResult<DiffEntry[]>>
   export: (params?: ExportProjectParams) => Promise<ProjectResult<{ filePath: string }>>
   import: (params?: ImportProjectParams) => Promise<ProjectResult<ProjectSummary>>
+  recovery?: ProjectRecoveryAPI
   models: {
     list: () => Promise<ProjectResult<ProjectModelEntry[]>>
     import: (params?: {

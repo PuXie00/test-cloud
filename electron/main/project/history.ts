@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { diffJson } from './diff'
+import { manualHistory } from './recovery'
 import { appendHistoryEntry, readHistoryIndex } from './history-index'
 import {
   getHistorySnapshotPath,
@@ -71,7 +72,14 @@ export const listHistory = async (
     if (!resolved.ok) return resolved
     const projectName = resolved.data
     await ensureProjectScaffold(projectName)
-    return ok(await readHistoryIndex(projectName))
+    const manual = await manualHistory(projectName)
+    let legacy: HistoryEntry[]
+    try { legacy = await readHistoryIndex(projectName) } catch (err) {
+      if (!manual.length) throw err
+      console.warn('[project] 无法读取旧版历史索引：', err)
+      legacy = []
+    }
+    return ok([...manual, ...legacy].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
   } catch (err) {
     return fail('HISTORY_LIST_FAILED', err instanceof Error ? err.message : String(err))
   }

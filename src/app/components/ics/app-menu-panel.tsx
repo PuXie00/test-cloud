@@ -1,9 +1,11 @@
 import {
+  PackagePlus,
   Boxes,
   CircleHelp,
   Copy,
   FolderOpen,
   Globe,
+  History,
   LockKeyhole,
   LogOut,
   Radio,
@@ -35,7 +37,9 @@ const MENU_SECTIONS: MenuSection[] = [
     items: [
       { id: "project", label: "工程管理", icon: FolderOpen },
       { id: "save", label: "保存工程", icon: Save },
+      { id: "backup", label: "手动备份", icon: PackagePlus },
       { id: "save-as", label: "工程另存为", icon: Copy },
+      { id: "history", label: "版本历史", icon: History },
     ],
   },
   {
@@ -86,6 +90,7 @@ type AppMenuPanelProps = {
   onLogout?: () => void;
   onProjectManage?: () => void;
   onSaveProject?: () => void;
+  onProjectBackup?: () => void;
   onSaveProjectAs?: () => void;
   onVersionHistory?: () => void;
   onImportExport?: () => void;
@@ -116,6 +121,7 @@ export const AppMenuPanel = ({
   onLogout,
   onProjectManage,
   onSaveProject,
+  onProjectBackup,
   onSaveProjectAs,
   onVersionHistory,
   onImportExport,
@@ -169,6 +175,10 @@ export const AppMenuPanel = ({
         return;
       case "save-as":
         onSaveProjectAs?.();
+        onClose();
+        return;
+      case "backup":
+        onProjectBackup?.();
         onClose();
         return;
       case "undo":

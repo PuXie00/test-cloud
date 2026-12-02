@@ -1,4 +1,4 @@
-import { Loader2, Menu, Play } from "lucide-react";
+import { CircleAlert, HardDrive, Loader2, Menu, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router";
@@ -7,7 +7,9 @@ import { AppMenuPanel } from "@/app/components/ics/app-menu-panel";
 import { EmergencyStopButton } from "@/app/components/ics/emergency-stop-button";
 import { ProjectCenterDialog } from "@/app/components/project-center";
 import { NewProjectDialog } from "@/app/components/project-center/new-project-dialog";
+import { CreateProjectBackupDialog } from "@/app/components/project-center/project-backup-dialogs";
 import { cn } from "@/app/components/ui/utils";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/app/components/ui/tooltip";
 import {
   formatProjectHistoryAriaKeyshortcuts,
   formatProjectHistoryShortcutHint,
@@ -64,7 +66,9 @@ export const TopBar = ({
   const [operationLogOpen, setOperationLogOpen] = useState(false);
   const [assetOpen, setAssetOpen] = useState(false);
   const [projectCenterOpen, setProjectCenterOpen] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const [confirmDirection, setConfirmDirection] = useState<"enter" | "exit">("enter");
   const { can, canAny, isAdmin } = usePermissions();
   const { openSwitchUser, logoutInPlace } = useConsoleLogin();
@@ -77,8 +81,10 @@ export const TopBar = ({
     currentProject,
     isDirty,
     isSaving,
+    autosaveStatus,
     saveProjectAs,
     closeProject,
+    cancelRecoveryDiscardOnSwitch,
     importProject,
     exportProject,
     canUndo,
@@ -155,9 +161,10 @@ export const TopBar = ({
   const confirmProjectLeave = useConfirmProjectLeave();
 
   // 进了工程管理就能换工程：有没保存的修改先在这里问，进去后不再问
-  const handleProjectManage = async () => {
+  const handleProjectManage = async (history = false) => {
     setMenuOpen(false);
     if (!(await confirmProjectLeave("manage"))) return;
+    setShowHistory(history);
     setProjectCenterOpen(true);
   };
 
@@ -255,6 +262,7 @@ export const TopBar = ({
 
   const hiddenMenuItems = new Set<string>();
   if (!can("project.save")) hiddenMenuItems.add("save");
+  if (!can("project.save") || !currentProject) hiddenMenuItems.add("backup");
   if (!can("project.files")) hiddenMenuItems.add("save-as");
   if (!undoPermitted) {
     hiddenMenuItems.add("undo");
@@ -285,6 +293,17 @@ export const TopBar = ({
     else exitShow();
     setConfirmOpen(false);
   };
+
+  let autosaveHint = "";
+  if (autosaveStatus?.state === "saving") autosaveHint = "正在自动存档";
+  if (autosaveStatus?.state === "saved") {
+    autosaveHint = autosaveStatus.savedAt
+      ? `最近自动存档 ${new Date(autosaveStatus.savedAt).toLocaleTimeString("zh-CN", { hour12: false })}`
+      : "已自动存档";
+  }
+  if (autosaveStatus?.state === "error") {
+    autosaveHint = autosaveStatus.error ? `自动存档失败：${autosaveStatus.error}` : "自动存档失败";
+  }
 
   return (
     <>
@@ -326,6 +345,24 @@ export const TopBar = ({
               className="h-3.5 w-3.5 shrink-0 animate-spin text-primary"
               aria-hidden
             />
+          )}
+          {currentProject && autosaveHint && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span role={autosaveStatus.state === "error" ? "status" : "img"} tabIndex={0} aria-label={autosaveHint}
+                  className={cn("flex shrink-0 items-center gap-1 rounded-sm text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                    autosaveStatus.state === "error" && "text-warning")}>
+                  {autosaveStatus.state === "error" ? (
+                    <><CircleAlert className="size-3.5" aria-hidden /><span className="text-body-sm">自动存档失败</span></>
+                  ) : autosaveStatus.state === "saving" ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden />
+                  ) : (
+                    <HardDrive className="size-3.5" aria-hidden />
+                  )}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{autosaveHint}</TooltipContent>
+            </Tooltip>
           )}
         </div>
 
@@ -391,8 +428,9 @@ export const TopBar = ({
         onLogout={handleLogout}
         onProjectManage={() => void handleProjectManage()}
         onSaveProject={() => void handleSaveProject()}
+        onProjectBackup={() => setBackupOpen(true)}
         onSaveProjectAs={() => void handleSaveProjectAs()}
-        onVersionHistory={handleProjectManage}
+        onVersionHistory={() => void handleProjectManage(true)}
         onImportExport={() => void handleImportExport()}
         onOperationLog={() => setOperationLogOpen(true)}
         onAssetManage={() => setAssetOpen(true)}
@@ -422,7 +460,15 @@ export const TopBar = ({
       <HotStandbyDialog open={collabOpen} onOpenChange={setCollabOpen} />
       <OperationLogDialog open={operationLogOpen} onOpenChange={setOperationLogOpen} />
       <AssetManagementDialog open={assetOpen && !isLocked} onOpenChange={setAssetOpen} />
-      <ProjectCenterDialog open={projectCenterOpen} onOpenChange={setProjectCenterOpen} />
+      <ProjectCenterDialog
+        open={projectCenterOpen}
+        onOpenChange={(open) => {
+          if (!open) cancelRecoveryDiscardOnSwitch();
+          setProjectCenterOpen(open);
+        }}
+        focusHistory={showHistory}
+      />
+      {backupOpen && currentProject && <CreateProjectBackupDialog name={currentProject.folderName} onClose={() => setBackupOpen(false)} />}
       <NewProjectDialog
         open={saveAsOpen}
         onOpenChange={setSaveAsOpen}

@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { recovery } from './recovery'
 import {
   backupHistory,
   diffHistory,
@@ -43,6 +44,15 @@ let registered = false
 export const registerProjectHandlers = (): void => {
   if (registered) return
   registered = true
+
+  ipcMain.handle('project:recovery:write', (_event, params) => recovery.write(params))
+  ipcMain.handle('project:recovery:latest', (_event, params) => recovery.latest(params))
+  ipcMain.handle('project:recovery:discard', (_event, params) => recovery.discard(params))
+  ipcMain.handle('project:recovery:backup', (_event, params) => recovery.backup(params))
+  ipcMain.handle('project:recovery:read', (_event, params) => recovery.read(params))
+  ipcMain.handle('project:recovery:resume', (_event, params) => recovery.resume(params))
+  ipcMain.handle('project:recovery:restore', (_event, params) => recovery.restore(params))
+  ipcMain.handle('project:recovery:export', (_event, params) => recovery.export(params))
 
   ipcMain.handle('project:list', async () => listProjects())
 

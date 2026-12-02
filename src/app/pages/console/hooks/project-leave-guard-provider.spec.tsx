@@ -19,11 +19,13 @@ const state = vi.hoisted(() => ({
 }));
 const saveProject = vi.hoisted(() => vi.fn(async () => state.saveOk));
 const handleSaveAll = vi.hoisted(() => vi.fn(() => state.saveAll));
+const discardRecovery = vi.hoisted(() => vi.fn(async (_onSwitch?: boolean) => {}));
 
 vi.mock("@/app/project/use-project", () => ({
   useProject: () => ({
     currentProject: { name: "演唱会", document: {} },
     isDirty: state.isDirty,
+    discardProjectRecovery: discardRecovery,
   }),
 }));
 vi.mock("@/app/project/project-motion-readiness", () => ({
@@ -104,6 +106,7 @@ describe("ProjectLeaveGuardProvider", () => {
     state.cards = [];
     saveProject.mockClear();
     handleSaveAll.mockClear();
+    discardRecovery.mockClear();
   });
   afterEach(() => {
     cleanup();
@@ -130,6 +133,15 @@ describe("ProjectLeaveGuardProvider", () => {
     fireEvent.click(screen.getByRole("button", { name: "不保存" }));
     await expect(discarded).resolves.toBe(true);
     expect(saveProject).not.toHaveBeenCalled();
+    expect(discardRecovery).toHaveBeenCalledWith(true);
+  });
+
+  it("discards a recovery point immediately when the user confirms closing the project", async () => {
+    renderGuard();
+    const result = ask("close");
+    fireEvent.click(screen.getByRole("button", { name: "不保存" }));
+    await expect(result).resolves.toBe(true);
+    expect(discardRecovery).toHaveBeenCalledWith(false);
   });
 
   it("saves the action drafts and the project file before leaving", async () => {

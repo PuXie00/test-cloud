@@ -55,8 +55,9 @@ const formatDisplayTime = (iso: string): string => {
 export const historyToVersionEntries = (entries: HistoryEntry[]): ProjectVersionEntry[] =>
   entries.map((entry) => ({
     version: entry.label,
-    date: entry.createdAt.slice(0, 10),
+    date: entry.kind === "manual" ? formatDisplayTime(entry.createdAt) : entry.createdAt.slice(0, 10),
     historyId: entry.id,
+    ...(entry.kind ? { kind: entry.kind, draftCount: entry.draftCount } : {}),
   }));
 
 export const summaryToRecord = (
@@ -88,6 +89,7 @@ export const summaryToRecord = (
   formatVersion: summary.formatVersion,
   compat: summary.compat,
   compatMessage: summary.compatMessage,
+  canRecover: summary.hasRecovery,
 });
 
 export const toDocumentLike = (doc: ProjectDocument): ProjectDocumentLike =>

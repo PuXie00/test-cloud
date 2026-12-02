@@ -46,6 +46,16 @@ describe("AppMenuPanel 按权限隐藏", () => {
     expect(onSwitchUser).toHaveBeenCalledTimes(1);
   });
 
+  it("工程菜单分别提供手动备份和版本历史入口", () => {
+    const onProjectBackup = vi.fn();
+    const onVersionHistory = vi.fn();
+    render(<AppMenuPanel open onClose={vi.fn()} onProjectBackup={onProjectBackup} onVersionHistory={onVersionHistory} />);
+    fireEvent.click(screen.getByRole("button", { name: "手动备份" }));
+    fireEvent.click(screen.getByRole("button", { name: "版本历史" }));
+    expect(onProjectBackup).toHaveBeenCalledOnce();
+    expect(onVersionHistory).toHaveBeenCalledOnce();
+  });
+
   it("设备资产管理打开窗口并关闭菜单", () => {
     const onAssetManage = vi.fn();
     const onClose = vi.fn();

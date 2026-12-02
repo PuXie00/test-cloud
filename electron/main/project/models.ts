@@ -19,6 +19,8 @@ import {
 } from './model-assets'
 import { collectObjBundle } from './obj-bundle'
 import { getModelsDir, pathExists } from './paths'
+import { inFileQueue } from './durable-files'
+import { recoveryDir } from './recovery-assets'
 import { getCurrentProjectName, readProjectDocument } from './service'
 import type { ProjectResult } from './types'
 import { fail, ok } from './types'
@@ -218,22 +220,23 @@ export const importModel = async (
     const prepared = extWithoutDot(baseName) === 'obj' ? await prepareObjModel(sourcePath) : null
     if (prepared && !prepared.ok) return prepared
 
-    const modelsDir = await ensureModelsDir(project.data)
-    const existing = (await fs.readdir(modelsDir)).filter((name) => isAllowedModelFileName(name))
-    const fileName = allocateUniqueFileName(baseName, existing)
-    const destPath = path.join(modelsDir, fileName)
-    let sizeBytes = stat.size
-    if (prepared) {
-      // 附件先写：模型文件出现时附件已经齐了（热备、界面都按模型文件认）
-      await writeModelAssets(modelsDir, fileName, prepared.data.assets)
-      await fs.writeFile(destPath, prepared.data.data)
-      sizeBytes = prepared.data.assets.reduce((sum, asset) => sum + asset.data.byteLength, prepared.data.data.byteLength)
-    } else {
-      await fs.copyFile(sourcePath, destPath)
-    }
-    emitProjectFileEvent({ kind: 'model-import', projectName: project.data, fileName })
-
-    return ok({ ...toEntry(fileName, sizeBytes), missingAssets: prepared?.data.missingAssets ?? [] })
+    return await inFileQueue(recoveryDir(project.data), async () => {
+      const modelsDir = await ensureModelsDir(project.data)
+      const existing = (await fs.readdir(modelsDir)).filter((name) => isAllowedModelFileName(name))
+      const fileName = allocateUniqueFileName(baseName, existing)
+      const destPath = path.join(modelsDir, fileName)
+      let sizeBytes = stat.size
+      if (prepared) {
+        // 附件先写：模型文件出现时附件已经齐了（热备、界面都按模型文件认）
+        await writeModelAssets(modelsDir, fileName, prepared.data.assets)
+        await fs.writeFile(destPath, prepared.data.data)
+        sizeBytes = prepared.data.assets.reduce((sum, asset) => sum + asset.data.byteLength, prepared.data.data.byteLength)
+      } else {
+        await fs.copyFile(sourcePath, destPath)
+      }
+      emitProjectFileEvent({ kind: 'model-import', projectName: project.data, fileName })
+      return ok({ ...toEntry(fileName, sizeBytes), missingAssets: prepared?.data.missingAssets ?? [] })
+    })
   } catch (err) {
     return fail('MODELS_IMPORT_FAILED', err instanceof Error ? err.message : String(err))
   }
@@ -249,21 +252,18 @@ export const deleteModel = async (
     const modelId = normalizeModelId(params.modelId ?? '')
     if (!modelId) return fail('INVALID_MODEL_ID', '模型路径非法')
 
-    const refCount = await countModelReferences(project.data, modelId)
-    if (refCount > 0) {
-      return fail('IN_USE', `${refCount} 个物体正在使用`)
-    }
-
-    const fileName = modelId.slice(MODELS_PREFIX.length)
-    const modelsDir = getModelsDir(project.data)
-    const fullPath = path.join(modelsDir, fileName)
-    if (!(await pathExists(fullPath))) {
-      return fail('NOT_FOUND', `模型不存在: ${fileName}`)
-    }
-    await fs.unlink(fullPath)
-    await removeModelAssets(modelsDir, fileName)
-    emitProjectFileEvent({ kind: 'model-delete', projectName: project.data, fileName })
-    return ok(null)
+    return await inFileQueue(recoveryDir(project.data), async () => {
+      const refCount = await countModelReferences(project.data, modelId)
+      if (refCount > 0) return fail('IN_USE', `${refCount} 个物体正在使用`)
+      const fileName = modelId.slice(MODELS_PREFIX.length)
+      const modelsDir = getModelsDir(project.data)
+      const fullPath = path.join(modelsDir, fileName)
+      if (!(await pathExists(fullPath))) return fail('NOT_FOUND', `模型不存在: ${fileName}`)
+      await fs.unlink(fullPath)
+      await removeModelAssets(modelsDir, fileName)
+      emitProjectFileEvent({ kind: 'model-delete', projectName: project.data, fileName })
+      return ok(null)
+    })
   } catch (err) {
     return fail('MODELS_DELETE_FAILED', err instanceof Error ? err.message : String(err))
   }

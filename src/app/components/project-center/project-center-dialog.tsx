@@ -9,10 +9,11 @@ import { ProjectCenterScreen } from "./project-center-screen";
 type ProjectCenterDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  focusHistory?: boolean;
 };
 
 /** Console 内全屏工程管理弹窗（不跳转路由） */
-export const ProjectCenterDialog = ({ open, onOpenChange }: ProjectCenterDialogProps) => (
+export const ProjectCenterDialog = ({ open, onOpenChange, focusHistory }: ProjectCenterDialogProps) => (
   <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogPortal>
       <DialogOverlay className="bg-background" />
@@ -28,6 +29,7 @@ export const ProjectCenterDialog = ({ open, onOpenChange }: ProjectCenterDialogP
         <div className="flex h-full min-h-0 w-full flex-1 flex-col">
           <ProjectCenterScreen
             presentation="overlay"
+            focusHistory={focusHistory}
             onDismiss={() => onOpenChange(false)}
           />
         </div>

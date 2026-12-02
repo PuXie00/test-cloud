@@ -1,4 +1,5 @@
-import { Copy, Download, History, Loader2, Play, Trash2 } from "lucide-react";
+import { ArchiveRestore, Copy, Download, History, Loader2, PackagePlus, Play, Trash2 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { canOpenProject, formatVersionLabel } from "@/app/project/project-compat";
 import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
 
@@ -13,6 +14,9 @@ type ProjectDetailSidebarProps = {
   /** 当前打开的工程不可删，按钮保留并说明原因 */
   deleteDisabled?: boolean;
   onRestore?: (entry: ProjectVersionEntry) => void;
+  onBackup?: () => void;
+  busy?: boolean;
+  focusHistory?: boolean;
 };
 
 const ghostAction =
@@ -27,7 +31,16 @@ export const ProjectDetailSidebar = ({
   onDelete,
   deleteDisabled = false,
   onRestore,
+  onBackup,
+  busy = false,
+  focusHistory = false,
 }: ProjectDetailSidebarProps) => {
+  const historyHeading = useRef<HTMLHeadingElement>(null);
+  const hasProject = project !== null;
+  useEffect(() => {
+    if (focusHistory && hasProject) historyHeading.current?.focus();
+  }, [focusHistory, hasProject]);
+
   if (!project) {
     return (
       <aside className="flex w-[300px] shrink-0 flex-col overflow-y-auto border-l border-border bg-muted/30 p-6">
@@ -38,6 +51,7 @@ export const ProjectDetailSidebar = ({
 
   // 版本过高、读不了的工程不能打开 / 另存为；导出、删除、恢复历史版本照常
   const openable = canOpenProject(project);
+  const needsRecovery = !openable && project.canRecover;
 
   return (
     <aside className="custom-scrollbar flex w-[300px] shrink-0 flex-col gap-5 overflow-y-auto border-l border-border bg-muted/30 p-6">
@@ -79,7 +93,7 @@ export const ProjectDetailSidebar = ({
           }
         >
           {project.compatMessage}
-          {openable ? null : "。可以从下面的版本历史恢复成本软件能读的版本。"}
+          {!openable && !needsRecovery ? "。可以从下面的版本历史恢复成本软件能读的版本。" : null}
         </p>
       ) : null}
 
@@ -88,33 +102,35 @@ export const ProjectDetailSidebar = ({
           data-guide="project-center-open"
           type="button"
           onClick={onOpen}
-          disabled={project.status === "archived" || opening || !openable}
+          disabled={project.status === "archived" || opening || busy || (!openable && !needsRecovery)}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {opening ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          ) : needsRecovery ? (
+            <ArchiveRestore className="h-4 w-4" aria-hidden />
           ) : (
             <Play className="h-4 w-4" aria-hidden />
           )}
-          {opening ? "正在打开…" : "打开工程"}
+          {opening ? "正在打开…" : needsRecovery ? "恢复工程" : "打开工程"}
         </button>
         {onSaveAs && openable ? (
-          <button type="button" className={ghostAction} onClick={onSaveAs}>
+          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onSaveAs}>
             <Copy className="h-4 w-4" aria-hidden />
             另存为副本
           </button>
         ) : null}
         {onExport ? (
-          <button type="button" className={ghostAction} onClick={onExport}>
+          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onExport}>
             <Download className="h-4 w-4" aria-hidden />
-            导出备份
+            导出
           </button>
         ) : null}
         {onDelete ? (
           <button
             data-guide="project-center-delete"
             type="button"
-            disabled={deleteDisabled}
+            disabled={deleteDisabled || busy || opening}
             title={deleteDisabled ? "当前打开的工程不能删除" : undefined}
             className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent text-body-sm text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             onClick={() => {
@@ -131,7 +147,13 @@ export const ProjectDetailSidebar = ({
       <div>
         <div className="mb-2 flex items-center gap-2 text-label-caps text-muted-foreground">
           <History className="h-4 w-4" aria-hidden />
-          版本历史
+          <h3 ref={historyHeading} tabIndex={-1}>版本历史</h3>
+          {onBackup && openable && (
+            <button type="button" aria-label="手动备份" title="手动备份" disabled={busy || opening}
+              onClick={onBackup} className="ml-auto grid size-8 place-items-center rounded text-primary hover:bg-accent disabled:opacity-40">
+              <PackagePlus className="size-4" aria-hidden />
+            </button>
+          )}
         </div>
         {project.versionHistory.length === 0 ? (
           <p className="text-body-sm text-muted-foreground">暂无备份版本</p>
@@ -142,18 +164,22 @@ export const ProjectDetailSidebar = ({
                 key={entry.historyId ?? entry.version}
                 className="flex items-center justify-between rounded-md bg-card/80 px-3 py-2 font-mono text-mono-sm text-foreground"
               >
-                <span>
-                  {entry.version} · {entry.date}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="break-words text-body-sm">{entry.version}</div>
+                  <div className="mt-0.5 text-mono-sm tabular-nums text-muted-foreground">
+                    {entry.date}{entry.draftCount ? ` · ${entry.draftCount} 个草稿` : ""}
+                  </div>
+                </div>
                 {onRestore ? (
                   <button
                     type="button"
-                    className="text-primary hover:text-primary/80 disabled:opacity-40"
-                    disabled={!entry.historyId}
+                    className="grid size-8 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                    disabled={!entry.historyId || busy || opening}
                     onClick={() => onRestore(entry)}
                     aria-label={`恢复 ${entry.version}`}
+                    title="恢复此版本"
                   >
-                    恢复
+                    <ArchiveRestore className="size-4" aria-hidden />
                   </button>
                 ) : null}
               </li>
