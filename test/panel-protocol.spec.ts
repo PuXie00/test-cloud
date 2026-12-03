@@ -69,17 +69,18 @@ describe('按键板协议', () => {
     ]))
   })
 
-  it('默认校验命令字 0x06 和 32 个 ASCII 十六进制 MD5 字符', () => {
+  it('默认校验命令字 0x06 和 64 个 ASCII 十六进制 SHA-256 字符', () => {
     const env = { YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture' }
     const defaults = readBoardProfile(env)
-    expect(defaults).toMatchObject({ algorithm: 'md5', digest: 'hex' })
+    expect(defaults).toMatchObject({ algorithm: 'sha256', digest: 'hex' })
     const challenge = createBoardChallenge(defaults!)
-    const digest = createHash('md5').update(challenge.request.subarray(6)).update('test-fixture').digest('hex')
+    const digest = createHash('sha256').update(challenge.request.subarray(6)).update('test-fixture').digest('hex')
     const response = (payload: string | Buffer, command = 0x06) =>
       Buffer.concat([Buffer.from([command]), typeof payload === 'string' ? Buffer.from(payload, 'ascii') : payload])
 
     expect(challenge.verify(response(digest))).toBe(true)
     expect(challenge.verify(response(digest.toUpperCase()))).toBe(true)
+    expect(challenge.verify(response(digest.slice(0, 32)))).toBe(false)
     expect(challenge.verify(response(digest, 0x05))).toBe(false)
     expect(challenge.verify(response(Buffer.from(digest, 'hex')))).toBe(false)
     expect(challenge.verify(response(digest + '\r\n'))).toBe(false)

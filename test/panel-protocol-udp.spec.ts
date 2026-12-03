@@ -21,16 +21,18 @@ const send = (socket: Socket, data: Buffer, peer: RemoteInfo) => new Promise<voi
 const fixtureSecret = 'udp-test-fixture'
 const boards = [
   {
-    name: '默认 MD5 十六进制',
+    name: '默认 SHA-256 十六进制',
+    responseLength: 65,
     env: { YZ_PANEL_AUTH_CHALLENGE: 'digits8' },
     boardDigest(nonce: Buffer) {
       expect(nonce.toString('latin1')).toMatch(/^\d{8}$/)
-      const hex = createHash('md5').update(nonce).update(fixtureSecret).digest('hex')
+      const hex = createHash('sha256').update(nonce).update(fixtureSecret).digest('hex')
       return Buffer.from(hex, 'ascii')
     },
   },
   {
     name: '显式 SHA-256 二进制',
+    responseLength: 33,
     env: { YZ_PANEL_AUTH_CHALLENGE: 'raw8', YZ_PANEL_AUTH_ALGORITHM: 'sha256', YZ_PANEL_AUTH_DIGEST: 'binary' },
     boardDigest(nonce: Buffer) {
       return createHash('sha256').update(nonce).update(fixtureSecret).digest()
@@ -38,7 +40,7 @@ const boards = [
   },
 ]
 
-it.each(boards)('$name 回环授权、过滤来源/畸形帧、按键上报及 RGB 往返', async ({ env, boardDigest }) => {
+it.each(boards)('$name 回环授权、过滤来源/畸形帧、按键上报及 RGB 往返', async ({ env, boardDigest, responseLength }) => {
   const profile = readBoardProfile({ ...env, YZ_PANEL_AUTH_SECRET: fixtureSecret })
   expect(profile).not.toBeNull()
   const board = createSocket('udp4')
@@ -61,7 +63,7 @@ it.each(boards)('$name 回环授权、过滤来源/畸形帧、按键上报及 R
     expect(challenge.subarray(0, 6).toString()).toBe('check+')
     expect(challenge.length).toBe(14)
     const response = Buffer.concat([Buffer.from([0x06]), boardDigest(challenge.subarray(6))])
-    expect(response).toHaveLength(33)
+    expect(response).toHaveLength(responseLength)
     await send(board, response, peer)
     await wait(() => expect(packets.some(p => p.data.toString() === 'key+request')).toBe(true))
 
