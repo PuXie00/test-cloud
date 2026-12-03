@@ -253,6 +253,12 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   .channel-strip-heading > svg { width: 13px; }
 }
 @container (max-width: 97px) {
+  .channel-strip-heading { gap: 2px; padding-inline: 0; }
+  .channel-strip-number { min-width: 23px; font-size: 12px; }
+  .channel-state i { width: 4px; height: 4px; margin-right: 2px; }
+  .channel-strip-cues { padding-inline: 1px; }
+  .channel-current-cue { font-size: 12px; }
+  .channel-next-cue { gap: 2px; }
   .channel-cue-meta { font-size: 10px; }
   .channel-strip-instrument { grid-template-columns: 35px minmax(0, 1fr); }
   .channel-loop { gap: 2px; font-size: 10px; }
