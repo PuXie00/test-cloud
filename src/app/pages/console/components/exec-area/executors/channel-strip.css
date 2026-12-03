@@ -36,8 +36,7 @@
 .channel-strip {
   --phase-color: var(--muted-foreground);
   display: grid;
-  grid-template-rows: 40px 58px 44px minmax(0, 1fr) 40px;
-  container-type: inline-size;
+  grid-template-rows: 40px 64px 44px minmax(0, 1fr) 40px;
   min-width: 0;
   min-height: 0;
   padding: 0 4px 4px;
@@ -101,8 +100,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   flex: 1;
   min-width: 0;
   text-align: left;
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -126,9 +126,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   white-space: nowrap;
   text-overflow: ellipsis;
   text-align: left;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 18px;
+  line-height: 20px;
 }
 .channel-current-row .channel-current-cue:not(.text-primary) { color: var(--foreground); }
 .channel-current-cue:enabled:hover { color: var(--primary); }
@@ -137,8 +137,8 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   align-items: center;
   gap: 4px;
   margin-top: 3px;
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 13px;
+  line-height: 18px;
 }
 .channel-cue-time { padding: 1px 0; }
 .channel-cue-clock {
@@ -244,23 +244,3 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 .channel-strip-empty .channel-strip-heading { color: var(--muted-foreground); }
 .channel-strip-empty .channel-strip-number { background: transparent; color: var(--muted-foreground); }
 .channel-empty-mark { grid-row: 2 / -1; place-self: center; color: var(--border); }
-@container (max-width: 122px) {
-  .channel-main-key { font-size: 12px; }
-  .channel-main-key > svg { display: none; }
-}
-@container (max-width: 112px) {
-  .channel-strip-heading { gap: 3px; }
-  .channel-strip-heading > svg { width: 13px; }
-}
-@container (max-width: 97px) {
-  .channel-strip-heading { gap: 2px; padding-inline: 0; }
-  .channel-strip-number { min-width: 23px; font-size: 12px; }
-  .channel-state i { width: 4px; height: 4px; margin-right: 2px; }
-  .channel-strip-cues { padding-inline: 1px; }
-  .channel-current-cue { font-size: 12px; }
-  .channel-next-cue { gap: 2px; }
-  .channel-cue-meta { font-size: 10px; }
-  .channel-strip-instrument { grid-template-columns: 35px minmax(0, 1fr); }
-  .channel-loop { gap: 2px; font-size: 10px; }
-  .channel-loop > svg { width: 10px; }
-}
