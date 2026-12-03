@@ -21,21 +21,21 @@ const send = (socket: Socket, data: Buffer, peer: RemoteInfo) => new Promise<voi
 const fixtureSecret = 'udp-test-fixture'
 const boards = [
   {
-    name: '默认 SHA-256 十六进制',
-    responseLength: 65,
+    name: '默认 SHA-256 原始字节',
+    responseLength: 33,
     env: { YZ_PANEL_AUTH_CHALLENGE: 'digits8' },
     boardDigest(nonce: Buffer) {
       expect(nonce.toString('latin1')).toMatch(/^\d{8}$/)
-      const hex = createHash('sha256').update(nonce).update(fixtureSecret).digest('hex')
-      return Buffer.from(hex, 'ascii')
+      return createHash('sha256').update(nonce).update(fixtureSecret).digest()
     },
   },
   {
-    name: '显式 SHA-256 二进制',
-    responseLength: 33,
-    env: { YZ_PANEL_AUTH_CHALLENGE: 'raw8', YZ_PANEL_AUTH_ALGORITHM: 'sha256', YZ_PANEL_AUTH_DIGEST: 'binary' },
+    name: '显式 SHA-256 十六进制',
+    responseLength: 65,
+    env: { YZ_PANEL_AUTH_CHALLENGE: 'raw8', YZ_PANEL_AUTH_ALGORITHM: 'sha256', YZ_PANEL_AUTH_DIGEST: 'hex' },
     boardDigest(nonce: Buffer) {
-      return createHash('sha256').update(nonce).update(fixtureSecret).digest()
+      const hex = createHash('sha256').update(nonce).update(fixtureSecret).digest('hex')
+      return Buffer.from(hex, 'ascii')
     },
   },
 ]

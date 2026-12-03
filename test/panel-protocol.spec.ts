@@ -69,11 +69,30 @@ describe('按键板协议', () => {
     ]))
   })
 
-  it('默认校验命令字 0x06 和 64 个 ASCII 十六进制 SHA-256 字符', () => {
+  it('默认验证 0x06 加完整的 32 字节 SHA-256 原始摘要', () => {
     const env = { YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture' }
     const defaults = readBoardProfile(env)
-    expect(defaults).toMatchObject({ algorithm: 'sha256', digest: 'hex' })
+    expect(defaults).toMatchObject({ algorithm: 'sha256', digest: 'binary' })
     const challenge = createBoardChallenge(defaults!)
+    const digest = createHash('sha256').update(challenge.request.subarray(6)).update('test-fixture').digest()
+    const response = Buffer.concat([Buffer.from([0x06]), digest])
+    expect(response).toHaveLength(33)
+    expect(challenge.verify(response)).toBe(true)
+    expect(challenge.verify(response.subarray(0, 32))).toBe(false)
+    expect(challenge.verify(Buffer.concat([response, Buffer.from([0])]))).toBe(false)
+    expect(challenge.verify(Buffer.concat([Buffer.from([0x05]), digest]))).toBe(false)
+    const hex = Buffer.from(digest.toString('hex'), 'ascii')
+    expect(challenge.verify(Buffer.concat([Buffer.from([0x06]), hex]))).toBe(false)
+    expect(challenge.verify(Buffer.concat([Buffer.from([0x06]), hex.subarray(0, 32)]))).toBe(false)
+    response[32] ^= 0xff
+    expect(challenge.verify(response)).toBe(false)
+  })
+
+  it('显式选择 hex 时校验 64 个 ASCII 十六进制字符', () => {
+    const env = { YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture', YZ_PANEL_AUTH_DIGEST: 'hex' }
+    const configured = readBoardProfile(env)
+    expect(configured).toMatchObject({ algorithm: 'sha256', digest: 'hex' })
+    const challenge = createBoardChallenge(configured!)
     const digest = createHash('sha256').update(challenge.request.subarray(6)).update('test-fixture').digest('hex')
     const response = (payload: string | Buffer, command = 0x06) =>
       Buffer.concat([Buffer.from([command]), typeof payload === 'string' ? Buffer.from(payload, 'ascii') : payload])
