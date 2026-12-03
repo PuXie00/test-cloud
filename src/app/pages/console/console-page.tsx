@@ -176,15 +176,15 @@ const ConsoleContent = ({
               <DevicesRightPanel activeTab={devicesRightTab} onTabChange={onDevicesTabChange} />
             )}
           </div>
-          {isControl && rightPanelVisible && (
-            <RightTabPanel className="w-70 max-w-[40%] shrink-0" />
-          )}
         </div>
 
         {isControl && <ExecArea className="h-[clamp(344px,40vh,384px)] shrink-0" />}
         {isSequences && <EditorDock />}
       </section>
 
+      {isControl && rightPanelVisible && (
+        <RightTabPanel className="w-70 max-w-[40%] shrink-0" />
+      )}
       {isSequences && <ActionBuilderRightSidebar />}
     </>
   );

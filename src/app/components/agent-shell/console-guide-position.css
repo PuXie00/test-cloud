@@ -6,7 +6,7 @@
 body:has([data-guide="console-action-faders"]) .pando-workbench-pet:not([data-user-positioned]) {
   position-anchor: --console-faders;
   top: anchor(top);
-  right: 12px;
+  right: calc(anchor(right) + 8px);
   left: auto;
   transform: translateY(calc(-100% - 8px)) !important;
 }
