@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { UpdatePackageStore } from '../electron/main/update/package-store'
 import { compareVersions, isValidVersion } from '../shared/update/version'
-import { parseUpdateLatest, UPDATE_PRODUCT } from '../shared/update/types'
+import { latestFileName, parseUpdateLatest, THREE_SCREEN_UPDATE_PRODUCT, UPDATE_PRODUCT } from '../shared/update/types'
 // @ts-expect-error 发版脚本是 .mjs，没有类型
 import * as tool from '../scripts/update-package.mjs'
 
@@ -156,6 +156,21 @@ describe('update package', () => {
   it('rejects packages for another product', async () => {
     const { packagePath } = await pack('1.2.0', { product: 'other-app' })
     expect(await store.importPackage(packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+  })
+
+  it('keeps single- and three-screen updates separate, including same-version packages', async () => {
+    const tripleInstaller = path.join(tmp, 'yzapp-three-screen_1.2.0.exe')
+    await fs.copyFile(installer, tripleInstaller)
+    const single = await pack('1.2.0')
+    const triple = await pack('1.2.0', { installer: tripleInstaller })
+    const target = { ...WIN_X64, product: THREE_SCREEN_UPDATE_PRODUCT }
+    const tripleStore = new UpdatePackageStore(path.join(tmp, 'three-screen'), keys.publicKeyPem, target.product, target)
+    expect(path.basename(triple.latestPath)).toBe(latestFileName(target))
+    expect(triple.latestPath).not.toBe(single.latestPath)
+    expect(triple.packagePath).not.toBe(single.packagePath)
+    expect(await tripleStore.importPackage(single.packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+    expect(await store.importPackage(triple.packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+    expect(await tripleStore.importPackage(triple.packagePath)).toMatchObject({ ok: true, data: { product: target.product } })
   })
 
   it('rejects files that are not packages', async () => {

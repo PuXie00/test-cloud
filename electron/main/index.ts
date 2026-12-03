@@ -1,5 +1,5 @@
 import './app-env'
-import { app, BrowserWindow, Menu, shell } from 'electron'
+import { app, BrowserWindow, Menu } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -18,6 +18,7 @@ import { shutdownAiAgent, startAiAgent } from './ai-agent'
 import { startRendererServer, stopRendererServer } from './renderer-server'
 import { registerUpdateHandlers, reportLastInstallOnStartup } from './update/index'
 import { registerHaHandlers, shutdownHa } from './ha'
+import { attachDisplayWindows } from './display-windows'
 
 const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -93,6 +94,7 @@ async function createWindow() {
   win.setMenuBarVisibility(false)
   attachAiBridgeWindow(win)
   attachCloseGuard(win)
+  attachDisplayWindows(win)
 
   // ── 渲染进程崩溃 / 白屏自动恢复 ──
   // const reloadPage = () => {
@@ -132,12 +134,6 @@ async function createWindow() {
         showMainWindow()
       }, 800)
     }
-  })
-
-  // Make all links open with the browser, not with the application
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https:')) shell.openExternal(url)
-    return { action: 'deny' }
   })
 
 }

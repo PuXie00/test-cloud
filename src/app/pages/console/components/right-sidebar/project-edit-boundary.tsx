@@ -11,6 +11,7 @@ import {
 } from "react";
 import { isEditableHistoryTarget } from "@/app/project/project-history-shortcuts";
 import { useProject } from "@/app/project/use-project";
+import { targetWindow } from "@/app/display/target-window";
 
 export type ProjectEditBoundaryProps = {
   ownerPrefix: string;
@@ -27,7 +28,7 @@ const resolveNumericOwner = (
   ownerPrefix: string,
   target: EventTarget | null,
 ): string | null => {
-  if (!(target instanceof Element)) {
+  if (!(target instanceof targetWindow(target).Element)) {
     return null;
   }
   const numeric = target.closest<HTMLElement>(
@@ -43,7 +44,7 @@ const resolveFocusOwner = (
   ownerPrefix: string,
   target: EventTarget | null,
 ): string | null => {
-  if (!isEditableHistoryTarget(target) || !(target instanceof HTMLElement)) {
+  if (!isEditableHistoryTarget(target) || !(target instanceof targetWindow(target).HTMLElement)) {
     return null;
   }
   if (target.hasAttribute("data-history-draft")) return null;
@@ -58,7 +59,7 @@ const isInsideNextNumeric = (
   focused: HTMLElement,
   nextTarget: EventTarget | null,
 ): boolean => {
-  if (!(nextTarget instanceof Element)) {
+  if (!(nextTarget instanceof targetWindow(nextTarget).Element)) {
     return false;
   }
   const nextNumeric = nextTarget.closest<HTMLElement>(
@@ -97,8 +98,8 @@ export const ProjectEditBoundary = ({
    * Never blur the control that is about to receive the gesture.
    */
   const flushFocusedEditable = (nextTarget: EventTarget | null) => {
-    const focused = document.activeElement;
-    if (!(focused instanceof HTMLElement)) {
+    const focused = rootRef.current?.ownerDocument.activeElement;
+    if (!(focused instanceof targetWindow(focused).HTMLElement)) {
       return;
     }
     if (!isEditableHistoryTarget(focused)) {
@@ -111,7 +112,7 @@ export const ProjectEditBoundary = ({
     if (isInsideNextNumeric(focused, nextTarget)) {
       return;
     }
-    if (nextTarget instanceof Node) {
+    if (nextTarget instanceof targetWindow(nextTarget).Node) {
       if (focused === nextTarget || focused.contains(nextTarget)) {
         return;
       }
@@ -196,13 +197,14 @@ export const ProjectEditBoundary = ({
       sessionRef.current = null;
     };
 
-    window.addEventListener("pointerup", settlePointerUp);
-    window.addEventListener("mouseup", settlePointerUp);
-    window.addEventListener("pointercancel", settlePointerCancel);
+    const view = targetWindow(rootRef.current);
+    view.addEventListener("pointerup", settlePointerUp);
+    view.addEventListener("mouseup", settlePointerUp);
+    view.addEventListener("pointercancel", settlePointerCancel);
     return () => {
-      window.removeEventListener("pointerup", settlePointerUp);
-      window.removeEventListener("mouseup", settlePointerUp);
-      window.removeEventListener("pointercancel", settlePointerCancel);
+      view.removeEventListener("pointerup", settlePointerUp);
+      view.removeEventListener("mouseup", settlePointerUp);
+      view.removeEventListener("pointercancel", settlePointerCancel);
     };
   }, []);
 
@@ -231,7 +233,7 @@ export const ProjectEditBoundary = ({
     if (sessionRef.current) {
       return;
     }
-    if (event.target !== document.activeElement) {
+    if (event.target !== event.currentTarget.ownerDocument.activeElement) {
       return;
     }
     if (!isEditableHistoryTarget(event.target)) {

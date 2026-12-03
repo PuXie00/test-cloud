@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { formatTime, msToPx } from "./timeline-data";
@@ -50,11 +51,13 @@ const useSelectHandlers = (
  * 拖到时间区边上视图自己滚：shiftMs 是滚过的时间，加到位移上块才跟着指针
  */
 const attachPointerDrag = (
-  startX: number,
+  event: PointerEvent,
   beginEdgeScroll: EdgeScrollBegin,
   onDragMove: (dx: number, shiftMs: number) => void,
   onDragEnd: () => void,
 ) => {
+  const view = targetWindow(event.currentTarget);
+  const startX = event.clientX;
   let moved = false;
   let lastClientX = startX;
   const handleMove = (moveEvent: Pick<globalThis.PointerEvent, "clientX">) => {
@@ -65,23 +68,23 @@ const attachPointerDrag = (
     onDragMove(dx, edgeScroll.shiftMs());
   };
   const handleUp = () => {
-    window.removeEventListener("pointermove", handleMove);
-    window.removeEventListener("pointerup", handleUp);
-    window.removeEventListener("pointercancel", handleUp);
-    window.removeEventListener("blur", handleUp);
+    view.removeEventListener("pointermove", handleMove);
+    view.removeEventListener("pointerup", handleUp);
+    view.removeEventListener("pointercancel", handleUp);
+    view.removeEventListener("blur", handleUp);
     edgeScroll.end();
     if (!moved) return;
     onDragEnd();
   };
-  window.addEventListener("pointermove", handleMove);
-  window.addEventListener("pointerup", handleUp);
-  window.addEventListener("pointercancel", handleUp);
-  window.addEventListener("blur", handleUp);
+  view.addEventListener("pointermove", handleMove);
+  view.addEventListener("pointerup", handleUp);
+  view.addEventListener("pointercancel", handleUp);
+  view.addEventListener("blur", handleUp);
   const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
 };
 
 const attachTimeDrag = (
-  startX: number,
+  event: PointerEvent,
   beginEdgeScroll: EdgeScrollBegin,
   initialAtMs: number,
   pxPerSecond: number,
@@ -90,7 +93,7 @@ const attachTimeDrag = (
   onMoveEnd?: () => void,
 ) => {
   attachPointerDrag(
-    startX,
+    event,
     beginEdgeScroll,
     (dx, shiftMs) => {
       const deltaMs = Math.round((dx / pxPerSecond) * 1000) + shiftMs;
@@ -150,7 +153,7 @@ export const PresetProjection = ({
       if (event.button !== 0) return;
       event.stopPropagation();
       dragClick.pressStarted();
-      attachTimeDrag(event.clientX, beginEdgeScroll, atMs, pxPerSecond, onMove, handleDragKind, onMoveEnd);
+      attachTimeDrag(event, beginEdgeScroll, atMs, pxPerSecond, onMove, handleDragKind, onMoveEnd);
     };
 
     return (
@@ -204,7 +207,7 @@ export const PresetProjection = ({
     if (event.button !== 0) return;
     event.stopPropagation();
     dragClick.pressStarted();
-    attachTimeDrag(event.clientX, beginEdgeScroll, startMs, pxPerSecond, onMove, handleDragKind, onMoveEnd);
+    attachTimeDrag(event, beginEdgeScroll, startMs, pxPerSecond, onMove, handleDragKind, onMoveEnd);
   };
 
   const handleResizePointerDown =
@@ -217,7 +220,7 @@ export const PresetProjection = ({
       const initialStart = startMs;
       const initialEnd = endMs;
       attachPointerDrag(
-        event.clientX,
+        event,
         beginEdgeScroll,
         (dx, shiftMs) => {
           const deltaMs = Math.round((dx / pxPerSecond) * 1000) + shiftMs;

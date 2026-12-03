@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { targetWindow } from "@/app/display/target-window";
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
@@ -207,11 +208,12 @@ export const FaderSlot = ({
   };
 
   const groupProps = {
+    "data-executor-channel": slot.index,
     role: "group",
     "aria-label": [slot.label, slot.channelNote].filter(Boolean).join(" "),
     onDragOver: handleDragOver,
     onDragLeave: (event: React.DragEvent) => {
-      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropOver(false);
+      if (!(event.relatedTarget instanceof targetWindow(event.currentTarget).Node && event.currentTarget.contains(event.relatedTarget))) setDropOver(false);
     },
     onDrop: handleDrop,
   };

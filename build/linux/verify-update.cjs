@@ -14,6 +14,8 @@ const path = require('node:path')
 
 /** 同 shared/update/types.ts 的 UPDATE_PRODUCT */
 const PRODUCT = 'yzapp'
+const editionFile = path.join(__dirname, 'three-screen-product')
+const installedProduct = fs.existsSync(editionFile) ? fs.readFileSync(editionFile, 'utf8').trim() : PRODUCT
 /** 同 scripts/update-package.mjs 读公钥的写法 */
 const KEY_CONST_RE = /export const UPDATE_SIGNING_PUBLIC_KEY = (?:'([^']*)'|`([^`]*)`)/
 const DEB_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+~-]{0,199}\.deb$/
@@ -96,7 +98,7 @@ const verify = (srcDir, workDir) => {
 
   const manifest = JSON.parse(manifestBytes.toString('utf8'))
   check(manifest && manifest.format === 1, '升级包格式不认识')
-  check(manifest.product === PRODUCT, `这是 ${manifest.product} 的升级包，不是 ${PRODUCT}`)
+  check(manifest.product === installedProduct, `升级包产品是 ${manifest.product}，本机是 ${installedProduct}`)
   check(
     manifest.platform === 'linux' && manifest.arch === process.arch,
     `这是 ${manifest.platform} ${manifest.arch} 的升级包，本机是 linux ${process.arch}`,

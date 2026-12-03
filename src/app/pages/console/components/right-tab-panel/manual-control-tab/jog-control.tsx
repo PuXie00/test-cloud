@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useDisplayDocument } from "@/app/display/display-document";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Checkbox } from "@/app/components/ui/checkbox";
@@ -40,6 +41,7 @@ type AxisJogParams = {
 };
 
 type JogHoldSnapshot = {
+  pointerId: number;
   deviceIds: number[];
   dimKey: string;
   useDefaultSpeed: boolean;
@@ -60,8 +62,8 @@ const axisFor = (dim: DimensionDescriptor): VirtualAxisId =>
 type JogButtonsProps = {
   dimKey: string;
   disabled: boolean;
-  onJogStart: (dimKey: string, dir: 1 | -1) => void;
-  onJogStop: (dimKey: string) => void;
+  onJogStart: (dimKey: string, dir: 1 | -1, pointerId: number) => void;
+  onJogStop: (dimKey: string, pointerId: number) => void;
 };
 
 const jogButtonClass =
@@ -72,10 +74,11 @@ const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps
     <button
       type="button"
       aria-label="负向点动"
-      onPointerDown={() => onJogStart(dimKey, -1)}
-      onPointerUp={() => onJogStop(dimKey)}
-      onPointerCancel={() => onJogStop(dimKey)}
-      onPointerLeave={() => onJogStop(dimKey)}
+      onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, -1, event.pointerId); }}
+      onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
+      onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
+      onPointerLeave={(event) => onJogStop(dimKey, event.pointerId)}
+      onLostPointerCapture={(event) => onJogStop(dimKey, event.pointerId)}
       disabled={disabled}
       className={jogButtonClass}
     >
@@ -84,10 +87,11 @@ const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps
     <button
       type="button"
       aria-label="正向点动"
-      onPointerDown={() => onJogStart(dimKey, 1)}
-      onPointerUp={() => onJogStop(dimKey)}
-      onPointerCancel={() => onJogStop(dimKey)}
-      onPointerLeave={() => onJogStop(dimKey)}
+      onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, 1, event.pointerId); }}
+      onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
+      onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
+      onPointerLeave={(event) => onJogStop(dimKey, event.pointerId)}
+      onLostPointerCapture={(event) => onJogStop(dimKey, event.pointerId)}
       disabled={disabled}
       className={jogButtonClass}
     >
@@ -103,6 +107,7 @@ export const JogControl = ({
   objectIds,
 }: JogControlProps) => {
   const { persistManualJog } = useProject();
+  const hostDocument = useDisplayDocument();
   const document = useProjectDocument();
   const dimensionKey = dimensions.map((dim) => dim.key).join(",");
 
@@ -161,11 +166,13 @@ export const JogControl = ({
     );
   }, []);
 
-  const handleJogStart = (dimKey: string, dir: 1 | -1) => {
+  const handleJogStart = (dimKey: string, dir: 1 | -1, pointerId: number) => {
+    if (disabled || jogHoldRef.current) return;
     const dim = dimensions.find((item) => item.key === dimKey);
     if (!dim) return;
     const params = draft[dimKey] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
     const snapshot: JogHoldSnapshot = {
+      pointerId,
       deviceIds: deviceIdsForAxis(axisFor(dim)),
       dimKey,
       useDefaultSpeed,
@@ -181,24 +188,27 @@ export const JogControl = ({
     );
   };
 
-  const handleJogStop = (dimKey: string) => {
-    if (jogHoldRef.current?.dimKey !== dimKey) return;
+  const handleJogStop = (dimKey: string, pointerId: number) => {
+    if (jogHoldRef.current?.dimKey !== dimKey || jogHoldRef.current.pointerId !== pointerId) return;
     stopHoldingJog();
   };
 
   useEffect(() => {
     const onBlurOrHide = () => stopHoldingJog();
-    window.addEventListener("blur", onBlurOrHide);
+    const host = hostDocument.defaultView;
+    host?.addEventListener("blur", onBlurOrHide);
+    host?.addEventListener("pagehide", onBlurOrHide);
     const onVisibilityChange = () => {
-      if (globalThis.document.visibilityState === "hidden") onBlurOrHide();
+      if (hostDocument.visibilityState === "hidden") onBlurOrHide();
     };
-    globalThis.document.addEventListener("visibilitychange", onVisibilityChange);
+    hostDocument.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.removeEventListener("blur", onBlurOrHide);
-      globalThis.document.removeEventListener("visibilitychange", onVisibilityChange);
+      host?.removeEventListener("blur", onBlurOrHide);
+      host?.removeEventListener("pagehide", onBlurOrHide);
+      hostDocument.removeEventListener("visibilitychange", onVisibilityChange);
       stopHoldingJog();
     };
-  }, [stopHoldingJog]);
+  }, [hostDocument, stopHoldingJog]);
 
   // 点动中物体变为不可操作（如离线）时按钮会被禁用、收不到松开，主动停下
   useEffect(() => {

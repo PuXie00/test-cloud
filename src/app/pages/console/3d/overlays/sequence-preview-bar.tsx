@@ -1,6 +1,8 @@
 import { useEffect, type PointerEvent as ReactPointerEvent } from "react";
 import { Pause, Play, RotateCcw, X } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
+import { targetWindow } from "@/app/display/target-window";
+import { useDisplayDocument } from "@/app/display/display-document";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { PREVIEW_MULTIPLIERS } from "../../hooks/sequence-preview-context";
 import { formatExecTime } from "../../hooks/sequence-run-status";
@@ -14,7 +16,7 @@ const stopPointer = (event: ReactPointerEvent) => {
 };
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof targetWindow(target).HTMLElement)) return false;
   const tagName = target.tagName;
   return tagName === "INPUT" || tagName === "TEXTAREA" || target.isContentEditable;
 };
@@ -34,6 +36,7 @@ const PreviewSegments = ({ timeline }: { timeline: PreviewTimeline }) => {
 };
 
 export const SequencePreviewBar = () => {
+  const host = useDisplayDocument().defaultView;
   const {
     cursorMs,
     totalMs,
@@ -84,9 +87,9 @@ export const SequencePreviewBar = () => {
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cursorMs, totalMs, isPlaying, play, pause, stopPreview, setCursorMs]);
+    host?.addEventListener("keydown", onKeyDown);
+    return () => host?.removeEventListener("keydown", onKeyDown);
+  }, [host, cursorMs, totalMs, isPlaying, play, pause, stopPreview, setCursorMs]);
 
   return (
     <div

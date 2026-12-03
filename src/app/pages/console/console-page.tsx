@@ -69,6 +69,8 @@ import { HaProjectSyncProvider } from "@/app/hot-standby/ha-project-sync-provide
 import { HaStatusSync } from "@/app/hot-standby/ha-status-sync";
 import { ControlLayoutProvider, useControlLayout } from "./hooks/use-control-layout";
 import { useEmptyProjectWizardEntry } from "./hooks/use-empty-project-wizard-entry";
+import { useConsoleDisplays } from "@/app/display/console-displays";
+import { TripleConsoleContent } from "./components/triple-display/triple-console-content";
 
 /**
  * 任务卡里 PLC 没上报的信息（名称、时长、方向等）从当前工程的序列和执行槽取；
@@ -155,10 +157,20 @@ const ConsoleContent = ({
   onDevicesTabChange,
 }: ConsoleContentProps) => {
   const { monitorPanelVisible, rightPanelVisible } = useControlLayout();
+  const { isTriple } = useConsoleDisplays();
 
   const isControl = activeNav === "control";
   const isDevices = activeNav === "devices" && !isShow;
   const isSequences = activeNav === "sequences" && !isShow;
+
+  if (isTriple) {
+    return <TripleConsoleContent
+      activeNav={isShow ? "control" : activeNav}
+      isShow={isShow}
+      devicesTab={devicesRightTab}
+      onDevicesTabChange={onDevicesTabChange}
+    />;
+  }
 
   return (
     <>

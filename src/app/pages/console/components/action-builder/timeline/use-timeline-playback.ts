@@ -1,3 +1,4 @@
+import { useDisplayDocument } from "@/app/display/display-document";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { advancePreviewCursor } from "../../../hooks/sequence-preview";
 
@@ -14,6 +15,7 @@ export const useTimelinePlayback = ({
   onCursorMs,
   pauseKey,
 }: TimelinePlaybackArgs) => {
+  const view = useDisplayDocument().defaultView ?? window;
   const [isPlaying, setIsPlaying] = useState(false);
   const cursorMsRef = useRef(cursorMs);
   const totalMsRef = useRef(totalMs);
@@ -51,7 +53,7 @@ export const useTimelinePlayback = ({
   useEffect(() => {
     if (!isPlaying) return;
     let raf = 0;
-    let last = performance.now();
+    let last = view.performance.now();
     const tick = (now: number) => {
       const advanced = advancePreviewCursor({
         cursorMs: cursorMsRef.current,
@@ -68,13 +70,13 @@ export const useTimelinePlayback = ({
         setIsPlaying(false);
         return;
       }
-      raf = requestAnimationFrame(tick);
+      raf = view.requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    raf = view.requestAnimationFrame(tick);
     return () => {
-      cancelAnimationFrame(raf);
+      view.cancelAnimationFrame(raf);
     };
-  }, [isPlaying]);
+  }, [isPlaying, view]);
 
   return { isPlaying, play, pause, toggle };
 };

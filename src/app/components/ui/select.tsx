@@ -4,6 +4,7 @@ import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { cn } from "./utils";
+import { useDisplayPortalContainer } from "@/app/display/display-document";
 import { controlClass, controlItemClass } from "@/app/components/ui/forms/form-tokens";
 
 export type SelectOption = {
@@ -108,7 +109,7 @@ function SelectContent({
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={useDisplayPortalContainer()}>
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(

@@ -9,11 +9,13 @@ import {
 } from "@/app/components/ui/select";
 import { SettingsFieldRow } from "../settings-field-row";
 import { SettingsSection } from "../settings-section";
+import { DisplaySettings } from "./display-settings";
 
 /** 本机界面设置；显示单位跟着用户走，在「用户」页 */
 export const InterfaceSettingsPanel = () => {
   return (
     <div className="flex max-w-2xl flex-col gap-8">
+      <DisplaySettings />
       <SettingsSection title="界面设置">
         <SettingsFieldRow label="语言选择">
           <Select defaultValue="zh-cn">

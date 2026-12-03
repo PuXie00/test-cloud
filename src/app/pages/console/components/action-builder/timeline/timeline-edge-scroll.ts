@@ -1,3 +1,4 @@
+import { useDisplayDocument } from "@/app/display/display-document";
 import { createContext, useCallback, useContext, useEffect, useRef } from "react";
 import { pxToMs } from "./timeline-data";
 import { clampViewStartMs } from "./timeline-view-extent";
@@ -37,13 +38,13 @@ export const useTimelineEdgeScroll = (): EdgeScrollBegin => {
   return begin ?? (() => NO_SESSION);
 };
 
-const scheduleFrame = (callback: () => void): (() => void) => {
-  if (typeof window.requestAnimationFrame === "function") {
-    const id = window.requestAnimationFrame(callback);
-    return () => window.cancelAnimationFrame(id);
+const scheduleFrame = (view: Window, callback: () => void): (() => void) => {
+  if (typeof view.requestAnimationFrame === "function") {
+    const id = view.requestAnimationFrame(callback);
+    return () => view.cancelAnimationFrame(id);
   }
-  const id = window.setTimeout(callback, 16);
-  return () => window.clearTimeout(id);
+  const id = view.setTimeout(callback, 16);
+  return () => view.clearTimeout(id);
 };
 
 /**
@@ -56,6 +57,7 @@ export const useEdgeScrollController = (input: {
   setViewStartMs: (ms: number) => void;
   pxPerSecond: number;
 }): EdgeScrollBegin => {
+  const view = useDisplayDocument().defaultView ?? window;
   const inputRef = useRef(input);
   inputRef.current = input;
   const activeRef = useRef(new Set<() => void>());
@@ -64,7 +66,7 @@ export const useEdgeScrollController = (input: {
     () => () => {
       for (const end of [...activeRef.current]) end();
     },
-    [],
+    [view],
   );
 
   return useCallback((onScroll?: () => void) => {
@@ -89,7 +91,7 @@ export const useEdgeScrollController = (input: {
       }
       // 到了最左边还往左：不再滚，指针往回移时再开始
       if (next === current && stepPx < 0) return;
-      cancelFrame = scheduleFrame(tick);
+      cancelFrame = scheduleFrame(view, tick);
     };
 
     // 下一帧再滚：这一下移动先由拖动自己处理完，滚了之后 onScroll 再按新视图重算
@@ -97,7 +99,7 @@ export const useEdgeScrollController = (input: {
       clientX = event.clientX;
       if (cancelFrame !== null || ended) return;
       const bounds = inputRef.current.getBounds();
-      if (bounds && edgeScrollStepPx(clientX, bounds) !== 0) cancelFrame = scheduleFrame(tick);
+      if (bounds && edgeScrollStepPx(clientX, bounds) !== 0) cancelFrame = scheduleFrame(view, tick);
     };
 
     const end = () => {
@@ -105,16 +107,18 @@ export const useEdgeScrollController = (input: {
       ended = true;
       cancelFrame?.();
       cancelFrame = null;
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", end);
+      view.removeEventListener("pointercancel", end);
+      view.removeEventListener("blur", end);
       activeRef.current.delete(end);
     };
 
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", end);
+    view.addEventListener("pointercancel", end);
+    view.addEventListener("blur", end);
     activeRef.current.add(end);
     return { shiftMs: () => shiftMs, end };
-  }, []);
+  }, [view]);
 };

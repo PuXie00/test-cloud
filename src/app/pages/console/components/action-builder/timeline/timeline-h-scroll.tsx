@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
   TIMELINE_H_SCROLL_HEIGHT_PX,
@@ -24,10 +25,11 @@ export const TimelineHScroll = ({
 
   useEffect(() => {
     const el = trackRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    const Observer = el?.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (!el || !Observer) return;
     const update = () => setTrackWidthPx(el.clientWidth);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new Observer(update);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -40,6 +42,7 @@ export const TimelineHScroll = ({
   });
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const view = targetWindow(event.currentTarget);
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -49,7 +52,7 @@ export const TimelineHScroll = ({
     const width = track.clientWidth || rect.width;
     const target = event.target;
     const clickedThumb =
-      target instanceof Element && target.closest("[data-testid='timeline-h-scroll-thumb']");
+      target instanceof view.Element && target.closest("[data-testid='timeline-h-scroll-thumb']");
 
     if (!clickedThumb) {
       onViewStartChange(
@@ -78,11 +81,15 @@ export const TimelineHScroll = ({
       );
     };
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
   };
 
   return (

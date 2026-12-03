@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { TimelineMarker } from "@/app/project/action-sequence/types";
@@ -52,6 +53,7 @@ const MarkerFlag = ({
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    const view = targetWindow(event.currentTarget);
     if (event.button !== 0) return;
     event.stopPropagation();
     dragClick.pressStarted();
@@ -68,20 +70,20 @@ const MarkerFlag = ({
       onMove(Math.max(0, initialAtMs + Math.round((dx / pxPerSecond) * 1000) + edgeScroll.shiftMs()));
     };
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
-      window.removeEventListener("blur", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (!moved) return;
       setDragging(false);
       dragClick.dragEnded();
       onMoveEnd();
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
-    window.addEventListener("blur", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
     const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
   };
 

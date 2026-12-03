@@ -1,3 +1,4 @@
+import { useDisplayDocument } from "@/app/display/display-document";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type {
@@ -260,6 +261,7 @@ export const TimelineEditor = ({
   onOpenSequence,
   onDropSequence,
 }: TimelineEditorProps) => {
+  const view = useDisplayDocument().defaultView ?? window;
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const labelNamesRef = useRef<HTMLDivElement>(null);
@@ -304,19 +306,19 @@ export const TimelineEditor = ({
       altHeldRef.current = event.altKey;
     };
     const clearIndicator = () => setSnapIndicatorMs(null);
-    window.addEventListener("pointerdown", track, { capture: true });
-    window.addEventListener("pointermove", track, { capture: true });
-    window.addEventListener("keydown", track, { capture: true });
-    window.addEventListener("keyup", track, { capture: true });
-    window.addEventListener("pointerup", clearIndicator);
+    view.addEventListener("pointerdown", track, { capture: true });
+    view.addEventListener("pointermove", track, { capture: true });
+    view.addEventListener("keydown", track, { capture: true });
+    view.addEventListener("keyup", track, { capture: true });
+    view.addEventListener("pointerup", clearIndicator);
     return () => {
-      window.removeEventListener("pointerdown", track, { capture: true });
-      window.removeEventListener("pointermove", track, { capture: true });
-      window.removeEventListener("keydown", track, { capture: true });
-      window.removeEventListener("keyup", track, { capture: true });
-      window.removeEventListener("pointerup", clearIndicator);
+      view.removeEventListener("pointerdown", track, { capture: true });
+      view.removeEventListener("pointermove", track, { capture: true });
+      view.removeEventListener("keydown", track, { capture: true });
+      view.removeEventListener("keyup", track, { capture: true });
+      view.removeEventListener("pointerup", clearIndicator);
     };
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     setViewStart(0);
@@ -324,20 +326,22 @@ export const TimelineEditor = ({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    const Observer = el?.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (!el || !Observer) return;
     const update = () => setViewportWidth(el.clientWidth);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new Observer(update);
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
     const el = curvesRef.current;
-    if (!curveMode || !el || typeof ResizeObserver === "undefined") return;
+    const Observer = el?.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (!curveMode || !el || !Observer) return;
     const update = () => setCurveAreaHeight(el.clientHeight);
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new Observer(update);
     observer.observe(el);
     return () => observer.disconnect();
   }, [curveMode]);
@@ -646,10 +650,10 @@ export const TimelineEditor = ({
     const edgeScroll = beginEdgeScroll(update);
     const end = () => {
       endPlayheadDrag.current = null;
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleEnd);
-      window.removeEventListener("pointercancel", handleEnd);
-      window.removeEventListener("blur", end);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleEnd);
+      view.removeEventListener("pointercancel", handleEnd);
+      view.removeEventListener("blur", end);
       edgeScroll.end();
       onScrubbingChange?.(false);
     };
@@ -657,10 +661,10 @@ export const TimelineEditor = ({
       if (upEvent.pointerId === pointerId) end();
     };
     endPlayheadDrag.current = end;
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleEnd);
-    window.addEventListener("pointercancel", handleEnd);
-    window.addEventListener("blur", end);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleEnd);
+    view.addEventListener("pointercancel", handleEnd);
+    view.addEventListener("blur", end);
     onScrubbingChange?.(true);
   };
 
@@ -689,8 +693,8 @@ export const TimelineEditor = ({
       update();
     };
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
       edgeScroll.end();
       setRangeSelectMs(null);
       const endMs = currentMs();
@@ -699,8 +703,8 @@ export const TimelineEditor = ({
       const ids = additive ? [...selectionBlockIds(selection), ...hits] : hits;
       onSelectionChange(selectionFromBlockIds(ids), additive ? "add" : "replace");
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
     const edgeScroll = beginEdgeScroll(update);
   };
 
@@ -766,10 +770,10 @@ export const TimelineEditor = ({
       onBlocksShift(dragIds, atMs - column.atMs);
     };
     const handleUp = (event: Event) => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
-      window.removeEventListener("blur", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (dragIds === null) {
         if (event.type !== "pointerup") return;
@@ -779,10 +783,10 @@ export const TimelineEditor = ({
       }
       handleBlockMoveEnd();
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
-    window.addEventListener("blur", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
     const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
   };
 
@@ -869,16 +873,16 @@ export const TimelineEditor = ({
       if (dx !== 0) setViewStart(panViewStartMs(viewStartRef.current, dx, pxPerSecond));
     };
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
   };
 
   const handleTracksPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    const button = event.target instanceof view.Element ? event.target.closest("button") : null;
     // 运动区间上按住 Shift 拖也是框选（直接拖是平移，由区间自己处理）；位姿、预设等块有自己的拖动
     if (button && !button.hasAttribute("data-marquee-start")) return;
     const startedOnBand = button !== null;
@@ -906,8 +910,8 @@ export const TimelineEditor = ({
     };
 
     const handleUp = (upEvent: PointerEvent) => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
       const dx = upEvent.clientX - start.startClientX;
       const dy = upEvent.clientY - start.startClientY;
       const boxing = Math.hypot(dx, dy) >= MARQUEE_THRESHOLD_PX;
@@ -919,7 +923,7 @@ export const TimelineEditor = ({
         onSelectionChange(null);
         return;
       }
-      if (startedOnBand) suppressNextClick();
+      if (startedOnBand) suppressNextClick(view);
       const hits = collectMarqueeBlockIds(
         sequence,
         objectIdsInRowOrder,
@@ -934,8 +938,8 @@ export const TimelineEditor = ({
       onSelectionChange(selectionFromBlockIds(hits), "add");
     };
 
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
   };
 
   /**
@@ -965,19 +969,19 @@ export const TimelineEditor = ({
       onScaleSelection(blockIds, Math.max(TIME_STEP_MS, snapTimeMs(snappedEndMs - startMs)));
     };
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
-      window.removeEventListener("blur", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       setScaleDrag(null);
       setSnapIndicatorMs(null);
       if (moved) onScaleSelectionEnd?.();
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
-    window.addEventListener("blur", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
     const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
   };
 

@@ -1,3 +1,4 @@
+import { useDisplayDocument } from "@/app/display/display-document";
 import { usePermissions } from "@/app/auth/permissions";
 import {
   useMemo,
@@ -258,6 +259,7 @@ const AddToProgramDialog = ({ entry, programs, onClose, onInsert }: {
 };
 
 export const ContentLibraryPanel = ({ className }: { className?: string }) => {
+  const view = useDisplayDocument().defaultView ?? window;
   const {
     sequences,
     draftSequenceIds,
@@ -307,7 +309,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
 
   const clearLongPress = () => {
     if (longPressRef.current !== null) {
-      window.clearTimeout(longPressRef.current);
+      view.clearTimeout(longPressRef.current);
       longPressRef.current = null;
     }
   };
@@ -315,7 +317,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const handleRowPointerDown = (entry: LibraryEntry) => (_event: PointerEvent) => {
     clearLongPress();
     if (!canProgram) return;
-    longPressRef.current = window.setTimeout(() => {
+    longPressRef.current = view.setTimeout(() => {
       longPressRef.current = null;
       setChapterMenuFor(entry.sequence.id);
     }, LONG_PRESS_MS);
@@ -356,7 +358,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
 
   const sequenceIdAt = (target: EventTarget | null): number | null => {
     const row =
-      target instanceof Element ? target.closest<HTMLElement>("[data-sequence-id]") : null;
+      target instanceof view.Element ? target.closest<HTMLElement>("[data-sequence-id]") : null;
     const id = row ? Number(row.dataset.sequenceId) : NaN;
     return Number.isFinite(id) ? id : null;
   };

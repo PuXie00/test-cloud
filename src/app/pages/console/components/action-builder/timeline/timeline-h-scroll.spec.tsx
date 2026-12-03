@@ -67,3 +67,27 @@ describe("TimelineHScroll", () => {
     expect(onViewStartChange).toHaveBeenCalledWith(4000);
   });
 });
+
+it("handles movement and release in the thumb's own window", () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const view = frame.contentWindow!;
+  const doc = frame.contentDocument!;
+  const onViewStartChange = vi.fn();
+  const { getByTestId, unmount } = render(
+    <TimelineHScroll viewStartMs={0} viewportMs={8000} totEndMs={16000} onViewStartChange={onViewStartChange} />,
+    { container: doc.body.appendChild(doc.createElement("div")) },
+  );
+  Object.defineProperty(getByTestId("timeline-h-scroll"), "clientWidth", { value: 200 });
+  const pointer = (type: string, x: number) =>
+    new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, button: 0 });
+  fireEvent(getByTestId("timeline-h-scroll-thumb"), pointer("pointerdown", 10));
+  fireEvent(window, pointer("pointermove", 90));
+  expect(onViewStartChange).not.toHaveBeenCalled();
+  fireEvent(view, pointer("pointermove", 60));
+  expect(onViewStartChange.mock.calls).toEqual([[4000]]);
+  fireEvent(view, pointer("pointerup", 60));
+  fireEvent(view, pointer("pointermove", 80));
+  expect(onViewStartChange).toHaveBeenCalledTimes(1);
+  unmount();
+  frame.remove();
+});

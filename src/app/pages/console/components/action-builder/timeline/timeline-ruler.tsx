@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { cn } from "@/app/components/ui/utils";
 import { TIME_STEP_MS, TIMELINE_PAD_LEFT, formatTime, msToPx, pxToMs } from "./timeline-data";
 import { computeNiceTimeTicks, type TimelineTick } from "./timeline-ticks";
@@ -76,6 +77,7 @@ export const TimelineRuler = ({
   };
 
   const handleScrubStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    const view = targetWindow(event.currentTarget);
     if (onScrubStart) {
       onScrubStart(event);
       return;
@@ -99,11 +101,15 @@ export const TimelineRuler = ({
           /* jsdom */
         }
       }
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
     };
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
   };
 
   return (

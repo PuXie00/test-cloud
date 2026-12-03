@@ -200,6 +200,7 @@ const applyGizmoHighlight = (gizmo: HighlightableGizmo, state: PositionHandleHig
 
 export class TransformController {
   private readonly scene: Scene;
+  private readonly inputWindow: Window;
   private readonly gizmoManager: GizmoManager;
   private readonly viewPlaneDrag: ViewPlaneDragHandle;
   private attached: TransformNode | null = null;
@@ -225,6 +226,7 @@ export class TransformController {
     private readonly callbacks: TransformControllerCallbacks,
   ) {
     this.scene = scene;
+    this.inputWindow = scene.getEngine().getRenderingCanvas()?.ownerDocument.defaultView ?? window;
     this.gizmoManager = new GizmoManager(scene, TRANSFORM_GIZMO_THICKNESS);
     this.gizmoManager.usePointerToAttachGizmos = false;
     this.gizmoManager.clearGizmoOnEmptyPointerEvent = false;
@@ -612,13 +614,13 @@ export class TransformController {
   }
 
   private bindCancelListeners(): void {
-    window.addEventListener("keydown", this.handleKeyDown);
-    window.addEventListener("pointercancel", this.handlePointerCancel);
+    this.inputWindow.addEventListener("keydown", this.handleKeyDown);
+    this.inputWindow.addEventListener("pointercancel", this.handlePointerCancel);
   }
 
   private unbindCancelListeners(): void {
-    window.removeEventListener("keydown", this.handleKeyDown);
-    window.removeEventListener("pointercancel", this.handlePointerCancel);
+    this.inputWindow.removeEventListener("keydown", this.handleKeyDown);
+    this.inputWindow.removeEventListener("pointercancel", this.handlePointerCancel);
   }
 
   private emitCommit(): void {

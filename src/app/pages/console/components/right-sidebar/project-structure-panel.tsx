@@ -151,7 +151,7 @@ const handleCoSelect = (
   select(objectId);
 };
 
-export const ProjectStructurePanel = () => {
+export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean }) => {
   const {
     objects,
     motors,
@@ -1076,7 +1076,7 @@ export const ProjectStructurePanel = () => {
     <div className="flex h-full min-h-0 flex-1 flex-row overflow-hidden">
       <div
         ref={treeScrollRef}
-        className="custom-scrollbar flex min-h-0 w-[280px] shrink-0 flex-col overflow-y-auto bg-card"
+        className={cn("custom-scrollbar flex min-h-0 shrink-0 flex-col overflow-y-auto bg-card", treeOnly ? "w-full" : "w-[280px]")}
       >
         <TabBar
           tabs={STRUCTURE_VIEW_TABS}
@@ -1236,7 +1236,7 @@ export const ProjectStructurePanel = () => {
           </DragOverlay>
         </DndContext>
       </div>
-      <PropertySection />
+      {!treeOnly && <PropertySection />}
 
       <PlcScanDialog open={masterScan.resultsOpen} onOpenChange={masterScan.setResultsOpen} />
       <PlcAddDialog open={plcAddOpen} onOpenChange={setPlcAddOpen} />

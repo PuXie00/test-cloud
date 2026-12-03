@@ -5,6 +5,7 @@ import { useSequenceVideoCapture, type SequenceVideoCaptureArgs } from "./use-se
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 
 const engine = vi.hoisted(() => ({
+  getCanvasDocument: vi.fn<() => Document | null>(() => document),
   isRecording: vi.fn(() => false),
   recordEditorPreview: vi.fn<(
     duration: number, onFrame: (ms: number) => void, signal: AbortSignal
@@ -63,4 +64,29 @@ it("切换序列时取消旧任务，不把旧游标写入新序列", async () =
   });
   await aborted;
   expect(original.onCursorMs).not.toHaveBeenCalled();
+});
+
+it("monitors the visibility of the window that owns the recorded canvas", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const canvasDocument = frame.contentDocument!;
+  engine.getCanvasDocument.mockReturnValueOnce(canvasDocument);
+  let hidden = false;
+  Object.defineProperty(canvasDocument, "hidden", { configurable: true, get: () => hidden });
+  engine.recordEditorPreview.mockImplementationOnce((_duration, _frame, signal) =>
+    new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const options = args();
+  const { result } = renderHook(() => useSequenceVideoCapture(options));
+  let capture!: Promise<Blob>;
+  act(() => { capture = result.current.capture(); });
+  hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  const signal = engine.recordEditorPreview.mock.calls[0][2];
+  expect(signal.aborted).toBe(false);
+  const aborted = expect(capture).rejects.toThrow();
+  await act(async () => {
+    canvasDocument.dispatchEvent(new Event("visibilitychange"));
+    await aborted;
+  });
+  expect(signal.aborted).toBe(true);
+  frame.remove();
 });

@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronUp, GripVertical, NotebookPen, X } from "lucide-react";
+import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { ProgramItemRef } from "@/app/project/project-document-types";
@@ -129,7 +130,7 @@ export const ProgramSequenceRow = ({
 
   const handlePointerDown = (event: PointerEvent) => {
     if (!onPreviewHoldStart || event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest("[data-row-chrome]")) return;
+    if (event.target instanceof targetWindow(event.currentTarget).Element && event.target.closest("[data-row-chrome]")) return;
     suppressClickRef.current = false;
     startPointRef.current = { x: event.clientX, y: event.clientY };
     holdActiveRef.current = false;

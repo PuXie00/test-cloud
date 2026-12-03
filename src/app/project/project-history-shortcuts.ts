@@ -1,3 +1,5 @@
+import { targetWindow } from "@/app/display/target-window";
+
 /**
  * Identifies DOM targets that should keep native editing shortcuts
  * (e.g. Ctrl+Z) instead of project configuration Undo/Redo.
@@ -6,18 +8,19 @@
  * keystrokes to global history.
  */
 export const isEditableHistoryTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof HTMLElement)) {
+  const view = targetWindow(target);
+  if (!(target instanceof view.HTMLElement)) {
     return false;
   }
 
   if (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement
+    target instanceof view.HTMLInputElement ||
+    target instanceof view.HTMLTextAreaElement
   ) {
     return !target.readOnly && !target.disabled;
   }
 
-  if (target instanceof HTMLSelectElement) {
+  if (target instanceof view.HTMLSelectElement) {
     return !target.disabled;
   }
 

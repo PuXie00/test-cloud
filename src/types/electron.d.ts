@@ -1,4 +1,5 @@
 import type { RecordingAPI } from '../../shared/recording'
+import type { ConsoleDisplaysAPI } from '../../shared/console-displays'
 /**
  * 渲染进程 Window API
  * 数据契约见 shared/project/types
@@ -299,6 +300,7 @@ export type ToolAPI = {
 
 declare global {
   interface Window {
+    consoleDisplays?: ConsoleDisplaysAPI
     assetAPI: AssetReadAPI
     projectAPI: ProjectAPI
     csocketApi: CsocketAPI

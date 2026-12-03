@@ -1,4 +1,4 @@
-import { Toaster } from "@/app/components/ui/sonner";
+import { ConsoleToaster } from "./display/console-displays";
 import { AiAppSync } from "./ai-bridge/ai-app-sync";
 import { LicenseGate } from "./license/license-gate";
 import { AgentShellView } from "@/app/components/agent-shell/view";
@@ -14,7 +14,7 @@ export default function App() {
         <AgentShellView />
       </LicenseGate>
       <AiAppSync />
-      <Toaster richColors position="top-center" />
+      <ConsoleToaster />
     </>
   );
 }

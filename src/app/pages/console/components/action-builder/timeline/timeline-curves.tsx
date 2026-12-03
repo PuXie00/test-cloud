@@ -1,3 +1,4 @@
+import { useDisplayDocument } from "@/app/display/display-document";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { TimelineMarker } from "@/app/project/action-sequence/types";
@@ -81,21 +82,17 @@ const COARSE_POINTER: PointerTolerance = {
 
 const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
-const isCoarsePointer = (): boolean =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia(COARSE_POINTER_QUERY).matches;
-
 /** 主要输入是触屏时用更大的点击范围；接上、拔掉触屏时跟着变 */
-const usePointerTolerance = (): PointerTolerance => {
-  const [coarse, setCoarse] = useState(isCoarsePointer);
+const usePointerTolerance = (view: Window): PointerTolerance => {
+  const [coarse, setCoarse] = useState(() => view.matchMedia?.(COARSE_POINTER_QUERY).matches ?? false);
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia(COARSE_POINTER_QUERY);
+    if (!view.matchMedia) return;
+    const query = view.matchMedia(COARSE_POINTER_QUERY);
     const update = () => setCoarse(query.matches);
+    update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
-  }, []);
+  }, [view]);
   return coarse ? COARSE_POINTER : FINE_POINTER;
 };
 
@@ -576,7 +573,8 @@ export const TimelineCurves = ({
 }: TimelineCurvesProps) => {
   const svgRef = useRef<SVGSVGElement>(null);
   const format = useCurveFormat(objectsById);
-  const tolerance = usePointerTolerance();
+  const view = useDisplayDocument().defaultView ?? window;
+  const tolerance = usePointerTolerance(view);
   const [keyDrag, setKeyDrag] = useState<KeyDrag | null>(null);
   const [marquee, setMarquee] = useState<Marquee | null>(null);
   const { plot } = layout;
@@ -654,10 +652,10 @@ export const TimelineCurves = ({
     onCancel: () => void,
   ) => {
     const stop = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleCancel);
-      window.removeEventListener("blur", handleCancel);
+      view.removeEventListener("pointermove", onMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleCancel);
+      view.removeEventListener("blur", handleCancel);
     };
     const handleUp = (event: globalThis.PointerEvent) => {
       stop();
@@ -667,10 +665,10 @@ export const TimelineCurves = ({
       stop();
       onCancel();
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleCancel);
-    window.addEventListener("blur", handleCancel);
+    view.addEventListener("pointermove", onMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleCancel);
+    view.addEventListener("blur", handleCancel);
   };
 
   /** 框选的点：位置图是关键帧，速度图是位姿处的速度点 */

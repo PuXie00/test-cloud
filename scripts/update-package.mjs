@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * 升级包工具（格式见 shared/update/types.ts）。
  *
@@ -8,7 +7,7 @@
  *
  * 2) 打升级包：先出安装程序（Windows 上 pnpm build；Ubuntu 上 pnpm build:linux:deb），再
  *      pnpm update:pack --key D:\keys\yz-update-key.pem --notes 更新说明.txt
- *    默认在 release/<版本>/ 里找安装程序（yzapp_<版本>.exe 或 yzapp_<版本>_<架构>.deb，只能有一个），输出到同一个目录：
+ *    默认在 release/<版本>/single-screen/ 里找安装程序，--screen three 在 three-screen/ 下查找，输出到同一个目录：
  *      yzapp_<版本>_<平台>-<架构>.yzupd  拷到现场：系统设置 › 软件更新 › 选择升级包
  *      latest-<平台>-<架构>.json         有更新服务器后，和 .yzupd 一起放到 YZ_UPDATE_URL 指向的目录
  *    平台按安装程序的扩展名判断：.exe 是 win32，.deb 是 linux。
@@ -34,6 +33,7 @@ const PUBLIC_KEY_FILE = path.join(REPO_ROOT, 'shared', 'update', 'signing-key.ts
 const KEY_CONST_RE = /export const UPDATE_SIGNING_PUBLIC_KEY = (?:'([^']*)'|`([^`]*)`)/
 
 export const PRODUCT = 'yzapp'
+const THREE_SCREEN_PRODUCT = 'yzapp-three-screen'
 const ARCH_RE = /^[a-z0-9_]{1,20}$/
 
 /** 按安装程序扩展名认平台（同 shared/update/types.ts 的 INSTALLER_EXTENSIONS） */
@@ -122,7 +122,7 @@ export const packUpdate = async ({
   notes = '',
   releasedAt = new Date().toISOString(),
   outDir,
-  product = PRODUCT,
+  product = path.basename(installer).startsWith(THREE_SCREEN_PRODUCT + '_') ? THREE_SCREEN_PRODUCT : PRODUCT,
   arch: archOption,
 }) => {
   if (!VERSION_RE.test(version)) throw new Error(`版本号格式不对：${version}`)
@@ -157,6 +157,7 @@ export const packUpdate = async ({
   ])
 
   const latest = {
+    product,
     platform,
     arch,
     version,
@@ -166,7 +167,8 @@ export const packUpdate = async ({
     size: (await fs.stat(packagePath)).size,
     sha512: await sha512File(packagePath),
   }
-  const latestPath = path.join(outDir, `latest-${platform}-${arch}.json`)
+  const suffix = product === THREE_SCREEN_PRODUCT ? '-three-screen' : ''
+  const latestPath = path.join(outDir, `latest-${platform}-${arch}${suffix}.json`)
   await fs.writeFile(latestPath, `${JSON.stringify(latest, null, 2)}\n`, 'utf8')
   return { packagePath, latestPath, manifest, latest }
 }
@@ -209,11 +211,17 @@ const keygen = async (args) => {
 }
 
 /** release/<版本>/ 里的安装程序：Windows 的 yzapp_<版本>.exe 或 Linux 的 yzapp_<版本>_<架构>.deb，只能有一个 */
-const findInstaller = async (pkg, version) => {
-  const dir = path.join(REPO_ROOT, 'release', version)
+const findInstaller = async (pkg, version, threeScreen) => {
+  const versionDir = path.join(REPO_ROOT, 'release', version)
+  const screen = threeScreen ? 'three-screen' : 'single-screen'
+  const editionDir = path.join(versionDir, screen)
+  const legacy = !threeScreen && !(await exists(editionDir))
+  const dir = legacy ? versionDir : editionDir
+  const productName = legacy ? pkg.productName : `yzapp-${screen}`
+  const linuxName = legacy ? pkg.name : productName
   const names = await fs.readdir(dir).catch(() => [])
   const found = names.filter(
-    (name) => name === `${pkg.productName}_${version}.exe` || (name.startsWith(`${pkg.name}_${version}_`) && name.endsWith('.deb')),
+    (name) => name === `${productName}_${version}.exe` || (name.startsWith(`${linuxName}_${version}_`) && name.endsWith('.deb')),
   )
   if (found.length === 0) die(`${dir} 里没有 ${version} 的安装程序，先出安装包，或用 --installer 指定`)
   if (found.length > 1) die(`${dir} 里有好几个安装程序（${found.join('、')}），用 --installer 指定打哪个`)
@@ -231,12 +239,16 @@ const pack = async (args) => {
       out: { type: 'string' },
       'released-at': { type: 'string' },
       arch: { type: 'string' },
+      screen: { type: 'string' },
     },
   })
   if (!values.key) die('用 --key 指定私钥文件')
   const pkg = JSON.parse(await fs.readFile(path.join(REPO_ROOT, 'package.json'), 'utf8'))
   const version = values.version ?? pkg.version
-  const installer = values.installer ? path.resolve(values.installer) : await findInstaller(pkg, version)
+  if (values.screen && !['single', 'three'].includes(values.screen)) die('--screen 只接受 single 或 three')
+  const installer = values.installer ? path.resolve(values.installer) : await findInstaller(pkg, version, values.screen === 'three')
+  const threeScreen = path.basename(installer).startsWith(THREE_SCREEN_PRODUCT + '_')
+  if (values.screen && threeScreen !== (values.screen === 'three')) die('--screen 和安装包的屏型对不上，请保留安装包的原始文件名')
   if (!(await exists(installer))) die(`找不到安装程序 ${installer}，先出安装包，或用 --installer 指定`)
   const privateKeyPem = await fs.readFile(path.resolve(values.key), 'utf8')
   const configured = readPublicKeyConstant(await fs.readFile(PUBLIC_KEY_FILE, 'utf8'))

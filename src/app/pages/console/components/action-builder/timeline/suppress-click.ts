@@ -25,13 +25,13 @@ export const useDragClickGuard = () => {
 };
 
 /** 框选松手后浏览器还会补一次 click（落在哪个元素上说不准），整个窗口吞掉这一次 */
-export const suppressNextClick = () => {
+export const suppressNextClick = (view: Window) => {
   const stop = (event: MouseEvent) => {
     event.stopPropagation();
     event.preventDefault();
   };
-  window.addEventListener("click", stop, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 0);
+  view.addEventListener("click", stop, { capture: true, once: true });
+  view.setTimeout(() => view.removeEventListener("click", stop, { capture: true }), 0);
 };
 
 /** Ctrl/⌘ 单击是加选/减选 */

@@ -7,6 +7,7 @@ import { UpdatePackageStore } from '../electron/main/update/package-store'
 import { UpdateService, type UpdateServiceDeps } from '../electron/main/update/service'
 import {
   UPDATE_PRODUCT,
+  THREE_SCREEN_UPDATE_PRODUCT,
   type UpdateDownloadProgress,
   type UpdateImportProgress,
 } from '../shared/update/types'
@@ -158,6 +159,14 @@ describe('UpdateService', () => {
   })
 
   describe('online', () => {
+    it('checks the three-screen index and rejects a misplaced single-screen release', async () => {
+      await serve('1.2.0')
+      const tripleIndex = 'latest-win32-x64-three-screen.json'
+      served.set(tripleIndex, served.get('latest-win32-x64.json')!)
+      const service = createService({ target: { ...WIN_X64, product: THREE_SCREEN_UPDATE_PRODUCT } })
+      expect(await service.check()).toMatchObject({ ok: false, code: 'BAD_LATEST' })
+      expect(calls).toEqual([`fetch ${tripleIndex}`])
+    })
     it('normalizes the server address', () => {
       expect(normalizeUpdateUrl(' https://a.example.com/yz ')).toBe('https://a.example.com/yz/')
       expect(normalizeUpdateUrl('ftp://a.example.com/')).toBeNull()

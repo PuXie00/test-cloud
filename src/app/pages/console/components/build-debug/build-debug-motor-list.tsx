@@ -81,7 +81,7 @@ type MotorListGroup = {
   rows: MotorListRow[];
 };
 
-export const BuildDebugMotorList = () => {
+export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: number) => void } = {}) => {
   const displayUnit = useSessionDisplayLengthUnit();
   const { motors, objects, plcs, getObjectMotors, getPlcUnassignedMotors } = useProjectStore();
   const {
@@ -207,6 +207,7 @@ export const BuildDebugMotorList = () => {
     mode: "replace" | "toggle" | "range",
   ) => {
     if (!selectable) return;
+    onInspectMotor?.(motorId);
     if (mode === "toggle") {
       toggleMotor(motorId, true);
       return;

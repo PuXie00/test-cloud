@@ -4,6 +4,11 @@
  */
 
 @layer base {
+  #root[data-display-waiting]:empty::before {
+    content: attr(data-display-waiting);
+    @apply grid h-full place-items-center bg-background text-muted-foreground;
+  }
+
   html,
   body,
   #root {

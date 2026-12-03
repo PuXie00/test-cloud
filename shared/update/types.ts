@@ -15,9 +15,10 @@ export const UPDATE_MANIFEST_FILE = 'manifest.json'
 export const UPDATE_SIGNATURE_FILE = 'manifest.sig'
 /** 升级包只给这个产品用，防止装错 */
 export const UPDATE_PRODUCT = 'yzapp'
+export const THREE_SCREEN_UPDATE_PRODUCT = 'yzapp-three-screen'
 
 /** 平台、CPU 架构，取值同 Node 的 process.platform / process.arch */
-export type UpdateTarget = { platform: string; arch: string }
+export type UpdateTarget = { platform: string; arch: string; product?: string }
 
 /** 各平台认的安装程序（小写扩展名）。Linux 只发 deb（Ubuntu），见 build/linux/ */
 export const INSTALLER_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
@@ -32,7 +33,8 @@ export const targetLabel = ({ platform, arch }: UpdateTarget): string =>
   `${PLATFORM_LABELS[platform] ?? platform} ${arch}`
 
 /** 服务器上每种平台 + 架构一个 latest 文件 */
-export const latestFileName = ({ platform, arch }: UpdateTarget): string => `latest-${platform}-${arch}.json`
+export const latestFileName = ({ platform, arch, product }: UpdateTarget): string =>
+  `latest-${platform}-${arch}${product === THREE_SCREEN_UPDATE_PRODUCT ? '-three-screen' : ''}.json`
 
 export type UpdateManifest = {
   format: 1
@@ -54,6 +56,7 @@ export type UpdateManifest = {
 
 /** 服务器上的 latest-<平台>-<架构>.json，只是指向升级包；装之前照样验升级包的签名 */
 export type UpdateLatest = {
+  product?: string
   platform: string
   arch: string
   version: string
@@ -120,6 +123,7 @@ export const parseUpdateManifest = (value: unknown): UpdateManifest | string => 
 
 export const parseUpdateLatest = (value: unknown): UpdateLatest | string => {
   if (!isRecord(value)) return 'latest 文件不是对象'
+  if (value.product !== undefined && typeof value.product !== 'string') return '更新产品名不对'
   if (!isTargetPart(value.platform) || !isTargetPart(value.arch)) return '缺少平台或 CPU 架构'
   if (typeof value.version !== 'string' || !isValidVersion(value.version)) {
     return `版本号格式不对：${JSON.stringify(value.version)}`
@@ -130,6 +134,7 @@ export const parseUpdateLatest = (value: unknown): UpdateLatest | string => {
   if (!isSize(value.size)) return '升级包大小不对'
   if (!isSha512Base64(value.sha512)) return '升级包 sha512 不对'
   return {
+    product: value.product ?? UPDATE_PRODUCT,
     platform: value.platform,
     arch: value.arch,
     version: value.version,

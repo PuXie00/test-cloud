@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DisplayDocumentContext } from "@/app/display/display-document";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
@@ -545,6 +546,7 @@ describe("editor dock sequence editor", () => {
     }] };
     mockBuilder({ sequence: playable });
     let signal: AbortSignal | undefined;
+    const canvasDocument = vi.spyOn(getViz3DEngine(), "getCanvasDocument").mockReturnValue(document);
     const record = vi.spyOn(getViz3DEngine(), "recordEditorPreview")
       .mockRejectedValueOnce(new Error("导出中断"))
       .mockImplementationOnce((_ms, _frame, abort) => new Promise((_resolve, reject) => {
@@ -566,6 +568,7 @@ describe("editor dock sequence editor", () => {
       expect(document.body.style.pointerEvents).not.toBe("none");
     } finally {
       record.mockRestore();
+      canvasDocument.mockRestore();
     }
   });
 
@@ -714,6 +717,25 @@ describe("timeline copy / paste", () => {
     fireEvent.keyDown(block, { key: "v", metaKey: true });
     expect(handleBlockCopy).toHaveBeenCalledTimes(1);
     expect(handleBlockPaste).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles workspace shortcuts only in its own window and leaves native text editing alone", () => {
+    mockBuilder({ handleBlockCopy, handleBlockPaste, canPasteBlock: true,
+      selection: { kind: "block", blockId: "pose-1" } });
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const doc = frame.contentDocument!;
+    const { unmount } = render(
+      <DisplayDocumentContext.Provider value={doc}><EditorDock /></DisplayDocumentContext.Provider>,
+      { container: doc.body.appendChild(doc.createElement("div")) },
+    );
+    fireEvent.keyDown(window, { key: "c", ctrlKey: true });
+    const input = doc.body.appendChild(doc.createElement("input"));
+    expect(fireEvent.keyDown(input, { key: "c", ctrlKey: true })).toBe(true);
+    expect(handleBlockCopy).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(doc.body, { key: "c", ctrlKey: true })).toBe(false);
+    expect(handleBlockCopy).toHaveBeenCalledTimes(1);
+    unmount();
+    frame.remove();
   });
 
   it("handles Ctrl/⌘+C and V on the window when the dock is unfocused", () => {

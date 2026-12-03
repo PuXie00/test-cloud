@@ -24,6 +24,7 @@ const RIGHT_TABS: { id: ActionRightTab; label: string; guide?: string }[] = [
 ];
 
 type ActionRightPanelProps = {
+  separateManual?: boolean;
   activeTab: ActionRightTab;
   /** 「当前位置」开着（在「手动控制」页）：选中位姿绑成 GO 目标 */
   liveMode?: boolean;
@@ -48,6 +49,7 @@ type ActionRightPanelProps = {
 };
 
 export const ActionRightPanel = ({
+  separateManual = false,
   activeTab,
   liveMode = false,
   onTabChange,
@@ -69,8 +71,9 @@ export const ActionRightPanel = ({
   // 没有「编辑动作序列」属性只读；手动控制要手动运动 / 设备状态 / 耦合之一
   const readOnly = !can("action.edit");
   const canManual = canAny("control.manual", "control.device", "control.couple");
-  const tabs = canManual ? RIGHT_TABS : RIGHT_TABS.filter((tab) => tab.id !== "manual");
-  const shownTab: ActionRightTab = activeTab === "manual" && !canManual ? "selection" : activeTab;
+  const manualInSidebar = canManual && !separateManual;
+  const tabs = manualInSidebar ? RIGHT_TABS : RIGHT_TABS.filter((tab) => tab.id !== "manual");
+  const shownTab: ActionRightTab = activeTab === "manual" && !manualInSidebar ? "selection" : activeTab;
 
   return (
   <aside className="flex h-full w-[320px] shrink-0 flex-col overflow-hidden rounded-lg bg-card">

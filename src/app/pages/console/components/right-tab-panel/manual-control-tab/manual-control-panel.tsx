@@ -39,10 +39,11 @@ import {
 } from "@/app/components/ui/alert-dialog";
 
 type ManualControlPanelProps = {
+  statusOnly?: boolean;
   /** 页面条件不满足时禁用保存（未选物体时总是禁用） */
   saveDisabled?: boolean;
   /** 保存到哪里由页面决定 */
-  onSaveCurrentPose: (request: CapturedPoseRequest) => void;
+  onSaveCurrentPose?: (request: CapturedPoseRequest) => void;
   /** 操作这些物体，不跟随全局选择（动作页联机编辑选中的位姿） */
   objectIds?: readonly number[];
   /** 保存按钮的文字，默认「保存当前位姿」 */
@@ -67,6 +68,7 @@ type ManualControlPanelProps = {
 
 /** 手动控制：状态条 / 点动 / 维度控制 / 快捷操作；控制页与动作页共用 */
 export const ManualControlPanel = ({
+  statusOnly = false,
   saveDisabled = false,
   onSaveCurrentPose,
   objectIds,
@@ -129,7 +131,7 @@ export const ManualControlPanel = ({
   };
 
   const handleSaveCurrentPose = () => {
-    onSaveCurrentPose({
+    onSaveCurrentPose?.({
       objectIds: selectedIds,
       poseForObject: (objectId) => {
         const snapshot = getById(objectId);
@@ -225,7 +227,7 @@ export const ManualControlPanel = ({
         onHome={handleHome}
         onStop={handleStop}
       />
-      {canMove && (
+      {canMove && !statusOnly && (
         <>
           <JogControl
             objectIds={selectedIds}
@@ -243,7 +245,7 @@ export const ManualControlPanel = ({
           />
         </>
       )}
-      {canWritePose && (
+      {canWritePose && onSaveCurrentPose && !statusOnly && (
         <QuickActions
           canSave={canSave}
           onSave={handleSaveCurrentPose}

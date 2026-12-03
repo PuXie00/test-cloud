@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import type { MouseEvent, ReactNode } from "react";
 import {
   ContextMenu,
@@ -19,7 +20,7 @@ export type ContextMenuAction = {
 };
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof targetWindow(target).HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };

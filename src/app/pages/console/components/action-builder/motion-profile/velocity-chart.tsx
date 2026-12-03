@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { sampleVelocityNorm } from "@/app/project/action-sequence/motion-profile";
@@ -211,6 +212,7 @@ export const VelocityChart = ({
     );
 
   const handlePointerDown = (event: PointerEvent<SVGGElement>) => {
+    const view = targetWindow(event.currentTarget);
     if (!editable || !onProfileChange || !meta) return;
     const handleId = event.currentTarget.dataset.handle;
     if (!handleId) return;
@@ -233,11 +235,15 @@ export const VelocityChart = ({
     apply(event.clientX);
     const onMove = (moveEvent: globalThis.PointerEvent) => apply(moveEvent.clientX);
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      view.removeEventListener("pointermove", onMove);
+      view.removeEventListener("pointerup", onUp);
+      view.removeEventListener("pointercancel", onUp);
+      view.removeEventListener("blur", onUp);
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    view.addEventListener("pointermove", onMove);
+    view.addEventListener("pointerup", onUp);
+    view.addEventListener("pointercancel", onUp);
+    view.addEventListener("blur", onUp);
   };
 
   const handleKeyDown = (event: KeyboardEvent<SVGGElement>) => {

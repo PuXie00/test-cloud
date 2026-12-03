@@ -1,3 +1,4 @@
+import { targetWindow } from "@/app/display/target-window";
 import { useState, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { formatTime, msToPx } from "./timeline-data";
@@ -52,6 +53,7 @@ export const SegmentBand = ({
 
   // 按住 Shift 拖动交给时间轴框选；直接拖动是平移
   const handlePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    const view = targetWindow(event.currentTarget);
     if (event.button !== 0 || event.shiftKey || !onMove) return;
     event.stopPropagation();
     dragClick.pressStarted();
@@ -72,10 +74,10 @@ export const SegmentBand = ({
     };
 
     const handleUp = () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-      window.removeEventListener("pointercancel", handleUp);
-      window.removeEventListener("blur", handleUp);
+      view.removeEventListener("pointermove", handleMove);
+      view.removeEventListener("pointerup", handleUp);
+      view.removeEventListener("pointercancel", handleUp);
+      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (!moved) return;
       setDragging(false);
@@ -83,10 +85,10 @@ export const SegmentBand = ({
       onMoveEnd?.();
     };
 
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp);
-    window.addEventListener("pointercancel", handleUp);
-    window.addEventListener("blur", handleUp);
+    view.addEventListener("pointermove", handleMove);
+    view.addEventListener("pointerup", handleUp);
+    view.addEventListener("pointercancel", handleUp);
+    view.addEventListener("blur", handleUp);
     const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
   };
 

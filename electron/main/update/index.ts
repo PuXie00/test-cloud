@@ -9,12 +9,14 @@ import {
   UPDATE_CHANNELS,
   UPDATE_PACKAGE_EXT,
   UPDATE_PRODUCT,
+  THREE_SCREEN_UPDATE_PRODUCT,
   type UpdatePickedFile,
   type UpdateResult,
 } from '../../../shared/update/types'
 import { shutdownAiAgent } from '../ai-agent'
 import { getCsocketApiService, shutdownCppSocket } from '../cSocket'
 import { shutdownKinematics } from '../kinematics'
+import { isThreeScreenBuild } from '../display-build'
 import { releaseCloseGuards } from '../tool'
 import { takeInstallOutcome } from './install-record'
 import {
@@ -36,16 +38,17 @@ import { UpdateService, type InstallLaunch } from './service'
  * - Linux：~/.local/share/<软件名>/Updates（XDG_DATA_HOME）。/opt 下普通用户写不了，升级包几百 MB 也不适合放 ~/.config
  */
 const resolveUpdatesRoot = (): string => {
+  const directory = isThreeScreenBuild ? 'Updates-three-screen' : 'Updates'
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA?.trim()
-    if (localAppData) return path.join(localAppData, app.getName(), 'Updates')
+    if (localAppData) return path.join(localAppData, app.getName(), directory)
   }
   if (process.platform === 'linux') {
     const dataHome = process.env.XDG_DATA_HOME?.trim()
     const base = dataHome && path.isAbsolute(dataHome) ? dataHome : path.join(os.homedir(), '.local', 'share')
-    return path.join(base, app.getName(), 'Updates')
+    return path.join(base, app.getName(), directory)
   }
-  return path.join(app.getPath('userData'), 'Updates')
+  return path.join(app.getPath('userData'), directory)
 }
 
 /** 启动安装前记的一笔、Linux 安装脚本写的退出码和输出，都在 Updates 目录 */
@@ -104,12 +107,13 @@ let service: UpdateService | null = null
 export const getUpdateService = (): UpdateService => {
   if (service) return service
   const root = resolveUpdatesRoot()
-  const target = { platform: process.platform, arch: process.arch }
+  const product = isThreeScreenBuild ? THREE_SCREEN_UPDATE_PRODUCT : UPDATE_PRODUCT
+  const target = { platform: process.platform, arch: process.arch, product }
   service = new UpdateService({
     currentVersion: app.getVersion(),
     target,
     installUnsupportedReason: installUnsupportedReason(),
-    store: new UpdatePackageStore(root, UPDATE_SIGNING_PUBLIC_KEY, UPDATE_PRODUCT, target),
+    store: new UpdatePackageStore(root, UPDATE_SIGNING_PUBLIC_KEY, product, target),
     onlineUrl: normalizeUpdateUrl(process.env.YZ_UPDATE_URL),
     downloadsDir: path.join(root, 'downloads'),
     // 走 Chromium 网络栈，跟系统代理

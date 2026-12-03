@@ -40,10 +40,11 @@ export const selectAllText = (input: HTMLInputElement) => {
  * React onChange、react-hook-form register、ProjectEditBoundary 的 change 捕获都能收到。
  */
 export const setInputValueAsUser = (input: HTMLInputElement, value: string) => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  const win = input.ownerDocument.defaultView ?? window;
+  const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set;
   if (!setter) return;
   setter.call(input, value);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new win.Event("input", { bubbles: true }));
 };
 
 export type FieldEditOptions = {
@@ -77,7 +78,7 @@ export const useFieldEdit = ({
   return {
     onMouseDown: (event) => {
       focusingClickRef.current =
-        selectOnFocus && event.button === 0 && document.activeElement !== event.currentTarget;
+        selectOnFocus && event.button === 0 && event.currentTarget.ownerDocument.activeElement !== event.currentTarget;
     },
     onMouseUp: (event) => {
       if (!focusingClickRef.current) return;

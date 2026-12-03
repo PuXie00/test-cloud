@@ -27,7 +27,21 @@ import { createAiBridgeApi } from './ai-bridge-api'
 import { createAuthApi } from './auth-api'
 import { createHaApi } from './ha-api'
 import { RECORDING_CHANNELS, type RecordingAPI } from '../../shared/recording'
+import { DISPLAY_CHANNELS, type ConsoleDisplaysAPI, type DisplayState } from '../../shared/console-displays'
 import './loading'
+
+contextBridge.exposeInMainWorld('consoleDisplays', {
+  getState: () => ipcRenderer.invoke(DISPLAY_CHANNELS.state),
+  setAssignment: assignment => ipcRenderer.invoke(DISPLAY_CHANNELS.assignment, assignment),
+  restore: () => ipcRenderer.invoke(DISPLAY_CHANNELS.restore),
+  useSingle: () => ipcRenderer.invoke(DISPLAY_CHANNELS.single),
+  identify: () => ipcRenderer.invoke(DISPLAY_CHANNELS.identify),
+  onChange: listener => {
+    const subscription = (_event: IpcRendererEvent, state: DisplayState) => listener(state)
+    ipcRenderer.on(DISPLAY_CHANNELS.changed, subscription)
+    return () => ipcRenderer.removeListener(DISPLAY_CHANNELS.changed, subscription)
+  },
+} satisfies ConsoleDisplaysAPI)
 
 contextBridge.exposeInMainWorld('configAPI', {
   getCatalog: () =>

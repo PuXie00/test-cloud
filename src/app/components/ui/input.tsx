@@ -99,7 +99,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         setDraft(null);
         // 外层（ProjectEditBoundary 的 Esc 取消）先处理完这次按键，再离开输入框
         queueMicrotask(() => {
-          if (document.activeElement === input) input.blur();
+          if (input.ownerDocument.activeElement === input) input.blur();
         });
       },
     });

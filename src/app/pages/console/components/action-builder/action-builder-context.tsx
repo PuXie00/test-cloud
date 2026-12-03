@@ -1,3 +1,4 @@
+import { useConsoleDisplays } from "@/app/display/console-displays";
 import {
   useCallback,
   useEffect,
@@ -410,6 +411,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const editorHistoryRef = useRef<EditorHistory>(EMPTY_EDITOR_HISTORY);
   const [editorHistory, setEditorHistory] = useState<EditorHistory>(EMPTY_EDITOR_HISTORY);
   /** 指针按着：期间的编辑（拖曲线手柄、拖块等）合成一步 */
+  const { views } = useConsoleDisplays();
   const pointerDownRef = useRef(false);
 
   const replaceEditorHistory = useCallback((next: EditorHistory) => {
@@ -496,24 +498,37 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   // 指针从按下到抬起之间的编辑合成一步：曲线手柄、预设面板等拖动控件不用各自接开始 / 结束
   useEffect(() => {
-    const onDown = () => {
+    const windows = views ? [window, views.workspace.view, views.panel.view] : [window];
+    let pressedWindow: EventTarget | null = null;
+    const onDown = (event: Event) => {
+      pressedWindow = event.currentTarget;
       pointerDownRef.current = true;
     };
-    const onUp = () => {
+    const onUp = (event: Event) => {
+      if (event.type === "blur" && event.currentTarget !== pressedWindow) return;
+      pressedWindow = null;
       pointerDownRef.current = false;
       endDragStep();
     };
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("pointerup", onUp, true);
-    window.addEventListener("pointercancel", onUp, true);
-    window.addEventListener("blur", onUp);
+    for (const view of windows) {
+      view.addEventListener("pointerdown", onDown, true);
+      view.addEventListener("pointerup", onUp, true);
+      view.addEventListener("pointercancel", onUp, true);
+      view.addEventListener("blur", onUp);
+    }
     return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("pointerup", onUp, true);
-      window.removeEventListener("pointercancel", onUp, true);
-      window.removeEventListener("blur", onUp);
+      for (const view of windows) {
+        view.removeEventListener("pointerdown", onDown, true);
+        view.removeEventListener("pointerup", onUp, true);
+        view.removeEventListener("pointercancel", onUp, true);
+        view.removeEventListener("blur", onUp);
+      }
+      if (pressedWindow) {
+        pointerDownRef.current = false;
+        endDragStep();
+      }
     };
-  }, [endDragStep]);
+  }, [views, endDragStep]);
   const hydratedProjectIdRef = useRef<string | null>(null);
   const hydratedMotionRef = useRef<ProjectMotion | null>(null);
 

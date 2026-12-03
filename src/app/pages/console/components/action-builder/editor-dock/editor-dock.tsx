@@ -1,3 +1,5 @@
+import { useDisplayDocument } from "@/app/display/display-document";
+import { targetWindow } from "@/app/display/target-window";
 import { usePermissions } from "@/app/auth/permissions";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { MousePointerClick } from "lucide-react";
@@ -58,7 +60,7 @@ import { useSequenceVideoCapture } from "../timeline/use-sequence-video-capture"
 import { useTimelinePlayback } from "../timeline/use-timeline-playback";
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
-  if (!(target instanceof HTMLElement)) return false;
+  if (!(target instanceof targetWindow(target).HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
@@ -74,6 +76,7 @@ const unresolvedSequenceStub = (sequence: ActionSequenceConfig): ResolvedActionS
 });
 
 const SequenceEditor = () => {
+  const view = useDisplayDocument().defaultView ?? window;
   const {
     sequence,
     selection,
@@ -358,9 +361,10 @@ const SequenceEditor = () => {
       event.preventDefault();
       handleBlockDelete();
     };
-    window.addEventListener("keydown", onWindowKeyDown);
-    return () => window.removeEventListener("keydown", onWindowKeyDown);
+    view.addEventListener("keydown", onWindowKeyDown);
+    return () => view.removeEventListener("keydown", onWindowKeyDown);
   }, [
+    view,
     reportOpen,
     canEdit,
     canPlay,
@@ -512,7 +516,7 @@ const SequenceEditor = () => {
    * 点在没选中的运动区间上时选中它两端（右键里插入变速点等作用于它）
    */
   const handleTimelineContextMenu = (event: MouseEvent<HTMLElement>) => {
-    const element = event.target instanceof Element ? event.target : null;
+    const element = event.target instanceof view.Element ? event.target : null;
     const target = element?.closest<HTMLElement>("[data-block-id]");
     const blockId = target?.dataset.blockId;
     if (blockId && !isBlockSelected(selection, blockId)) {

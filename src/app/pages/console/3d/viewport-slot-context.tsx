@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu";
 import { cn } from "@/app/components/ui/utils";
+import { targetWindow } from "@/app/display/target-window";
 import { mToMm } from "@/app/project/length-units";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useConfirmedBinding } from "../hooks/use-confirmed-binding";
@@ -234,7 +235,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     canvas.addEventListener("pointermove", handlePointerMove);
     canvas.addEventListener("pointerleave", handlePointerLeave);
 
-    const observer = new ResizeObserver(() => {
+    const observer = new (canvas.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(() => {
       engine.resize();
     });
     observer.observe(container);
@@ -283,9 +284,12 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
+    const document = el.ownerDocument;
+    const host = document.defaultView;
+    if (!host) return;
 
     const isEditableTarget = (t: EventTarget | null) => {
-      if (!(t instanceof HTMLElement)) return false;
+      if (!(t instanceof targetWindow(t).HTMLElement)) return false;
       const tag = t.tagName;
       return (
         tag === "INPUT" ||
@@ -384,8 +388,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       }
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    host.addEventListener("keydown", onKeyDown);
+    return () => host.removeEventListener("keydown", onKeyDown);
   }, [buildMode, controlNav, sequencesNav, copySelection, pasteClipboard, requestDeleteSelection, engine]);
 
   // 换页时收起右键菜单（搭建页、动作页各有各的菜单）
@@ -699,6 +703,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
    * 把它关掉，所以等右键松开再弹；Windows / macOS 松开才发 contextmenu，直接弹。
    */
   const openContextMenuAfterRelease = (event: ReactMouseEvent<HTMLCanvasElement>) => {
+    const window = targetWindow(event.currentTarget);
     if ((event.buttons & 2) === 0) {
       handleContextMenuOpenChange(true);
       return;

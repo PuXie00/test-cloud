@@ -31,14 +31,15 @@ export function useSequenceVideoCapture({
     if (!sequence || !Number.isFinite(totalMs) || totalMs <= 0) throw new Error("当前序列没有可导出的动作");
     if (preview?.sequenceId != null) throw new Error("请先结束当前节目预览");
     if (engine.isRecording() || session.current) throw new Error("请先结束当前录制");
-    if (document.hidden) throw new Error("请在可见的 3D 视窗中导出");
+    const canvasDocument = engine.getCanvasDocument();
+    if (!canvasDocument || canvasDocument.hidden) throw new Error("请在可见的 3D 视窗中导出");
 
     const controller = new AbortController();
     session.current = controller;
     const onHide = () => {
-      if (document.hidden) controller.abort(new Error("视窗已隐藏，视频生成已中断"));
+      if (canvasDocument.hidden) controller.abort(new Error("视窗已隐藏，视频生成已中断"));
     };
-    document.addEventListener("visibilitychange", onHide);
+    canvasDocument.addEventListener("visibilitychange", onHide);
     setCapturing(true);
     setProgress(0);
     try {
@@ -54,7 +55,7 @@ export function useSequenceVideoCapture({
         });
       }, controller.signal);
     } finally {
-      document.removeEventListener("visibilitychange", onHide);
+      canvasDocument.removeEventListener("visibilitychange", onHide);
       if (currentSequence.current === sequence) onCursorMs(cursorMs);
       if (liveMode) setLiveMode(true);
       session.current = null;

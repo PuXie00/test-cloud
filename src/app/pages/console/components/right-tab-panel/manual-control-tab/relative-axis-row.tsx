@@ -45,7 +45,8 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
     <div role="group" aria-label={`${label} 相对控制`} className="flex items-center gap-2"
       onMouseDown={(event) => {
         // 微调时保留输入焦点，避免失焦提交增量草稿。
-        if (event.button === 0 && event.target instanceof Element && event.target.closest("button")) {
+        const ElementType = event.currentTarget.ownerDocument.defaultView?.Element;
+        if (event.button === 0 && ElementType && event.target instanceof ElementType && event.target.closest("button")) {
           event.preventDefault();
         }
       }}

@@ -45,19 +45,21 @@ export const isRightPanelTabAllowed = (
 type RightSidebarProps = {
   activeTab: RightPanelTab;
   onTabChange: (tab: RightPanelTab) => void;
+  expanded?: boolean;
+  onInspectMotor?: (id: number) => void;
 };
 
-export const RightSidebar = ({ activeTab, onTabChange }: RightSidebarProps) => {
+export const RightSidebar = ({ activeTab, onTabChange, expanded = false, onInspectMotor }: RightSidebarProps) => {
   const { can } = usePermissions();
   // 轴运动中搭建只读；调试页的点动、停止照常
   const motionLock = useAxisMotionLocks().setup;
   const showMotionLock = motionLock !== null && activeTab !== "debug";
   const tabs = useMemo(
-    () => RIGHT_TABS.filter((tab) => can(tab.permission)).map(({ id, label, guide }) => ({ id, label, guide })),
-    [can],
+    () => RIGHT_TABS.filter((tab) => can(tab.permission) && (!expanded || tab.id !== "structure")).map(({ id, label, guide }) => ({ id, label, guide })),
+    [can, expanded],
   );
   return (
-    <aside className="flex h-full w-[600px] shrink-0 flex-col overflow-hidden rounded-lg bg-card">
+    <aside className={`flex h-full min-w-0 flex-col overflow-hidden rounded-lg bg-card ${expanded ? "flex-1" : "w-[600px] shrink-0"}`}>
       <TabBar tabs={tabs} active={activeTab} onChange={onTabChange} variant="filled" />
       {showMotionLock ? (
         <p role="status" className="shrink-0 bg-warning/15 px-3 py-1.5 text-body-sm text-warning">
@@ -66,7 +68,7 @@ export const RightSidebar = ({ activeTab, onTabChange }: RightSidebarProps) => {
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {activeTab === "structure" && <ProjectStructurePanel />}
-        {activeTab === "debug" && can("build.debug") && <BuildDebugMotorList />}
+        {activeTab === "debug" && can("build.debug") && <BuildDebugMotorList onInspectMotor={onInspectMotor} />}
         {activeTab === "wizard" && can("build.edit") && (
           <ReadOnlyScope
             readOnly={motionLock !== null}

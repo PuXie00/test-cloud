@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router";
 import { usePermissions } from "@/app/auth/permissions";
+import { useConsoleDisplays } from "@/app/display/console-displays";
 import { AppMenuPanel } from "@/app/components/ics/app-menu-panel";
 import { EmergencyStopButton } from "@/app/components/ics/emergency-stop-button";
 import { ProjectCenterDialog } from "@/app/components/project-center";
@@ -71,6 +72,7 @@ export const TopBar = ({
   const [backupOpen, setBackupOpen] = useState(false);
   const [confirmDirection, setConfirmDirection] = useState<"enter" | "exit">("enter");
   const { can, canAny, isAdmin } = usePermissions();
+  const { views } = useConsoleDisplays();
   const { openSwitchUser, logoutInPlace } = useConsoleLogin();
   const navigate = useNavigate();
   const { mode, isLocked, enterShow, exitShow, lock } = useConsoleMode();
@@ -139,9 +141,11 @@ export const TopBar = ({
           : redoProjectConfiguration();
       if (!result.ok) toast.error(result.reason);
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    const windows = views ? [window, views.workspace.view, views.panel.view] : [window];
+    for (const view of windows) view.addEventListener("keydown", handleKeyDown);
+    return () => { for (const view of windows) view.removeEventListener("keydown", handleKeyDown); };
   }, [
+    views,
     handleRedoEdit,
     handleUndoEdit,
     isActionEditor,

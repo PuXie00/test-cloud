@@ -289,11 +289,12 @@ export class Viz3DEngine implements Disposable {
     // 由调用方在 mount 后再次 applySavedView；避免刷入上一次工程的 pending
     this.pendingSavedView = null;
 
+    const hostDocument = canvas.ownerDocument;
     this.visibilityHandler = () => {
       if (!this.babylonEngine || !this.mounted) {
         return;
       }
-      if (document.hidden) {
+      if (hostDocument.hidden) {
         this.babylonEngine.stopRenderLoop();
         return;
       }
@@ -301,9 +302,7 @@ export class Viz3DEngine implements Disposable {
         this.renderFrame();
       });
     };
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", this.visibilityHandler);
-    }
+    hostDocument.addEventListener("visibilitychange", this.visibilityHandler);
 
     void this.bootstrapAndStart(generation);
   }
@@ -319,8 +318,8 @@ export class Viz3DEngine implements Disposable {
     this.cancelRecording();
     this.babylonEngine?.stopRenderLoop();
 
-    if (this.visibilityHandler && typeof document !== "undefined") {
-      document.removeEventListener("visibilitychange", this.visibilityHandler);
+    if (this.visibilityHandler) {
+      this.canvas?.ownerDocument.removeEventListener("visibilitychange", this.visibilityHandler);
       this.visibilityHandler = null;
     }
 
@@ -400,7 +399,7 @@ export class Viz3DEngine implements Disposable {
     }
 
     const ratio = Math.min(
-      typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+      this.canvas.ownerDocument.defaultView?.devicePixelRatio || 1,
       this.pixelRatioCap,
     );
     // setHardwareScalingLevel internally calls engine.resize() which sets
@@ -420,6 +419,10 @@ export class Viz3DEngine implements Disposable {
   /** @deprecated continuous render loop handles frames */
   invalidate(): void {
     // no-op
+  }
+
+  getCanvasDocument(): Document | null {
+    return this.canvas?.ownerDocument ?? null;
   }
 
   getSlotRect(): SlotRect {
@@ -1932,14 +1935,13 @@ export class Viz3DEngine implements Disposable {
 
   private async bootstrapAndStart(generation: number): Promise<void> {
     try {
-      await this.bootstrapCore();
+      await this.bootstrapCore(generation);
     } catch (err) {
       console.error("[Viz3D] engine bootstrap failed", err);
       return;
     }
 
     if (generation !== this.mountGeneration || !this.mounted) {
-      this.disposeBabylonEngineOnly();
       return;
     }
 
@@ -1991,13 +1993,7 @@ export class Viz3DEngine implements Disposable {
     return new Engine(canvas, true, webglOptions);
   }
 
-  private disposeBabylonEngineOnly(): void {
-    this.babylonEngine?.stopRenderLoop();
-    this.babylonEngine?.dispose();
-    this.babylonEngine = null;
-  }
-
-  private async bootstrapCore(): Promise<void> {
+  private async bootstrapCore(generation: number): Promise<void> {
     if (!this.canvas) {
       return;
     }
@@ -2005,7 +2001,7 @@ export class Viz3DEngine implements Disposable {
     const colors = readThemeColors(domGetCssVar);
     const engine = await this.createPreferredEngine(this.canvas);
 
-    if (!this.mounted || !this.canvas) {
+    if (generation !== this.mountGeneration || !this.mounted || !this.canvas) {
       engine.dispose();
       return;
     }
@@ -2089,6 +2085,7 @@ export class Viz3DEngine implements Disposable {
       this.createPoseHandleHost(),
       this.poseHandleOverlay,
       this.motionPathOverlay,
+      this.canvas?.ownerDocument.defaultView ?? window,
     );
     this.poseHandles.setTargets(this.poseHandleTargets);
     this.poseHandles.setMotionPaths(this.motionPaths);

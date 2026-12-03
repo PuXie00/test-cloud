@@ -15,7 +15,7 @@ export default defineConfig(({ command, mode }) => {
 
   // 环境 = mode：开发 development（pnpm dev）/ 测试 staging / 正式 production（vite build 默认）
   // 读 .env、.env.local、.env.[mode]、.env.[mode].local，打包机 shell 里的同名变量优先
-  const fileEnv = loadEnv(mode, __dirname, ['YZ_', 'IS_DEBUG', 'IS_DEV'])
+  const fileEnv = loadEnv(mode, __dirname, ['YZ_', 'IS_DEBUG', 'IS_DEV', 'IS_THREE_SCREEN', 'IGNORE_THREE_SCREEN_DETECTION'])
   // 工程文件格式版本：打包时写进主进程和界面（__YZ_PROJECT_SCHEMA_VERSION__），不放进 __YZ_ENV__，现场的系统环境变量改不了它
   const projectSchemaVersion = JSON.stringify(fileEnv.YZ_PROJECT_SCHEMA_VERSION ?? '1')
   const yzEnv = Object.fromEntries(
@@ -70,6 +70,8 @@ export default defineConfig(({ command, mode }) => {
               },
             },
             define: {
+              __THREE_SCREEN_BUILD__: JSON.stringify(fileEnv.IS_THREE_SCREEN === 'false'),
+              __IGNORE_THREE_SCREEN_DETECTION__: JSON.stringify(fileEnv.IGNORE_THREE_SCREEN_DETECTION === 'true'),
               __BUILD_DEBUG__: JSON.stringify(isDebugBuild),
               __YZ_ENV__: JSON.stringify(yzEnv),
               __YZ_PROJECT_SCHEMA_VERSION__: projectSchemaVersion,

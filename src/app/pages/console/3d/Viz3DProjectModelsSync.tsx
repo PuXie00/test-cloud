@@ -12,6 +12,11 @@ export const Viz3DProjectModelsSync = () => {
   const projectKey = currentProject?.folderName ?? null;
   // 主备热备：另一台发来模型文件后再载一次（配置可能先到，文件后到）
   const [modelsRevision, setModelsRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setModelsRevision((value) => value + 1);
+    engine.events.on("ready", refresh);
+    return () => { engine.events.off("ready", refresh); };
+  }, [engine]);
   useEffect(() => window.haAPI?.onModelsChanged?.(() => setModelsRevision((value) => value + 1)), []);
 
   // Clear model templates on project close, switch, or unmount.
@@ -25,7 +30,7 @@ export const Viz3DProjectModelsSync = () => {
   }, [engine, projectKey]);
 
   useEffect(() => {
-    if (!currentProject) {
+    if (!currentProject || !engine.getViewportState()) {
       return;
     }
 

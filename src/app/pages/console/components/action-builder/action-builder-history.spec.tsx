@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as displays from "@/app/display/console-displays";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { ProjectProvider } from "@/app/project/project-provider";
@@ -147,7 +148,19 @@ describe("action editor undo / redo", () => {
     expect(blockIds(result)).toEqual([]);
   });
 
-  it("merges every edit made while the pointer is held into one step (e.g. dragging a speed handle)", async () => {
+  it.each(["main", "workspace"])("merges a speed-handle drag in the %s window into one step", async (role) => {
+    let dragWindow: Window = window;
+    if (role === "workspace") {
+      const frame = window.document.body.appendChild(window.document.createElement("iframe"));
+      const view = frame.contentWindow!;
+      const host = { view, root: frame.contentDocument!.createElement("div"), dispose: () => {} };
+      const panel = { view: window, root: window.document.createElement("div"), dispose: () => {} };
+      const mock = vi.spyOn(displays, "useConsoleDisplays").mockReturnValue({
+        views: { workspace: host, panel }, isTriple: true, state: null,
+      });
+      onTestFinished(() => { mock.mockRestore(); frame.remove(); });
+      dragWindow = view;
+    }
     const { result } = renderBuilder();
     await openFixtureProject(result);
     createSequence(result);
@@ -166,11 +179,11 @@ describe("action editor undo / redo", () => {
     });
 
     const before = accelMs();
-    fireEvent.pointerDown(window);
+    fireEvent.pointerDown(dragWindow);
     for (const ms of [1000, 1500, 2000]) {
       act(() => result.current.builder.handleUpdateSegmentSettings("a", "b", profiles(ms)));
     }
-    fireEvent.pointerUp(window);
+    fireEvent.pointerUp(dragWindow);
     expect(accelMs()).toBe(2000);
 
     // 一次撤销直接回到按下之前，不是退回 1500

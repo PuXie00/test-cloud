@@ -2,8 +2,33 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JogButton } from "./jog-button";
+import { DisplayDocumentContext } from "@/app/display/display-document";
 
 afterEach(() => cleanup());
+
+it("releases the motor held at press time when its own display closes", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const host = frame.contentWindow!;
+  const doc = host.document;
+  const first = vi.fn();
+  const second = vi.fn();
+  const button = (stop: () => void) => (
+    <DisplayDocumentContext.Provider value={doc}>
+      <JogButton ariaLabel="点动" onHoldStart={() => {}} onHoldEnd={stop}>+</JogButton>
+    </DisplayDocumentContext.Provider>
+  );
+  const view = render(button(first), { container: doc.body.appendChild(doc.createElement("div")) });
+  fireEvent.pointerDown(view.getByRole("button"), { button: 0 });
+  view.rerender(button(second));
+  fireEvent.blur(window);
+  expect(first).not.toHaveBeenCalled();
+  fireEvent(host, new Event("pagehide"));
+  view.unmount();
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).not.toHaveBeenCalled();
+  frame.remove();
+});
 
 const renderJog = (props: { disabled?: boolean } = {}) => {
   const onHoldStart = vi.fn();

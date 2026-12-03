@@ -141,7 +141,7 @@ export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect 
                       aria-label={`选择电机 ${motor.id} ${motor.displayName}`}
                       onClick={event => event.stopPropagation()}
                       onChange={event => {
-                        const range = event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey;
+                        const range = "shiftKey" in event.nativeEvent && event.nativeEvent.shiftKey === true;
                         onSelect(motor.id, range ? "range" : "toggle", visibleIds);
                       }}
                     />

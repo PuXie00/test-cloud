@@ -1,4 +1,6 @@
 import { usePermissions } from "@/app/auth/permissions";
+import { useDisplayDocument } from "@/app/display/display-document";
+import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useState } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
@@ -121,6 +123,16 @@ const mixedInputValue = (raw: string) => (raw === MIXED_DEBUG_PARAM ? "" : raw);
 const mixedInputPlaceholder = (raw: string) =>
   raw === MIXED_DEBUG_PARAM ? MIXED_DEBUG_PARAM : undefined;
 
+function blurActiveField(doc: Document) {
+  const field = doc.activeElement;
+  if (field instanceof targetWindow(field).HTMLElement) field.blur();
+}
+
+function closeAfterFieldCommit(doc: Document, close: () => void) {
+  blurActiveField(doc);
+  doc.defaultView?.requestAnimationFrame(close);
+}
+
 const MotionParamsPopover = ({
   open,
   onOpenChange,
@@ -149,14 +161,8 @@ const MotionParamsPopover = ({
     modal={false}
     open={open}
     onOpenChange={(next) => {
-      if (!next) {
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
-        requestAnimationFrame(() => onOpenChange(false));
-        return;
-      }
-      onOpenChange(true);
+      if (next) onOpenChange(true);
+      else onCancel();
     }}
   >
     <PopoverTrigger asChild>
@@ -372,6 +378,7 @@ const FormDynamicOpButton = ({
   motorLabel,
   mid,
 }: DynamicOpButtonProps) => {
+  const doc = useDisplayDocument();
   const display = useSessionDisplayLengthUnit();
   const displayStep = toDisplayLengthValue(1, display);
   const displayPrecision = debugDisplayPrecision(OP_FIELD_CANONICAL_PRECISION, display);
@@ -382,10 +389,7 @@ const FormDynamicOpButton = ({
   );
 
   const close = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    requestAnimationFrame(() => setOpen(false));
+    closeAfterFieldCommit(doc, () => setOpen(false));
   };
 
   useEffect(() => {
@@ -532,6 +536,7 @@ const DynamicOpSlot = (props: DynamicOpButtonProps) =>
 
 /** 调试控制条：挂在调试 tab 底部 */
 export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
+  const doc = useDisplayDocument();
   const display = useSessionDisplayLengthUnit();
   // 设原点、设定位移改的是电机的位置基准，要「零点与标定」
   const canCalibrate = usePermissions().can("build.calibrate");
@@ -641,14 +646,12 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
       setDefaultDeceleration(MIXED_DEBUG_PARAM);
       setMaximumStroke(MIXED_DEBUG_PARAM);
       setAllMotionParams(new Map());
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
+      blurActiveField(doc);
       setParamsOpen(false);
       setMoveOpen(false);
       setSetPositionOpen(false);
     }
-  }, [primaryMotorId]);
+  }, [primaryMotorId, doc]);
 
   useEffect(() => {
     if (!paramsOpen) return;
@@ -704,50 +707,35 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
 
   useEffect(() => {
     if (opsDisabled && paramsOpen) {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
+      blurActiveField(doc);
       setParamsOpen(false);
     }
-  }, [opsDisabled, paramsOpen]);
+  }, [opsDisabled, paramsOpen, doc]);
 
   useEffect(() => {
     if (setPositionDisabled && moveOpen) {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
+      blurActiveField(doc);
       setMoveOpen(false);
     }
-  }, [setPositionDisabled, moveOpen]);
+  }, [setPositionDisabled, moveOpen, doc]);
 
   useEffect(() => {
     if ((opsDisabled && batchDisabled) && setPositionOpen) {
-      if (document.activeElement instanceof HTMLElement) {
-        document.activeElement.blur();
-      }
+      blurActiveField(doc);
       setSetPositionOpen(false);
     }
-  }, [opsDisabled, batchDisabled, setPositionOpen]);
+  }, [opsDisabled, batchDisabled, setPositionOpen, doc]);
 
   const closeParamsPopover = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    requestAnimationFrame(() => setParamsOpen(false));
+    closeAfterFieldCommit(doc, () => setParamsOpen(false));
   };
 
   const closeMovePopover = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    requestAnimationFrame(() => setMoveOpen(false));
+    closeAfterFieldCommit(doc, () => setMoveOpen(false));
   };
 
   const closeSetPositionPopover = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-    requestAnimationFrame(() => setSetPositionOpen(false));
+    closeAfterFieldCommit(doc, () => setSetPositionOpen(false));
   };
 
   const executeMove = (displayValue: number, options?: { close?: boolean }) => {
@@ -1041,10 +1029,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
           open={moveOpen}
           onOpenChange={(open) => {
             if (!open) {
-              if (document.activeElement instanceof HTMLElement) {
-                document.activeElement.blur();
-              }
-              requestAnimationFrame(() => setMoveOpen(false));
+              closeMovePopover();
               return;
             }
             setMoveOpen(true);

@@ -167,6 +167,7 @@ export class PoseHandleController {
     private readonly host: PoseHandleHost,
     private readonly overlay: PoseHandleOverlay | null,
     private readonly pathOverlay: MotionPathOverlay | null = null,
+    private readonly inputWindow: Window = window,
   ) {}
 
   /** 动作页 3D 轨迹：选中物体（或全部）的整条动作 */
@@ -356,7 +357,7 @@ export class PoseHandleController {
     if (this.drag) this.finish(true);
     this.pending = null;
     this.pendingPick = null;
-    window.removeEventListener("keydown", this.handleKeyDown, true);
+    this.inputWindow.removeEventListener("keydown", this.handleKeyDown, true);
   }
 
   private renderPaths(cells: readonly PoseHandleHostCell[]): void {
@@ -656,7 +657,7 @@ export class PoseHandleController {
     };
     this.host.setOrbitEnabled(false);
     this.syncCursor();
-    window.addEventListener("keydown", this.handleKeyDown, true);
+    this.inputWindow.addEventListener("keydown", this.handleKeyDown, true);
     this.host.onDragStart({
       kind: pending.kind,
       objectId: lead.objectId,
@@ -679,7 +680,7 @@ export class PoseHandleController {
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
-    window.removeEventListener("keydown", this.handleKeyDown, true);
+    this.inputWindow.removeEventListener("keydown", this.handleKeyDown, true);
     this.host.setOrbitEnabled(true);
     this.syncCursor();
     this.host.onDragEnd({ cancelled });

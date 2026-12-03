@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import {
   latestFileName,
   parseUpdateLatest,
+  UPDATE_PRODUCT,
   type UpdateLatest,
   type UpdateResult,
   type UpdateTarget,
@@ -58,6 +59,9 @@ export const fetchLatest = async (
   }
   const latest = parseUpdateLatest(body)
   if (typeof latest === 'string') return fail('BAD_LATEST', `${fileName} 内容不对：${latest}`)
+  if (latest.product !== (target.product ?? UPDATE_PRODUCT)) {
+    return fail('BAD_LATEST', `${fileName} 的屏幕版本与本机不匹配`)
+  }
   if (latest.platform !== target.platform || latest.arch !== target.arch) {
     return fail('BAD_LATEST', `${fileName} 写的是 ${latest.platform}-${latest.arch} 的版本`)
   }
