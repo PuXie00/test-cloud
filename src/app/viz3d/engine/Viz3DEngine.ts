@@ -685,30 +685,33 @@ export class Viz3DEngine implements Disposable {
 
   /** 截当前格为 PNG data URL（最长边约 960px）；多格时只截当前那一格 */
   captureCoverPngBase64(): string | null {
-    if (!this.canvas) return null;
     const src = this.canvas;
-    const maxEdge = 960;
-    const canvasW = src.width || src.clientWidth;
-    const canvasH = src.height || src.clientHeight;
-    if (canvasW <= 0 || canvasH <= 0) return null;
-    const crop = this.resolveCoverCrop(canvasW, canvasH);
-    const sw = crop.width;
-    const sh = crop.height;
-    if (sw <= 0 || sh <= 0) return null;
-    const scale = Math.min(1, maxEdge / Math.max(sw, sh));
-    const dw = Math.max(1, Math.round(sw * scale));
-    const dh = Math.max(1, Math.round(sh * scale));
+    const engine = this.babylonEngine;
+    if (!src || !engine || !this.sceneManager || !this.viewportManager) return null;
+    if (src.clientWidth <= 0 || src.clientHeight <= 0 || src.width <= 0 || src.height <= 0) return null;
     try {
-      if (dw === canvasW && dh === canvasH) {
-        return src.toDataURL("image/png");
+      // WebGPU 呈现后可回收上一帧的纹理；在保存操作里提交新帧并立即复制当前格。
+      engine.beginFrame();
+      try {
+        this.renderFrame();
+      } finally {
+        engine.endFrame();
       }
-      const offscreen = document.createElement("canvas");
-      offscreen.width = dw;
-      offscreen.height = dh;
+      const crop = this.resolveCoverCrop(src.width, src.height);
+      if (crop.width <= 0 || crop.height <= 0) return null;
+      const scale = Math.min(1, 960 / Math.max(crop.width, crop.height));
+      const offscreen = src.ownerDocument.createElement("canvas");
+      offscreen.width = Math.max(1, Math.round(crop.width * scale));
+      offscreen.height = Math.max(1, Math.round(crop.height * scale));
       const ctx = offscreen.getContext("2d");
-      if (!ctx) return src.toDataURL("image/png");
-      ctx.drawImage(src, crop.left, crop.top, sw, sh, 0, 0, dw, dh);
-      return offscreen.toDataURL("image/png");
+      if (!ctx) return null;
+      ctx.drawImage(src, crop.left, crop.top, crop.width, crop.height, 0, 0, offscreen.width, offscreen.height);
+      // 正常场景的背景不透明。空帧交给保存流程保留原有封面。
+      const { data } = ctx.getImageData(0, 0, offscreen.width, offscreen.height);
+      for (let alphaIndex = 3; alphaIndex < data.length; alphaIndex += 4) {
+        if (data[alphaIndex] > 0) return offscreen.toDataURL("image/png");
+      }
+      return null;
     } catch {
       return null;
     }
