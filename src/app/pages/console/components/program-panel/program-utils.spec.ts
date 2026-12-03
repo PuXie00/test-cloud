@@ -6,8 +6,8 @@ describe("章节通道分组", () => {
     expect(groupProgramIndices([])).toEqual(Array.from({ length: 12 }, () => []));
   });
 
-  it("老章节按原推子编号分配各次引用，显式分配独立覆盖", () => {
-    const items = Array.from({ length: 25 }, () => ({}));
+  it("按明确指定的通道分组并保留章内队列顺序", () => {
+    const items = Array.from({ length: 25 }, (_, i) => ({ channelIndex: i % 12 }));
     items[1] = { channelIndex: 0 };
     const channels = groupProgramIndices(items);
     expect(channels[0]).toEqual([0, 1, 12, 24]);

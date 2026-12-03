@@ -10,7 +10,7 @@ afterEach(() => cleanup());
 
 const record = (patch: Partial<ProjectRecord>): ProjectRecord => ({
   ...GZ_2025_RECORD,
-  versionHistory: [{ version: "升级前自动备份（工程格式 v1）", date: "2026-11-16", historyId: "h1" }],
+  versionHistory: [{ version: "联排前备份", date: "2026-11-16", historyId: "h1" }],
   ...patch,
 });
 
@@ -28,14 +28,6 @@ describe("工程格式版本", () => {
     expect(screen.getByRole("button", { name: "另存为副本" })).toBeTruthy();
   });
 
-  it("旧格式：能打开，提示保存时会升级", () => {
-    renderSidebar(
-      record({ compat: "upgrade", formatVersion: 1, compatMessage: "旧格式工程（v1）。打开后保存会升级到 v2" }),
-    );
-    expect(screen.getByText(/打开后保存会升级/)).toBeTruthy();
-    expect((screen.getByRole("button", { name: "打开工程" }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
   it("版本过高：不能打开、不能另存为，但能导出和恢复历史版本", () => {
     const handlers = renderSidebar(
       record({ compat: "too-new", formatVersion: 3, compatMessage: "此工程由更高版本的软件保存" }),
@@ -46,7 +38,7 @@ describe("工程格式版本", () => {
     expect(screen.queryByRole("button", { name: "另存为副本" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "导出" }));
     expect(handlers.onExport).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "恢复 升级前自动备份（工程格式 v1）" }));
+    fireEvent.click(screen.getByRole("button", { name: "恢复 联排前备份" }));
     expect(handlers.onRestore).toHaveBeenCalledWith(expect.objectContaining({ historyId: "h1" }));
   });
 
@@ -111,10 +103,7 @@ describe("工程格式版本", () => {
       <ProjectCard project={record({ compat: "too-new" })} selected={false} onSelect={vi.fn()} />,
     );
     expect(screen.getByText("版本过高")).toBeTruthy();
-    rerender(<ProjectCard project={record({ compat: "upgrade" })} selected={false} onSelect={vi.fn()} />);
-    expect(screen.getByText("旧格式")).toBeTruthy();
     rerender(<ProjectCard project={record({ compat: "ok" })} selected={false} onSelect={vi.fn()} />);
-    expect(screen.queryByText("旧格式")).toBeNull();
     expect(screen.queryByText("版本过高")).toBeNull();
   });
 });

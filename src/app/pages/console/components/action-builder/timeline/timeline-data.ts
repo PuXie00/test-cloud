@@ -30,10 +30,12 @@ export type ControlledObject = {
   controlType?: ControlType;
 };
 
-export type ProgramNode = ProgramEntryPlacement & {
+export type ProgramNode = (
+  | ({ type: "sequence" } & ProgramEntryPlacement)
+  | { type: "program" | "chapter"; entryId?: never; channelIndex?: never }
+) & {
   id: string;
   name: string;
-  type?: "program" | "chapter" | "sequence";
   children?: ProgramNode[];
   channelNotes?: string[];
   /** 节目、章节或本次动作条目的备注。 */

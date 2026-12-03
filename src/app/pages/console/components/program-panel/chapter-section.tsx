@@ -3,7 +3,6 @@ import { usePermissions } from "@/app/auth/permissions";
 import { useState } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { Chapter, ChapterItem } from "./program-data";
-import { programEntryId } from "@/app/project/program-channels";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { ChapterItemRow } from "./chapter-item-row";
@@ -123,7 +122,7 @@ export const ChapterSection = ({
           {queue.map((index, position) => {
             const item = chapter.items[index]!;
             const issue = document && getMotionItemRepairIssue(document, "sequence", item.sequence.id);
-            const entryId = programEntryId(item, chapter.id, index);
+            const entryId = item.entryId;
             return (
               <ChapterItemRow key={entryId} item={item} entryId={entryId}
                 chapterName={`${chapter.name} · F${channel + 1}`} itemIndex={index} queueIndex={position}

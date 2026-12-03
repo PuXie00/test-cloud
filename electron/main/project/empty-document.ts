@@ -46,20 +46,3 @@ export const createEmptyDocument = (meta: {
     snapshots: [],
   }
 }
-
-export const isProjectDocumentLike = (value: unknown): value is ProjectDocumentLike => {
-  if (!value || typeof value !== 'object') return false
-  const doc = value as Record<string, unknown>
-  if (doc.schemaVersion !== currentSchemaVersion()) return false
-  if (!doc.meta || typeof doc.meta !== 'object') return false
-  const meta = doc.meta as Record<string, unknown>
-  if (typeof meta.id !== 'string' || typeof meta.name !== 'string') return false
-  if (typeof meta.createdAt !== 'string' || typeof meta.modifiedAt !== 'string') return false
-  if (typeof meta.author !== 'string') return false
-  if (!doc.setup || typeof doc.setup !== 'object') return false
-  if (!doc.motion || typeof doc.motion !== 'object') return false
-  if (!doc.rules || typeof doc.rules !== 'object') return false
-  if (!doc.view || typeof doc.view !== 'object') return false
-  if (!Array.isArray(doc.snapshots)) return false
-  return true
-}

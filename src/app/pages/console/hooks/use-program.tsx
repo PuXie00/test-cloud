@@ -10,11 +10,11 @@ import type {
   ProjectDocument,
   ProjectMotion,
 } from "@/app/project/project-document-types";
-import { legacyProgramToMotion } from "@/app/project/motion-persist";
+import { programToMotion } from "@/app/project/motion-persist";
 import { useProject } from "@/app/project/use-project";
-import { motionProgramToLegacyProgram, resolveProgramChapterItems } from "../components/program-panel/resolve-program-motion";
+import { motionProgramToProgram, resolveProgramChapterItems } from "../components/program-panel/resolve-program-motion";
 import { isControlProgramEmpty } from "../components/program-panel/program-utils";
-import { createProgramEntryId, normalizeProgramChapter, programChannelIndex, programEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import { createProgramEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import type { Program } from "../components/program-panel/program-data";
 import { ProgramContext, type ProgramContextValue } from "./program-context";
 
@@ -34,7 +34,7 @@ const resolveProgramFromDocument = (
   document: ProjectDocument | undefined,
 ): Program => {
   if (!document) return { id: "prog-empty", name: "", chapters: [] };
-  return motionProgramToLegacyProgram(document.motion) ?? buildEmptyProgram(document);
+  return motionProgramToProgram(document.motion) ?? buildEmptyProgram(document);
 };
 
 export const ProgramProvider = ({ children }: ProgramProviderProps) => {
@@ -133,7 +133,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       const result = updateCurrentDocument(
         (doc) => ({
           ...doc,
-          motion: legacyProgramToMotion(nextProgram, doc.motion),
+          motion: programToMotion(nextProgram, doc.motion),
         }),
         "program",
       );
@@ -181,7 +181,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
         return false;
       }
       setLastPersistError(null);
-      const projection = nextMotion && motionProgramToLegacyProgram(nextMotion, programId);
+      const projection = nextMotion && motionProgramToProgram(nextMotion, programId);
       if (projection) {
         programRef.current = projection;
         setProgram(projection);
@@ -200,7 +200,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
         const row = resolveProgramChapterItems(motion, chapter.items)[index];
         if (!row || row.sequence.id !== refId) throw new Error("动作条目已变更");
         const item = chapter.items[row.sourceIndex]!;
-        if (entryId !== undefined && programEntryId(item, chapterId, row.sourceIndex) !== entryId) {
+        if (entryId !== undefined && item.entryId !== entryId) {
           throw new Error("动作条目已变更");
         }
         if (item.note === note) return program;
@@ -229,11 +229,11 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       const row = resolveProgramChapterItems(motion, source.items)[fromIndex];
       if (!row) return program;
       const original = source.items[row.sourceIndex]!;
-      const moved = { ...original, channelIndex, entryId: programEntryId(original, source.id, row.sourceIndex) };
+      const moved = { ...original, channelIndex };
       if (expectedEntryId !== undefined && moved.entryId !== expectedEntryId) return program;
       const chapters = program.chapters.map(chapter => {
         if (chapter.id !== fromChapterId && chapter.id !== toChapterId) return chapter;
-        const items = normalizeProgramChapter(chapter).items.filter((_, index) =>
+        const items = chapter.items.filter((_, index) =>
           chapter.id !== fromChapterId || index !== row.sourceIndex,
         );
         if (chapter.id === toChapterId) items.push(moved);
@@ -245,8 +245,8 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
 
   const selectChannelEntry = useCallback((chapterId: string, channelIndex: number, entryId: string) => {
     const chapter = programRef.current.chapters.find((candidate) => candidate.id === chapterId);
-    if (!chapter?.items.some((item, index) => programChannelIndex(item, index) === channelIndex &&
-      programEntryId(item, chapterId, index) === entryId)) return;
+    if (!chapter?.items.some((item) => item.channelIndex === channelIndex &&
+      item.entryId === entryId)) return;
     setChapterCursors((current) => current[chapterId]?.[channelIndex] === entryId ? current : ({
       ...current, [chapterId]: { ...current[chapterId], [channelIndex]: entryId },
     }));
@@ -333,7 +333,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       };
       const result = updateCurrentDocument(
         (doc) => {
-          const motion = legacyProgramToMotion(nextProgram, doc.motion);
+          const motion = programToMotion(nextProgram, doc.motion);
           return {
             ...doc,
             motion: {
@@ -411,7 +411,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       if (!found) return;
       const result = updateCurrentDocument(
         (doc) => {
-          const motion = legacyProgramToMotion(nextProgram, doc.motion);
+          const motion = programToMotion(nextProgram, doc.motion);
           return {
             ...doc,
             motion: {
@@ -455,7 +455,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
         if (!chapter) return current;
         const row = resolveProgramChapterItems(motion, chapter.items)[index];
         if (!row) return current;
-        if (expectedEntryId !== undefined && programEntryId(chapter.items[row.sourceIndex]!, chapterId, row.sourceIndex) !== expectedEntryId) return current;
+        if (expectedEntryId !== undefined && chapter.items[row.sourceIndex]!.entryId !== expectedEntryId) return current;
         const items = chapter.items.map((item, at) => {
           if (at !== row.sourceIndex) return item;
           const { runOptions: _previous, ...rest } = item;

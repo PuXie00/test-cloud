@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProgramItemRef, ProjectMotion } from "@/app/project/project-document-types";
+import type { ProjectMotion } from "@/app/project/project-document-types";
 import {
-  motionProgramToLegacyProgram,
+  motionProgramToProgram,
   resolveProgramChapterItems,
 } from "./resolve-program-motion";
 
@@ -24,9 +24,9 @@ const motion: ProjectMotion = {
           id: "ch",
           name: "Ch",
           items: [
-            { kind: "sequence", refId: 99 },
-            { kind: "sequence", refId: 1, note: "等待音乐" },
-          ] as unknown as ProgramItemRef[],
+            { kind: "sequence", refId: 99, entryId: "missing", channelIndex: 8 },
+            { kind: "sequence", refId: 1, entryId: "wait", channelIndex: 4, note: "等待音乐" },
+          ],
         },
       ],
     },
@@ -34,16 +34,16 @@ const motion: ProjectMotion = {
 };
 
 describe("resolve-program-motion", () => {
-  it("drops Cue refs and missing sequences on hydrate", () => {
+  it("omits unavailable sequences and keeps the placement of resolved entries", () => {
     const resolved = resolveProgramChapterItems(
       motion,
       motion.programs[0]!.chapters[0]!.items,
     );
     expect(resolved).toEqual([
-      { kind: "sequence", sequence: motion.actionSequences[0], sourceIndex: 1, note: "等待音乐" },
+      { kind: "sequence", sequence: motion.actionSequences[0], sourceIndex: 1, entryId: "wait", channelIndex: 4, note: "等待音乐" },
     ]);
 
-    const program = motionProgramToLegacyProgram(motion);
+    const program = motionProgramToProgram(motion);
     expect(program?.chapters[0]?.items).toHaveLength(1);
     expect(program?.chapters[0]?.items[0]).toMatchObject({
       kind: "sequence",
@@ -57,7 +57,7 @@ describe("resolve-program-motion", () => {
       ...motion,
       actionSequences: [{ ...motion.actionSequences[0]!, trajectoryMode: true }],
     };
-    const program = motionProgramToLegacyProgram(forcedMotion);
+    const program = motionProgramToProgram(forcedMotion);
     expect(program?.chapters[0]?.items[0]?.sequence.trajectoryMode).toBe(true);
   });
 
@@ -66,7 +66,7 @@ describe("resolve-program-motion", () => {
       ...motion,
       actionSequences: [{ ...motion.actionSequences[0]!, loop: true }],
     };
-    const program = motionProgramToLegacyProgram(loopingMotion);
+    const program = motionProgramToProgram(loopingMotion);
     expect(program?.chapters[0]?.items[0]?.sequence.loop).toBe(true);
   });
 });

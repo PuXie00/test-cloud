@@ -1,5 +1,3 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MOTION_DEFAULTS } from "./configuration-rules";
 import type { ActionSequenceConfig, TimelineBlock } from "./action-sequence/types";
@@ -171,7 +169,7 @@ describe("validateProjectDocument sequence refs", () => {
                 name: "Ch",
                 items: [
                   { kind: "cue", refId: "missing-cue-ref" },
-                  { kind: "sequence", refId: 17 },
+                  { kind: "sequence", refId: 17, channelIndex: 0, entryId: "ref-17" },
                 ] as unknown as ProgramItemRef[],
               },
             ],
@@ -331,8 +329,8 @@ describe("project-motion-readiness sequence gate", () => {
                 id: "ch",
                 name: "Ch",
                 items: [
-                  { kind: "sequence", refId: 98 },
-                  { kind: "sequence", refId: 96 },
+                  { kind: "sequence", refId: 98, channelIndex: 0, entryId: "ref-98" },
+                  { kind: "sequence", refId: 96, channelIndex: 0, entryId: "ref-96" },
                 ],
               },
             ],
@@ -448,26 +446,4 @@ describe("virtual axis max velocity fields", () => {
     expect(() => assertProjectDocumentStructure(SH_BALLET_DOCUMENT)).not.toThrow();
   });
 
-  it("in-repo Project json files omit positionCues and Cue program items", () => {
-    const projectRoot = join(process.cwd(), "Project");
-    const files = readdirSync(projectRoot, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => join(projectRoot, entry.name, "project.json"))
-      .filter((file) => existsSync(file));
-    expect(files.length).toBeGreaterThan(0);
-    for (const file of files) {
-      const document = JSON.parse(readFileSync(file, "utf8")) as {
-        motion?: {
-          positionCues?: unknown;
-          programs?: Array<{ chapters?: Array<{ items?: Array<{ kind?: string }> }> }>;
-        };
-      };
-      expect(document.motion, file).not.toHaveProperty("positionCues");
-      const items =
-        document.motion?.programs?.flatMap((program) =>
-          (program.chapters ?? []).flatMap((chapter) => chapter.items ?? []),
-        ) ?? [];
-      expect(items.every((item) => item.kind !== "cue"), file).toBe(true);
-    }
-  });
 });

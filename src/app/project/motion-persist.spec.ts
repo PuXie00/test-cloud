@@ -5,9 +5,8 @@ import {
   hydrateMotionForActionBuilder,
   setupObjectToTimelineObject,
 } from "./motion-adapters";
-import { actionBuilderStateToMotion, legacyProgramToMotion } from "./motion-persist";
-import { normalizeProgramChapter, programEntryId } from "./program-channels";
-import { motionProgramToLegacyProgram } from "@/app/pages/console/components/program-panel/resolve-program-motion";
+import { actionBuilderStateToMotion, programToMotion } from "./motion-persist";
+import { motionProgramToProgram } from "@/app/pages/console/components/program-panel/resolve-program-motion";
 import type {
   ControlledObjectConfig,
   MotorConfig,
@@ -145,28 +144,25 @@ describe("motion-persist authored sequences", () => {
               name: "Ch",
               note: "开场",
               items: [
-                { kind: "sequence", refId: 1, runOptions: { reverse: true }, note: "第一遍" },
-                { kind: "sequence", refId: 1, note: "第二遍" },
+                { kind: "sequence", refId: 1, entryId: "first", channelIndex: 0, runOptions: { reverse: true }, note: "第一遍" },
+                { kind: "sequence", refId: 1, entryId: "repeat", channelIndex: 0, note: "第二遍" },
               ],
             },
-            { id: "ch-2", name: "Ch2", items: [{ kind: "sequence", refId: 1 }] },
+            { id: "ch-2", name: "Ch2", items: [{ kind: "sequence", refId: 1, entryId: "first", channelIndex: 0 }] },
           ],
         },
       ],
     };
     const { sequences, programs } = hydrateMotionForActionBuilder(motion, { 7: "Obj" });
     const persisted = actionBuilderStateToMotion({ sequences, programs }, motion);
-    const expected = motion.programs.map((program) => ({
-      ...program,
-      chapters: program.chapters.map(normalizeProgramChapter),
-    }));
+    const expected = motion.programs;
     expect(persisted.programs).toStrictEqual(expected);
-    const controlProgram = motionProgramToLegacyProgram(motion)!;
-    const fromControl = legacyProgramToMotion(controlProgram, motion);
+    const controlProgram = motionProgramToProgram(motion)!;
+    const fromControl = programToMotion(controlProgram, motion);
     expect(fromControl.programs[0]?.chapters[0]?.items).toStrictEqual(expected[0]?.chapters[0]?.items);
   });
 
-  it("legacy program persist clones existing sequences and does not synthesize tracks", () => {
+  it("control program persist clones existing sequences and does not synthesize tracks", () => {
     const sequence: ActionSequenceConfig = {
       id: 1,
       name: "Original",
@@ -186,7 +182,7 @@ describe("motion-persist authored sequences", () => {
       actionSequences: [sequence],
       programs: [],
     };
-    const persisted = legacyProgramToMotion(
+    const persisted = programToMotion(
       {
         id: "prog",
         name: "Prog",
@@ -197,10 +193,12 @@ describe("motion-persist authored sequences", () => {
             items: [
               {
                 kind: "sequence",
+                channelIndex: 0, entryId: "first",
                 sequence: { id: 1, name: "Renamed by program", durationMs: 9999 },
               },
               {
                 kind: "sequence",
+                channelIndex: 3, entryId: "missing",
                 sequence: { id: 99, name: "Ghost", durationMs: 1 },
               },
             ],
@@ -231,7 +229,7 @@ describe("motion-persist authored sequences", () => {
       ],
       segments: [],
     };
-    const program = motionProgramToLegacyProgram({
+    const program = motionProgramToProgram({
       actionSequences: [sequence],
       programs: [
         {
@@ -241,7 +239,7 @@ describe("motion-persist authored sequences", () => {
             {
               id: "ch",
               name: "Ch",
-              items: [{ kind: "sequence", refId: 1 }],
+              items: [{ kind: "sequence", refId: 1, entryId: "first", channelIndex: 0 }],
             },
           ],
         },
@@ -250,7 +248,7 @@ describe("motion-persist authored sequences", () => {
     expect(program?.chapters[0]?.items[0]).toEqual({
       kind: "sequence",
       channelIndex: 0,
-      entryId: programEntryId({}, "ch", 0),
+      entryId: "first",
       sequence: { id: 1, name: "Seq", durationMs: 1000, trajectoryMode: false },
     });
   });
@@ -282,18 +280,18 @@ describe("motion-persist authored sequences", () => {
             {
               id: "ch",
               name: "Ch",
-              items: [{ kind: "sequence", refId: 1 }],
+              items: [{ kind: "sequence", refId: 1, entryId: "first", channelIndex: 0 }],
             },
           ],
         },
       ],
     };
-    expect(() => motionProgramToLegacyProgram(motion)).not.toThrow();
-    const program = motionProgramToLegacyProgram(motion);
+    expect(() => motionProgramToProgram(motion)).not.toThrow();
+    const program = motionProgramToProgram(motion);
     expect(program?.chapters[0]?.items[0]).toEqual({
       kind: "sequence",
       channelIndex: 0,
-      entryId: programEntryId({}, "ch", 0),
+      entryId: "first",
       sequence: { id: 1, name: "Seq", durationMs: 0, trajectoryMode: false },
     });
   });

@@ -68,10 +68,10 @@ const pageItemsFor = (
 ): PageItems => ({
   chapterId,
   startIndex,
-  sequences: ids.flatMap((id) =>
+  sequences: ids.flatMap((id, index) =>
     id === null
       ? []
-      : [{ kind: "sequence" as const, sequence: { id, name: `S${id}`, durationMs: 1000 } }],
+      : [{ kind: "sequence" as const, entryId: "item-" + (startIndex + index), channelIndex: index, sequence: { id, name: `S${id}`, durationMs: 1000 } }],
   ),
 });
 
@@ -284,7 +284,7 @@ describe("ExecutorSlotsProvider", () => {
 
     act(() => {
       result.current.syncRunningSlots(
-        new Set([programItemKey("ch-1", 0, 15), programItemKey("ch-2", 3, 16)]),
+        new Set([programItemKey("ch-1", "item-0", 15), programItemKey("ch-2", "item-3", 16)]),
       );
       result.current.markSlotReady(result.current.faderSlots[1]!.itemKey, 16, "fp-16", null, {}, 140);
       result.current.setFaderValue(result.current.faderSlots[1]!.itemKey, 150);
@@ -309,7 +309,7 @@ describe("ExecutorSlotsProvider", () => {
 
     // 第 1 章节那一项停了：只有它回到未运行，第 2 章节的仍在运行
     act(() => {
-      result.current.syncRunningSlots(new Set([programItemKey("ch-2", 3, 16)]));
+      result.current.syncRunningSlots(new Set([programItemKey("ch-2", "item-3", 16)]));
     });
     expect(phases()).toEqual(["idle", "ready", "idle", "idle"]);
     pageItems = pageItemsFor([15, 16, 15, 16], "ch-2");
@@ -327,7 +327,7 @@ describe("ExecutorSlotsProvider", () => {
       );
     const { result, rerender } = renderHook(() => useExecutorSlots(), { wrapper });
     act(() => {
-      result.current.setSlotRunning(programItemKey("ch-1", 12, 15), true);
+      result.current.setSlotRunning(programItemKey("ch-1", "item-12", 15), true);
     });
     expect(result.current.faderSlots[0]?.phase).toBe("idle");
 
@@ -429,7 +429,7 @@ describe("ExecutorSlotsProvider", () => {
 
   it("expires the prepared entry when its run settings change elsewhere in the program", () => {
     const pageItems = pageItemsFor([15]);
-    const key = programItemKey("ch-1", 0, 15);
+    const key = programItemKey("ch-1", "item-0", 15);
     let entrySettings = new Map([[key, "forward"]]);
     const wrapper = ({ children }: { children: ReactNode }) => createElement(ExecutorSlotsProvider, {
       pageItems, entrySettings, sequenceFingerprints: { 15: "fp" },

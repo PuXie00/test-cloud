@@ -246,7 +246,7 @@ const AddToProgramDialog = ({ entry, programs, onClose, onInsert }: {
               {program.name} / {chapter.name}
             </option>)}
           </select>
-          <ProgramChannelSelector channels={groupProgramIndices(destination.chapter.children ?? [])}
+          <ProgramChannelSelector channels={groupProgramIndices(destination.chapter.children?.filter((child) => child.type === "sequence") ?? [])}
             notes={destination.chapter.channelNotes} selected={channel} onSelect={setChannel} />
           <Button onClick={() => { onInsert(destination.program.id, destination.chapter.id, channel); onClose(); }}>
             加入 F{channel + 1} 队尾

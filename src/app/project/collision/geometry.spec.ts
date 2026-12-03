@@ -46,8 +46,9 @@ describe("模型实体碰撞", () => {
     for (const x of [-2, 2]) expect(shapeDistance(model, frame, small, Matrix.Translation(x, 0, 0))).toBe(0);
   });
 
-  it.each(["model.glb", "xiaolu.glb"])("在没有 DOM 的线程载入真实工程 GLB %s", async (name) => {
-    const path = join(process.cwd(), "Project/2025广州演唱会/Models", name);
+  // 两个小型 GLB 分别覆盖带节点变换的多网格，以及内嵌纹理、蒙皮和动画的模型。
+  it.each(["indexed-submeshes.glb", "textured-skin.glb"])("在没有 DOM 的线程载入 GLB %s", async (name) => {
+    const path = join(process.cwd(), "test/fixtures/collision", name);
     const asset = { format: "glb" as const, bytes: await readFile(path) };
     const model = (await prepareCollisionShape({ ...object(), modelKey: name }, asset))!;
     expect(model).toBeDefined();

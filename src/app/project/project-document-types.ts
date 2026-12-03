@@ -1,5 +1,5 @@
 /** 工程文件 schema，试验版 — 见 docs/superpowers/specs/2026-06-04-project-document-design.md */
-import { PROJECT_FORMAT_VERSION, toStoredSchemaVersion } from "@shared/project/project-format";
+import { PROJECT_FORMAT_VERSION, toStoredSchemaVersion } from "../../../shared/project/project-format";
 import type {
   ControlType,
   MotionParamsByAxis,
@@ -11,7 +11,7 @@ import type { ControlTypeCode } from "./control-type-code";
 import type { MotionSpeedControl } from "./motion-speed";
 import type { MultiLevelConfig } from "./multi-level-hoist";
 import type { SavedView } from "./saved-view";
-import type { ProgramEntryPlacement } from "./program-channels";
+import { isProgramChannelIndex, isProgramEntryId, type ProgramEntryPlacement } from "./program-channels";
 
 export type { SavedView } from "./saved-view";
 export type { ControlTypeCode } from "./control-type-code";
@@ -262,8 +262,9 @@ export type ProgramItemRef = ProgramEntryPlacement & {
 
 export const isSequenceProgramItemRef = (item: unknown): item is ProgramItemRef => {
   if (typeof item !== "object" || item === null) return false;
-  const rec = item as { kind?: unknown; refId?: unknown };
-  return rec.kind === "sequence" && typeof rec.refId === "number" && Number.isInteger(rec.refId);
+  const rec = item as Record<string, unknown>;
+  return rec.kind === "sequence" && typeof rec.refId === "number" && Number.isInteger(rec.refId) &&
+    isProgramEntryId(rec.entryId) && isProgramChannelIndex(rec.channelIndex);
 };
 
 export type ProgramChapterConfig = {

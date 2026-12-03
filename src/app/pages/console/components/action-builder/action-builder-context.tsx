@@ -15,7 +15,7 @@ import {
   setupObjectToTimelineObject,
 } from "@/app/project/motion-adapters";
 import { actionBuilderStateToMotion } from "@/app/project/motion-persist";
-import { PROGRAM_CHANNEL_COUNT, createProgramEntryId, programChannelIndex, programEntryId } from "@/app/project/program-channels";
+import { PROGRAM_CHANNEL_COUNT, createProgramEntryId } from "@/app/project/program-channels";
 import {
   buildCapturedPoseSequence,
   type CapturedPoseRequest,
@@ -2300,7 +2300,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const items = chapter?.children ?? [];
       const item = items[index];
       if (!program || !chapter || !item || item.type !== "sequence" || item.id !== String(refId)) return false;
-      if (entryId !== undefined && programEntryId(item, chapterId, index) !== entryId) return false;
+      if (entryId !== undefined && item.entryId !== entryId) return false;
       const note = text.trim() || undefined;
       if (item.note === note) return true;
 
@@ -2428,9 +2428,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
             if (chapter.id !== chapterId) return chapter;
             const children = [...(chapter.children ?? [])];
             const [moved] = children.splice(fromIndex, 1);
-            if (!moved) return chapter;
+            if (!moved || moved.type !== "sequence") return chapter;
             const at = fromIndex < toIndex ? toIndex - 1 : toIndex;
-            const destination = channelIndex ?? programChannelIndex(moved, fromIndex);
+            const destination = channelIndex ?? moved.channelIndex;
             children.splice(Math.max(0, Math.min(at, children.length)), 0, { ...moved, channelIndex: destination });
             return { ...chapter, children };
           }),

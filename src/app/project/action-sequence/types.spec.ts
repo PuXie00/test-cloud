@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assertProjectDocumentStructure } from "../project-document-assert";
 import { createEmptyDocument } from "../project-document-empty";
+import { hydrateDocument, toDocumentLike } from "../project-ipc";
 import type { ActionSequenceConfig } from "./types";
 
 const sequence: ActionSequenceConfig = {
@@ -64,9 +65,9 @@ describe("action sequence project structure", () => {
     expect(() => assertProjectDocumentStructure(document)).not.toThrow();
 
     document.motion.actionSequences = [
-      { ...sequence, trajectoryMode: "invalid" } as unknown as ActionSequenceConfig,
+      { ...sequence, trajectoryMode: "forced" } as unknown as ActionSequenceConfig,
     ];
-    expect(() => assertProjectDocumentStructure(document)).toThrow(/trajectoryMode/);
+    expect(() => hydrateDocument(toDocumentLike(document))).toThrow(/trajectoryMode/);
 
     document.motion.actionSequences = [
       { ...sequence, initialPoses: {} } as unknown as ActionSequenceConfig,
@@ -186,7 +187,7 @@ describe("action sequence project structure", () => {
     expect(() => assertProjectDocumentStructure(document)).not.toThrow();
   });
 
-  it("rejects unmigrated ratio profile settings", () => {
+  it("rejects ratio profile settings when opening a project", () => {
     const document = createEmptyDocument({ id: "p", name: "P", author: "tester" });
     document.motion.actionSequences = [
       {
@@ -208,7 +209,7 @@ describe("action sequence project structure", () => {
         ],
       } as unknown as ActionSequenceConfig,
     ];
-    expect(() => assertProjectDocumentStructure(document)).toThrow(/settings\.profiles/);
+    expect(() => hydrateDocument(toDocumentLike(document))).toThrow(/settings\.profiles/);
   });
 
   it("accepts idle profiles without params and rejects idle with params", () => {

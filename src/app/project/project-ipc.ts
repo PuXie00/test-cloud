@@ -5,9 +5,7 @@ import type {
   ProjectResult,
   ProjectSummary,
 } from "@/types/electron";
-import { migrateActionSequenceProfiles } from "./action-sequence/migrate-motion-profiles";
 import { assertProjectDocumentStructure } from "./project-document-assert";
-import { normalizeProgramChapter } from "./program-channels";
 import {
   PROJECT_SCHEMA_VERSION,
   type ProjectDocument,
@@ -107,14 +105,6 @@ export const hydrateDocument = (raw: ProjectDocumentLike): ProjectDocument => {
     );
   }
   const cloned = structuredClone(raw) as ProjectDocument;
-  if (Array.isArray(cloned.motion?.actionSequences)) {
-    cloned.motion.actionSequences = cloned.motion.actionSequences.map(
-      migrateActionSequenceProfiles,
-    );
-  }
   assertProjectDocumentStructure(cloned);
-  for (const program of cloned.motion.programs) {
-    program.chapters = program.chapters.map(normalizeProgramChapter);
-  }
   return cloned;
 };

@@ -5,15 +5,13 @@ type CompatFields = Pick<ProjectRecord, "compat" | "formatVersion">;
 
 /** 版本过高、读不了的工程不能打开（也就不能另存为） */
 export const canOpenProject = (project: CompatFields): boolean =>
-  project.compat !== "too-new" && project.compat !== "invalid";
+  project.compat === undefined || project.compat === "ok";
 
 /** 工程卡片角标；能直接打开的当前格式工程不显示 */
 export const projectCompatBadge = (
   project: CompatFields,
 ): { label: string; className: string } | null => {
   switch (project.compat) {
-    case "upgrade":
-      return { label: "旧格式", className: "bg-muted text-muted-foreground" };
     case "too-new":
       return { label: "版本过高", className: "bg-warning-surface text-warning" };
     case "invalid":

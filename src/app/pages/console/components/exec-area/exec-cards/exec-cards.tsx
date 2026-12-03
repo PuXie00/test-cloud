@@ -1,7 +1,6 @@
 import { ListVideo, Square } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
 import { usePermissions } from "@/app/auth/permissions";
-import { programChannelIndex, programEntryId } from "@/app/project/program-channels";
 import { useExecCards, type ExecCard } from "../../../hooks/use-exec-cards";
 import { programItemKey } from "../../../hooks/use-executor-slots";
 import { useProgram } from "../../../hooks/use-program";
@@ -12,13 +11,13 @@ const locateTask = (program: Program, card: ExecCard) => {
   const source = card.source;
   if (source.kind !== "fader") return null;
   for (const chapter of program.chapters) {
-    const index = chapter.items.findIndex((item, n) =>
-      programItemKey(chapter.id, item.entryId ?? n, item.sequence.id) === source.itemKey);
+    const index = chapter.items.findIndex((item) =>
+      programItemKey(chapter.id, item.entryId, item.sequence.id) === source.itemKey);
     const item = chapter.items[index];
     if (item) return {
       chapter,
-      channel: programChannelIndex(item, index),
-      entryId: programEntryId(item, chapter.id, index),
+      channel: item.channelIndex,
+      entryId: item.entryId,
     };
   }
   return null;

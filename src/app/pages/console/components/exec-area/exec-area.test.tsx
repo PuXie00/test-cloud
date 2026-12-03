@@ -408,7 +408,7 @@ import { ExecEmptyState } from "./exec-cards/exec-empty-state";
 import { advanceRunningCards } from "../../hooks/advance-running-cards";
 
 /** 测试里的推子槽都挂在章节 ch-1 第 index 项上 */
-const slotKey = (index: number, sequenceId: number | null) => programItemKey("ch-1", index, sequenceId);
+const slotKey = (index: number, sequenceId: number | null) => programItemKey("ch-1", sequenceId === null ? index : `entry-${index}`, sequenceId);
 /** F1 挂空序列 14、F2 挂正常序列 15（ExecArea 各组用例的默认推子槽） */
 const F1_KEY = slotKey(0, 14);
 const F2_KEY = slotKey(1, 15);
@@ -530,8 +530,8 @@ const makeDocument = (): ProjectDocument => ({
             id: "ch-1",
             name: "章节 1",
             items: [
-              { kind: "sequence", refId: 14 },
-              { kind: "sequence", refId: 15 },
+              { kind: "sequence", refId: 14, entryId: "entry-0", channelIndex: 0 },
+              { kind: "sequence", refId: 15, entryId: "entry-1", channelIndex: 1 },
             ],
           },
         ],
@@ -544,11 +544,11 @@ const makeDocument = (): ProjectDocument => ({
 });
 
 const emptySequenceItem: ChapterItem = {
-  kind: "sequence",
+  kind: "sequence", entryId: "entry-0", channelIndex: 0,
   sequence: { id: 14, name: "空序列", durationMs: 0 },
 };
 const okSequenceItem: ChapterItem = {
-  kind: "sequence",
+  kind: "sequence", entryId: "entry-1", channelIndex: 1,
   sequence: { id: 15, name: "正常序列", durationMs: 2000 },
 };
 
@@ -627,7 +627,7 @@ describe("project-motion-readiness (pure)", () => {
 
     document.motion.programs[0]!.chapters[0]!.items.push({
       kind: "sequence",
-      refId: 99,
+      refId: 99, entryId: "broken", channelIndex: 2,
     });
     const withMissing = getProgramRepairIssues(document, "program-a");
     expect(withMissing.map((issue) => issue.itemId)).toContain(99);
@@ -2239,8 +2239,8 @@ describe("ExecArea running slots across chapters", () => {
   const chapterPage = (chapterId: string): PageItems => ({
     chapterId,
     startIndex: 0,
-    sequences: [15, 16, 15, 16].map((id) => ({
-      kind: "sequence" as const,
+    sequences: [15, 16, 15, 16].map((id, channelIndex) => ({
+      kind: "sequence" as const, channelIndex, entryId: "item-" + channelIndex,
       sequence: { id, name: id === 15 ? "正常序列" : "指令序列", durationMs: 2000 },
     })),
   });
@@ -2249,7 +2249,7 @@ describe("ExecArea running slots across chapters", () => {
     id: `card-${chapterId}-${slotIndex}`,
     kind: "sequence",
     name: String(sequenceId),
-    source: { kind: "fader", slotIndex, itemKey: programItemKey(chapterId, slotIndex, sequenceId) },
+    source: { kind: "fader", slotIndex, itemKey: programItemKey(chapterId, "item-" + slotIndex, sequenceId) },
     durationMs: null,
     elapsedMs: 0,
     speedPercent: 100,
@@ -2359,8 +2359,8 @@ describe("program panel launch guards", () => {
             name: "章节 1",
             type: "chapter",
             children: [
-              { id: "14", name: "空序列", type: "sequence" },
-              { id: "15", name: "正常序列", type: "sequence" },
+              { id: "14", name: "空序列", type: "sequence", entryId: "entry-0", channelIndex: 0 },
+              { id: "15", name: "正常序列", type: "sequence", entryId: "entry-1", channelIndex: 1 },
             ],
           },
         ],

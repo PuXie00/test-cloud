@@ -128,8 +128,13 @@ describe('project recovery', () => {
   })
 
   it('publishes the recovered device and rule configuration before opening the original project', async () => {
-    capture.document.setup = { ...capture.document.setup, motors: [{ id: 52 }] }
-    capture.document.rules = { rules: [{ id: 3 }] }
+    capture.document.setup = {
+      ...capture.document.setup,
+      plcs: [{ id: 14, ip: '127.0.0.1', masterTypeId: 'AC802_0' }],
+      motors: [{ id: 52, plcId: 14, productModel: 'M1', busNo: 0, axisType: 0,
+        nodeAddress: null, controlledObjectId: null, axisKey: null, params: {} }],
+    }
+    capture.document.rules = { rules: [{ id: 'travel', name: '行程限制', enabled: true }] }
     const point = value(await recovery.write({ name, capture }))
     value(await recovery.resume({ name, id: point.id }))
     const { document } = value(await openProject({ name }))

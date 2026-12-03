@@ -7,7 +7,7 @@ import {
   type ProjectMotion,
 } from "@/app/project/project-document-types";
 import type { Chapter, ChapterItem, Program } from "./program-data";
-import { programEntryPlacement, type ProgramEntryPlacement } from "@/app/project/program-channels";
+import type { ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export type ResolvedChapterItem = ProgramEntryPlacement & {
   kind: "sequence";
@@ -31,8 +31,8 @@ export const resolveProgramChapterItems = (
         kind: "sequence" as const,
         sourceIndex,
         sequence,
-        ...(item.entryId !== undefined ? { entryId: item.entryId } : {}),
-        ...(item.channelIndex !== undefined ? { channelIndex: item.channelIndex } : {}),
+        entryId: item.entryId,
+        channelIndex: item.channelIndex,
         ...(item.note !== undefined ? { note: item.note } : {}),
         ...(item.runOptions ? { runOptions: item.runOptions } : {}),
       },
@@ -48,10 +48,11 @@ const sequenceDisplayDurationMs = (sequence: ActionSequenceConfig): number => {
   }
 };
 
-const resolvedToChapterItems = (resolved: ResolvedChapterItem[], chapterId: string): ChapterItem[] =>
+const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] =>
   resolved.map((item) => ({
     kind: "sequence",
-    ...programEntryPlacement(item, chapterId, item.sourceIndex),
+    entryId: item.entryId,
+    channelIndex: item.channelIndex,
     ...(item.note !== undefined ? { note: item.note } : {}),
     sequence: {
       id: item.sequence.id,
@@ -65,7 +66,7 @@ const resolvedToChapterItems = (resolved: ResolvedChapterItem[], chapterId: stri
   }));
 
 /** 将 document.motion 中首个（或指定）节目转为嵌入式 Program */
-export const motionProgramToLegacyProgram = (
+export const motionProgramToProgram = (
   motion: ProjectMotion,
   programId?: string,
 ): Program | null => {
@@ -79,7 +80,7 @@ export const motionProgramToLegacyProgram = (
     name: chapter.name,
     note: chapter.note,
     ...(chapter.channelNotes ? { channelNotes: [...chapter.channelNotes] } : {}),
-    items: resolvedToChapterItems(resolveProgramChapterItems(motion, chapter.items), chapter.id),
+    items: resolvedToChapterItems(resolveProgramChapterItems(motion, chapter.items)),
   }));
 
   return {

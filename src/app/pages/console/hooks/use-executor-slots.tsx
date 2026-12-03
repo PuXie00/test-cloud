@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { programChannelIndex, programEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import type { ChapterItem } from "../components/program-panel/program-data";
 import type { PageItems } from "./program-context";
 import type { PreparedPoses } from "@/app/project/action-sequence/initial-pose-gate";
@@ -205,9 +205,9 @@ export const ExecutorSlotsProvider = ({
     const channels = Array.from({ length: PROGRAM_CHANNEL_COUNT }, (): QueueItem[] => []);
     pageItems.sequences.forEach((item, index) => {
       const itemIndex = startIndex + index;
-      const entryId = programEntryId(item, chapterId, itemIndex);
-      channels[programChannelIndex(item, itemIndex)]!.push({
-        item, itemIndex, entryId, key: programItemKey(chapterId, item.entryId ?? itemIndex, item.sequence.id),
+      const entryId = item.entryId;
+      channels[item.channelIndex]!.push({
+        item, itemIndex, entryId, key: programItemKey(chapterId, item.entryId, item.sequence.id),
       });
     });
     return channels;

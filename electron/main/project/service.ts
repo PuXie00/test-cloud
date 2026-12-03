@@ -2,15 +2,13 @@ import { emitProjectFileEvent } from './file-events'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { app } from 'electron'
 import {
-  migrateProjectDocument,
   PROJECT_FORMAT_VERSION,
   readFormatVersion,
   toStoredSchemaVersion,
 } from '../../../shared/project/project-format'
-import { createEmptyDocument, isProjectDocumentLike } from './empty-document'
-import { appendHistoryEntry } from './history-index'
+import { assertProjectDocumentStructure } from '../../../src/app/project/project-document-assert'
+import { createEmptyDocument } from './empty-document'
 import { inFileQueue, publishFile, writeAtomic } from './durable-files'
 import { completePendingRestore, hasAutoRecovery, hasRecoveryHistory } from './recovery'
 import { recoveryDir } from './recovery-assets'
@@ -74,7 +72,7 @@ export const getCurrentProjectName = (): string | null => currentProjectName
 export type ProjectDocumentProblem = 'SCHEMA_TOO_NEW' | 'INVALID_DOCUMENT'
 
 export type ParsedProjectDocument =
-  | { ok: true; document: ProjectDocumentLike; formatVersion: number; migrated: boolean }
+  | { ok: true; document: ProjectDocumentLike; formatVersion: number }
   | {
       ok: false
       code: ProjectDocumentProblem
@@ -84,7 +82,10 @@ export type ParsedProjectDocument =
       raw?: unknown
     }
 
-/** project.json（或历史快照）文本 → 当前格式的工程文档。旧格式在内存里升级，文件不动 */
+const documentStructureError = (err: unknown) =>
+  `工程配置结构无效：${err instanceof Error ? err.message : String(err)}`
+
+/** 读取并校验当前格式的 project.json 或历史快照。 */
 export const parseProjectDocument = (text: string): ParsedProjectDocument => {
   let raw: unknown
   try {
@@ -97,31 +98,22 @@ export const parseProjectDocument = (text: string): ParsedProjectDocument => {
       message: `不是有效的 JSON（${err instanceof Error ? err.message : String(err)}）`,
     }
   }
-  const migrated = migrateProjectDocument(raw)
-  if (!migrated.ok) {
-    return {
-      ok: false,
-      code: migrated.code === 'TOO_NEW' ? 'SCHEMA_TOO_NEW' : 'INVALID_DOCUMENT',
-      formatVersion: migrated.version,
-      message: migrated.message,
-      raw,
-    }
+  const formatVersion = isRecord(raw) ? readFormatVersion(raw.schemaVersion) : null
+  if (formatVersion !== PROJECT_FORMAT_VERSION) {
+    const tooNew = formatVersion !== null && formatVersion > PROJECT_FORMAT_VERSION
+    const message = formatVersion === null
+      ? '工程格式版本无效'
+      : tooNew
+        ? `由更高版本的软件保存（工程格式 v${formatVersion}，本软件支持 v${PROJECT_FORMAT_VERSION}）`
+        : `工程格式 v${formatVersion} 与本软件支持的 v${PROJECT_FORMAT_VERSION} 不符`
+    return { ok: false, code: tooNew ? 'SCHEMA_TOO_NEW' : 'INVALID_DOCUMENT', formatVersion, message, raw }
   }
-  if (!isProjectDocumentLike(migrated.document)) {
-    return {
-      ok: false,
-      code: 'INVALID_DOCUMENT',
-      formatVersion: migrated.fromVersion,
-      message: '工程配置结构无效',
-      raw,
-    }
+  try {
+    assertProjectDocumentStructure(raw)
+  } catch (err) {
+    return { ok: false, code: 'INVALID_DOCUMENT', formatVersion, message: documentStructureError(err), raw }
   }
-  return {
-    ok: true,
-    document: migrated.document,
-    formatVersion: migrated.fromVersion,
-    migrated: migrated.migrated,
-  }
+  return { ok: true, document: raw, formatVersion }
 }
 
 /** 带错误码的读取失败，IPC 层原样转给界面 */
@@ -142,39 +134,13 @@ export const describeProjectProblem = (
     ? `工程「${name}」${problem.message}`
     : `工程「${name}」无法读取：${problem.message}`
 
-/** 读工程，旧格式升到当前格式；比本软件新或读不了时抛 ProjectDocumentError */
+/** 读取当前格式的工程，读取失败时抛 ProjectDocumentError */
 export const readProjectDocument = async (name: string): Promise<ProjectDocumentLike> => {
   const parsed = parseProjectDocument(await fs.readFile(getProjectJsonPath(name), 'utf8'))
   if (!parsed.ok) {
     throw new ProjectDocumentError(parsed.code, describeProjectProblem(name, parsed))
   }
   return parsed.document
-}
-
-/**
- * 盘上还是旧格式时，写新格式之前把原文件原样备份进 History，名字是「v<当时的软件版本> 升级前自动备份」，
- * 也就是做这次升级的软件版本。写完盘上就是当前格式了，所以每次升级只备份一次。比当前新或读不了的不在这里管。
- */
-const backupOlderFormatBeforeWrite = async (name: string): Promise<void> => {
-  let text: string
-  let version: number | null
-  try {
-    text = await fs.readFile(getProjectJsonPath(name), 'utf8')
-    version = readFormatVersion((JSON.parse(text) as { schemaVersion?: unknown } | null)?.schemaVersion)
-  } catch {
-    return
-  }
-  if (version === null || version >= PROJECT_FORMAT_VERSION) return
-  await appendHistoryEntry(
-    name,
-    {
-      id: randomUUID(),
-      label: `v${app.getVersion()} 升级前自动备份`,
-      note: `保存时工程格式从 v${version} 升到 v${PROJECT_FORMAT_VERSION}，这是升级前的原文件`,
-      createdAt: new Date().toISOString(),
-    },
-    text,
-  )
 }
 
 export const writeProjectDocument = async (
@@ -192,17 +158,14 @@ export const writeProjectDocument = async (
     },
   }
   const jsonPath = getProjectJsonPath(name)
-  await inFileQueue(jsonPath, async () => {
-    await backupOlderFormatBeforeWrite(name)
-    await writeAtomic(jsonPath, JSON.stringify(toWrite, null, 2))
-  })
+  await inFileQueue(jsonPath, () => writeAtomic(jsonPath, JSON.stringify(toWrite, null, 2)))
 }
 
 type ProjectInspection = {
   compat: ProjectCompat
   formatVersion: number | null
   message?: string
-  /** 能打开时是升到当前格式后的文档；打不开时是能解析出来的原始内容 */
+  /** 能打开时是当前格式的文档；打不开时是能解析出来的原始内容 */
   content: Record<string, unknown> | null
 }
 
@@ -230,11 +193,8 @@ const inspectProject = async (name: string): Promise<ProjectInspection> => {
   const parsed = parseProjectDocument(text)
   if (parsed.ok) {
     return {
-      compat: parsed.migrated ? 'upgrade' : 'ok',
+      compat: 'ok',
       formatVersion: parsed.formatVersion,
-      message: parsed.migrated
-        ? `旧格式工程（v${parsed.formatVersion}）。打开后保存会升级到 v${PROJECT_FORMAT_VERSION}，升级前自动备份；升级后旧版本软件打不开`
-        : undefined,
       content: parsed.document as unknown as Record<string, unknown>,
     }
   }
@@ -403,8 +363,10 @@ export const saveProject = async (
     if (!currentProjectName) {
       return fail('NO_CURRENT', '当前没有打开的工程')
     }
-    if (!isProjectDocumentLike(params.document)) {
-      return fail('INVALID_DOCUMENT', '工程配置结构无效')
+    try {
+      assertProjectDocumentStructure(params.document)
+    } catch (err) {
+      return fail('INVALID_DOCUMENT', documentStructureError(err))
     }
 
     const name = currentProjectName
@@ -460,7 +422,7 @@ export const saveProjectAs = async (
       return fail('ALREADY_EXISTS', `工程已存在: ${newName}`)
     }
 
-    // 先读源工程（旧格式在这里升级），读不了就不拷
+    // 先确认源工程可读，再复制到目标目录。
     const document = await readProjectDocument(currentProjectName)
     const srcDir = getProjectDir(currentProjectName)
     const excluded = recoveryDir(currentProjectName)

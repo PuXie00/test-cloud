@@ -163,8 +163,8 @@ const cascadeDocument = (): ProjectDocument => {
           id: "ch-1",
           name: "Chapter",
           items: [
-            { kind: "sequence" as const, refId: 12 },
-            { kind: "sequence" as const, refId: 13 },
+            { kind: "sequence" as const, refId: 12, channelIndex: 0, entryId: "ref-12" },
+            { kind: "sequence" as const, refId: 13, channelIndex: 0, entryId: "ref-13" },
           ],
         },
       ],
@@ -420,7 +420,7 @@ describe("analyzeObjectDeletion / applyObjectDeletion", () => {
       },
     ];
     document.motion.programs[0].chapters[0].items = [
-      { kind: "sequence", refId: 5 },
+      { kind: "sequence", refId: 5, channelIndex: 0, entryId: "ref-5" },
     ];
     const next = applyObjectDeletion(document, [OBJECT_A]);
     expect(next.motion.actionSequences).toEqual([]);
@@ -595,7 +595,7 @@ describe("validateProjectDocument reference consistency (deletion-related)", () 
           name: "Ch",
           items: [
             { kind: "cue", refId: "missing-cue-ref" },
-            { kind: "sequence", refId: 17 },
+            { kind: "sequence", refId: 17, channelIndex: 0, entryId: "ref-17" },
           ] as unknown as ProgramItemRef[],
         },
       ],

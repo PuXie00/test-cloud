@@ -3,7 +3,7 @@ import { getHistoryDir, getHistoryIndexPath, getHistorySnapshotPath, pathExists 
 import type { HistoryEntry } from './types'
 import { inFileQueue, writeAtomic } from './durable-files'
 
-/** History/index.json 读写；service（升级前备份）和 history（手动备份 / 恢复）共用 */
+/** History/index.json 中的工程快照索引。 */
 
 export const readHistoryIndex = async (projectName: string): Promise<HistoryEntry[]> => {
   const indexPath = getHistoryIndexPath(projectName)
@@ -22,7 +22,7 @@ export const writeHistoryIndex = async (projectName: string, entries: HistoryEnt
   await writeAtomic(getHistoryIndexPath(projectName), JSON.stringify(entries, null, 2))
 }
 
-/** 写快照文件并把条目加到列表最前面。snapshotText 原样写入（升级前备份要保留旧文件的原样） */
+/** 原样写入快照，并把条目加到索引最前面。 */
 export const appendHistoryEntry = async (
   projectName: string,
   entry: HistoryEntry,

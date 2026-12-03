@@ -1,6 +1,6 @@
 import { mountAncestorIds } from "./object-mount";
 import { checkProgramChannelFields } from "./program-channels";
-import { isSequenceProgramItemRef, type ProjectDocument } from "./project-document-types";
+import type { ProjectDocument } from "./project-document-types";
 
 export type ValidationResult = { ok: boolean; errors: string[] };
 
@@ -75,11 +75,11 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
 
   for (const program of doc.motion.programs) {
     for (const chapter of program.chapters) {
-      checkProgramChannelFields(chapter.id, chapter.channelNotes, chapter.items, (field, message) =>
+      checkProgramChannelFields(chapter.channelNotes, chapter.items, (field, message) =>
         errors.push(`program ${program.id} chapter ${chapter.id} ${field}: ${message}`),
       );
       for (const item of chapter.items) {
-        if (!isSequenceProgramItemRef(item)) {
+        if (!item || item.kind !== "sequence") {
           errors.push(`program ${program.id}: item kind must be sequence`);
           continue;
         }

@@ -5,9 +5,6 @@ export type ControlTypeCode = 0 | 2 | 3 | 4 | 5 | 7 | 9 | 10;
 
 export const CONTROL_TYPE_CODES = [0, 2, 3, 4, 5, 7, 9, 10] as const;
 
-/** 旧工程文件里多点倾斜写过的码，读入时改成 9 */
-const LEGACY_DUAL_TILT_CODE = 8;
-
 const CODE_TO_CONTROL_TYPE = {
   0: "staticProp",
   2: "singlePointMove",

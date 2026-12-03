@@ -11,9 +11,9 @@ import {
   isControlTypeCode,
   type ControlTypeCode,
 } from "./control-type-code";
-import { PROJECT_SCHEMA_VERSION } from "./project-document-types";
+import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from "./project-document-types";
 import { checkProgramChannelFields } from "./program-channels";
-import { VIEW_PRESETS } from "@/app/viz3d/types";
+import { VIEW_PRESETS } from "../viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
   controlTypeHasMultiLevelParams,
@@ -767,11 +767,11 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
   a.array(program.chapters, `${path}.chapters`).forEach((item, index) => {
     const chapterPath = indexedPath(`${path}.chapters`, index);
     const chapter = a.record(item, chapterPath);
-    const chapterId = a.string(chapter.id, `${chapterPath}.id`);
+    a.string(chapter.id, `${chapterPath}.id`);
     a.string(chapter.name, `${chapterPath}.name`);
     a.optionalString(chapter.note, `${chapterPath}.note`);
     const items = a.array(chapter.items, `${chapterPath}.items`);
-    checkProgramChannelFields(chapterId, chapter.channelNotes, items, (field, message) =>
+    checkProgramChannelFields(chapter.channelNotes, items, (field, message) =>
       a.fail(`${chapterPath}.${field}`, message),
     );
     items.forEach((chapterItem, itemIndex) => {
@@ -919,8 +919,9 @@ const validateDocument = (input: unknown): void => {
   validateSnapshots(document.snapshots, "snapshots", a);
 };
 
-export const assertProjectDocumentStructure = (input: unknown): void =>
+export function assertProjectDocumentStructure(input: unknown): asserts input is ProjectDocument {
   validateDocument(input);
+}
 
 /** 单条动作序列的结构，与工程文件里 motion.actionSequences[] 的要求一致 */
 export const assertActionSequenceStructure = (input: unknown, path = "sequence"): void =>

@@ -1,5 +1,4 @@
 import { cn } from "@/app/components/ui/utils";
-import { programEntryId } from "@/app/project/program-channels";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useProgram } from "../../hooks/use-program";
@@ -42,7 +41,7 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
     (event: React.DragEvent) => {
       event.dataTransfer.setData(
         "application/x-console-item",
-        JSON.stringify({ chapterId, index, kind: item.kind, entryId: programEntryId(item, chapterId, index) }),
+        JSON.stringify({ chapterId, index, kind: item.kind, entryId: item.entryId }),
       );
       event.dataTransfer.effectAllowed = "move";
     };

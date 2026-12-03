@@ -1,5 +1,4 @@
 import { isSequenceProgramItemRef, type ProgramItemRef } from "@/app/project/project-document-types";
-import { programEntryId } from "@/app/project/program-channels";
 import { useProject } from "@/app/project/use-project";
 import { resolveProgramChapterItems } from "./resolve-program-motion";
 
@@ -28,7 +27,7 @@ export const useProgramNoteItem = (
       : resolveProgramChapterItems(motion, items)[index]?.sourceIndex;
     if (sourceIndex === undefined) return;
     const item = items[sourceIndex];
-    if (!item || (expectedEntryId !== undefined && programEntryId(item, chapterId, sourceIndex) !== expectedEntryId)) return;
+    if (!item || (expectedEntryId !== undefined && item.entryId !== expectedEntryId)) return;
     return item;
   };
 };

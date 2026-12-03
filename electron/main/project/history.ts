@@ -46,7 +46,7 @@ const readAuthor = (text: string): string | undefined => {
   }
 }
 
-/** 原样备份盘上的 project.json，旧格式、比本软件新的也能备份 */
+/** 恢复等操作先原样备份盘上的 project.json */
 const createBackupEntry = async (
   projectName: string,
   params: { label: string; note?: string; author?: string },
@@ -113,7 +113,6 @@ export const restoreHistory = async (
       return fail('HISTORY_NOT_FOUND', `快照不存在: ${params.historyId}`)
     }
 
-    // 快照可能是旧格式（升级前备份）或更高版本软件存的：先升到当前格式，本软件读不了的不恢复
     const parsed = parseProjectDocument(await fs.readFile(snapshotPath, 'utf8'))
     if (!parsed.ok) {
       return fail(
@@ -144,17 +143,14 @@ export const restoreHistory = async (
 const loadDiffSource = async (
   projectName: string,
   ref: string | 'current',
-): Promise<ProjectDocumentLike> => {
+): Promise<unknown> => {
   const file = ref === 'current'
     ? getProjectJsonPath(projectName)
     : getHistorySnapshotPath(projectName, ref)
   if (!(await pathExists(file))) {
     throw new Error(ref === 'current' ? `工程不存在: ${projectName}` : `快照不存在: ${ref}`)
   }
-  // 两边按当前格式比；本软件读不了的（版本过高）按原样比
-  const text = await fs.readFile(file, 'utf8')
-  const parsed = parseProjectDocument(text)
-  return parsed.ok ? parsed.document : (JSON.parse(text) as ProjectDocumentLike)
+  return JSON.parse(await fs.readFile(file, 'utf8'))
 }
 
 export const diffHistory = async (

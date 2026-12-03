@@ -3,54 +3,44 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const dialog = vi.hoisted(() => ({ showOpenDialog: vi.fn(), showSaveDialog: vi.fn() }))
 vi.mock('electron', () => ({
   app: { isPackaged: true, getPath: () => '/opt/yz/yzapp.exe', getVersion: () => '2.3.0' },
   BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] },
-  dialog: {},
+  dialog,
   ipcMain: { handle: vi.fn() },
 }))
 
-// 假装当前格式是 v2：v1 → v2 给 meta.tags 加一项，方便看出升级过
-vi.mock('../shared/project/project-format', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../shared/project/project-format')>()
-  const migrations = [
-    (doc: Record<string, unknown>) => ({
-      ...doc,
-      meta: { ...(doc.meta as object), tags: ['migrated'] },
-    }),
-  ]
-  return {
-    ...actual,
-    PROJECT_FORMAT_VERSION: 2,
-    PROJECT_MIGRATIONS: migrations,
-    migrateProjectDocument: (raw: unknown, options = {}) =>
-      actual.migrateProjectDocument(raw, { current: 2, migrations, ...options }),
-  }
-})
+vi.mock('../shared/project/project-format', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../shared/project/project-format')>(),
+  PROJECT_FORMAT_VERSION: 2,
+}))
 
 const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'yz-format-'))
 process.env.YZ_PROJECT_ROOT = tmpRoot
 
 const service = await import('../electron/main/project/service')
 const history = await import('../electron/main/project/history')
+const { exportProject, importProject } = await import('../electron/main/project/pack')
 
-const doc = (name: string, schemaVersion: string) => ({
-  schemaVersion,
-  meta: {
-    id: `id-${name}`,
-    name,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    modifiedAt: '2026-01-02T00:00:00.000Z',
-    author: 'op',
-    status: 'draft',
-    wizard: {},
-  },
-  setup: { plcs: [1], motors: [2, 3], controlledObjects: [4] },
-  motion: { actionSequences: [], programs: [] },
-  rules: { rules: [] },
-  view: {},
-  snapshots: [],
-})
+const { createEmptyDocument } = await import('../electron/main/project/empty-document')
+
+const doc = (name: string, schemaVersion: string) => {
+  const document = createEmptyDocument({ id: `id-${name}`, name, author: 'op' })
+  document.schemaVersion = schemaVersion
+  document.meta.createdAt = '2026-01-01T00:00:00.000Z'
+  document.meta.modifiedAt = '2026-01-02T00:00:00.000Z'
+  document.setup.plcs = [{ id: 14, ip: '127.0.0.1', masterTypeId: 'AC802_0' }]
+  return document
+}
+
+const withoutChannelPlacement = (name: string, placement: { entryId?: string; channelIndex?: number } = {}) => {
+  const document = doc(name, '2')
+  document.motion.programs = [{ id: 'p', name: '节目', chapters: [
+    { id: 'c', name: '章节', items: [{ kind: 'sequence', refId: 1, ...placement }] },
+  ] }]
+  return document
+}
 
 const projectJson = (name: string) => path.join(tmpRoot, name, 'project.json')
 
@@ -80,6 +70,16 @@ afterAll(async () => {
 })
 
 describe('project list', () => {
+  it('starts empty and lists only the project created by the operator', async () => {
+    expect(unwrap(await service.listProjects())).toEqual([])
+    expect(await fs.readdir(tmpRoot)).toEqual([])
+    unwrap(await service.createProject({ name: '新工程', author: 'operator' }))
+    expect(unwrap(await service.listProjects()).map((entry) => entry.name)).toEqual(['新工程'])
+    const { document } = unwrap(await service.openProject({ name: '新工程' }))
+    expect(document.setup).toMatchObject({ plcs: [], motors: [], controlledObjects: [] })
+    expect(document.motion).toMatchObject({ programs: [], actionSequences: [] })
+  })
+
   it('lists every project with whether this version can open it', async () => {
     await writeDoc('cur', '2')
     await writeDoc('old', '1')
@@ -94,10 +94,10 @@ describe('project list', () => {
     expect(byName.get('cur')).toMatchObject({ compat: 'ok', formatVersion: 2, schemaVersion: '2' })
     expect(byName.get('cur')?.compatMessage).toBeUndefined()
     expect(byName.get('old')).toMatchObject({
-      compat: 'upgrade',
+      compat: 'invalid',
       formatVersion: 1,
       schemaVersion: '1',
-      deviceCount: 3,
+      deviceCount: 1,
     })
     expect(byName.get('old')?.compatMessage).toContain('v1')
     // 版本过高的照样显示名称、时间、数量
@@ -107,7 +107,7 @@ describe('project list', () => {
       id: 'id-new',
       author: 'op',
       modifiedAt: '2026-01-02T00:00:00.000Z',
-      controlledObjectCount: 1,
+      controlledObjectCount: 0,
     })
     expect(byName.get('new')?.compatMessage).toContain('更高版本')
     expect(byName.get('bad')).toMatchObject({ compat: 'invalid', formatVersion: null, id: 'folder:bad' })
@@ -129,47 +129,66 @@ describe('open and save', () => {
     expect(await service.openProject({ name: 'bad' })).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
   })
 
-  it('upgrades old projects in memory and leaves the file alone until saved', async () => {
-    await writeDoc('old', '1')
-    const before = await fs.readFile(projectJson('old'), 'utf8')
+  it('rejects an old file without changing the current project or either file', async () => {
+    await writeDoc('cur', '2')
+    unwrap(await service.openProject({ name: 'cur' }))
+    await writeDoc('older', '1')
+    const original = await fs.readFile(projectJson('older'), 'utf8')
 
-    const { document, summary } = unwrap(await service.openProject({ name: 'old' }))
-
-    expect(document.schemaVersion).toBe('2')
-    expect(document.meta.tags).toEqual(['migrated'])
-    expect(summary.compat).toBe('upgrade')
-    expect(await fs.readFile(projectJson('old'), 'utf8')).toBe(before)
+    expect(await service.openProject({ name: 'older' })).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
+    expect(service.getCurrentProjectName()).toBe('cur')
+    expect(await fs.readFile(projectJson('older'), 'utf8')).toBe(original)
   })
 
-  it('backs up the old file once, on the first save in the new format', async () => {
-    await writeDoc('old', '1')
-    const original = await fs.readFile(projectJson('old'), 'utf8')
-    const { document } = unwrap(await service.openProject({ name: 'old' }))
-
-    unwrap(await service.saveProject({ document }))
-    unwrap(await service.saveProject({ document }))
-
-    const saved = JSON.parse(await fs.readFile(projectJson('old'), 'utf8'))
-    expect(saved.schemaVersion).toBe('2')
-    const entries = unwrap(await history.listHistory({ name: 'old' }))
-    expect(entries).toHaveLength(1)
-    // 名字带做这次升级的软件版本
-    expect(entries[0].label).toBe('v2.3.0 升级前自动备份')
-    expect(await fs.readFile(path.join(tmpRoot, 'old', 'History', `${entries[0].id}.json`), 'utf8')).toBe(
-      original,
-    )
-    expect(unwrap(await service.listProjects())[0]).toMatchObject({ compat: 'ok', formatVersion: 2 })
+  it('rejects channel-less entries on save or restore without changing the existing project', async () => {
+    await writeDoc('stage', '2')
+    unwrap(await service.openProject({ name: 'stage' }))
+    const original = await fs.readFile(projectJson('stage'), 'utf8')
+    const malformed = withoutChannelPlacement('stage')
+    expect(await service.saveProject({ document: malformed })).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
+    await fs.writeFile(path.join(tmpRoot, 'stage', 'History', 'bad.json'), JSON.stringify(malformed))
+    const result = await history.restoreHistory({ historyId: 'bad' })
+    expect(result).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
+    expect(!result.ok && result.message).toContain('items[0].channelIndex')
+    expect(await fs.readFile(projectJson('stage'), 'utf8')).toBe(original)
+    expect(unwrap(await history.listHistory({ name: 'stage' }))).toEqual([])
   })
 
-  it('save-as copies an old project into the new format and leaves the source alone', async () => {
-    await writeDoc('old', '1')
-    const original = await fs.readFile(projectJson('old'), 'utf8')
-    unwrap(await service.openProject({ name: 'old' }))
+  it('rejects a numeric schemaVersion instead of rewriting it', async () => {
+    const raw = JSON.stringify({ ...doc('numeric', '2'), schemaVersion: 2 })
+    await writeRaw('numeric', raw)
+    expect(await service.openProject({ name: 'numeric' })).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
+    expect(await fs.readFile(projectJson('numeric'), 'utf8')).toBe(raw)
+  })
 
+  it('saves and copies the current format without creating history entries', async () => {
+    await writeDoc('cur', '2')
+    const { document } = unwrap(await service.openProject({ name: 'cur' }))
+    document.meta.note = '联排'
+    unwrap(await service.saveProject({ document }))
+    const original = await fs.readFile(projectJson('cur'), 'utf8')
+    expect(unwrap(await history.listHistory({ name: 'cur' }))).toEqual([])
     unwrap(await service.saveProjectAs({ newName: 'copy' }))
+    expect(JSON.parse(await fs.readFile(projectJson('copy'), 'utf8'))).toMatchObject({
+      schemaVersion: '2', meta: { name: 'copy', note: '联排' },
+    })
+    expect(await fs.readFile(projectJson('cur'), 'utf8')).toBe(original)
+  })
 
-    expect(JSON.parse(await fs.readFile(projectJson('copy'), 'utf8')).schemaVersion).toBe('2')
-    expect(await fs.readFile(projectJson('old'), 'utf8')).toBe(original)
+  it.each([
+    ['an older schema', () => doc('stage', '1')],
+    ['a missing entry ID', () => withoutChannelPlacement('stage', { channelIndex: 0 })],
+    ['a missing channel index', () => withoutChannelPlacement('stage', { entryId: 'a' })],
+  ] as const)('rejects a package with %s before overwriting the project', async (_case, build) => {
+    await writeRaw('stage', JSON.stringify(build()))
+    const filePath = path.join(tmpRoot, 'stage.yzproj')
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath })
+    unwrap(await exportProject({ name: 'stage' }))
+    await writeDoc('stage', '2')
+    const original = await fs.readFile(projectJson('stage'), 'utf8')
+    dialog.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [filePath] })
+    expect(await importProject({ overwrite: true })).toMatchObject({ ok: false, code: 'INVALID_DOCUMENT' })
+    expect(await fs.readFile(projectJson('stage'), 'utf8')).toBe(original)
   })
 })
 
@@ -189,9 +208,9 @@ describe('history restore across formats', () => {
   it('restores a project this version cannot open, without opening it', async () => {
     await writeDoc('new', '3')
     const tooNewText = await fs.readFile(projectJson('new'), 'utf8')
-    await addSnapshot('new', 'pre-upgrade', '1')
+    await addSnapshot('new', 'manual', '2')
 
-    const restored = unwrap(await history.restoreHistory({ historyId: 'pre-upgrade', name: 'new' }))
+    const restored = unwrap(await history.restoreHistory({ historyId: 'manual', name: 'new' }))
 
     expect(restored.schemaVersion).toBe('2')
     expect(unwrap(await service.listProjects())[0]).toMatchObject({ name: 'new', compat: 'ok' })
@@ -204,14 +223,14 @@ describe('history restore across formats', () => {
     )
   })
 
-  it('refuses snapshots from a newer version and leaves everything as it was', async () => {
+  it.each([['1', 'INVALID_DOCUMENT'], ['3', 'SCHEMA_TOO_NEW']])('refuses a v%s snapshot before modifying any files', async (version, code) => {
     await writeDoc('cur', '2')
-    await addSnapshot('cur', 'future', '3')
+    await addSnapshot('cur', 'incompatible', version)
     unwrap(await service.openProject({ name: 'cur' }))
 
-    const result = await history.restoreHistory({ historyId: 'future' })
+    const result = await history.restoreHistory({ historyId: 'incompatible' })
 
-    expect(result).toMatchObject({ ok: false, code: 'SCHEMA_TOO_NEW' })
+    expect(result).toMatchObject({ ok: false, code })
     expect(unwrap(await history.listHistory({ name: 'cur' }))).toHaveLength(1)
     expect(JSON.parse(await fs.readFile(projectJson('cur'), 'utf8')).schemaVersion).toBe('2')
   })

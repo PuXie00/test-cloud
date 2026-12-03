@@ -19,6 +19,7 @@ release
 *.db-wal
 doc
 docs
+/Project/
 /YXZ_call.json
 /YXZ.json
 /YXZ.exe
@@ -106,7 +107,7 @@ yarn.lock
 /playwright-report/
 /playwright/.cache/
 /Debug/
-/Projects/
+
 
 .superpowers/*
 

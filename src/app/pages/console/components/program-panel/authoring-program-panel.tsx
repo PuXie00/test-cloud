@@ -19,7 +19,6 @@ import {
 import { formatDurationSeconds, type ProgramNode } from "../action-builder/timeline/timeline-data";
 import { useActionBuilder } from "../action-builder/use-action-builder";
 import { isForcedTrajectory } from "../forced-trajectory-badge";
-import { programEntryId } from "@/app/project/program-channels";
 import { ProgramChannelSelector } from "./program-channel-selector";
 import { groupProgramIndices } from "./program-utils";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
@@ -63,7 +62,7 @@ const AuthoredChapterSection = ({
   const noteButton = useRef<HTMLButtonElement>(null);
   const canEdit = usePermissions().can("program.edit");
   const readNoteItem = useProgramNoteItem(programId, chapter.id, "authoring");
-  const items = chapter.children ?? [];
+  const items = (chapter.children ?? []).filter((node) => node.type === "sequence");
   const channels = groupProgramIndices(items);
   const indices = channels[channel]!;
   const note = chapter.channelNotes?.[channel] ?? "";
@@ -88,7 +87,7 @@ const AuthoredChapterSection = ({
     } else {
       const source = readProgramItemDrag(event.dataTransfer);
       if (!source || source.chapterId !== chapter.id || source.programId !== programId) return;
-      const from = items.findIndex((item, i) => programEntryId(item, chapter.id, i) === source.entryId);
+      const from = items.findIndex((item) => item.entryId === source.entryId);
       if (from < 0) return;
       onMove(chapter.id, from, index, dest, programId);
     }
@@ -123,7 +122,7 @@ const AuthoredChapterSection = ({
           const item = items[index]!;
           const sequenceId = Number(item.id);
           const meta = itemMetaById.get(`${item.type}:${item.id}`);
-          const id = programEntryId(item, chapter.id, index);
+          const id = item.entryId;
           return (
             <ProgramSequenceRow key={id} entryId={id} name={meta?.name ?? item.name} sequenceId={sequenceId}
               note={item.note} chapterName={location} itemIndex={index} queueIndex={position}

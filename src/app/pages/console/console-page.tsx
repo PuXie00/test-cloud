@@ -91,8 +91,8 @@ const ProgramScopedProviders = ({ children }: { children: ReactNode }) => {
   const entrySettings = useMemo(() => {
     const settings = new Map<string, string>();
     for (const chapter of program.chapters) {
-      chapter.items.forEach((item, index) => {
-        const key = programItemKey(chapter.id, item.entryId ?? index, item.sequence.id);
+      chapter.items.forEach((item) => {
+        const key = programItemKey(chapter.id, item.entryId, item.sequence.id);
         settings.set(key, JSON.stringify(resolveSlotRunOptions(item.runOptions)));
       });
     }

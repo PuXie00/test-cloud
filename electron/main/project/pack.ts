@@ -205,7 +205,6 @@ export const importProject = async (
       return fail('INVALID_PACKAGE', '工程包中缺少 project.json')
     }
 
-    // 旧格式的包照常导入（写回时升级，原文件备份进 History）；更高版本软件导出的不导入
     const parsed = parseProjectDocument(
       await fs.readFile(path.join(contentRoot, PROJECT_JSON), 'utf8'),
     )
@@ -213,7 +212,7 @@ export const importProject = async (
       return fail(
         parsed.code,
         parsed.code === 'SCHEMA_TOO_NEW'
-          ? `工程包由更高版本的软件导出（工程格式 v${parsed.formatVersion}，本软件只支持到 v${PROJECT_FORMAT_VERSION}），请升级软件后再导入`
+          ? `工程包由更高版本的软件导出（工程格式 v${parsed.formatVersion}，本软件支持 v${PROJECT_FORMAT_VERSION}），请升级软件后再导入`
           : `工程包无法读取：${parsed.message}`,
       )
     }

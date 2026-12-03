@@ -52,7 +52,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
           name: string;
           type: "chapter";
           channelNotes?: string[];
-          children: Array<{ channelIndex?: number; entryId?: string; id: string; name: string; type: "sequence"; note?: string }>;
+          children: Array<{ channelIndex: number; entryId: string; id: string; name: string; type: "sequence"; note?: string }>;
         }>;
       }>,
       handleProgramItemNoteChange: vi.fn(() => true),
@@ -137,6 +137,7 @@ vi.mock("../../hooks/use-sequence-preview", () => ({
 const makeChapterItems = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     kind: "sequence" as const,
+    entryId: "row-" + index, channelIndex: index % 12,
     sequence: { id: index + 1, name: `S${index + 1}`, durationMs: 1000 },
   }));
 
@@ -146,7 +147,7 @@ const setNoteProject = (programId: string, chapterId: string, sequenceIds: numbe
     actionSequences: [...new Set(sequenceIds)].map((id) => ({ ...okSequence, id })),
     programs: [{ id: programId, name: "晚会", chapters: [{
       id: chapterId, name: "开场",
-      items: sequenceIds.map((refId) => ({ kind: "sequence", refId })),
+      items: sequenceIds.map((refId, index) => ({ kind: "sequence", refId, entryId: "row-" + index, channelIndex: index % 12 })),
     }] }],
   };
   documentRef.current = document;
@@ -176,7 +177,7 @@ describe("ProgramPanel variants", () => {
   it("序列可拖到指定行前，同一引用拖到另一 F 编号保留其身份", () => {
     actionBuilderState.current.sequences = [okSequence];
     actionBuilderState.current.programs = [{ id: "p", name: "节目", type: "program", children: [{
-      id: "c", name: "开场", type: "chapter", children: [{ id: "15", name: "正常序列", type: "sequence" }],
+      id: "c", name: "开场", type: "chapter", children: [{ id: "15", name: "正常序列", type: "sequence", entryId: "row-0", channelIndex: 0 }],
     }] }];
     render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
     const payload = new Map([["application/x-library-item", JSON.stringify({ kind: "sequence", id: 15 })]]);
@@ -202,7 +203,7 @@ describe("ProgramPanel variants", () => {
     actionBuilderState.current.programs = [
       { id: "a", type: "program", name: "上半场", children: [] },
       { id: "b", type: "program", name: "下半场", children: [
-        { id: "chapter", type: "chapter", name: "谢幕", children: [{ ...item, note: "先升幕" }, item] },
+        { id: "chapter", type: "chapter", name: "谢幕", children: [{ ...item, entryId: "row-0", note: "先升幕" }, { ...item, entryId: "row-1" }] },
       ] },
     ];
     render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
@@ -214,7 +215,7 @@ describe("ProgramPanel variants", () => {
     fireEvent.change(field, { target: { value: "候场\n等音乐" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
     expect(actionBuilderState.current.handleProgramItemNoteChange)
-      .toHaveBeenCalledWith("b", "chapter", 1, 15, "候场\n等音乐", "legacy:chapter:1");
+      .toHaveBeenCalledWith("b", "chapter", 1, 15, "候场\n等音乐", "row-1");
     expect(togglePreviewMock).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -224,7 +225,7 @@ describe("ProgramPanel variants", () => {
     const chapter = setNoteProject("program-a", "ch-1", [...items.map((item) => item.sequence.id), 1]);
     chapter.items[12]!.note = "开场倒计时";
     programState.current.chapters = [{
-      id: "ch-1", name: "开场", items: [...items, { ...items[0]!, note: "开场倒计时" }],
+      id: "ch-1", name: "开场", items: [...items, { ...items[0]!, entryId: "row-12", note: "开场倒计时" }],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
     const edit = screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 2 项）" });
@@ -243,16 +244,16 @@ describe("ProgramPanel variants", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("开场倒计时");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
-    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "ch-1", 12, 1, "", "legacy:ch-1:12");
+    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "ch-1", 12, 1, "", "row-12");
     expect(togglePreviewMock).not.toHaveBeenCalled();
   });
 
   it.each(["authoring", "control"] as const)("阻止 %s 页把备注草稿保存到换序后的同名动作", (variant) => {
     const persistedChapter = setNoteProject(variant === "control" ? "program-a" : "p", "c", [1, 1]);
     const item = { ...makeChapterItems(1)[0]!, channelIndex: 0 };
-    const controlItems = [item, { ...item }];
-    const node = { id: "1", name: "S1", type: "sequence" as const, channelIndex: 0 };
-    const authoringItems = [node, { ...node }];
+    const controlItems = [item, { ...item, entryId: "row-1" }];
+    const node = { id: "1", name: "S1", type: "sequence" as const, channelIndex: 0, entryId: "row-0" };
+    const authoringItems = [node, { ...node, entryId: "row-1" }];
     const controlChapter = { id: "c", name: "开场", items: controlItems };
     const authoringChapter = { id: "c", name: "开场", type: "chapter" as const, children: authoringItems };
     programState.current.chapters = [controlChapter];
@@ -291,7 +292,7 @@ describe("ProgramPanel variants", () => {
     rerender(panel());
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
 
-    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "c", 0, 1, "等灯光", "legacy:c:0");
+    expect(programActions.setProgramItemNote).toHaveBeenCalledWith("program-a", "c", 0, 1, "等灯光", "row-0");
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -317,7 +318,7 @@ describe("ProgramPanel variants", () => {
     chapter.items[0]!.note = "第二次出场";
     const item = makeChapterItems(1)[0]!;
     programState.current.chapters = [{
-      id: "c", name: "开场", items: [{ ...item, note: "第一次出场" }, item],
+      id: "c", name: "开场", items: [{ ...item, note: "第一次出场" }, { ...item, entryId: "row-1" }],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
     fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
@@ -333,7 +334,7 @@ describe("ProgramPanel variants", () => {
     }] };
     actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", note: "原节目说明", children: [{
       id: "c", name: "第一章", type: "chapter",
-      children: [{ id: "1", name: "S1", type: "sequence", note: "等待追光" }],
+      children: [{ id: "1", name: "S1", type: "sequence", channelIndex: 0, entryId: "row-0", note: "等待追光" }],
     }] }];
     render(
       <TestPermissionsProvider permissions={[]}>
@@ -402,9 +403,9 @@ describe("ProgramPanel variants", () => {
           id: "ch-1",
           name: "章节 1",
           items: [
-            { kind: "sequence", sequence: { id: 1, name: "非强制A", durationMs: 1000 } },
+            { kind: "sequence", entryId: "row-0", channelIndex: 0, sequence: { id: 1, name: "非强制A", durationMs: 1000 } },
             {
-              kind: "sequence",
+              kind: "sequence", entryId: "row-1", channelIndex: 1,
               sequence: { id: 2, name: "强制B", durationMs: 1000, trajectoryMode: true },
             },
           ],
@@ -433,7 +434,7 @@ describe("ProgramPanel variants", () => {
           name: "章节 1",
           items: [
             {
-              kind: "sequence",
+              kind: "sequence", entryId: "row-0", channelIndex: 0,
               sequence: { id: 1, name: "循环A", durationMs: 1000, loop: true },
             },
           ],
@@ -465,6 +466,8 @@ describe("ProgramPanel variants", () => {
               id: String(index + 1),
               name: `S${index + 1}`,
               type: "sequence" as const,
+              channelIndex: index % 12,
+              entryId: "row-" + index,
             })),
           },
         ],

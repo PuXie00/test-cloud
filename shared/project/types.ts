@@ -27,9 +27,9 @@ export type ProjectDocumentLike = {
 
 /**
  * 工程文件能不能被本软件打开（见 shared/project/project-format.ts）：
- * ok 当前格式；upgrade 旧格式，能打开，保存时升级成当前格式；too-new 更高版本软件保存的，不能打开；invalid 读不了
+ * ok 当前格式；too-new 更高版本软件保存的，不能打开；invalid 读不了
  */
-export type ProjectCompat = 'ok' | 'upgrade' | 'too-new' | 'invalid'
+export type ProjectCompat = 'ok' | 'too-new' | 'invalid'
 
 export type ProjectSummary = {
   name: string
