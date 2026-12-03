@@ -9,6 +9,8 @@ import type { ExecCard } from "../../../hooks/use-exec-cards";
 
 type ChannelOptionsProps = {
   slot: FaderSlotState;
+  hardwareGoTarget?: boolean;
+  canSelectHardwareGo?: boolean;
   task?: ExecCard;
   status: string;
   canChangeOptions: boolean;
@@ -26,19 +28,28 @@ const options = [
   { key: "reverse", name: "反向" },
 ] as const;
 
-export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice}: ChannelOptionsProps) {
+export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo}: ChannelOptionsProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button type="button" className="channel-strip-heading" aria-label={`${slot.label} 通道选项`} title={`${slot.label} 通道选项`}>
-          <b className="channel-strip-number">{slot.label}</b>
-          <span className={cn("channel-state", notice && !task && "text-warning")} title={notice ? `${status} · ${notice}` : status}>
-            <i aria-hidden />{notice && !task ? notice : status}
-          </span>
-          <Ellipsis className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </button>
-      </PopoverTrigger>
+      <div className="flex min-w-0">
+        {hardwareGoTarget && (
+          <button type="button" data-panel-go-target={slot.itemKey} disabled={!canSelectHardwareGo}
+            aria-label={`选为执行键目标：${slot.label} ${slot.sequence?.name}`} title="选为实体执行键目标"
+            className="channel-strip-number shrink-0 self-center rounded-sm px-1 focus:bg-primary focus:text-primary-foreground focus:ring-2 focus:ring-primary disabled:opacity-40">
+            {slot.label}
+          </button>
+        )}
+        <PopoverTrigger asChild>
+          <button type="button" className="channel-strip-heading" aria-label={`${slot.label} 通道选项`} title={`${slot.label} 通道选项`}>
+            {!hardwareGoTarget && <b className="channel-strip-number">{slot.label}</b>}
+            <span className={cn("channel-state", notice && !task && "text-warning")} title={notice ? `${status} · ${notice}` : status}>
+              <i aria-hidden />{notice && !task ? notice : status}
+            </span>
+            <Ellipsis className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </button>
+        </PopoverTrigger>
+      </div>
       <PopoverContent side="top" align="start" collisionPadding={8} className="w-56 max-h-[var(--radix-popover-content-available-height)] overflow-y-auto bg-card p-2">
         <div className="px-2 pb-2">
           <div className="text-body-sm text-muted-foreground">{slot.label} {slot.channelNote}</div>

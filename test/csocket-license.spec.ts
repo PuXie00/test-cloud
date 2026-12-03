@@ -111,6 +111,44 @@ describe('LicenseStore', () => {
 })
 
 describe('CsocketApiService 授权指令', () => {
+  it('实体控台启动及重连期间拦运动，保留停止、松键、取消准备和状态读取', async () => {
+    const { api, sent } = createApi(() => ack(3, true))
+    let panelOnline = false
+    api.setPanelStatusSource(() => panelOnline ? 'online' : 'unverified')
+    const startJog = () => api.jogMotor([{ deviceId: 7, rangeProtectEnable: 1, direction: 1 }])
+    expect((await startJog()).success).toBe(false)
+    panelOnline = true
+    await api.authSkip()
+    expect((await startJog()).success).toBe(false)
+    await api.authLocalStatus()
+    expect((await startJog()).success).toBe(true)
+    panelOnline = false
+    const countBeforeLoss = sent.length
+    await startJog()
+    await api.actionGo([{ trajectoryMode: false, actionId: 1, deviceId: [7], loopCount: 1 }])
+    expect(sent).toHaveLength(countBeforeLoss)
+    await api.allStopPlc()
+    await api.jogMotor([{ deviceId: 7, rangeProtectEnable: 1, direction: 0 }])
+    await api.actionCancelPrepare([{ trajectoryMode: true, actionId: 1, deviceId: [7] }])
+    await api.actionCancelPrepare([{ trajectoryMode: false, actionId: 1, deviceId: [7] }])
+    await api.readAxisStateMotor([{ deviceId: 7 }])
+    expect(sent.slice(countBeforeLoss).map(x => x.input.OptCmd)).toEqual([
+      'Opera|AllStop', 'Opera|jog', 'Opera|actionSyncRelease', 'Opera|syncMovebegin', 'Information|readAxisState',
+    ])
+  })
+
+  it('主进程已处理总停后，队列里的 B/GO 不能发出，PLC 停止确认和窗口消费后才恢复', async () => {
+    const { api, sent } = createApi(() => ack(3, true))
+    let blocked = true
+    api.setPanelStatusSource(() => 'online', () => ({ blocked, generation: 1 }))
+    await api.authLocalStatus()
+    const go = () => api.actionGo([{ trajectoryMode: false, actionId: 1, deviceId: [4], loopCount: 1, runDirection: 1, speedScale: 1 }])
+    expect((await go())[0].success).toBe(false)
+    expect(sent.some(s => s.input.OptCmd === 'Opera|syncMovebegin')).toBe(false)
+    expect((await api.allStopPlc([{ deviceId: 4 }])).success).toBe(true)
+    blocked = false
+    expect((await go())[0].success).toBe(true)
+  })
   it('查本地状态：发 Auth|localStatus，不带工程和用户；未激活不放行', async () => {
     const { api, sent } = createApi(() => ack(0, false, '未激活，请输入授权码激活。'))
     const result = await api.authLocalStatus()

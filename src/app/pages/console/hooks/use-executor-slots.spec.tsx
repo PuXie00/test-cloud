@@ -76,6 +76,29 @@ const pageItemsFor = (
 });
 
 describe("ExecutorSlotsProvider", () => {
+  it("drops a disconnected PLC session's preparation even in a hidden chapter", () => {
+    let pageItems = pageItemsFor([15]);
+    const previous = Symbol("previous PLC session");
+    const current = Symbol("current PLC session");
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(ExecutorSlotsProvider, { pageItems, sequenceFingerprints: { 15: "fp" } }, children);
+    const { result, rerender } = renderHook(() => useExecutorSlots(), { wrapper });
+    const first = result.current.faderSlots[0].itemKey;
+    act(() => result.current.markSlotReady(first, 15, "fp", null, {}, null, null, previous));
+    pageItems = pageItemsFor([15], "second");
+    rerender();
+    const second = result.current.faderSlots[0].itemKey;
+    expect(result.current.occupiedSlotForSequence(15, second)).toBe(true);
+    act(() => {
+      result.current.markSlotReady(second, 15, "fp", null, {}, null, null, current);
+      result.current.clearStalePhysicalPreparations(current);
+    });
+    expect(result.current.occupiedSlotForSequence(15, second)).toBe(false);
+    expect(result.current.faderSlots[0].readyPhysicalSession).toBe(current);
+    act(() => result.current.clearStalePhysicalPreparations(null));
+    expect(result.current.faderSlots[0].phase).toBe("idle");
+  });
+
   it("invalidates ready when the slot sequence or fingerprint changes, not when the fader moves", () => {
     let pageItems = pageItemsFor([15, 16]);
     let fingerprints: Record<number, string> = { 15: "fp-15", 16: "fp-16" };

@@ -13,8 +13,10 @@ import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
+import { resolveChannelCardOwners } from "../channel-card-owners";
 
 type ExecutorsProps = {
+  hardwareOnline?: boolean;
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
   /** 传节目项身份 FaderSlotState.itemKey */
   onCancelReady: (itemKey: string) => void;
@@ -24,17 +26,11 @@ type ExecutorsProps = {
 };
 
 /** ExecArea 跟着任务卡每帧重渲染；推子槽只随自己的数据变化 */
-export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack }: ExecutorsProps) => {
+export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack, hardwareOnline }: ExecutorsProps) => {
   const { faderSlots, setFaderValue, setSlotRunOptions, slotForProgramItem } = useExecutorSlots();
   const { currentChapterId, moveItemToChannel } = useProgram();
   const { cards, setSpeed, stop, close } = useExecCards();
-  const owners = cards.map((card) => {
-    const source = card.source;
-    const slot = source.kind === "fader"
-      ? faderSlots.find((entry) => entry.itemKey === source.itemKey) ?? slotForProgramItem(source.itemKey)
-      : undefined;
-    return { card, slot: slot?.sequence && slot.sequence.id === card.sequenceId ? slot : undefined };
-  });
+  const owners = resolveChannelCardOwners(cards, faderSlots, slotForProgramItem);
   const attached = faderSlots.map((slot) => owners.find((owner) => owner.slot?.itemKey === slot.itemKey)?.card);
   // 同路停稳的任务跟随原条目保留；若游标被别处改动，活动任务仍有停止入口。
   const others = owners.filter(({ card, slot }) => !attached.includes(card) &&
@@ -112,6 +108,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
               return (
                 <FaderSlot
                   key={`${slot.chapterId}:${slot.index}`}
+                  hardwareOnline={hardwareOnline}
                   slot={slot}
                   task={task}
                   channelTasks={channelTasks}

@@ -50,6 +50,21 @@ const forcedItem: ActionDataSaveItem = {
 }
 
 describe('CsocketApiService.actionReady (forced trajectory)', () => {
+  it('总停前已经发出的动作数据收到迟到 ACK 后不会继续准备', async () => {
+    const { api, sent } = createApi({
+      'Auth|localStatus': { success: true, data: [{ status: 3 }] },
+      'Auth|verify': { success: true, data: [{ status: 3 }] },
+    })
+    let generation = 1
+    api.setPanelStatusSource(() => 'online', () => ({ blocked: false, generation }))
+    await api.authLocalStatus()
+    const ready = api.actionReady([forcedItem])
+    generation++
+    const acks = await ready
+    expect(acks.at(-1)).toMatchObject({ success: false, code: 'MOTION_NOT_AUTHORIZED' })
+    expect(sent.some(item => item.OptCmd === 'Config2|actionDataSave')).toBe(true)
+    expect(sent.some(item => item.OptCmd === 'Opera|actionSyncPrepare')).toBe(false)
+  })
   it('saves the action data, then sends actionSyncPrepare with the ready-time speed', async () => {
     const { api, sent } = createApi()
     const acks = await api.actionReady([forcedItem])

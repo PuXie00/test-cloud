@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi } from 'vitest'
+import { PanelEvents } from '../src/app/panel/panel-events'
+import type { PanelApi, PanelInput, PanelStatus } from '../shared/panel/types'
+
+const online: PanelStatus = { state: 'online', consoleId: 'desk', session: 1, keyLocked: false }
+function setup() {
+  let input!: (event: PanelInput) => void
+  let status!: (event: PanelStatus) => void
+  let resolve!: (status: PanelStatus) => void
+  const api: PanelApi = {
+    getStatus: () => new Promise(done => { resolve = done }),
+    onInput: fn => { input = fn; return () => {} },
+    onStatus: fn => { status = fn; return () => {} },
+    setLights: vi.fn(),
+    setDiagnostic: vi.fn(), setStopTargets: vi.fn(), getStopResult: vi.fn(),
+  }
+  const bus = new PanelEvents(() => api)
+  bus.connect()
+  const key = (control: string, session = 1, diagnosticOnly = false) => input({ type:'keydown', control, value:1, consoleId:'desk', session, diagnosticOnly })
+  return { api, bus, status, key, resolve }
+}
+
+describe('console panel input and feedback', () => {
+  it('composes simultaneous lamp changes into one whole-panel write', async () => {
+    const {bus,status,api} = setup()
+    status(online)
+    vi.mocked(api.setLights).mockClear()
+    bus.setLights([{control:'A3',rgb:[4,5,6]}])
+    bus.setLights([{control:'B3',rgb:[7,8,9]}])
+    await Promise.resolve()
+    expect(api.setLights).toHaveBeenCalledTimes(1)
+    expect(api.setLights).toHaveBeenCalledWith([{control:'A3',rgb:[4,5,6]}, {control:'B3',rgb:[7,8,9]}])
+  })
+  it('loads the physical lock level on window reload and leaves stop available', async () => {
+    const {bus,key,resolve,status} = setup()
+    const down = vi.fn()
+    bus.addEventListener('keydown',down)
+    resolve({...online,keyLocked:true})
+    await Promise.resolve()
+    key('B1')
+    key('StopAll')
+    expect(down).toHaveBeenCalledTimes(1)
+    expect(down.mock.calls[0][0].detail.control).toBe('StopAll')
+    status(online)
+    key('B1')
+    expect(down).toHaveBeenCalledTimes(2)
+  })
+  it('prefers pushed session state over an earlier pending snapshot and ignores stale inputs', async () => {
+    const {bus,status,key,resolve} = setup()
+    const hit = vi.fn()
+    bus.addEventListener('keydown',hit)
+    status(online)
+    resolve({...online,state:'offline',session:0})
+    await Promise.resolve()
+    key('A1',0)
+    key('A1')
+    expect(hit).toHaveBeenCalledTimes(1)
+    expect(bus.getStatus()).toEqual(online)
+    bus.removeEventListener('keydown',hit)
+    key('B3')
+    expect(hit).toHaveBeenCalledTimes(1)
+  })
+  it('isolates diagnostic inputs and lights then restores the latest desired lamp state', () => {
+    const {api,bus,status,key} = setup()
+    const action=vi.fn(), raw=vi.fn()
+    bus.addEventListener('keydown',action)
+    bus.addEventListener('diagnosticinput',raw)
+    status(online)
+    bus.setLights([{control:'A1',rgb:[20,40,80]}])
+    bus.setDiagnostic(true)
+    bus.testLamp(3)
+    key('B3')
+    expect(action).not.toHaveBeenCalled()
+    expect(raw).toHaveBeenCalledTimes(1)
+    bus.setLights([{control:'A1',rgb:[4,5,6]}])
+    expect(api.setLights).toHaveBeenLastCalledWith([{control:'Light.3',rgb:[80,80,80]}])
+    bus.setDiagnostic(false)
+    key('StopAll',1,true)
+    expect(action).not.toHaveBeenCalled()
+    expect(api.setLights).toHaveBeenLastCalledWith([{control:'A1',rgb:[4,5,6]}])
+  })
+  it('exposes unverified input only to diagnostics, and never plays a held action after disconnect', () => {
+    const {bus,status,key} = setup()
+    const down=vi.fn(), up=vi.fn(), raw=vi.fn()
+    bus.addEventListener('keydown',down)
+    bus.addEventListener('keyup',up)
+    bus.addEventListener('diagnosticinput',raw)
+    status({...online,state:'unverified'})
+    key('B1')
+    expect(down).not.toHaveBeenCalled()
+    expect(raw).toHaveBeenCalledTimes(1)
+    status(online)
+    key('Talk')
+    status({...online,state:'offline'})
+    expect(up.mock.calls[0][0].detail.control).toBe('Talk')
+    expect(down).toHaveBeenCalledTimes(1)
+  })
+})

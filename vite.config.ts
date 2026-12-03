@@ -6,6 +6,15 @@ import electron from 'vite-plugin-electron/simple'
 import pkg from './package.json'
 import tailwindcss from '@tailwindcss/vite'
 
+export function buildMainDefaults(fileEnv: Record<string, string>) {
+  // 控台编号和板卡授权参数由各台设备的运行环境提供。
+  const defaults = Object.fromEntries(Object.entries(fileEnv).filter(([key]) =>
+    key.startsWith('YZ_') && !key.toUpperCase().startsWith('YZ_PANEL_') && key !== 'YZ_PROJECT_SCHEMA_VERSION',
+  ))
+  defaults.IS_HARDWARE = fileEnv.IS_HARDWARE === 'true' ? 'true' : 'false'
+  return defaults
+}
+
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
   rmSync('dist-electron', { recursive: true, force: true })
@@ -15,12 +24,10 @@ export default defineConfig(({ command, mode }) => {
 
   // 环境 = mode：开发 development（pnpm dev）/ 测试 staging / 正式 production（vite build 默认）
   // 读 .env、.env.local、.env.[mode]、.env.[mode].local，打包机 shell 里的同名变量优先
-  const fileEnv = loadEnv(mode, __dirname, ['YZ_', 'IS_DEBUG', 'IS_DEV', 'IS_THREE_SCREEN', 'IGNORE_THREE_SCREEN_DETECTION'])
+  const fileEnv = loadEnv(mode, __dirname, ['YZ_', 'IS_DEBUG', 'IS_DEV', 'IS_HARDWARE', 'IS_THREE_SCREEN', 'IGNORE_THREE_SCREEN_DETECTION'])
   // 工程文件格式版本：打包时写进主进程和界面（__YZ_PROJECT_SCHEMA_VERSION__），不放进 __YZ_ENV__，现场的系统环境变量改不了它
   const projectSchemaVersion = JSON.stringify(fileEnv.YZ_PROJECT_SCHEMA_VERSION ?? '1')
-  const yzEnv = Object.fromEntries(
-    Object.entries(fileEnv).filter(([key]) => key.startsWith('YZ_') && key !== 'YZ_PROJECT_SCHEMA_VERSION'),
-  )
+  const yzEnv = buildMainDefaults(fileEnv)
   const isDebugBuild = fileEnv.IS_DEBUG === 'true'
   const isDev = fileEnv.IS_DEV === 'true'
   const sourcemap = isServe || !!process.env.VSCODE_DEBUG
@@ -51,6 +58,7 @@ export default defineConfig(({ command, mode }) => {
           entry: {
             index: 'electron/main/index.ts',
             'ai-server': 'electron/ai-server/index.ts',
+            'hardware-service': 'electron/hardware-service/index.ts',
           },
           onstart(args) {
             if (process.env.VSCODE_DEBUG) {

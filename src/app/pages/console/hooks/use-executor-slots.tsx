@@ -65,6 +65,7 @@ export type FaderSlotState = {
   maxSpeedPercent: number | null;
   /** 准备时下发的速度（百分比）：强制轨迹的 1006 在准备时就按它发了，GO 沿用它；只在已准备时有 */
   readySpeedPercent: number | null;
+  readyPhysicalSession?: symbol;
 };
 
 type SlotReadyRecord = {
@@ -76,6 +77,7 @@ type SlotReadyRecord = {
   startPlan: NearestStartPlan | null;
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
+  physicalSession?: symbol;
 };
 
 /** 准备时算出的调速上限；GO 后准备记录清掉了，运行中仍按它封顶 */
@@ -104,8 +106,10 @@ type ExecutorSlotsValue = {
     preparedPoses: PreparedPoses,
     maxSpeedPercent?: number | null,
     readySpeedPercent?: number | null,
+    physicalSession?: symbol,
   ) => void;
   clearSlotReady: (itemKey: string) => void;
+  clearStalePhysicalPreparations: (session: symbol | null) => void;
 };
 
 type ExecutorSlotActions = {
@@ -256,6 +260,7 @@ export const ExecutorSlotsProvider = ({
       preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
       maxSpeedPercent,
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
+      readyPhysicalSession: ready?.physicalSession,
     };
   }, [queues, chapterId, pageItems.channelNotes, sequenceFingerprints, entrySettings, faderValues, runningSlots,
     busySlots, readyBySlot, speedCapBySlot]);
@@ -352,10 +357,11 @@ export const ExecutorSlotsProvider = ({
       preparedPoses: PreparedPoses,
       maxSpeedPercent: number | null = null,
       readySpeedPercent: number | null = null,
+      physicalSession?: symbol,
     ) => {
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, settings: entrySettings?.get(itemKey) },
+        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, physicalSession, settings: entrySettings?.get(itemKey) },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,
@@ -380,6 +386,16 @@ export const ExecutorSlotsProvider = ({
     setSpeedCapBySlot({});
   }, [commitRunningSlots]);
 
+  const clearStalePhysicalPreparations = useCallback((session: symbol | null) => {
+    setReadyBySlot(current => {
+      const stale = Object.keys(current).filter(key => !session || current[key].physicalSession !== session);
+      if (!stale.length) return current;
+      const next = { ...current };
+      for (const key of stale) delete next[key];
+      return next;
+    });
+  }, []);
+
   const actions = useMemo<ExecutorSlotActions>(() => ({ resetAllSlots }), [resetAllSlots]);
 
   const value = useMemo(
@@ -393,6 +409,7 @@ export const ExecutorSlotsProvider = ({
       setSlotRunOptions,
       markSlotReady,
       clearSlotReady,
+      clearStalePhysicalPreparations,
     }),
     [
       faderSlots,
@@ -404,6 +421,7 @@ export const ExecutorSlotsProvider = ({
       setSlotRunOptions,
       markSlotReady,
       clearSlotReady,
+      clearStalePhysicalPreparations,
     ],
   );
 

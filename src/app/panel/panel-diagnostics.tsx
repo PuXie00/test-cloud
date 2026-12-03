@@ -1,0 +1,150 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Delete, Lightbulb, Power, Trash2, Usb } from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog'
+import { lampIndex, LAMP_COUNT } from '@shared/panel/mapping'
+import type { PanelInput, PanelStatus } from '@shared/panel/types'
+import { panel } from './panel-events'
+
+export const statusText: Record<PanelStatus['state'], string> = {
+  disabled: '硬件关闭', offline: '面板离线', authenticating: '板卡校验中', unverified: '板卡未验证', online: '面板在线',
+}
+const labels: Record<string, string> = {
+  Couple:'耦合', Go:'执行', Reset:'复位', Enable:'使能', Focus:'聚焦', Undo:'撤销', Redo:'重做', Copy:'复制', Paste:'粘贴',
+  Check:'检测', Save:'保存', Record:'记录', Info:'信息', Backspace:'退格', Sign:'−/+', Delete:'删除', Decimal:'.', Escape:'返回', Enter:'确定',
+  KeyboardLock:'键盘锁', Usb:'USB 位置灯', StopAll:'总停止', PrevChapter:'上一章', NextChapter:'下一章', PrevPage:'上一页', NextPage:'下一页',
+  Show:'演出', Control:'控制', Build:'搭建', Program:'编程', Select:'选择', Talk:'按住说话', V1Stop:'P 停止',
+  V2Home:'R 回零', V2Stop:'R 停止', V3Home:'Y 回零', V3Stop:'Y 停止',
+}
+const describe = (key: string) => labels[key] ?? key.replace(/^Digit/, '').replace(/^Fader/, 'F')
+const captions: Partial<Record<string, ReactNode>> = {
+  Backspace: <Delete className="mx-auto size-4" aria-hidden />,
+  Delete: <Trash2 className="mx-auto size-4" aria-hidden />,
+  Usb: <Usb className="mx-auto size-4" aria-hidden />,
+  V1Stop: '停止', V2Home: '回零', V2Stop: '停止', V3Home: '回零', V3Stop: '停止',
+}
+const inputType: Record<PanelInput['type'], string> = {
+  keydown: '按下', keyup: '松开', faderchange: '位置', encoderturn: '增量', joystickchange: '摇杆',
+}
+const channelRows = [
+  { prefix: 'A', row: 'row-start-2' }, { prefix: 'C', row: 'row-start-3' },
+  { prefix: 'Fader', row: 'row-start-5 items-center' },
+  { prefix: 'B', row: 'row-start-6' }, { prefix: 'D', row: 'row-start-7' },
+]
+
+export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onClose: () => void }) {
+  const [last, setLast] = useState<PanelInput>()
+  const [lamp, setLamp] = useState<number | null>(null)
+  useEffect(() => {
+    panel.setDiagnostic(true)
+    const observe = (event: CustomEvent<PanelInput>) => setLast(event.detail)
+    panel.addEventListener('diagnosticinput', observe)
+    return () => {
+      panel.removeEventListener('diagnosticinput', observe)
+      panel.setDiagnostic(false)
+    }
+  }, [])
+  useEffect(() => {
+    setLast(undefined)
+    setLamp(null)
+    panel.testLamp(null)
+  }, [status.state, status.session])
+
+  const choose = (index: number | null) => {
+    setLamp(index)
+    panel.testLamp(index)
+  }
+  const keycap = (key: string, label = describe(key), caption: ReactNode = captions[key] ?? label) => {
+    const index = lampIndex(key)
+    const active = last?.control === key ? last.type !== 'keyup' : key === 'KeyboardLock' && status.keyLocked
+    return <button type="button" key={key} aria-label={label} title={index === undefined ? label : label + ' · 灯 ' + index}
+      disabled={index === undefined || status.state !== 'online'}
+      onClick={() => choose(index ?? null)}
+      className={'min-w-0 truncate rounded-sm px-1 py-1.5 text-xs ' + (active ? 'bg-primary text-primary-foreground' :
+        index !== undefined && lamp === index ? 'bg-secondary text-secondary-foreground' : 'bg-accent text-foreground')}>
+      {caption}
+    </button>
+  }
+  const dial = (label: 'R' | 'Y') => (
+    <div role="group" aria-label={label + ' 旋钮灯'} className="relative grid size-12 grid-cols-2 gap-px overflow-hidden rounded-full bg-input-background">
+      {keycap(label + 'TopLeft', label + ' 左上', '')}
+      {keycap(label + 'TopRight', label + ' 右上', '')}
+      {keycap(label + 'BottomLeft', label + ' 左下', '')}
+      {keycap(label + 'BottomRight', label + ' 右下', '')}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 m-auto grid size-5 place-items-center rounded-full bg-input-background text-xs">{label}</span>
+    </div>
+  )
+  const buttonClass = 'inline-flex h-8 items-center justify-center rounded-sm bg-accent px-2 disabled:opacity-40'
+  const numpad = ['Digit1','Digit2','Digit3','Backspace','Digit4','Digit5','Digit6','Sign','Digit7','Digit8','Digit9','Delete','Decimal','Digit0','Escape','Enter']
+  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
+    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+      <DialogHeader>
+        <DialogTitle>实体面板诊断</DialogTitle>
+        <DialogDescription>{statusText[status.state]} · {status.consoleId || '本机'}　{status.detail}</DialogDescription>
+      </DialogHeader>
+      <div className="grid grid-cols-[auto_minmax(4rem,1fr)_minmax(9rem,12rem)] items-center gap-3 rounded-md bg-muted p-3">
+        <div className="grid justify-items-center gap-4">
+          <span role="img" title="电源" aria-label="电源"><Power className="size-4" aria-hidden /></span>
+          {keycap('KeyboardLock')}
+          {keycap('Usb')}
+        </div>
+        <div className="grid min-w-0 gap-1">
+          <span className="text-xs text-muted-foreground">最近输入</span>
+          <output className="break-words font-mono">{last ? describe(last.control) + '　' + inputType[last.type] + '　' + last.value : '—'}</output>
+        </div>
+        <div className="grid gap-4">
+          <div role="group" aria-label="功能键区" className="grid grid-cols-[1fr_1.5fr] gap-3">
+            <div className="grid content-between gap-1">{['Couple','Reset','Enable','Focus'].map(key => keycap(key))}</div>
+            <div className="grid grid-cols-2 gap-1"><span className="col-span-2 grid">{keycap('Go')}</span>{['Undo','Redo','Copy','Paste','Check','Save','Record','Info'].map(key => keycap(key))}</div>
+          </div>
+          <div role="group" aria-label="数字键区" className="grid grid-cols-4 gap-1">{numpad.map(key => keycap(key))}</div>
+        </div>
+      </div>
+      <div className="overflow-x-auto rounded-md bg-muted p-3">
+        <div className="grid min-w-[46rem] grid-cols-[4rem_3.5rem_repeat(3,minmax(0,1fr))_7.5rem] grid-rows-[1.75rem_1.75rem_1.75rem_1.75rem_7.75rem_1.75rem_1.75rem] gap-x-2 gap-y-1">
+          <div className="col-start-1 row-span-full grid grid-rows-subgrid">
+            <span role="img" title="电气急停" aria-label="电气急停" className="m-auto size-6 rounded-full bg-destructive" />
+            <div className="row-start-4 grid">{keycap('StopAll')}</div>
+            <div role="group" aria-label="模式键区" className="row-start-5 grid gap-1">
+              {['Show','Control','Build','Program'].map(key => keycap(key))}
+            </div>
+            <div className="row-start-7 grid">{keycap('Select')}</div>
+          </div>
+          <div className="col-start-2 row-span-full grid grid-rows-subgrid">
+            <div className="row-start-2 grid">{keycap('PrevChapter')}</div>
+            <div className="row-start-3 grid">{keycap('NextChapter')}</div>
+            <div className="row-start-6 grid">{keycap('PrevPage')}</div>
+            <div className="row-start-7 grid">{keycap('NextPage')}</div>
+          </div>
+          {[1,5,9].map(first => <div key={first} role="group" aria-label={`通道 ${first} 至 ${first+3}`} className="row-span-full grid grid-rows-subgrid">
+            {channelRows.map(({ prefix, row }) => <div key={prefix} className={'grid grid-cols-4 gap-1 ' + row}>
+              {[first, first+1, first+2, first+3].map(column => keycap(prefix + column))}
+            </div>)}
+          </div>)}
+          <div className="col-start-6 row-span-full grid grid-rows-subgrid">
+            <div className="row-start-1 grid">{keycap('Talk')}</div>
+            <div className="row-start-3 flex items-center justify-between">
+              {keycap('V1Stop')}
+              <span role="img" aria-label="P 摇杆" className="grid size-9 place-items-center rounded-sm bg-input-background text-xs">P</span>
+            </div>
+            <div className="row-start-5 flex items-center justify-between">
+              {dial('R')}
+              <div className="grid gap-1">{keycap('V2Home')}{keycap('V2Stop')}</div>
+            </div>
+            <div className="row-span-2 row-start-6 flex items-center justify-between">
+              {dial('Y')}
+              <div className="grid gap-1">{keycap('V3Home')}{keycap('V3Stop')}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="flex items-center gap-2">
+        <Lightbulb className="size-4 text-muted-foreground" aria-hidden /><span className="text-sm">试灯</span>
+        <button className={buttonClass} aria-label="上一个灯位" disabled={status.state !== 'online' || lamp === 0} onClick={() => choose(Math.max(0,(lamp ?? 1)-1))}><ChevronLeft className="size-4" /></button>
+        <output className="w-16 text-center font-mono">{lamp === null ? '—' : lamp + ' / 115'}</output>
+        <button className={buttonClass} aria-label="下一个灯位" disabled={status.state !== 'online' || lamp === LAMP_COUNT-1} onClick={() => choose(Math.min(LAMP_COUNT-1,(lamp ?? -1)+1))}><ChevronRight className="size-4" /></button>
+        <button className={buttonClass} disabled={lamp === null} onClick={() => choose(null)}>熄灭</button>
+        <span className="ml-auto text-sm text-muted-foreground">诊断期间面板按键仅供核对</span>
+      </div>
+    </DialogContent>
+  </Dialog>
+}

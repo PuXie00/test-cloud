@@ -7,6 +7,8 @@ declare namespace NodeJS {
     IS_DEBUG?: string
     /** true：开发态。运动学程序用项目目录，C++ 运行时用项目 Runtime；否则都用安装目录 */
     IS_DEV?: string
+    IS_HARDWARE?: string
+    YZ_PANEL_CONSOLE_ID?: string
     APP_ROOT: string
     /** /dist/ or /public/ */
     VITE_PUBLIC: string

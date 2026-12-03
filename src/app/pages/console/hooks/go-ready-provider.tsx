@@ -3,13 +3,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import { isCppAckFailed } from "@shared/csocket/ack";
+import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
 import { ProjectContext } from "@/app/project/project-provider";
 import {
   goObjectInfoFromSetup,
@@ -36,6 +37,9 @@ import { useControlledObjects } from "./use-controlled-objects";
 import { useConsoleMode } from "./use-console-mode";
 import { useConsoleNav } from "./use-console-nav";
 import { useProjectStore } from "./use-project-store";
+import { onAllStop, executionGeneration } from "./all-stop-generation";
+import { panel } from "@/app/panel/panel-events";
+import { usePhysicalPlcSession } from "./plc-runtime-provider";
 
 const IDLE_STATE: GoReadyState = { phase: "idle", mode: "abs", entries: [] };
 
@@ -120,9 +124,18 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
 
   const clear = useCallback(() => {
     bindingsRef.current = NO_BINDINGS;
+    stateRef.current = IDLE_STATE;
     setDirections({});
     setState(IDLE_STATE);
   }, []);
+
+  const physicalSession = usePhysicalPlcSession();
+  const sessionRef = useRef(physicalSession);
+  useLayoutEffect(() => {
+    if (panel.isHardwareEnabled() && sessionRef.current !== physicalSession) clear();
+    sessionRef.current = physicalSession;
+  }, [physicalSession, clear]);
+  useEffect(() => onAllStop(() => { if (panel.isHardwareEnabled()) clear(); }), [clear]);
 
   const bind = useCallback((bindings: GoBindings | null, options?: { exclusive?: boolean }) => {
     const previous = bindingsRef.current;
@@ -176,6 +189,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   }, [clear]);
 
   const go = useCallback(async (objectIds?: readonly string[]) => {
+    if (panel.isHardwareEnabled() && (executionGeneration() === null || !sessionRef.current)) return;
     if (objectIds && objectIds.length === 0) return;
     const api = window.csocketApi;
     const pool = objectIds
@@ -204,7 +218,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     const result = await api.moveTargetModel(
       entries.map((entry) => buildMoveTargetItem(entry, planById.get(entry.objectId))),
     );
-    if (isCppAckFailed(result)) {
+    if (isCppAckFailed(result) || (panel.isHardwareEnabled() && !isCppAckOk(result))) {
       toast.error("GO 指令失败，保持准备状态");
       return;
     }

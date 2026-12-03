@@ -26,6 +26,7 @@ import { createKinematicsApi } from './kinematics-api'
 import { createAiBridgeApi } from './ai-bridge-api'
 import { createAuthApi } from './auth-api'
 import { createHaApi } from './ha-api'
+import { createPanelApi } from './panel-api'
 import { RECORDING_CHANNELS, type RecordingAPI } from '../../shared/recording'
 import { DISPLAY_CHANNELS, type ConsoleDisplaysAPI, type DisplayState } from '../../shared/console-displays'
 import './loading'
@@ -146,6 +147,7 @@ contextBridge.exposeInMainWorld('kinematicsApi', createKinematicsApi())
 contextBridge.exposeInMainWorld('aiBridgeApi', createAiBridgeApi())
 contextBridge.exposeInMainWorld('authAPI', createAuthApi())
 contextBridge.exposeInMainWorld('haAPI', createHaApi())
+contextBridge.exposeInMainWorld('panelApi', createPanelApi())
 
 // 兼容尚未迁移到域 API 的通道（如更新）；新域请用 xxxAPI 门面
 contextBridge.exposeInMainWorld('ipcRenderer', {

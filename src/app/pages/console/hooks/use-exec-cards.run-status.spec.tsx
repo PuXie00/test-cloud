@@ -3,6 +3,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_RUN_STALE_MS, type ActionCardSeed } from "./exec-card-run-status";
 import { ExecCardsProvider, useExecCards } from "./use-exec-cards";
+import { panel } from "@/app/panel/panel-events";
 
 const { stopSequenceMock } = vi.hoisted(() => ({
   stopSequenceMock: vi.fn(() => Promise.resolve()),
@@ -79,6 +80,50 @@ afterEach(() => {
 });
 
 describe("ExecCardsProvider PLC action run status", () => {
+  it("retries the task stop when a faulted task still reports motion after all-stop", () => {
+    const hardware = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+    try {
+      report([running()]);
+      const id = api.cards[0]!.id;
+      act(() => api.emergencyStopAll());
+      expect(api.cards[0]).toMatchObject({ status: "error", emergencyStopped: true });
+      report([running({ runTime: 1400 })]);
+      act(() => api.stop(id));
+      expect(stopSequenceMock).toHaveBeenCalledTimes(2);
+    } finally {
+      hardware.mockRestore();
+    }
+  });
+  it("preserves a local task's stop command while another PLC suspends action report listening", () => {
+    cleanup();
+    const hardware = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+    try {
+      const view = (listen: boolean) => (
+        <ExecCardsProvider resolveActionSeed={seed} listenActionReports={listen}><Probe /></ExecCardsProvider>
+      );
+      const { rerender } = render(view(true));
+      report([running()]);
+      const id = api.cards[0]!.id;
+      rerender(view(false));
+      act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS * 2));
+      act(() => api.stop(id));
+      expect(stopSequenceMock).toHaveBeenCalledOnce();
+      expect(api.cards[0]?.status).toBe("stopping");
+    } finally {
+      hardware.mockRestore();
+    }
+  });
+  it("keeps a live task stoppable when the hardware stop is rejected", async () => {
+    const hardware = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+    try {
+      report([running()]);
+      stopSequenceMock.mockRejectedValueOnce(new Error("PLC 超时"));
+      await act(async () => api.stop(api.cards[0]!.id));
+      expect(api.cards[0]?.status).toBe("running");
+    } finally {
+      hardware.mockRestore();
+    }
+  });
   it("adds a card for a running action the UI did not launch", () => {
     report([running({ state: 1, runTime: 0 })]);
     expect(rows()).toEqual(["序列4|running|1|0"]);

@@ -2,6 +2,7 @@ import { CircleAlert, HardDrive, Loader2, Menu, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router";
+import { ConsolePanelControls } from "@/app/panel/console-panel-controls";
 import { usePermissions } from "@/app/auth/permissions";
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { AppMenuPanel } from "@/app/components/ics/app-menu-panel";
@@ -43,7 +44,7 @@ import { AlignmentChecklistDialog } from "./drive-debug/alignment-checklist/alig
 import { SystemStatusPopover } from "./system-status/system-status-popover";
 
 type TopBarProps = {
-  onStop: () => void;
+  onStop: (alreadySent?: Promise<boolean>) => void;
   connected?: string;
 };
 
@@ -397,6 +398,9 @@ export const TopBar = ({
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <SystemStatusPopover />
+            <ConsolePanelControls onStop={onStop} onShow={isShow ? requestExitShow : requestEnterShow}
+              canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject && !isSaving}
+              onUndo={handleUndo} onRedo={handleRedo} onSave={() => void handleSaveProject()} />
             {systemStatus.kind === "projectMismatch" && can("build.plc") ? (
               <button
                 data-guide="console-download-configuration"
@@ -413,7 +417,7 @@ export const TopBar = ({
             <HotStandbyPill onOpen={() => setCollabOpen(true)} />
             {/* <AlignmentStatusPill /> */}
           </div>
-          <EmergencyStopButton data-guide="console-emergency-stop" onClick={onStop} />
+          <EmergencyStopButton data-guide="console-emergency-stop" onClick={() => onStop()} />
         </div>
       </header>
       <AppMenuPanel

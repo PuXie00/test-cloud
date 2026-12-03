@@ -12,6 +12,8 @@ import {
   SH_BALLET_RECORD,
 } from "@/app/project/test-fixtures";
 import { useProject } from "@/app/project/use-project";
+import { panel } from "@/app/panel/panel-events";
+import type { PanelStatus } from "@shared/panel/types";
 import { PlcRuntimeProvider, usePlcRuntime } from "./plc-runtime-provider";
 import { ProjectStoreProvider } from "./use-project-store";
 
@@ -63,6 +65,43 @@ const installMasterStatusMocks = () => {
 };
 
 describe("PlcRuntimeProvider master status", () => {
+  it("invalidates physical Ready when the authenticated desk reconnects while the PLC remains live", async () => {
+    let publish!: (status: PanelStatus) => void;
+    const setStopTargets = vi.fn();
+    const desk: PanelStatus = { state: "online", session: 7, consoleId: "desk" };
+    window.panelApi = {
+      onStatus: (cb) => { publish = cb; return () => {}; }, onInput: () => () => {},
+      getStatus: async () => desk, setLights: () => {}, setStopTargets,
+    };
+    panel.connect();
+    const plc = installMasterStatusMocks();
+    const { result } = renderHook(() => ({ plc: usePlcRuntime(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    expect(setStopTargets).not.toHaveBeenCalled();
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+    await act(async () => plc.applyPolling({ success: true, data: result.current.plc.runtimes.map(({ plcId }) => ({
+      deviceId: plcId, plcModel: 1, masterStatus: 1, simulationStatus: 0, busStatus: 0,
+      ruleStartStatus: 0, ruleId: 0, autoRunStatus: 0, autoId: 0,
+    })) }));
+    const token = result.current.plc.physicalSession;
+    expect(typeof token).toBe("symbol");
+    act(() => publish({ ...desk, stopBlocked: true }));
+    expect(result.current.plc.physicalSession).toBeNull();
+    act(() => publish({ ...desk, stopBlocked: false }));
+    expect(typeof result.current.plc.physicalSession).toBe("symbol");
+    expect(result.current.plc.physicalSession).not.toBe(token);
+    act(() => publish({ ...desk, state: "offline" }));
+    expect(result.current.plc.physicalSession).toBeNull();
+    act(() => publish({ ...desk, session: 8 }));
+    expect(typeof result.current.plc.physicalSession).toBe("symbol");
+    expect(result.current.plc.physicalSession).not.toBe(token);
+    expect(setStopTargets).toHaveBeenLastCalledWith(GZ_2025_RECORD.name, [14, 1]);
+    await act(async () => { await result.current.project.openProject(SH_BALLET_RECORD.folderName); });
+    expect(setStopTargets).toHaveBeenLastCalledWith(SH_BALLET_RECORD.name, []);
+    expect(setStopTargets).not.toHaveBeenCalledWith(SH_BALLET_RECORD.name, [14, 1]);
+    act(() => publish({ ...desk, state: "disabled" }));
+    delete window.panelApi;
+  });
   it("subscribes then requests snapshot", async () => {
     const getMasterStatusSnapshot = vi.fn(async () => ({ success: true, data: [] }));
     const onReadMasterStatusPolling = vi.fn(() => () => {});

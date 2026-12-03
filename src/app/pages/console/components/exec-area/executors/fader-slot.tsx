@@ -22,6 +22,7 @@ const LONG_PRESS_MS = 400;
 const LONG_PRESS_MOVE_PX = 8;
 
 type FaderSlotProps = {
+  hardwareOnline?: boolean;
   slot: FaderSlotState;
   repairMessage?: string | null;
   /** 动作页里有没保存的修改；提示优先于待修复，不拦 Ready / GO（运行上次保存的版本） */
@@ -47,6 +48,7 @@ type FaderSlotProps = {
 };
 
 export const FaderSlot = ({
+  hardwareOnline,
   slot,
   repairMessage,
   unsaved = false,
@@ -243,6 +245,8 @@ export const FaderSlot = ({
     <div {...groupProps} className="channel-strip" data-phase={phase} data-drop={dropOver || undefined}>
       <ChannelOptions
         key={slot.itemKey}
+        hardwareGoTarget={hardwareOnline && canRun}
+        canSelectHardwareGo={isReady && !isBlocked}
         slot={slot}
         task={task}
         status={status}

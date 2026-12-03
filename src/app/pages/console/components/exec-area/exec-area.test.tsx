@@ -40,6 +40,7 @@ import {
 } from "../../hooks/use-executor-slots";
 import type { ChapterItem, Program } from "../program-panel/program-data";
 import { FaderSlot } from "./executors/fader-slot";
+import { beginAllStop } from "../../hooks/all-stop-generation";
 
 const {
   toastWarning,
@@ -649,6 +650,28 @@ describe("project-motion-readiness (pure)", () => {
 });
 
 describe("FaderSlot Ready/GO gate", () => {
+  it("focuses a prepared entry as the physical Go target without launching it", () => {
+    const onGo = vi.fn();
+    const slot = makeFaderSlot({ index: 11, sequence: { id: 15, name: "返场", durationMs: 2000 } });
+    const view = (entry: FaderSlotState, hardwareOnline = true) => withMode(
+      <FaderSlot slot={entry} hardwareOnline={hardwareOnline} isPreviewing={false} onPreviewToggle={vi.fn()}
+        onPreviewHoldStart={vi.fn()} onPreviewHoldEnd={vi.fn()} onGo={onGo}
+        onFaderChange={vi.fn()} onAssignFromDrag={vi.fn()} />,
+    );
+    const { rerender } = render(view(slot));
+    const target = () => screen.getByRole("button", { name: "选为执行键目标：F12 返场" }) as HTMLButtonElement;
+    expect(target().disabled).toBe(true);
+    rerender(view({ ...slot, phase: "ready" }));
+    target().focus();
+    fireEvent.click(target());
+    expect(document.activeElement?.getAttribute("data-panel-go-target")).toBe(slot.itemKey);
+    expect(onGo).not.toHaveBeenCalled();
+    rerender(view({ ...slot, itemKey: "another-entry", phase: "ready" }));
+    expect(document.activeElement?.getAttribute("data-panel-go-target")).toBeNull();
+    rerender(view(slot, false));
+    expect(screen.queryByRole("button", { name: "选为执行键目标：F12 返场" })).toBeNull();
+  });
+
   it("distinguishes repeated queue entries by position and their own notes", () => {
     const sequence = { id: 15, name: "重复动作", durationMs: 2000 };
     const slot = makeFaderSlot({
@@ -1266,6 +1289,37 @@ describe("ExecArea launch guard", () => {
     expect(launchMock).not.toHaveBeenCalled();
     expect(toastWarning).toHaveBeenCalled();
     expect(String(toastWarning.mock.calls[0]?.[0])).toMatch(/待修复|待编排|无目标|无轨道/);
+  });
+
+  it("discards a late preparation acknowledgement after all-stop", async () => {
+    let finish!: (result: unknown) => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    expect(readySequenceMock).toHaveBeenCalledTimes(1);
+    beginAllStop()();
+    finish({ ok: true, fingerprint: "fp-15", speedPercent: 100 });
+    await waitFor(() => expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("requires a fresh preparation if a member moves while the PLC acknowledgement is pending (returned=%s)", async (returned) => {
+    let finish!: (result: unknown) => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const { rerender } = render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    expect(readySequenceMock.mock.calls[0]?.[0].telemetryByObjectId.get(1).h).toBe(10);
+    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 25, p: 0, y: 0 } }];
+    rerender(withMode(<ExecArea />));
+    if (returned) {
+      snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 10, p: 0, y: 0 } }];
+      rerender(withMode(<ExecArea />));
+    }
+    finish({ ok: true, fingerprint: "fp-15", speedPercent: 100 });
+    await waitFor(() => expect(setSlotBusyMock).toHaveBeenLastCalledWith(F2_KEY, false));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "重新准备" })).toBeTruthy();
   });
 
   it("blocks Ready and toasts when a member object is not coupled", () => {

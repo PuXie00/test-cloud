@@ -1,4 +1,5 @@
 import { usePermissions } from "@/app/auth/permissions";
+import { panel } from "@/app/panel/panel-events";
 import {
   createContext,
   useCallback,
@@ -45,6 +46,8 @@ type PlcRuntimeContextValue = {
   /** 当前工程主控对应的 runtime 列表（顺序与 plcs 一致） */
   runtimes: PlcRuntimeState[];
   systemStatus: AggregatedSystemStatus;
+  /** 进入实机在线状态时换代，旧连接或仿真时准备的节目项不能用于本次实机执行。 */
+  physicalSession: symbol | null;
   /** 最近一次扫描主控；工程结构的「在线」只看它 */
   scan: MasterScanState;
   /** 按扫描结果对出来的主控 / 电机在线情况 */
@@ -189,6 +192,20 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const systemStatus = useMemo(() => aggregateSystemStatus(runtimes), [runtimes]);
+  const board = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
+  const hardwareEnabled = board.state !== "disabled";
+  const projectName = currentProject?.name ?? "";
+  const projectPlcs = currentProject?.document?.setup.plcs;
+  useEffect(() => {
+    if (hardwareEnabled && projectName && projectPlcs) {
+      // 工程名和主控取自同一份工程快照，切换工程时不会组合出新工程名和旧主控。
+      window.panelApi?.setStopTargets?.(projectName, projectPlcs.map((plc) => plc.id));
+    }
+  }, [hardwareEnabled, projectName, projectPlcs]);
+  const physicalOnline = board.state === "online" && !board.stopBlocked && systemStatus.kind === "normal" && systemStatus.simulatingCount === 0 &&
+    !simulationSwitchPending && runtimes.length > 0 && runtimes.every((plc) => plc.connection === "connected");
+  const physicalSession = useMemo(() => physicalOnline ? Symbol("控台与主控会话") : null,
+    [physicalOnline, projectId, board.session, board.consoleId]);
 
   const shouldShowMismatchDialog = useMemo(
     () => shouldShowProjectMismatchDialog(runtimes, mismatchDialogConsumed),
@@ -307,6 +324,7 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       getPlcRuntime,
       runtimes,
       systemStatus,
+      physicalSession,
       scan,
       getPlcOnline,
       scanAll,
@@ -330,6 +348,7 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       allStopAll,
       simulationSwitchPending,
       systemStatus,
+      physicalSession,
       shouldShowMismatchDialog,
       markMismatchDialogConsumed,
     ],
@@ -350,6 +369,8 @@ export const useSystemStatus = (): AggregatedSystemStatus => {
   const { systemStatus } = usePlcRuntime();
   return systemStatus;
 };
+
+export const usePhysicalPlcSession = (): symbol | null => useContext(PlcRuntimeContext)?.physicalSession ?? null;
 
 /** 聚合状态是否「正常」；不在 PlcRuntimeProvider 里（只渲染局部的单元测试）时按正常 */
 export const useSystemStatusNormal = (): boolean => {
