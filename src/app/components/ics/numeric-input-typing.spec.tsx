@@ -43,6 +43,36 @@ const renderNumeric = (props: Partial<NumericInputProps> = {}) => {
 };
 
 describe("NumericInput typing decimals", () => {
+  it("commits a touch scrub once on lift and discards a cancelled preview", () => {
+    const { onChange, onCommit } = renderNumeric({ value: 20, step: 1 });
+    const surface = screen.getByLabelText(LABEL).closest(".numeric-input-value")!;
+    const point = (x: number) => ({ pointerType: "touch", pointerId: 2, button: 0, clientX: x, clientY: 40 });
+    fireEvent.pointerDown(surface, point(50));
+    fireEvent.pointerMove(surface, point(150));
+    expect(surface.textContent).toBe("120");
+    fireEvent.pointerCancel(surface, point(150));
+    expect(surface.textContent).toBe("20");
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.pointerDown(surface, point(50));
+    fireEvent.pointerMove(surface, point(150));
+    fireEvent.pointerUp(surface, point(150));
+    expect(onChange.mock.calls).toEqual([[120]]);
+    expect(onCommit.mock.calls).toEqual([[120]]);
+  });
+
+  it("previews the value of a mixed selection before committing it", () => {
+    const { onCommit } = renderNumeric({ mixed: true });
+    const surface = screen.getByLabelText(LABEL).closest(".numeric-input-value")!;
+    const touch = { pointerType: "touch", pointerId: 2, button: 0, clientY: 40 };
+    expect(surface.textContent).toBe("--");
+    fireEvent.pointerDown(surface, { ...touch, clientX: 50 });
+    fireEvent.pointerMove(surface, { ...touch, clientX: 70 });
+    expect(surface.textContent).toBe("20");
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.pointerCancel(surface, touch);
+    expect(surface.textContent).toBe("--");
+  });
+
   it("keeps a typed decimal on a step-1 / precision-1 field instead of snapping to the step", () => {
     const { onCommit } = renderNumeric({ step: 1, precision: 1 });
     const input = startEditing();

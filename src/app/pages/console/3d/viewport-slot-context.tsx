@@ -55,6 +55,7 @@ import {
   resolvePointerDownKind,
   resolveViewportDragFinish,
   shouldFinishViewportDrag,
+  ViewportTouchGesture,
 } from "./viewport-pointer-gestures";
 import { resolveViewportKeyCommand } from "./viewport-key-commands";
 import type { ModelArrayOptions } from "./model-array";
@@ -132,6 +133,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const [touchGesture] = useState(() => new ViewportTouchGesture());
   /** 测量模式下正在画 / 拖标尺的指针 */
   const measurePointerRef = useRef<number | null>(null);
   /** 按在位姿或 GO 目标手柄上的指针 */
@@ -234,6 +236,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     };
     canvas.addEventListener("pointermove", handlePointerMove);
     canvas.addEventListener("pointerleave", handlePointerLeave);
+    const resetTouches = () => touchGesture.reset();
+    canvas.ownerDocument.defaultView?.addEventListener("blur", resetTouches);
 
     const observer = new (canvas.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(() => {
       engine.resize();
@@ -245,12 +249,14 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       container.removeEventListener("pointerdown", handlePointerDownCapture, { capture: true });
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerleave", handlePointerLeave);
+      canvas.ownerDocument.defaultView?.removeEventListener("blur", resetTouches);
+      touchGesture.reset();
       pointerRef.current = null;
       observer.disconnect();
       engine.unmount();
       appliedViewProjectIdRef.current = null;
     };
-  }, [engine]);
+  }, [engine, touchGesture]);
 
   // 标尺只属于当前工程，换工程 / 关闭工程时清空
   useEffect(() => {
@@ -430,7 +436,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       engine.setOrbitEnabled(true);
     }
 
-    // 测量模式：左键 / 单指画标尺，不框选也不点选物体；第二根手指按下时放弃当前标尺（让给双指相机手势）
+    // 测量模式下用左键或单指绘制标尺。
     if (engine.getMode() === "measure") {
       const handled = engine.measurePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, {
         pointerId: event.pointerId,
@@ -473,13 +479,43 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  // 先于 Babylon 处理 Alt 左键，避免命中重叠的变换手柄时启动拖动。
-  const handleAltSelectionCapture = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+  // 在 Babylon 画布监听前决定由模型还是相机接手指针。
+  const handlePointerDownCapture = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType === "touch") {
+      touchGesture.start(event);
+      if (touchGesture.navigating) {
+        // The first finger may already have started an edit. Roll it back before
+        // handing both fingers to the camera, including the remaining finger after lift.
+        clearDrag();
+        engine.cancelMeasureDrag();
+        engine.cancelPoseHandleDrag();
+        engine.abortTransformDrag(true);
+        measurePointerRef.current = null;
+        poseHandlePointerRef.current = null;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
     if (event.button !== PRIMARY_POINTER_BUTTON || !event.altKey || engine.getMode() === "measure") return;
     event.preventDefault();
     event.stopPropagation();
     if (event.isPrimary) engine.activateCellAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
     handlePointerDown(event);
+  };
+
+  const handleTouchMoveCapture = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType !== "touch") return;
+    const frame = touchGesture.move(event);
+    if (!touchGesture.navigating) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (frame) engine.panAndZoomTouch(frame.dx, frame.dy, frame.zoomFactor);
+  };
+
+  const endTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType === "touch") touchGesture.end(event.pointerId);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -720,6 +756,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const handleCanvasContextMenu = (event: ReactMouseEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     event.stopPropagation();
+    if (touchGesture.navigating) return;
     const offsetX = event.nativeEvent.offsetX;
     const offsetY = event.nativeEvent.offsetY;
     if (sequencesNav) {
@@ -769,7 +806,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         aria-label="3D viewport canvas"
         data-viewport-context-trigger
         tabIndex={0}
-        onPointerDownCapture={handleAltSelectionCapture}
+        onPointerDownCapture={handlePointerDownCapture}
+        onPointerMoveCapture={handleTouchMoveCapture}
+        onPointerUpCapture={endTouch}
+        onPointerCancelCapture={endTouch}
+        onLostPointerCaptureCapture={endTouch}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -70,21 +71,14 @@ const MarkerFlag = ({
       onMove(Math.max(0, initialAtMs + Math.round((dx / pxPerSecond) * 1000) + edgeScroll.shiftMs()));
     };
     const handleUp = () => {
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleUp);
-      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (!moved) return;
       setDragging(false);
       dragClick.dragEnded();
       onMoveEnd();
     };
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleUp);
-    view.addEventListener("blur", handleUp);
-    const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
+    followDragPointer(view, event.pointerId, handleMove, handleUp, handleUp);
+    const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
   };
 
   return (
@@ -102,7 +96,7 @@ const MarkerFlag = ({
       }}
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
-      className="absolute inset-y-0 flex cursor-grab items-center gap-1 active:cursor-grabbing"
+      className="absolute inset-y-0 flex touch-none cursor-grab items-center gap-1 active:cursor-grabbing"
       style={{ left: leftPx }}
     >
       <span

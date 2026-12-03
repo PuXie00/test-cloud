@@ -2,6 +2,8 @@ import { useMemo, useRef, useState, type DragEvent } from "react";
 import { usePermissions } from "@/app/auth/permissions";
 import { ChevronDown, ChevronRight, NotebookPen, Plus } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
+import { Button } from "@/app/components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import { cn } from "@/app/components/ui/utils";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
@@ -43,8 +45,8 @@ type AuthoredChapterSectionProps = {
   onSaveItemNote: (index: number, sequenceId: number, text: string, entryId: string) => boolean;
   itemMetaById: Map<string, ItemMeta>;
   onInsert: (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => void;
-  onRemove: (chapterId: string, index: number, programId?: string) => void;
-  onMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => void;
+  onRemove: (chapterId: string, index: number, programId?: string, entryId?: string) => void;
+  onMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string, entryId?: string) => void;
   previewSequenceId: number | null;
   onPreview: (sequenceId: number) => void;
   onPreviewHoldStart: (sequenceId: number) => void;
@@ -59,6 +61,9 @@ const AuthoredChapterSection = ({
   const [channel, setChannel] = useState(0);
   const [dropTarget, setDropTarget] = useState<{ channel: number; index?: number } | null>(null);
   const [noteDraft, setNoteDraft] = useState<{ channel: number; original: string } | null>(null);
+  const [itemAction, setItemAction] = useState<
+    { entryId: string; kind: "remove" } | { entryId: string; kind: "move"; destination: number } | null
+  >(null);
   const noteButton = useRef<HTMLButtonElement>(null);
   const canEdit = usePermissions().can("program.edit");
   const readNoteItem = useProgramNoteItem(programId, chapter.id, "authoring");
@@ -67,6 +72,8 @@ const AuthoredChapterSection = ({
   const indices = channels[channel]!;
   const note = chapter.channelNotes?.[channel] ?? "";
   const location = `${chapter.name} · F${channel + 1}`;
+  const actionIndex = items.findIndex(item => item.entryId === itemAction?.entryId);
+  const actionItem = items[actionIndex];
 
   const dragOver = (dest: number, event: DragEvent, index?: number) => {
     if (!canEdit || (!isLibraryDrag(event.dataTransfer) && !isProgramItemDrag(event.dataTransfer))) return;
@@ -138,7 +145,8 @@ const AuthoredChapterSection = ({
               onPreviewHoldStart={meta && (() => onPreviewHoldStart(meta.refId))} onPreviewHoldEnd={onPreviewHoldEnd}
               onMoveUp={canEdit && position > 0 ? () => onMove(chapter.id, index, indices[position - 1]!, channel, programId) : undefined}
               onMoveDown={canEdit && position + 1 < indices.length ? () => onMove(chapter.id, index, indices[position + 1]! + 1, channel, programId) : undefined}
-              onRemove={canEdit ? () => onRemove(chapter.id, index, programId) : undefined}
+              onChooseChannel={canEdit ? () => setItemAction({ entryId: id, kind: "move", destination: channel }) : undefined}
+              onRemove={canEdit ? () => setItemAction({ entryId: id, kind: "remove" }) : undefined}
             />
           );
         })}
@@ -151,6 +159,35 @@ const AuthoredChapterSection = ({
         {noteDraft && canEdit && <ProgramItemNoteDialog title={`通道备注 · ${chapter.name} · F${noteDraft.channel + 1}`}
           subject="通道" note={noteDraft.original} itemChanged={(chapter.channelNotes?.[noteDraft.channel] ?? "") !== noteDraft.original}
           trigger={noteButton.current} onSave={(text) => onSaveChannelNote(noteDraft.channel, text)} onClose={() => setNoteDraft(null)} />}
+        {itemAction && actionItem && canEdit && (
+          <Dialog open onOpenChange={open => { if (!open) setItemAction(null); }}>
+            <DialogContent aria-describedby={undefined} className="gap-3 sm:max-w-sm">
+              <DialogHeader><DialogTitle>{itemAction.kind === "move" ? "移动到通道" : "移除节目条目"}</DialogTitle></DialogHeader>
+              <p className="text-body-md">
+                {chapter.name} · F{actionItem.channelIndex + 1} · 第 {channels[actionItem.channelIndex]!.indexOf(actionIndex) + 1} 项 · {itemMetaById.get(`sequence:${actionItem.id}`)?.name ?? actionItem.name}
+              </p>
+              {itemAction.kind === "move" && (
+                <ProgramChannelSelector channels={channels} notes={chapter.channelNotes} selected={itemAction.destination}
+                  onSelect={destination => setItemAction({ ...itemAction, destination })} />
+              )}
+              <DialogFooter>
+                <Button variant="outline" className="pointer-coarse:min-h-10" onClick={() => setItemAction(null)}>取消</Button>
+                {itemAction.kind === "move" ? (
+                  <Button className="pointer-coarse:min-h-10" disabled={itemAction.destination === actionItem.channelIndex} onClick={() => {
+                    onMove(chapter.id, actionIndex, items.length, itemAction.destination, programId, actionItem.entryId);
+                    setChannel(itemAction.destination);
+                    setItemAction(null);
+                  }}>移入 F{itemAction.destination + 1} 队尾</Button>
+                ) : (
+                  <Button variant="destructive" className="pointer-coarse:min-h-10" onClick={() => {
+                    onRemove(chapter.id, actionIndex, programId, actionItem.entryId);
+                    setItemAction(null);
+                  }}>确认移除</Button>
+                )}
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        )}
       </>}
     </div>
   );

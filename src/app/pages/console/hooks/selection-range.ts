@@ -7,11 +7,14 @@ type ModifierKeys = {
 };
 
 /** Shift wins over Ctrl/Meta (matches timeline action-block). */
-export const resolveSelectionMode = (event: ModifierKeys): SelectionMode => {
+export const resolveSelectionMode = (event: ModifierKeys, multiSelect = false): SelectionMode => {
   if (event.shiftKey) return "range";
-  if (event.ctrlKey || event.metaKey) return "toggle";
+  if (event.ctrlKey || event.metaKey || multiSelect) return "toggle";
   return "replace";
 };
+
+export const toggleSelectionId = (ids: readonly number[], id: number): number[] =>
+  ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 
 /** Inclusive slice between anchor and target in orderedIds; missing anchor → [target]. */
 export const idsInRange = (

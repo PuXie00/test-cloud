@@ -81,6 +81,7 @@ export const NumericInput = ({
   const scrubRef = useRef<{
     pointerId: number;
     startX: number;
+    startY: number;
     startValue: number;
     currentValue: number;
     moved: boolean;
@@ -88,29 +89,27 @@ export const NumericInput = ({
 
   const [editing, setEditing] = useState(false);
   const [draftText, setDraftText] = useState("");
-  const [scrubbing, setScrubbing] = useState(false);
   // 拖动中的值放在 state 里：只在松手时提交的父组件不会重画，放 ref 里显示会停在第一下
   const [scrubValue, setScrubValue] = useState<number | null>(null);
 
   // 权限只读范围里也不能拖动 / 步进（自绘控件不受 fieldset disabled 影响）
   const inReadOnlyScope = useReadOnlyScope();
   const isInteractive = !disabled && !readOnly && !inReadOnlyScope;
+  const normalize = useCallback(
+    (raw: number, snap = snapToStep) =>
+      normalizeNumeric(raw, { min, max, step, precision: resolvedPrecision, snapToStep: snap }),
+    [max, min, resolvedPrecision, snapToStep, step],
+  );
   const commitValue = useCallback(
     (raw: number, emitCommit = true, snap = snapToStep) => {
-      const next = normalizeNumeric(raw, {
-        min,
-        max,
-        step,
-        precision: resolvedPrecision,
-        snapToStep: snap,
-      });
+      const next = normalize(raw, snap);
       onChange(next);
       if (emitCommit) {
         onCommit?.(next);
       }
       return next;
     },
-    [max, min, onChange, onCommit, resolvedPrecision, snapToStep, step],
+    [normalize, onChange, onCommit, snapToStep],
   );
 
   useEffect(() => {
@@ -178,13 +177,14 @@ export const NumericInput = ({
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!isInteractive || event.button !== 0) {
+    if (!isInteractive || editing || scrubRef.current || event.button !== 0) {
       return;
     }
     event.stopPropagation();
     scrubRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
       startValue: mixed ? 0 : value,
       currentValue: mixed ? 0 : value,
       moved: false,
@@ -194,20 +194,18 @@ export const NumericInput = ({
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const scrub = scrubRef.current;
-    if (!scrub || scrub.pointerId !== event.pointerId) {
+    if (!isInteractive || !scrub || scrub.pointerId !== event.pointerId) {
       return;
     }
 
     const deltaPx = event.clientX - scrub.startX;
+    if (event.pointerType === "touch" && !scrub.moved &&
+        Math.abs(deltaPx) <= Math.abs(event.clientY - scrub.startY)) return;
     if (Math.abs(deltaPx) < DRAG_THRESHOLD_PX && !scrub.moved) {
       return;
     }
 
     scrub.moved = true;
-    if (!scrubbing) {
-      setScrubbing(true);
-    }
-
     const raw = applyScrubDelta(scrub.startValue, {
       deltaPx,
       step,
@@ -217,54 +215,38 @@ export const NumericInput = ({
       shiftKey: event.shiftKey,
       ctrlKey: event.ctrlKey,
     });
-    scrub.currentValue = commitValue(raw, false);
+    // 触屏竖向手势可能被列表接管；抬指前只预览，系统取消时无须回写一个旧值。
+    scrub.currentValue = event.pointerType === "touch" ? normalize(raw) : commitValue(raw, false);
     setScrubValue(scrub.currentValue);
   };
 
-  const finishScrub = (event: PointerEvent<HTMLDivElement>) => {
+  const finishScrub = (event: PointerEvent<HTMLDivElement>, submit: boolean) => {
     const scrub = scrubRef.current;
     if (!scrub || scrub.pointerId !== event.pointerId) {
       return;
     }
 
+    scrubRef.current = null;
+    setScrubValue(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-
+    if (!submit || !isInteractive) return;
     if (scrub.moved) {
+      if (event.pointerType === "touch") onChange(scrub.currentValue);
       onCommit?.(scrub.currentValue);
     } else {
       startEditing();
     }
-
-    scrubRef.current = null;
-    setScrubbing(false);
-    setScrubValue(null);
   };
 
-  const handlePointerCancel = (event: PointerEvent<HTMLDivElement>) => {
-    const scrub = scrubRef.current;
-    if (!scrub || scrub.pointerId !== event.pointerId) {
-      return;
-    }
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    scrubRef.current = null;
-    setScrubbing(false);
-    setScrubValue(null);
-  };
-
-  const displayValue = mixed
+  const displayValue = mixed && scrubValue === null
     ? "--"
-    : formatNumericDisplay(
-        scrubbing ? (scrubValue ?? value) : value,
-        resolvedPrecision,
-      );
+    : formatNumericDisplay(scrubValue ?? value, resolvedPrecision);
   const stepButtonClass = cn(
     "absolute top-0 z-10 flex h-full w-5 items-center justify-center bg-transparent text-muted-foreground",
     "transition-[opacity,colors] duration-100",
-    "opacity-0 group-hover/value:opacity-100 hover:bg-muted/60 hover:text-foreground",
+    "opacity-0 group-hover/value:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100 hover:bg-muted/60 hover:text-foreground",
     "disabled:pointer-events-none",
   );
 
@@ -273,7 +255,7 @@ export const NumericInput = ({
       data-history-interaction="numeric"
       data-history-field={ariaLabel ?? inputId}
       className={cn(
-        "flex h-8 min-w-0 items-stretch overflow-hidden",
+        "flex h-8 min-w-0 items-stretch overflow-hidden any-pointer-coarse:min-h-10",
         isGrouped && join !== "last" && "mb-[2px]",
         (disabled || readOnly) && "opacity-50",
         className,
@@ -324,14 +306,15 @@ export const NumericInput = ({
         <div
           className={cn(
             "numeric-input-value relative flex min-w-0 flex-1 items-center justify-center",
-            isInteractive && !editing && "cursor-ew-resize select-none",
+            isInteractive && !editing && "cursor-ew-resize touch-pan-y select-none",
           )}
-          data-scrubbing={scrubbing ? "true" : undefined}
+          data-scrubbing={scrubValue !== null ? "true" : undefined}
           data-editing={editing ? "true" : undefined}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={finishScrub}
-          onPointerCancel={handlePointerCancel}
+          onPointerUp={(event) => finishScrub(event, true)}
+          onPointerCancel={(event) => finishScrub(event, false)}
+          onLostPointerCapture={(event) => finishScrub(event, false)}
         >
           {editing ? (
             <div className="flex items-center justify-center gap-1 px-2">

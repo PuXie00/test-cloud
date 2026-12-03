@@ -499,34 +499,37 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   // 指针从按下到抬起之间的编辑合成一步：曲线手柄、预设面板等拖动控件不用各自接开始 / 结束
   useEffect(() => {
     const windows = views ? [window, views.workspace.view, views.panel.view] : [window];
-    let pressedWindow: EventTarget | null = null;
-    const onDown = (event: Event) => {
-      pressedWindow = event.currentTarget;
+    let pressed: { view: EventTarget; pointerId: number } | null = null;
+    const onDown = (event: PointerEvent) => {
+      if (pressed || !event.currentTarget || (event.pointerType === "touch" && !event.isPrimary)) return;
+      pressed = { view: event.currentTarget, pointerId: event.pointerId };
       pointerDownRef.current = true;
     };
-    const onUp = (event: Event) => {
-      if (event.type === "blur" && event.currentTarget !== pressedWindow) return;
-      pressedWindow = null;
+    const finish = () => {
+      pressed = null;
       pointerDownRef.current = false;
       endDragStep();
+    };
+    const onUp = (event: PointerEvent) => {
+      if (pressed && event.currentTarget === pressed.view && event.pointerId === pressed.pointerId) finish();
+    };
+    const onBlur = (event: FocusEvent) => {
+      if (pressed && event.currentTarget === pressed.view) finish();
     };
     for (const view of windows) {
       view.addEventListener("pointerdown", onDown, true);
       view.addEventListener("pointerup", onUp, true);
       view.addEventListener("pointercancel", onUp, true);
-      view.addEventListener("blur", onUp);
+      view.addEventListener("blur", onBlur);
     }
     return () => {
       for (const view of windows) {
         view.removeEventListener("pointerdown", onDown, true);
         view.removeEventListener("pointerup", onUp, true);
         view.removeEventListener("pointercancel", onUp, true);
-        view.removeEventListener("blur", onUp);
+        view.removeEventListener("blur", onBlur);
       }
-      if (pressedWindow) {
-        pointerDownRef.current = false;
-        endDragStep();
-      }
+      if (pressed) finish();
     };
   }, [views, endDragStep]);
   const hydratedProjectIdRef = useRef<string | null>(null);
@@ -2418,14 +2421,16 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleProgramItemRemove = useCallback(
-    (chapterId: string, index: number, programId?: string) => {
+    (chapterId: string, index: number, programId?: string, entryId?: string) => {
       updatePrograms((current) =>
         current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
           children: (program.children ?? []).map((chapter) => {
             if (chapter.id !== chapterId) return chapter;
             const children = [...(chapter.children ?? [])];
-            children.splice(index, 1);
+            const at = entryId === undefined ? index : children.findIndex(child => child.entryId === entryId);
+            if (at < 0 || at >= children.length) return chapter;
+            children.splice(at, 1);
             return { ...chapter, children };
           }),
         })),
@@ -2435,16 +2440,18 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleProgramItemMove = useCallback(
-    (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => {
+    (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string, entryId?: string) => {
       updatePrograms((current) =>
         current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
           children: (program.children ?? []).map((chapter) => {
             if (chapter.id !== chapterId) return chapter;
             const children = [...(chapter.children ?? [])];
-            const [moved] = children.splice(fromIndex, 1);
+            const source = entryId === undefined ? fromIndex : children.findIndex(child => child.entryId === entryId);
+            if (source < 0 || source >= children.length) return chapter;
+            const [moved] = children.splice(source, 1);
             if (!moved || moved.type !== "sequence") return chapter;
-            const at = fromIndex < toIndex ? toIndex - 1 : toIndex;
+            const at = source < toIndex ? toIndex - 1 : toIndex;
             const destination = channelIndex ?? moved.channelIndex;
             children.splice(Math.max(0, Math.min(at, children.length)), 0, { ...moved, channelIndex: destination });
             return { ...chapter, children };

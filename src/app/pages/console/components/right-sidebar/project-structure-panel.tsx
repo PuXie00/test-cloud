@@ -20,6 +20,7 @@ import {
   type MouseEvent,
 } from "react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
+import { MultiSelectToggle } from "@/app/components/ics/multi-select-toggle";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { TreeView, resolveDropPosition } from "@/app/components/ics/tree";
 import type { TreeDropArgs, TreeDropHighlight, TreeDndDragData } from "@/app/components/ics/tree";
@@ -44,7 +45,7 @@ import { useMasterScan } from "@/app/pages/console/hooks/use-master-scan";
 import { useObjectDeletion } from "@/app/pages/console/hooks/use-object-deletion";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { objectHasUnboundAxes } from "@/app/pages/console/hooks/binding-utils";
-import { idsInRange, resolveSelectionMode } from "@/app/pages/console/hooks/selection-range";
+import { idsInRange, resolveSelectionMode, toggleSelectionId } from "@/app/pages/console/hooks/selection-range";
 import { useSelection } from "@/app/pages/console/hooks/use-selection";
 import { resolveMountDropParent } from "@/app/pages/console/hooks/mount-objects";
 import { orderByMountTree, resolveMountParentId } from "@/app/project/object-mount";
@@ -80,8 +81,6 @@ import { PropertySection } from "./property-panel";
 
 const iconBtn =
   "inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border text-muted-foreground hover:bg-accent hover:text-foreground";
-
-const TREE_ROW_HEIGHT = 36;
 
 type StructureViewId = "all" | "objects" | "masters";
 
@@ -123,34 +122,6 @@ const isDiscoveredMotorNode = (node: unknown): node is DiscoveredMotorTreeNode =
 const isLinkedCoNode = (node: unknown): node is LinkedCoTreeNode =>
   typeof node === "object" && node !== null && "kind" in node && node.kind === "linked-co";
 
-const handleCoSelect = (
-  event: MouseEvent | KeyboardEvent,
-  objectId: number,
-  select: ReturnType<typeof useSelection>["select"],
-  toggleMulti: ReturnType<typeof useSelection>["toggleMulti"],
-  replaceSelection: ReturnType<typeof useSelection>["replaceSelection"],
-  setTreeFocus: ReturnType<typeof useSelection>["setTreeFocus"],
-  multiSelectedIds: number[],
-  orderedObjectIds: readonly number[],
-) => {
-  const mode = resolveSelectionMode(event);
-  if (mode === "toggle") {
-    setTreeFocus({ kind: "controlled-object", id: objectId });
-    toggleMulti(objectId);
-    return;
-  }
-  if (mode === "range") {
-    const anchor = multiSelectedIds[multiSelectedIds.length - 1];
-    const next = idsInRange(orderedObjectIds, anchor, objectId);
-    replaceSelection(next);
-    setTreeFocus({ kind: "controlled-object", id: objectId });
-    return;
-  }
-  // 单击就是选中它（再点一次不会取消，免得触屏上点两下就丢了选择）；取消用 Ctrl/⌘ 单击、Esc 或点空白处
-  setTreeFocus({ kind: "controlled-object", id: objectId });
-  select(objectId);
-};
-
 export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean }) => {
   const {
     objects,
@@ -177,14 +148,13 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     multiSelectedMotorIds,
     treeFocus,
     select,
-    toggleMulti,
-    toggleMultiMotor,
     replaceSelection,
     replaceMotorSelection,
     setTreeFocus,
     clearSelection,
   } = useSelection();
   const [structureView, setStructureView] = useState<StructureViewId>("all");
+  const [multiSelect, setMultiSelect] = useState(false);
   const masterScan = useMasterScan({ canAdd: canEdit });
   const [plcAddOpen, setPlcAddOpen] = useState(false);
   const [motorAddPlcId, setMotorAddPlcId] = useState<number | null>(null);
@@ -703,17 +673,15 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         return;
       }
 
-      const activeTop =
-        event.active.rect.current.translated?.top ??
-        event.active.rect.current.initial?.top;
-      if (activeTop == null) {
+      const activeRect = event.active.rect.current.translated ?? event.active.rect.current.initial;
+      if (!activeRect) {
         setDropHighlight(null);
         return;
       }
       const position = resolveDropPosition(
-        activeTop + TREE_ROW_HEIGHT / 2,
+        activeRect.top + activeRect.height / 2,
         event.over.rect.top,
-        TREE_ROW_HEIGHT,
+        event.over.rect.height,
       );
 
       const args: TreeDropArgs<StructurePanelNode> = {
@@ -737,7 +705,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       const highlight = dropHighlightRef.current;
       const dragData = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
       const overData = event.over?.data.current as TreeDndDragData<StructurePanelNode> | undefined;
-      if (highlight && dragData && overData) {
+      if (highlight && highlight.overId === String(event.over?.id) && dragData && overData) {
         handleDrop({
           dragNode: dragData.node,
           dropNode: overData.node,
@@ -1014,6 +982,23 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     );
   };
 
+  const selectionMode = (event: MouseEvent | KeyboardEvent) =>
+    resolveSelectionMode(event, multiSelect && event.type !== "contextmenu");
+
+  const handleObjectSelect = (id: number, event: MouseEvent | KeyboardEvent) => {
+    const mode = selectionMode(event);
+    if (mode === "replace") {
+      select(id);
+      setTreeFocus({ kind: "controlled-object", id });
+      return;
+    }
+    const ids = mode === "toggle" ? toggleSelectionId(multiSelectedIds, id)
+      : idsInRange(orderedObjectIds, multiSelectedIds.at(-1), id);
+    replaceSelection(ids);
+    const focus = ids.includes(id) ? id : ids.at(-1);
+    setTreeFocus(focus == null ? null : { kind: "controlled-object", id: focus });
+  };
+
   const handleStructureSelect = (
     node: StructureTreeNode,
     event: MouseEvent | KeyboardEvent,
@@ -1035,16 +1020,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return;
     }
     if (node.kind === "linked-co") {
-      handleCoSelect(
-        event,
-        node.object.id,
-        select,
-        toggleMulti,
-        replaceSelection,
-        setTreeFocus,
-        multiSelectedIds,
-        orderedObjectIds,
-      );
+      handleObjectSelect(node.object.id, event);
       return;
     }
     if (node.kind === "plc") {
@@ -1053,10 +1029,12 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return;
     }
     // motor — 单击选中（再点不取消）；未连接限制仅在调试 Tab
-    const motorMode = resolveSelectionMode(event);
+    const motorMode = selectionMode(event);
     if (motorMode === "toggle") {
-      toggleMultiMotor(node.motor.id);
-      setTreeFocus({ kind: "motor", id: node.motor.id });
+      const ids = toggleSelectionId(multiSelectedMotorIds, node.motor.id);
+      replaceMotorSelection(ids);
+      const focus = ids.includes(node.motor.id) ? node.motor.id : ids.at(-1);
+      setTreeFocus(focus == null ? null : { kind: "motor", id: focus });
       return;
     }
     if (motorMode === "range") {
@@ -1078,13 +1056,11 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         ref={treeScrollRef}
         className={cn("custom-scrollbar flex min-h-0 shrink-0 flex-col overflow-y-auto bg-card", treeOnly ? "w-full" : "w-[280px]")}
       >
-        <TabBar
-          tabs={STRUCTURE_VIEW_TABS}
-          active={structureView}
-          onChange={setStructureView}
-          variant="underline"
-          className="shrink-0"
-        />
+        <div className="flex shrink-0 items-center gap-1 pr-1">
+          <TabBar tabs={STRUCTURE_VIEW_TABS} active={structureView} onChange={setStructureView}
+            variant="underline" className="min-w-0 flex-1" />
+          <MultiSelectToggle active={multiSelect} onChange={setMultiSelect} label="工程结构多选" />
+        </div>
         <DndContext
           sensors={sensors}
           onDragStart={handleDragStart}
@@ -1104,18 +1080,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                   onExpandedChange={showMountTree ? handleObjectSectionExpandedChange : () => {}}
                   selectedIds={selectedIds}
                   onClearSelection={clearTreeSelection}
-                  onSelect={(node, event) =>
-                    handleCoSelect(
-                      event,
-                      node.object.id,
-                      select,
-                      toggleMulti,
-                      replaceSelection,
-                      setTreeFocus,
-                      multiSelectedIds,
-                      orderedObjectIds,
-                    )
-                  }
+                  onSelect={(node, event) => handleObjectSelect(node.object.id, event)}
                   onDelete={canEdit ? handlePendingObjectDeleteKey : undefined}
                   renderLabel={(node) => (
                     <span className="min-w-0 truncate">{node.object.name}</span>

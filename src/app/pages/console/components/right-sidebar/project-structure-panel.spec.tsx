@@ -137,6 +137,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("工程结构 · 在线", () => {
+  it("用多选按钮逐项选择、取消电机和物体", () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "工程结构多选" }));
+    fireEvent.click(toggleButton("co:1:50"));
+    fireEvent.click(row("10"));
+    fireEvent.click(row("11"));
+    expect(row("10").getAttribute("aria-selected")).toBe("true");
+    expect(row("11").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(row("11"));
+    expect(row("11").getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(row("co:1:50"));
+    expect(row("co:1:50").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(row("co:1:50"));
+    expect(row("co:1:50").getAttribute("aria-selected")).toBe("false");
+  });
+
   const iconClass = (treeId: string) => row(treeId).querySelector("svg.lucide-cpu, svg.lucide-zap")?.getAttribute("class") ?? "";
 
   it("还没扫描时主控、电机图标都是灰的，不写字", () => {

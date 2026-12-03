@@ -88,6 +88,19 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(main.lowerAlphaLimit).toBeNull();
   });
 
+  it.each(["top", "persp"] as const)("%s 视图双指平移后按比例缩放，重画保留构图", (preset) => {
+    manager.setCellView("main", preset);
+    manager.render(scene, SLOT);
+    const cell = manager.getCell("main");
+    const before = cell.getSavedView();
+    cell.panAndZoomTouch(40, 25, 0.5, SLOT.height);
+    manager.render(scene, SLOT);
+    const after = cell.getSavedView();
+    expect(after.target).not.toEqual(before.target);
+    expect(after.zoomRadius).toBeCloseTo(before.zoomRadius * 0.5);
+    if (preset === "top") expect(after.orthoHalfHeight).toBeCloseTo(before.orthoHalfHeight * 0.5);
+  });
+
   it("方向立方体切到底视时保留当前目标和缩放，并稳定显示台口在上", () => {
     const cell = manager.getCell("main");
     const previous = cell.getSavedView();

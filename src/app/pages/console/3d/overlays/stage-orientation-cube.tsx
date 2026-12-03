@@ -1,5 +1,6 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { CellOrientation, Vec3, ViewPreset } from "@/app/viz3d";
+import { isOverDragThreshold } from "../viewport-pointer-gestures";
 
 type CubeView = Exclude<ViewPreset, "persp" | "iso">;
 type Face = {
@@ -64,22 +65,52 @@ const StageViewButton = ({ face, onSelect, children, transform }: {
 type StageOrientationCubeProps = {
   orientation: CellOrientation;
   onSelect: (preset: CubeView) => void;
+  onOrbit?: (dx: number, dy: number) => void;
   className?: string;
 };
 
-export const StageOrientationCube = ({ orientation, onSelect, className }: StageOrientationCubeProps) => {
+export const StageOrientationCube = ({ orientation, onSelect, onOrbit, className }: StageOrientationCubeProps) => {
   const { right, up, towardCamera } = orientation;
   const headOn = FACES.find((face) => dot(face.normal, towardCamera) > 0.99995);
+  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
+  const dragged = useRef(false);
   return (
     <svg
       role="group"
       aria-label="舞台方位立方体"
+      aria-description="轻点切换视角，拖动环绕舞台"
       viewBox="-44 -44 88 88"
       width="80"
       height="80"
-      className={`pointer-events-none block select-none touch-none ${className ?? ""}`}
-      onPointerDown={stopPropagation}
-      onPointerUp={stopPropagation}
+      className={`pointer-events-auto block select-none touch-none ${className ?? ""}`}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        if (!event.isPrimary) return;
+        dragged.current = false;
+        if (event.pointerType === "touch" && onOrbit) {
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        }
+      }}
+      onPointerMove={(event) => {
+        const previous = drag.current;
+        if (!previous || previous.id !== event.pointerId) return;
+        const dx = event.clientX - previous.x;
+        const dy = event.clientY - previous.y;
+        if (!dragged.current && !isOverDragThreshold(dx, dy)) return;
+        if (!dragged.current) event.currentTarget.setPointerCapture(event.pointerId);
+        dragged.current = true;
+        previous.x = event.clientX;
+        previous.y = event.clientY;
+        onOrbit?.(dx, dy);
+      }}
+      onPointerUp={(event) => {
+        event.stopPropagation();
+        if (drag.current?.id === event.pointerId) drag.current = null;
+      }}
+      onPointerCancel={(event) => { if (drag.current?.id === event.pointerId) drag.current = null; }}
+      onClickCapture={(event) => {
+        if (dragged.current && event.detail > 0) event.stopPropagation();
+      }}
       onDoubleClick={stopPropagation}
       onContextMenu={(event) => {
         event.preventDefault();

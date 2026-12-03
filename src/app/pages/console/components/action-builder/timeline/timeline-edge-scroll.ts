@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { createContext, useCallback, useContext, useEffect, useRef } from "react";
 import { pxToMs } from "./timeline-data";
@@ -26,7 +27,7 @@ export const edgeScrollStepPx = (clientX: number, bounds: { left: number; right:
 export type EdgeScrollSession = { shiftMs: () => number; end: () => void };
 
 /** 拖块、拖游标时开一次；onScroll 在视图滚了之后调，用最后的指针位置重算一遍拖动 */
-export type EdgeScrollBegin = (onScroll?: () => void) => EdgeScrollSession;
+export type EdgeScrollBegin = (pointerId: number, onScroll?: () => void) => EdgeScrollSession;
 
 const NO_SESSION: EdgeScrollSession = { shiftMs: () => 0, end: () => {} };
 
@@ -69,7 +70,7 @@ export const useEdgeScrollController = (input: {
     [view],
   );
 
-  return useCallback((onScroll?: () => void) => {
+  return useCallback((pointerId: number, onScroll?: () => void) => {
     let clientX: number | null = null;
     let shiftMs = 0;
     let cancelFrame: (() => void) | null = null;
@@ -107,17 +108,11 @@ export const useEdgeScrollController = (input: {
       ended = true;
       cancelFrame?.();
       cancelFrame = null;
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", end);
-      view.removeEventListener("pointercancel", end);
-      view.removeEventListener("blur", end);
+      stopListening();
       activeRef.current.delete(end);
     };
 
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", end);
-    view.addEventListener("pointercancel", end);
-    view.addEventListener("blur", end);
+    const stopListening = followDragPointer(view, pointerId, handleMove, end, end);
     activeRef.current.add(end);
     return { shiftMs: () => shiftMs, end };
   }, [view]);

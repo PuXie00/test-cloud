@@ -150,7 +150,7 @@ const SequenceEditor = () => {
   // 左侧物体列表的点选与监控网格一致：单击选中、Ctrl/⌘ 切换、Shift 连选；经共享选中同步到 3D
   const handleObjectClick = (
     objectId: number,
-    event: MouseEvent<HTMLElement>,
+    event: Pick<MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">,
     rowObjectIds: readonly number[],
   ) => {
     const mode = resolveSelectionMode(event);

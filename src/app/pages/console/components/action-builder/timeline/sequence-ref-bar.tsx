@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Link2 } from "lucide-react";
@@ -79,21 +80,14 @@ export const SequenceRefBar = ({
       onMove(Math.max(0, initialAtMs + Math.round((dx / pxPerSecond) * 1000) + edgeScroll.shiftMs()));
     };
     const handleUp = () => {
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleUp);
-      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (!moved) return;
       setDragging(false);
       dragClick.dragEnded();
       onMoveEnd?.();
     };
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleUp);
-    view.addEventListener("blur", handleUp);
-    const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
+    followDragPointer(view, event.pointerId, handleMove, handleUp, handleUp);
+    const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
   };
 
   const title = `引用「${name}」${detached ? "（原序列已删除，不再跟着更新）" : ""}，${formatTime(durationMs)} s：双击打开原序列`;

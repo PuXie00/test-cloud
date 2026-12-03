@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -83,10 +84,6 @@ export const PoseMarker = ({
     };
 
     const handleUp = () => {
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleUp);
-      view.removeEventListener("blur", handleUp);
       edgeScroll.end();
       if (!moved) return;
       setDragging(false);
@@ -94,11 +91,8 @@ export const PoseMarker = ({
       onMoveEnd?.();
     };
 
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleUp);
-    view.addEventListener("blur", handleUp);
-    const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
+    followDragPointer(view, event.pointerId, handleMove, handleUp, handleUp);
+    const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
   };
 
   return (
@@ -120,7 +114,7 @@ export const PoseMarker = ({
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       className={cn(
-        "absolute top-1/2 z-10 flex -translate-y-1/2 cursor-grab items-center gap-1 active:cursor-grabbing",
+        "absolute top-1/2 z-10 flex -translate-y-1/2 cursor-grab any-pointer-coarse:before:absolute any-pointer-coarse:before:-inset-y-2 any-pointer-coarse:before:-inset-x-1.5 items-center gap-1 active:cursor-grabbing",
       )}
       style={{ left: viewPxFromMs(atMs, viewStartMs, pxPerSecond) }}
     >

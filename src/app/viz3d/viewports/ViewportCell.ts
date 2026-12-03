@@ -349,6 +349,32 @@ export class ViewportCell {
     this.controls.applyWheelZoom(deltaY);
   }
 
+  panAndZoomTouch(dx: number, dy: number, zoomFactor: number, heightPx: number): void {
+    if (heightPx <= 0) return;
+    this.flyTo.cancel();
+    const camera = this.camera;
+    if (!this.followTarget && (dx || dy)) {
+      const halfHeight = this.isOrthographic()
+        ? Math.abs(camera.orthoTop ?? this.orthoHalfHeight)
+        : camera.radius * Math.tan(camera.fov / 2);
+      const scale = 2 * halfHeight / heightPx;
+      const m = camera.getViewMatrix().m;
+      const offset = new Vector3(
+        (-dx * m[0] + dy * m[1]) * scale,
+        (-dx * m[4] + dy * m[5]) * scale,
+        (-dx * m[8] + dy * m[9]) * scale,
+      );
+      camera.setTarget(camera.target.add(offset), false, false, true);
+    }
+    this.controls.applyZoomFactor(zoomFactor);
+  }
+
+  orbitByPixels(dx: number, dy: number): void {
+    this.flyTo.cancel();
+    this.camera.alpha -= dx * 0.01;
+    this.camera.beta = Math.max(0.01, Math.min(Math.PI - 0.01, this.camera.beta - dy * 0.01));
+  }
+
   /** 每帧渲染前按本格宽高比更新投影（正交半高 / 透视半径的 contain 补偿） */
   prepareRender(aspect: number): void {
     this.ensureRefAspect(aspect);

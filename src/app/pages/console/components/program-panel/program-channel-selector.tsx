@@ -31,7 +31,7 @@ export const ProgramChannelSelector = ({
           onDragLeave={onDragLeave}
           onDrop={onDrop && ((event) => onDrop(channel, event))}
           className={cn(
-            "flex min-h-8 min-w-0 flex-col justify-center rounded-sm border px-1.5 text-left",
+            "flex min-h-8 min-w-0 flex-col justify-center rounded-sm border px-1.5 text-left pointer-coarse:min-h-10",
             selected === channel || dropTarget === channel
               ? "border-primary bg-accent text-primary"
               : "border-transparent bg-input-background text-muted-foreground hover:bg-accent",

@@ -22,6 +22,19 @@ const series = new Map([
 ]);
 
 describe("multi-axis monitoring detail", () => {
+  it("keeps a touched time after lift until the operator returns to live readings", () => {
+    render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
+    const plot = screen.getByRole("slider", { name: "趋势时间游标" });
+    vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 120));
+    const touch = { pointerType: "touch", isPrimary: true, pointerId: 1, clientX: 100 };
+    fireEvent.pointerDown(plot, touch);
+    fireEvent.pointerUp(plot, touch);
+    fireEvent.pointerOut(plot, touch);
+    expect(plot.getAttribute("aria-valuenow")).toBe("10");
+    fireEvent.click(screen.getByRole("button", { name: "返回实时读数" }));
+    expect(plot.getAttribute("aria-valuenow")).toBe("30");
+  });
+
   it("opens a centered dialog with the same selection, independent speed metric and synchronized cursor", () => {
     render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
     const selector = screen.getByRole("combobox", { name: "趋势指标" });

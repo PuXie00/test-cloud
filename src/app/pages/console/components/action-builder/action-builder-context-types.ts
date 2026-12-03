@@ -224,8 +224,8 @@ export type ActionBuilderContextValue = {
   handleChapterRename: (programId: string, chapterId: string, name: string) => boolean;
   handleChannelNoteChange: (programId: string, chapterId: string, channel: number, text: string) => boolean;
   handleProgramItemInsert: (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => void;
-  handleProgramItemRemove: (chapterId: string, index: number, programId?: string) => void;
-  handleProgramItemMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string) => void;
+  handleProgramItemRemove: (chapterId: string, index: number, programId?: string, entryId?: string) => void;
+  handleProgramItemMove: (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string, entryId?: string) => void;
   /** 把选中序列的草稿保存到节目列表（不是保存工程）；待修复时提示先修复 */
   handleSave: () => void;
   /** 保存所有能保存的草稿（离开动作页时）；待修复的、动作正在运行的不保存、留着草稿 */

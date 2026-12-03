@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -645,32 +646,6 @@ export const TimelineCurves = ({
     return best;
   };
 
-  /** 按下后跟着整个窗口的指针走；触摸被系统打断（pointercancel）时按取消处理 */
-  const followPointer = (
-    onMove: (event: globalThis.PointerEvent) => void,
-    onUp: (event: globalThis.PointerEvent) => void,
-    onCancel: () => void,
-  ) => {
-    const stop = () => {
-      view.removeEventListener("pointermove", onMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleCancel);
-      view.removeEventListener("blur", handleCancel);
-    };
-    const handleUp = (event: globalThis.PointerEvent) => {
-      stop();
-      onUp(event);
-    };
-    const handleCancel = () => {
-      stop();
-      onCancel();
-    };
-    view.addEventListener("pointermove", onMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleCancel);
-    view.addEventListener("blur", handleCancel);
-  };
-
   /** 框选的点：位置图是关键帧，速度图是位姿处的速度点 */
   const markScreenPoints = () =>
     curves.flatMap((curve) =>
@@ -723,7 +698,7 @@ export const TimelineCurves = ({
       }
       onMarquee([...ids]);
     };
-    followPointer(handleMove, handleUp, () => setMarquee(null));
+    followDragPointer(view, event.pointerId, handleMove, handleUp, () => setMarquee(null));
   };
 
   /** 关键帧、速度点上按下：位置图里设定了值的位姿可以上下拖改值，其它只能点选 */
@@ -783,7 +758,7 @@ export const TimelineCurves = ({
       if (key.blockId !== null) onBlockSelect(key.blockId, additive);
     };
     // 被打断时已经拖到的值留着，和松手一样收尾；还没拖开就当没点
-    followPointer(handleMove, handleUp, () => {
+    followDragPointer(view, event.pointerId, handleMove, handleUp, () => {
       if (moved) finishDrag();
     });
   };

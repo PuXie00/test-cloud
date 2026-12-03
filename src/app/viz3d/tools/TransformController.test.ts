@@ -155,6 +155,17 @@ describe("TransformController cancel vs physical drag", () => {
     expect(node.position.asArray()).toEqual([1, 2, 3]);
   });
 
+  it("camera navigation leaves an already released transform commit intact", () => {
+    const { controller, gizmo, onCommit, onCancel } = setup();
+    simulateDragStart(gizmo);
+    simulateDragMove(gizmo, 7, 8, 9);
+    simulateDragEnd(gizmo);
+    controller.restoreAndCancel(true);
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(node.position.asArray()).toEqual([7, 8, 9]);
+  });
+
   it("failed commit abort after dragEnd still restores drag-start snapshot", () => {
     const { controller, gizmo, onCommit, onCancel } = setup();
     onCommit.mockImplementation(() => {

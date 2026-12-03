@@ -149,6 +149,23 @@ describe("MonitorGrid", () => {
     expect(selection.togglePanel).toHaveBeenCalledOnce();
   });
 
+  it("adds and removes objects by tapping in both layouts", () => {
+    const base = mockSnapshots[0]!;
+    mockSnapshots.push({ ...base, descriptor: { ...base.descriptor, id: 2, name: "灯架 B" } });
+    selectedIds.push(1);
+    render(<MonitorGrid />);
+    const mode = screen.getByRole("button", { name: "多选受控物体" });
+    fireEvent.click(mode);
+    fireEvent.click(screen.getByText("灯架 B"));
+    expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
+    fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
+    fireEvent.click(screen.getByText("测试物体"));
+    expect(replaceSelectionMock).toHaveBeenLastCalledWith([]);
+    fireEvent.click(mode);
+    fireEvent.click(screen.getByText("灯架 B"));
+    expect(selectMock).toHaveBeenLastCalledWith(2);
+  });
+
   it("carries model axes into checkbox selection and uses displayed motor order for keyboard ranges", () => {
     for (const id of [5, 8, 9]) mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id, displayName: `电机-${id}` });
     selectedIds.push(1);

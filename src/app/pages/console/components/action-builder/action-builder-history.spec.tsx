@@ -148,16 +148,18 @@ describe("action editor undo / redo", () => {
     expect(blockIds(result)).toEqual([]);
   });
 
-  it.each(["main", "workspace"])("merges a speed-handle drag in the %s window into one step", async (role) => {
+  it.each(["main", "workspace"])("keeps a speed-handle drag in the %s window as one undo despite unrelated releases", async (role) => {
     let dragWindow: Window = window;
     if (role === "workspace") {
       const frame = window.document.body.appendChild(window.document.createElement("iframe"));
       const view = frame.contentWindow!;
       const host = { view, root: frame.contentDocument!.createElement("div"), dispose: () => {} };
       const panel = { view: window, root: window.document.createElement("div"), dispose: () => {} };
-      const mock = vi.spyOn(displays, "useConsoleDisplays").mockReturnValue({
-        views: { workspace: host, panel }, isTriple: true, state: null,
-      });
+      const useDisplays = displays.useConsoleDisplays;
+      const views = { workspace: host, panel };
+      const mock = vi.spyOn(displays, "useConsoleDisplays").mockImplementation(() => ({
+        ...useDisplays(), views, isTriple: true,
+      }));
       onTestFinished(() => { mock.mockRestore(); frame.remove(); });
       dragWindow = view;
     }
@@ -179,11 +181,22 @@ describe("action editor undo / redo", () => {
     });
 
     const before = accelMs();
-    fireEvent.pointerDown(dragWindow);
-    for (const ms of [1000, 1500, 2000]) {
-      act(() => result.current.builder.handleUpdateSegmentSettings("a", "b", profiles(ms)));
+    const finger = { pointerType: "touch", pointerId: 21, isPrimary: true };
+    const secondFinger = { pointerType: "touch", pointerId: 22, isPrimary: false };
+    const update = (ms: number) => act(() => result.current.builder.handleUpdateSegmentSettings("a", "b", profiles(ms)));
+    fireEvent.pointerDown(dragWindow, finger);
+    update(1000);
+    fireEvent.pointerDown(dragWindow, secondFinger);
+    fireEvent.pointerUp(dragWindow, secondFinger);
+    update(1500);
+    if (dragWindow !== window) {
+      // Another display may assign the very same pointer ID.
+      fireEvent.pointerDown(window, finger);
+      fireEvent.pointerCancel(window, finger);
+      fireEvent.blur(window);
     }
-    fireEvent.pointerUp(dragWindow);
+    update(2000);
+    fireEvent.pointerUp(dragWindow, finger);
     expect(accelMs()).toBe(2000);
 
     // 一次撤销直接回到按下之前，不是退回 1500

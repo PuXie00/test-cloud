@@ -2,11 +2,9 @@ import { useDisplayDocument } from "@/app/display/display-document";
 import { usePermissions } from "@/app/auth/permissions";
 import {
   useMemo,
-  useRef,
   useState,
   type DragEvent,
   type MouseEvent,
-  type PointerEvent,
 } from "react";
 import { ArrowLeftRight, ListClock, Plus, Search, X } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
@@ -63,8 +61,6 @@ const sequenceDurationMs = (sequence: ActionSequenceConfig): number => {
   }
 };
 
-const LONG_PRESS_MS = 500;
-
 const objectNames = (ids: readonly number[], objectOf: (id: number) => ControlledObject | undefined): string =>
   ids.map((id) => objectOf(id)?.name ?? `模型 ${id}`).join("、");
 
@@ -120,13 +116,12 @@ const TransitionPanel = ({
     }
   }, [from, to, objectOf, timing]);
 
-  if (!from) return null;
-  if (!to) {
+  if (!from || !to) {
     return (
       <section aria-label="两个造型之间的过渡" className="shrink-0 border-t border-border/40 bg-muted px-3 py-2">
         <div className="flex items-center gap-2">
           <p className="min-w-0 flex-1 text-body-sm text-muted-foreground">
-            从「{from.name}」过渡：再 Ctrl+点一个序列
+            {from ? `从「${from.name}」过渡，点选终点序列` : "点选过渡起点序列"}
           </p>
           <button
             type="button"
@@ -293,10 +288,9 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const [menuSequenceId, setMenuSequenceId] = useState<number | null>(null);
   /** 正在重命名的序列 */
   const [renameSequenceId, setRenameSequenceId] = useState<number | null>(null);
-  /** Ctrl/⌘ 点选的两个序列：前一个结束时到后一个开始时的过渡 */
-  const [transitionPair, setTransitionPair] = useState<number[]>([]);
-  const pair = transitionPair.filter((id) => sequences.some((sequence) => sequence.id === id));
-  const longPressRef = useRef<number | null>(null);
+  const [transitionPair, setTransitionPair] = useState<number[] | null>(null);
+  const pair = (transitionPair ?? []).filter((id) => sequences.some((sequence) => sequence.id === id));
+  const pickingEndpoint = transitionPair !== null && pair.length < 2;
 
   const menuEntry = sequences.find((sequence) => sequence.id === chapterMenuFor);
 
@@ -307,27 +301,11 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
       .filter((entry) => !term || entry.sequence.name.toLowerCase().includes(term));
   }, [sequences, search]);
 
-  const clearLongPress = () => {
-    if (longPressRef.current !== null) {
-      view.clearTimeout(longPressRef.current);
-      longPressRef.current = null;
-    }
-  };
-
-  const handleRowPointerDown = (entry: LibraryEntry) => (_event: PointerEvent) => {
-    clearLongPress();
-    if (!canProgram) return;
-    longPressRef.current = view.setTimeout(() => {
-      longPressRef.current = null;
-      setChapterMenuFor(entry.sequence.id);
-    }, LONG_PRESS_MS);
-  };
-
   /** Ctrl/⌘ 点：加进过渡的两个序列（已打开着别的序列时，打开的那个当起点） */
   const togglePair = (id: number) =>
     setTransitionPair((current) => {
-      const kept = current.filter((item) => sequences.some((sequence) => sequence.id === item));
-      if (kept.includes(id)) return kept.filter((item) => item !== id);
+      const kept = (current ?? []).filter((item) => sequences.some((sequence) => sequence.id === item));
+      if (kept.includes(id)) return kept.length === 1 ? null : kept.filter((item) => item !== id);
       const opened =
         kept.length === 0 && dockMode === "sequence" && selectedSequenceId !== null && selectedSequenceId !== id
           ? [selectedSequenceId]
@@ -341,6 +319,10 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
       togglePair(entry.sequence.id);
       return;
     }
+    if (pickingEndpoint) {
+      if (!pair.includes(entry.sequence.id)) setTransitionPair([...pair, entry.sequence.id]);
+      return;
+    }
     if (dockMode === "sequence" && selectedSequenceId === entry.sequence.id) {
       handleSequenceSelect(null);
       return;
@@ -350,7 +332,6 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
 
   // 拖进节目章节要「节目编排」；拖到时间轴上引用要「编辑动作序列」
   const handleRowDragStart = (entry: LibraryEntry) => (event: DragEvent) => {
-    clearLongPress();
     setChapterMenuFor(null);
     if (canProgram) writeLibraryDrag(event.dataTransfer, { kind: "sequence", id: entry.sequence.id });
     if (canEdit) writeSequenceRefDrag(event.dataTransfer, entry.sequence.id);
@@ -363,8 +344,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
     return Number.isFinite(id) ? id : null;
   };
 
-  const handleListContextMenu = (event: MouseEvent<HTMLElement>) => {
-    clearLongPress();
+  const rememberMenuTarget = (event: MouseEvent<HTMLElement>) => {
     setMenuSequenceId(sequenceIdAt(event.target));
   };
 
@@ -397,9 +377,6 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           aria-pressed={selected}
           draggable={canProgram || canEdit}
           onDragStart={canProgram || canEdit ? handleRowDragStart(entry) : undefined}
-          onPointerDown={handleRowPointerDown(entry)}
-          onPointerUp={clearLongPress}
-          onPointerLeave={clearLongPress}
           onClick={(event) => handleRowClick(entry, event)}
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
@@ -427,10 +404,10 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-center gap-1.5">
               <p
-                title={selected && canEdit ? "点击重命名" : undefined}
+                title={selected && canEdit && !pickingEndpoint ? "点击重命名" : undefined}
                 // 已选中的序列点名字重命名，不取消选中
                 onClick={(event) => {
-                  if (!selected || chapterMenuFor || !canEdit) return;
+                  if (!selected || chapterMenuFor !== null || !canEdit || pickingEndpoint || isAdditiveClick(event)) return;
                   event.stopPropagation();
                   setRenameSequenceId(id);
                 }}
@@ -465,18 +442,27 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
     <aside data-guide="console-action-library" className={cn("flex flex-col overflow-hidden rounded-lg bg-card", className)}>
       <PanelHeader
         title="动作序列库"
+        className="pointer-coarse:min-h-10"
         extra={
-          canEdit ? (
-            <button
-              data-guide="console-action-template-create"
-              type="button"
-              aria-label="新建动作序列"
-              onClick={() => handleCreateSequence(selectedObjectIds)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <Plus className="h-4 w-4" aria-hidden />
+          <>
+            <button type="button" aria-label="选择过渡序列" title="选择过渡序列"
+              aria-pressed={transitionPair !== null}
+              onClick={() => setTransitionPair(transitionPair === null ? [] : null)}
+              className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent aria-pressed:bg-accent aria-pressed:text-primary pointer-coarse:size-10">
+              <ArrowLeftRight className="size-4" aria-hidden />
             </button>
-          ) : undefined
+            {canEdit && (
+              <button
+                data-guide="console-action-template-create"
+                type="button"
+                aria-label="新建动作序列"
+                onClick={() => handleCreateSequence(selectedObjectIds)}
+                className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:size-10"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+              </button>
+            )}
+          </>
         }
       />
 
@@ -503,7 +489,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           if (menuSequence) handleSequenceCopy(menuSequence.id);
         }}
         onPaste={handleSequencePaste}
-        onContextMenu={handleListContextMenu}
+        onContextMenu={rememberMenuTarget}
         // 序列只走右键菜单；Ctrl+C / V 留给时间轴动作块
         showShortcuts={false}
         actions={[
@@ -550,6 +536,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         <div
           className="custom-scrollbar min-h-0 flex-1 overflow-y-auto py-1 outline-none"
           role="listbox"
+          onPointerDownCapture={rememberMenuTarget}
           aria-label="动作序列库列表"
           tabIndex={-1}
         >
@@ -562,16 +549,16 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           )}
         </div>
       </ClipboardContextMenu>
-      {pair.length > 0 ? (
+      {transitionPair !== null ? (
         <TransitionPanel
           pair={pair}
           sequences={sequences}
           objectOf={getTimelineObject}
           canEdit={canEdit}
-          onSwap={() => setTransitionPair((current) => [...current].reverse())}
-          onClose={() => setTransitionPair([])}
+          onSwap={() => setTransitionPair([...pair].reverse())}
+          onClose={() => setTransitionPair(null)}
           onCreate={(fromId, toId, timing) => {
-            if (handleCreateTransition(fromId, toId, timing)) setTransitionPair([]);
+            if (handleCreateTransition(fromId, toId, timing)) setTransitionPair(null);
           }}
         />
       ) : null}

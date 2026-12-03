@@ -37,7 +37,11 @@ export class OrbitControlsAdapter {
     if (deltaY === 0) {
       return;
     }
-    const factor = deltaY < 0 ? 0.95 : 1.05;
+    this.applyZoomFactor(deltaY < 0 ? 0.95 : 1.05);
+  }
+
+  applyZoomFactor(factor: number): void {
+    if (factor === 1 || !Number.isFinite(factor) || factor <= 0) return;
     if (this.camera.mode === Camera.ORTHOGRAPHIC_CAMERA) {
       const currentHalf = Math.abs(this.camera.orthoTop || this.camera.radius * 0.5 || 7);
       const nextHalf = Math.min(ORTHO_HALF_MAX, Math.max(ORTHO_HALF_MIN, currentHalf * factor));

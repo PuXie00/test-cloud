@@ -917,6 +917,22 @@ export class Viz3DEngine implements Disposable {
     this.viewportManager?.setOrbitEnabled(enabled);
   }
 
+  /** 双指手势始终作用于第一根手指按下时激活的格。 */
+  panAndZoomTouch(dx: number, dy: number, zoomFactor: number): void {
+    const cell = this.viewportManager?.getActiveCell();
+    if (!cell) return;
+    const rect = this.getCellRect(cell.id);
+    if (rect) cell.panAndZoomTouch(dx, dy, zoomFactor, rect.height);
+  }
+
+  orbitFromCube(id: ViewportCellId, dx: number, dy: number): void {
+    const cell = this.viewportManager?.getCell(id);
+    if (!cell || cell.getFollowTarget()) return;
+    this.setActiveCell(id);
+    if (cell.isOrthographic()) this.setCellOrthographic(id, false);
+    cell.orbitByPixels(dx, dy);
+  }
+
   /** 当前格滚轮缩放 */
   applyWheelZoom(deltaY: number): void {
     this.viewportManager?.getActiveCell().applyWheelZoom(deltaY);
@@ -2376,8 +2392,8 @@ export class Viz3DEngine implements Disposable {
   }
 
   /** Restore drag-start node transforms and emit transformCancel (Provider pairing). */
-  abortTransformDrag(): void {
-    this.transformController?.restoreAndCancel();
+  abortTransformDrag(onlyWhileDragging = false): void {
+    this.transformController?.restoreAndCancel(onlyWhileDragging);
   }
 
   private emitTransformCancel(): void {

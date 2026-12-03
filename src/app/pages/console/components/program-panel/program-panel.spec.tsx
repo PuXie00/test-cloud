@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
@@ -190,7 +190,7 @@ describe("ProgramPanel variants", () => {
     expect(actionBuilderState.current.handleProgramItemInsert)
       .toHaveBeenCalledWith("c", { kind: "sequence", refId: 15, channelIndex: 0 }, 0, "p");
     payload.clear();
-    fireEvent.dragStart(screen.getByRole("button", { name: "拖动 正常序列" }), { dataTransfer });
+    fireEvent.dragStart(screen.getByRole("button", { name: "移动 正常序列 到通道" }), { dataTransfer });
     fireEvent.drop(screen.getByRole("button", { name: "F12" }), { dataTransfer });
     expect(actionBuilderState.current.handleProgramItemMove).toHaveBeenCalledWith("c", 0, 1, 11, "p");
     expect(screen.getByRole("button", { name: "F12", pressed: true })).toBeTruthy();
@@ -483,8 +483,21 @@ describe("ProgramPanel variants", () => {
     expect(screen.getAllByRole("button", { name: /^F\d+$/ })).toHaveLength(12);
     expect(screen.getByText("13 项")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
-    expect(screen.getByRole("button", { name: "拖动 S1" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "拖动 S1" }).getAttribute("draggable")).toBe("true");
+    const move = screen.getByRole("button", { name: "移动 S1 到通道" });
+    expect(move.getAttribute("draggable")).toBe("true");
+    fireEvent.click(move);
+    const dialog = within(screen.getByRole("dialog", { name: "移动到通道" }));
+    fireEvent.click(dialog.getByRole("button", { name: "F2" }));
+    fireEvent.click(dialog.getByRole("button", { name: "移入 F2 队尾" }));
+    expect(actionBuilderState.current.handleProgramItemMove).toHaveBeenCalledWith("ch-1", 0, 13, 1, "program-a", "row-0");
+    expect(screen.getByRole("button", { name: "F2", pressed: true })).toBeTruthy();
+    const remove = screen.getByRole("button", { name: "移除 S2" });
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(actionBuilderState.current.handleProgramItemRemove).not.toHaveBeenCalled();
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "确认移除" }));
+    expect(actionBuilderState.current.handleProgramItemRemove).toHaveBeenCalledWith("ch-1", 1, "program-a", "row-1");
   });
 
   it("long press starts a hold preview and does not toggle on release", () => {

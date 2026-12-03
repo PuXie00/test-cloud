@@ -111,14 +111,14 @@ describe("transition in the sequence library", () => {
 
   afterEach(cleanup);
 
-  it("pairs two sequences with Ctrl-click, shows the fastest time and creates the transition", () => {
+  it.each(["Ctrl-click", "touch"])("pairs two sequences with %s, shows the fastest time and creates the transition", (input) => {
     const handleCreateTransition = vi.fn(() => true);
     const handleSequenceSelect = vi.fn();
     builderState.current = {
       sequences: shapes,
       draftSequenceIds: new Set<number>(),
       dockMode: "sequence",
-      selectedSequenceId: null,
+      selectedSequenceId: input === "touch" ? 2 : null,
       programs: [],
       selectedObjectIds: [],
       handleSequenceSelect,
@@ -128,9 +128,10 @@ describe("transition in the sequence library", () => {
       handleCreateTransition,
     };
     render(<ContentLibraryPanel />);
-    fireEvent.click(screen.getByRole("button", { name: "造型 1" }), { ctrlKey: true });
-    expect(screen.getByText(/再 Ctrl\+点一个序列/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "造型 2" }), { ctrlKey: true });
+    if (input === "touch") fireEvent.click(screen.getByRole("button", { name: "选择过渡序列" }));
+    fireEvent.click(screen.getByText("造型 1"), { ctrlKey: input === "Ctrl-click" });
+    expect(screen.getByText(/点选终点序列/)).toBeTruthy();
+    fireEvent.click(screen.getByText("造型 2"), { ctrlKey: input === "Ctrl-click" });
     expect(handleSequenceSelect).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("最快一起到达 1.6 s · 最慢：升降-1");
     fireEvent.click(screen.getByRole("button", { name: "各自最快" }));

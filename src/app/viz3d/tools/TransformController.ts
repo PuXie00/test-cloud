@@ -430,7 +430,8 @@ export class TransformController {
    * Restore drag-start snapshot and emit cancel once.
    * Safe during physical drag (keeps snapshot until dragEnd) or after failed commit.
    */
-  restoreAndCancel(): void {
+  restoreAndCancel(onlyWhileDragging = false): void {
+    if (onlyWhileDragging && !this.dragging) return;
     if (this.cancelled && !this.dragStartTransform) {
       return;
     }

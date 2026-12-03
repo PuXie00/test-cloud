@@ -34,6 +34,7 @@ export const ObjectMonitorCard = ({
   return (
     <div
       role="button"
+      aria-pressed={isSelected}
       tabIndex={0}
       onClick={(event) => onSelect(event)}
       onDoubleClick={onDoubleClick}

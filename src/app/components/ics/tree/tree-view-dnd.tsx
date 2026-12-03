@@ -49,7 +49,7 @@ export const DropIndicator = ({ position }: { position: DropPosition }) => {
 
 export type DndRowProps = {
   dragHandleProps: React.HTMLAttributes<HTMLButtonElement>;
-  /** 只有可拖的行才有；只能放的行没有（不加 touch-none，触屏照样能滑动列表） */
+  /** 鼠标可拖动整行，触屏通过行尾把手拖动。 */
   rowDragListeners?: React.HTMLAttributes<HTMLDivElement>;
   showDragHandle: boolean;
   dropIndicator: ReactNode;
@@ -207,11 +207,12 @@ export const TreeDndShell = <T,>({
 
     const overId = String(over.id);
     const rect = over.rect;
-    const activeTop =
-      event.active.rect.current.translated?.top ??
-      event.active.rect.current.initial?.top ??
-      0;
-    const position = resolveDropPosition(activeTop + rowHeight / 2, rect.top, rowHeight);
+    const activeRect = event.active.rect.current.translated ?? event.active.rect.current.initial;
+    if (!activeRect) {
+      setLocalDropState(null);
+      return;
+    }
+    const position = resolveDropPosition(activeRect.top + activeRect.height / 2, rect.top, rect.height);
 
     const args: TreeDropArgs<T> = {
       dragNode: dragData.node,
@@ -230,7 +231,7 @@ export const TreeDndShell = <T,>({
   const handleDragEnd = (event: DragEndEvent) => {
     const currentDrop = localDropStateRef.current;
     const dragData = event.active.data.current as TreeDndDragData<T> | undefined;
-    if (!useExternalHighlight && dragData && currentDrop && onDrop) {
+    if (!useExternalHighlight && dragData && currentDrop && currentDrop.overId === String(event.over?.id) && onDrop) {
       onDrop({
         dragNode: dragData.node,
         dropNode: currentDrop.dropNode,

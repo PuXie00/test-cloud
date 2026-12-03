@@ -75,6 +75,7 @@ export const ObjectMonitorTable = ({
             <tr
               key={descriptor.id}
               role="row"
+              aria-selected={isSelected}
               tabIndex={0}
               onClick={(event) => onSelect(descriptor.id, event)}
               onKeyDown={(event) => {

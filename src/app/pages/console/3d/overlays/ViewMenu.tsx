@@ -106,19 +106,21 @@ const ViewMenuFlyout = ({
   return (
     <div
       className="relative"
-      onPointerEnter={handleEnter}
-      onPointerLeave={handleLeave}
+      onPointerEnter={(event) => { if (event.pointerType === "mouse") handleEnter(); }}
+      onPointerLeave={(event) => { if (event.pointerType === "mouse") handleLeave(); }}
     >
-      <div
+      <button
+        type="button"
         role="menuitem"
         aria-haspopup="menu"
         aria-expanded={open}
-        className={cn(SUB_TRIGGER_CLASS, open && "bg-accent text-accent-foreground")}
+        className={cn(SUB_TRIGGER_CLASS, "w-full", open && "bg-accent text-accent-foreground")}
         onPointerDown={onPointerGuard}
+        onClick={handleEnter}
       >
         {label}
         <ChevronRight className="ml-auto size-4 opacity-70" aria-hidden />
-      </div>
+      </button>
       {open ? (
         <div
           className={FLYOUT_PANEL_CLASS}

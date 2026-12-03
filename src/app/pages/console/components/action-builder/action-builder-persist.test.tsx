@@ -499,7 +499,9 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     const ids = controlChapter().items.slice(0, 2).map((item) => item.entryId);
     expect(new Set(ids).size).toBe(2);
     expect(ids.every(Boolean)).toBe(true);
-    act(() => result.current.builder.handleProgramItemMove(chapterId, 1, 0, 7, programId));
+    act(() => result.current.program.setItemRunOptions(chapterId, 1, { reverse: true }, ids[1]));
+    // 按下“移动”后行序可能刷新；确认时仍移动同一出场条目。
+    act(() => result.current.builder.handleProgramItemMove(chapterId, 0, 0, 7, programId, ids[1]));
     act(() => {
       expect(result.current.builder.handleProgramItemNoteChange(programId, chapterId, 0, refId, "错位修改", ids[0])).toBe(false);
       expect(result.current.program.setProgramItemNote(programId, chapterId, 0, refId, "错位修改", ids[0])).toBe(false);
@@ -514,6 +516,7 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
     expect(controlChapter().name).toBe("换景准备");
     expect(controlChapter().channelNotes?.[7]).toBe("候场信号");
     expect(controlChapter().items.slice(0, 2).map((item) => item.channelIndex)).toEqual([7, 5]);
+    expect(controlChapter().items.slice(0, 2).map((item) => item.runOptions?.reverse)).toEqual([true, undefined]);
     expect(controlChapter().items.slice(0, 2).map((item) => item.entryId)).toEqual(ids.reverse());
     expect(controlChapter().items.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);
     expect(builderChapter().children!.slice(0, 2).map((item) => item.note)).toEqual([secondNote, firstNote]);

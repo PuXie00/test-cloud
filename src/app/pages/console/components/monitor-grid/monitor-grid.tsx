@@ -3,7 +3,7 @@ import { useProjectDocument } from "@/app/project/use-project-document";
 import { cn } from "@/app/components/ui/utils";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../hooks/use-project-store";
-import { idsInRange, resolveSelectionMode, type SelectionMode } from "../../hooks/selection-range";
+import { idsInRange, resolveSelectionMode, toggleSelectionId, type SelectionMode } from "../../hooks/selection-range";
 import { useControlLayout } from "../../hooks/use-control-layout";
 import { useDetailAxes } from "../right-tab-panel/detail-tab/use-detail-axes";
 import { useSelection } from "../../hooks/use-selection";
@@ -22,11 +22,12 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const { snapshots, motorSnapshots } = useControlledObjects();
   const { objects, motors } = useProjectStore();
   const document = useProjectDocument();
-  const { multiSelectedIds, multiSelectedMotorIds, select, toggleMulti, replaceSelection, replaceMotorSelection } = useSelection();
+  const { multiSelectedIds, multiSelectedMotorIds, select, replaceSelection, replaceMotorSelection } = useSelection();
   const { rightPanelVisible, toggleRightPanel, setActiveRightTab } = useControlLayout();
   const detailAxes = useDetailAxes();
   const selectedMotorIds = useMemo(() => detailAxes.map(axis => axis.id), [detailAxes]);
   const [entity, setEntity] = useState<"object" | "motor">("object");
+  const [multiSelect, setMultiSelect] = useState(false);
   const [objectLayout, setObjectLayout] = useState<"card" | "table">("card");
   const [search, setSearch] = useState("");
   const [objectStatusFilter, setObjectStatusFilter] = useState<ControlledObjectStatus | "all">("all");
@@ -82,9 +83,9 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   );
 
   const handleObjectSelect = (id: number, event: MouseEvent | KeyboardEvent) => {
-    const mode = resolveSelectionMode(event);
+    const mode = resolveSelectionMode(event, multiSelect);
     if (mode === "toggle") {
-      toggleMulti(id);
+      replaceSelection(toggleSelectionId(multiSelectedIds, id));
       return;
     }
     if (mode === "range") {
@@ -103,9 +104,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
       const anchor = multiSelectedMotorIds.at(-1) ?? selectedMotorIds.at(-1);
       replaceMotorSelection(idsInRange(visibleIds, anchor, id));
     } else if (mode === "toggle") {
-      replaceMotorSelection(selectedMotorIds.includes(id)
-        ? selectedMotorIds.filter(selected => selected !== id)
-        : [...selectedMotorIds, id]);
+      replaceMotorSelection(toggleSelectionId(selectedMotorIds, id));
     } else {
       replaceMotorSelection([id]);
     }
@@ -120,6 +119,8 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
         onEntityChange={setEntity}
         objectLayout={objectLayout}
         onObjectLayoutChange={setObjectLayout}
+        multiSelect={multiSelect}
+        onMultiSelectChange={setMultiSelect}
         search={search}
         onSearchChange={setSearch}
         statusFilter={entity === "object" ? objectStatusFilter : motorStatusFilter}

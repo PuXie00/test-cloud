@@ -44,6 +44,19 @@ const openSubmenu = async () => {
   return screen.findByRole("menuitem", { name: "保存当前视角" });
 };
 
+it("轻点网格后可抬手并单独点选网格大小", async () => {
+  render(<ViewMenu />);
+  fireEvent.keyDown(screen.getByRole("button", { name: "视图菜单" }), { key: "ArrowDown" });
+  const grid = screen.getByRole("menuitem", { name: "网格" });
+  fireEvent.click(grid);
+  fireEvent.pointerLeave(grid, { pointerType: "touch" });
+  const options = await screen.findAllByRole("menuitemradio");
+  expect(options.length).toBeGreaterThan(1);
+  const setGrid = vi.spyOn(engine, "setGridSize");
+  fireEvent.click(options[options.length - 1]);
+  expect(setGrid).toHaveBeenCalledOnce();
+});
+
 it("按工程保存命名视角，重新打开菜单可恢复各格相机、分隔及最大化", async () => {
   const first = render(<ViewMenu projectId="a" />);
   fireEvent.click(await openSubmenu());

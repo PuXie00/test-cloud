@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -68,19 +69,12 @@ const attachPointerDrag = (
     onDragMove(dx, edgeScroll.shiftMs());
   };
   const handleUp = () => {
-    view.removeEventListener("pointermove", handleMove);
-    view.removeEventListener("pointerup", handleUp);
-    view.removeEventListener("pointercancel", handleUp);
-    view.removeEventListener("blur", handleUp);
     edgeScroll.end();
     if (!moved) return;
     onDragEnd();
   };
-  view.addEventListener("pointermove", handleMove);
-  view.addEventListener("pointerup", handleUp);
-  view.addEventListener("pointercancel", handleUp);
-  view.addEventListener("blur", handleUp);
-  const edgeScroll = beginEdgeScroll(() => handleMove({ clientX: lastClientX }));
+  followDragPointer(view, event.pointerId, handleMove, handleUp, handleUp);
+  const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
 };
 
 const attachTimeDrag = (

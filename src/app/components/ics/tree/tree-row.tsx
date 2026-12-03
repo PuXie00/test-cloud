@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, GripVertical } from "lucide-react";
 import type { MouseEvent, KeyboardEvent, ReactNode } from "react";
 import { cn } from "@/app/components/ui/utils";
 
@@ -32,8 +32,8 @@ export const TreeRow = ({
   selected,
   onToggleExpand,
   onSelect,
-  showDragHandle: _showDragHandle,
-  dragHandleProps: _dragHandleProps,
+  showDragHandle,
+  dragHandleProps,
   rowDragListeners,
   dropIndicator,
   rowRef,
@@ -69,11 +69,16 @@ export const TreeRow = ({
         }}
         {...restRowProps}
         {...rowDragListeners}
+        onPointerDown={(event) => {
+          restRowProps.onPointerDown?.(event);
+          if (event.defaultPrevented || event.pointerType === "touch") return;
+          if ((event.target as Element).closest("button,input")) return;
+          rowDragListeners?.onPointerDown?.(event);
+        }}
         onKeyDown={handleKeyDown}
         className={cn(
           "group relative focus-visible:outline-none flex min-h-9 items-center transition-colors pointer-coarse:min-h-11",
           "cursor-pointer border-l-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          rowDragListeners && "touch-none",
           selected
             ? "border-l-primary bg-primary/15"
             : "border-l-transparent hover:bg-accent",
@@ -119,7 +124,18 @@ export const TreeRow = ({
             {extra}
           </div>
         )}
-
+        {showDragHandle && (
+          <button {...dragHandleProps} type="button" aria-label="拖动此项" title="拖动此项"
+            className="hidden size-10 shrink-0 touch-none items-center justify-center rounded-sm text-muted-foreground active:bg-accent any-pointer-coarse:inline-flex"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              dragHandleProps?.onPointerDown?.(event);
+            }}
+            onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+            onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+            <GripVertical className="size-4" aria-hidden />
+          </button>
+        )}
       </div>
     </div>
   );

@@ -5,7 +5,36 @@ import {
   resolvePointerDownKind,
   resolveViewportDragFinish,
   shouldFinishViewportDrag,
+  ViewportTouchGesture,
 } from "./viewport-pointer-gestures";
+
+describe("双指相机手势", () => {
+  const point = (pointerId: number, x: number, y = 0) => ({ pointerId, clientX: x, clientY: y });
+  it("按当前两指的中点和间距计算平移、缩放，最后一指离开后才恢复普通选择", () => {
+    const gesture = new ViewportTouchGesture();
+    gesture.start(point(1, 0));
+    expect(gesture.move(point(1, 10))).toBeNull();
+    gesture.start(point(2, 40));
+    expect(gesture.move(point(2, 70))).toEqual({ dx: 15, dy: 0, zoomFactor: 0.5 });
+    gesture.end(1);
+    expect(gesture.navigating).toBe(true);
+    expect(gesture.move(point(2, 80))).toBeNull();
+    gesture.end(2);
+    expect(gesture.navigating).toBe(false);
+  });
+
+  it("第三指加入时暂停，恢复双指时从当前位置继续", () => {
+    const gesture = new ViewportTouchGesture();
+    gesture.start(point(1, 10));
+    gesture.start(point(2, 50));
+    gesture.start(point(3, 80));
+    expect(gesture.move(point(2, 70))).toBeNull();
+    gesture.end(3);
+    expect(gesture.move(point(2, 90))?.zoomFactor).toBe(0.75);
+    gesture.reset();
+    expect(gesture.navigating).toBe(false);
+  });
+});
 
 describe("resolvePointerDownKind", () => {
   it("routes left to boxSelect, middle to camera, others ignore", () => {

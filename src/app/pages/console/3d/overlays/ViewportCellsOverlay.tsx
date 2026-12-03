@@ -85,6 +85,7 @@ const CellOrientationControl = ({
       >
         <StageOrientationCube
           orientation={orientation}
+          onOrbit={(dx, dy) => engine.orbitFromCube(cell.id, dx, dy)}
           onSelect={(preset) => {
             engine.setActiveCell(cell.id);
             engine.setCellView(cell.id, preset, true);

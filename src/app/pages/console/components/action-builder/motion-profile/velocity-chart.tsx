@@ -1,3 +1,4 @@
+import { followDragPointer } from "../timeline/follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -213,6 +214,7 @@ export const VelocityChart = ({
 
   const handlePointerDown = (event: PointerEvent<SVGGElement>) => {
     const view = targetWindow(event.currentTarget);
+    if (event.button !== 0 || (event.pointerType === "touch" && !event.isPrimary)) return;
     if (!editable || !onProfileChange || !meta) return;
     const handleId = event.currentTarget.dataset.handle;
     if (!handleId) return;
@@ -234,16 +236,7 @@ export const VelocityChart = ({
     };
     apply(event.clientX);
     const onMove = (moveEvent: globalThis.PointerEvent) => apply(moveEvent.clientX);
-    const onUp = () => {
-      view.removeEventListener("pointermove", onMove);
-      view.removeEventListener("pointerup", onUp);
-      view.removeEventListener("pointercancel", onUp);
-      view.removeEventListener("blur", onUp);
-    };
-    view.addEventListener("pointermove", onMove);
-    view.addEventListener("pointerup", onUp);
-    view.addEventListener("pointercancel", onUp);
-    view.addEventListener("blur", onUp);
+    followDragPointer(view, event.pointerId, onMove);
   };
 
   const handleKeyDown = (event: KeyboardEvent<SVGGElement>) => {
@@ -308,6 +301,7 @@ export const VelocityChart = ({
             viewBox={`0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}`}
             preserveAspectRatio="none"
             role="img"
+            style={{ touchAction: editable ? "pan-y" : undefined }}
             aria-label="速度-时间曲线"
           >
           <rect

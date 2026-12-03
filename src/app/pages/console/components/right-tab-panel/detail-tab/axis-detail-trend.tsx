@@ -1,4 +1,5 @@
-import { useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { Radio } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { formatClock, formatClockMs } from "../../operation-log/log-display";
@@ -37,6 +38,8 @@ type Props = DetailViewData & {
 export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onMetricChange, colorOf, expanded }: Props) {
   const display = useSessionDisplayLengthUnit();
   const [cursor, setCursor] = useState<number | null>(null);
+  const touchStartCursor = useRef<number | null>(null);
+  const touchCursor = useRef(false);
   const start = now - AXIS_DETAIL_WINDOW_MS;
   const at = cursor != null && cursor >= start && cursor <= now ? cursor : now;
   const activeCursor = at !== now;
@@ -75,6 +78,7 @@ export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onM
   const setPointer = (event: PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (bounds.width <= 0) return;
+    touchCursor.current = event.pointerType === "touch";
     const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
     setCursor(start + Math.round(fraction * AXIS_DETAIL_WINDOW_MS));
   };
@@ -82,15 +86,21 @@ export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onM
     const keys: Partial<Record<string, number>> = { ArrowLeft: at - 500, ArrowRight: at + 500, Home: start, End: now };
     const target = keys[event.key];
     if (target == null) return;
+    touchCursor.current = false;
     event.preventDefault();
     setCursor(Math.max(start, Math.min(now, target)));
   };
 
   return (
     <section className="min-w-0 space-y-2 rounded-md bg-muted p-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex min-h-7 items-center justify-between gap-2 any-pointer-coarse:min-h-10">
         <h3 className="text-body-md font-semibold">趋势对比</h3>
-        <span className="text-body-sm text-muted-foreground">近 30 秒</span>
+        <div className="flex items-center gap-2">
+          {activeCursor && <button type="button" title="返回实时读数" aria-label="返回实时读数"
+            className="inline-flex min-h-7 items-center gap-1 rounded-sm bg-input-background px-2 text-body-sm hover:bg-accent any-pointer-coarse:min-h-10"
+            onClick={() => setCursor(null)}><Radio className="size-3.5" aria-hidden />实时</button>}
+          <span className="text-body-sm text-muted-foreground">近 30 秒</span>
+        </div>
       </div>
       <select aria-label="趋势指标" value={metric} onChange={event => onMetricChange(event.target.value as MetricKey)}
         className="max-w-full rounded-sm border border-border bg-input-background px-2 py-1 text-body-sm focus-visible:outline-ring">
@@ -109,9 +119,24 @@ export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onM
               <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="slider" tabIndex={0}
                 aria-label="趋势时间游标" aria-valuemin={0} aria-valuemax={30}
                 aria-valuenow={Math.round((at - start) / 1000)} aria-valuetext={formatClockMs(at)}
-                onPointerMove={setPointer} onPointerDown={setPointer} onPointerLeave={() => setCursor(null)}
-                onKeyDown={setKey} onBlur={() => setCursor(null)}
-                className="h-full w-full cursor-crosshair rounded-xs outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                onPointerMove={event => {
+                  if (event.pointerType !== "touch" || event.isPrimary) setPointer(event);
+                }}
+                onPointerDown={event => {
+                  if (event.pointerType === "touch") {
+                    if (!event.isPrimary) return;
+                    touchStartCursor.current = cursor;
+                    event.currentTarget.setPointerCapture?.(event.pointerId);
+                  }
+                  setPointer(event);
+                }}
+                onPointerCancel={event => {
+                  if (event.pointerType === "touch" && event.isPrimary) setCursor(touchStartCursor.current);
+                }}
+                onPointerLeave={event => { if (event.pointerType !== "touch") setCursor(null); }}
+                onKeyDown={setKey}
+                onBlur={() => { if (!touchCursor.current) setCursor(null); }}
+                className="h-full w-full cursor-crosshair touch-pan-y rounded-xs outline-none focus-visible:ring-1 focus-visible:ring-ring">
                 {ticks.map(tick => <g key={tick} stroke="var(--border)" strokeOpacity={.65}>
                   <line x1={tick * 100} x2={tick * 100} y1={0} y2={100} strokeDasharray="2 4" vectorEffect="non-scaling-stroke" />
                   <line x1={0} x2={100} y1={tick * 100} y2={tick * 100} vectorEffect="non-scaling-stroke" />

@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, GripVertical, NotebookPen, X } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronUp, GripVertical, NotebookPen, Trash2 } from "lucide-react";
 import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
@@ -29,6 +29,7 @@ export type ProgramSequenceRowProps = {
   queueIndex?: number;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
+  onChooseChannel?: () => void;
   readNoteItem?: ReadProgramNoteItem;
   onSaveNote?: (text: string) => boolean;
   durationLabel?: string | null;
@@ -65,6 +66,7 @@ export const ProgramSequenceRow = ({
   queueIndex = itemIndex,
   onMoveUp,
   onMoveDown,
+  onChooseChannel,
   readNoteItem,
   onSaveNote,
   durationLabel,
@@ -186,18 +188,19 @@ export const ProgramSequenceRow = ({
     >
       <span className="inline-flex shrink-0 items-center gap-0.5">
         {draggable ? (
-          <span
+          <button
             data-row-chrome=""
-            role="button"
-            tabIndex={0}
-            aria-label={`拖动 ${name}`}
+            type="button"
+            aria-label={onChooseChannel ? `移动 ${name} 到通道` : `拖动 ${name}`}
+            aria-haspopup={onChooseChannel ? "dialog" : undefined}
+            title={onChooseChannel ? "移动到通道" : "拖动"}
             draggable
             onDragStart={onDragStart}
-            onClick={(event) => event.stopPropagation()}
-            className="inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground active:cursor-grabbing"
+            onClick={(event) => { event.stopPropagation(); onChooseChannel?.(); }}
+            className="inline-flex size-7 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground hover:bg-accent active:cursor-grabbing pointer-coarse:size-10"
           >
-            <GripVertical className="h-3.5 w-3.5" aria-hidden />
-          </span>
+            {onChooseChannel ? <ArrowRightLeft className="size-3.5" aria-hidden /> : <GripVertical className="size-3.5" aria-hidden />}
+          </button>
         ) : (
           <span className="w-7 shrink-0" aria-hidden />
         )}
@@ -266,13 +269,15 @@ export const ProgramSequenceRow = ({
           type="button"
           data-row-chrome=""
           aria-label={`移除 ${name}`}
+          title="移除节目条目"
+          aria-haspopup="dialog"
           onClick={(event) => {
             event.stopPropagation();
             onRemove();
           }}
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground group-hover:opacity-100"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-destructive pointer-coarse:size-10"
         >
-          <X className="h-3.5 w-3.5" aria-hidden />
+          <Trash2 className="size-3.5" aria-hidden />
         </button>
       ) : null}
     </div>

@@ -62,6 +62,51 @@ describe("timeline object list", () => {
     expect(onObjectClick).toHaveBeenCalledWith(7, expect.objectContaining({ ctrlKey: true }), [7, 8]);
   });
 
+  it("adds non-adjacent poses and object rows with the on-screen multi-select toggle", () => {
+    const onSelectionChange = vi.fn();
+    const onObjectClick = vi.fn();
+    render(<TimelineEditor {...createTimelineProps(sequence, onSelectionChange)}
+      selection={{ kind: "block", blockId: "a1" }} onObjectClick={onObjectClick} />);
+    const toggle = screen.getByRole("button", { name: "时间轴多选" });
+    const pose = screen.getByRole("button", { name: /位姿 b1/ });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(pose);
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ kind: "multi-block", blockIds: ["a1", "b1"] }, "add");
+    fireEvent.click(screen.getByRole("button", { name: "模型 8" }));
+    expect(onObjectClick).toHaveBeenCalledWith(8, expect.objectContaining({ ctrlKey: true }), [7, 8]);
+    fireEvent.click(toggle);
+    fireEvent.click(pose);
+    expect(onSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "b1" }, "replace");
+  });
+
+  it("discards a cancelled touch marquee before the next tap", () => {
+    const onSelectionChange = vi.fn();
+    render(<TimelineEditor {...createTimelineProps(sequence, onSelectionChange)} />);
+    const tracks = screen.getByTestId("timeline-tracks");
+    const finger = { pointerId: 3, pointerType: "touch", isPrimary: true };
+    fireEvent.pointerDown(tracks, { ...finger, button: 0, clientX: 30, clientY: 40 });
+    fireEvent.pointerMove(window, { ...finger, clientX: 150, clientY: 60 });
+    expect(tracks.querySelector(".z-40")).not.toBeNull();
+    fireEvent.pointerCancel(window, finger);
+    expect(tracks.querySelector(".z-40")).toBeNull();
+    fireEvent.pointerUp(window, { ...finger, clientX: 150, clientY: 60 });
+    expect(onSelectionChange).not.toHaveBeenCalled();
+  });
+
+  it("tracks the finger that started the pose drag until that finger lifts", () => {
+    const onPoseMove = vi.fn();
+    render(<TimelineEditor {...createTimelineProps(sequence)} onPoseMove={onPoseMove} />);
+    const finger = { pointerId: 4, pointerType: "touch", isPrimary: true };
+    fireEvent.pointerDown(screen.getByRole("button", { name: /位姿 a2/ }), { ...finger, button: 0, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 5, clientX: 300 });
+    fireEvent.pointerUp(window, { pointerId: 5 });
+    expect(onPoseMove).not.toHaveBeenCalled();
+    fireEvent.pointerMove(window, { ...finger, clientX: 150 });
+    fireEvent.pointerUp(window, finger);
+    expect(onPoseMove).toHaveBeenLastCalledWith("a2", 4500);
+  });
+
   it("reveals a reported model even when another selected row is visible, including a second visit", () => {
     const draft: ActionSequenceConfig = { ...sequence, blocks: [1, 2, 3, 4, 5].map(id => ({
       id: "pose" + id, kind: "pose", objectId: id, atMs: 6725, pose: { v1: 10 },

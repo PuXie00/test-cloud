@@ -1,3 +1,5 @@
+import { MultiSelectToggle } from "@/app/components/ics/multi-select-toggle";
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { cn } from "@/app/components/ui/utils";
 import { TIME_STEP_MS, TIMELINE_PAD_LEFT, formatTime, msToPx, pxToMs } from "./timeline-data";
@@ -41,11 +43,16 @@ const tickColor = (kind: TimelineTick["kind"]): string => {
 export const TimelineRulerReadout = ({
   cursorMs,
   occupiedEndMs,
+  multiSelect,
+  onMultiSelectChange,
 }: {
   cursorMs: number;
   occupiedEndMs: number;
+  multiSelect: boolean;
+  onMultiSelectChange: (active: boolean) => void;
 }) => (
-  <div className="flex h-8 shrink-0 items-center justify-end bg-muted px-2">
+  <div className="flex h-8 shrink-0 items-center justify-between any-pointer-coarse:h-10 bg-muted px-2">
+    <MultiSelectToggle active={multiSelect} onChange={onMultiSelectChange} label="时间轴多选" />
     <span className="font-mono text-mono-sm tabular-nums text-muted-foreground">
       {formatTime(cursorMs)}
       <span className="text-muted-foreground/50"> / </span>
@@ -101,20 +108,13 @@ export const TimelineRuler = ({
           /* jsdom */
         }
       }
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleUp);
-      view.removeEventListener("blur", handleUp);
     };
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleUp);
-    view.addEventListener("blur", handleUp);
+    followDragPointer(view, event.pointerId, handleMove, handleUp, handleUp);
   };
 
   return (
     <div
-      className="sticky top-0 z-10 h-8 shrink-0 bg-muted"
+      className="sticky top-0 z-10 h-8 shrink-0 touch-none any-pointer-coarse:h-10 bg-muted"
       style={{ width: TIMELINE_PAD_LEFT + contentWidth }}
     >
       {used ? (

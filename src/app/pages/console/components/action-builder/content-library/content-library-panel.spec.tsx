@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { ContentLibraryPanel } from "./content-library-panel";
+import { TestPermissionsProvider } from "@/app/auth/permissions";
 
 const sequence: ActionSequenceConfig = {
   id: 1,
@@ -198,6 +199,17 @@ describe("content library copy / paste", () => {
     expect(paste.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(screen.getByRole("menuitem", { name: /复制「共享斜面」/ }));
     expect(handleSequenceCopy).toHaveBeenCalledWith(1);
+  });
+
+  it.each([true, false])("长按绑定到按下的序列且只开一个菜单（节目编排权限 %s）", async (editable) => {
+    mockBuilder({ handleSequenceCopy, sequences: [sequence, { ...sequence, id: 2, name: "返场" }] });
+    render(<TestPermissionsProvider permissions={editable ? ["program.edit"] : []}><ContentLibraryPanel /></TestPermissionsProvider>);
+    fireEvent.pointerDown(screen.getByText("返场"), { pointerType: "touch", button: 0 });
+    await screen.findByRole("menu");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(Boolean(screen.queryByRole("menuitem", { name: "加入节目通道" }))).toBe(editable);
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制「返场」" }));
+    expect(handleSequenceCopy).toHaveBeenCalledWith(2);
   });
 
   it("pastes from the context menu on empty space, where copy is unavailable", async () => {

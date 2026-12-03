@@ -1,3 +1,4 @@
+import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
@@ -80,16 +81,7 @@ export const TimelineHScroll = ({
         }),
       );
     };
-    const handleUp = () => {
-      view.removeEventListener("pointermove", handleMove);
-      view.removeEventListener("pointerup", handleUp);
-      view.removeEventListener("pointercancel", handleUp);
-      view.removeEventListener("blur", handleUp);
-    };
-    view.addEventListener("pointermove", handleMove);
-    view.addEventListener("pointerup", handleUp);
-    view.addEventListener("pointercancel", handleUp);
-    view.addEventListener("blur", handleUp);
+    followDragPointer(view, event.pointerId, handleMove);
   };
 
   return (
@@ -100,7 +92,7 @@ export const TimelineHScroll = ({
       aria-label="时间视口"
       aria-orientation="horizontal"
       tabIndex={0}
-      className="relative w-full shrink-0 bg-muted"
+      className="relative w-full shrink-0 touch-none bg-muted any-pointer-coarse:min-h-6"
       style={{ height: TIMELINE_H_SCROLL_HEIGHT_PX }}
       onPointerDown={handlePointerDown}
     >
