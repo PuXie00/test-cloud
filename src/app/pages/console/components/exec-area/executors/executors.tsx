@@ -98,7 +98,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
           <div
             data-guide="console-action-exec-cards"
             className="grid h-full w-full gap-1"
-            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(176px, 1fr))` }}
+            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(92px, 1fr))` }}
           >
             {faderSlots.map((slot) => {
               const task = attached[slot.index];
