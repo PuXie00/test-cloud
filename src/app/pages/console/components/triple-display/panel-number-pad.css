@@ -1,0 +1,48 @@
+[data-number-pad-anchor] {
+  anchor-name: --console-number-field;
+}
+
+[data-number-pad-anchor] input:focus {
+  anchor-name: --console-number-input;
+}
+
+input[data-number-pad-anchor] {
+  anchor-name: --console-number-field, --console-number-input;
+}
+
+/* The top layer escapes clipped/translated dialogs. Anchor coordinates stay local
+   to the editing display and follow the field when its container scrolls. */
+.console-number-pad {
+  --pad-width: min(14rem, calc(100vw - 16px));
+  position: fixed;
+  position-anchor: --console-number-field;
+  position-try-fallbacks: --number-pad-above, --number-pad-right, --number-pad-left;
+  position-visibility: anchors-visible;
+  inset: auto;
+  top: calc(anchor(bottom) + 8px);
+  left: clamp(8px, anchor(--console-number-input left), calc(100vw - var(--pad-width) - 8px));
+  width: var(--pad-width);
+  height: max-content;
+  margin: 0;
+}
+
+@position-try --number-pad-above {
+  top: auto;
+  /* Also clear a caption immediately above a standalone input. */
+  bottom: calc(anchor(top) + 28px);
+}
+
+@position-try --number-pad-right {
+  top: 0;
+  bottom: 0;
+  left: calc(anchor(right) + 8px);
+  margin-block: auto;
+}
+
+@position-try --number-pad-left {
+  top: 0;
+  bottom: 0;
+  left: auto;
+  right: calc(anchor(left) + 8px);
+  margin-block: auto;
+}

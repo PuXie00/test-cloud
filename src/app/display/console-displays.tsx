@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useStat
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { DISPLAY_VIEW_NAMES, type DisplayState } from "@shared/console-displays";
+import type { PanelStatus } from "@shared/panel/types";
 import { Toaster } from "@/app/components/ui/sonner";
+import { PanelNumberPad } from "@/app/pages/console/components/triple-display/panel-number-pad";
 import { DisplayDocumentContext } from "./display-document";
 import { prepareDisplayView } from "./display-view";
 import { guardDisplayModals } from "./display-modal";
@@ -90,7 +92,29 @@ export function ConsoleDisplaysProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({
     state, views, isTriple: mode === "triple" && views !== null,
   }), [mode, state, views]);
-  return <Displays.Provider value={value}>{children}</Displays.Provider>;
+  return <Displays.Provider value={value}>{children}<ConsoleNumberPads /></Displays.Provider>;
+}
+
+function ConsoleNumberPads() {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    const api = window.panelApi;
+    if (!api) return;
+    let active = true;
+    // 主进程按 IS_HARDWARE 返回 disabled。板卡离线时仍可用触屏输入。
+    const apply = (status: PanelStatus) => {
+      if (active) setEnabled(status.state !== "disabled");
+    };
+    const unsubscribe = api.onStatus(apply);
+    void api.getStatus().then(apply).catch(() => { /* 后续状态推送可恢复。 */ });
+    return () => { active = false; unsubscribe(); };
+  }, []);
+  if (!enabled) return null;
+  return <>
+    <PanelNumberPad />
+    <ConsoleDisplayPortal role="workspace"><PanelNumberPad /></ConsoleDisplayPortal>
+    <ConsoleDisplayPortal role="panel"><PanelNumberPad /></ConsoleDisplayPortal>
+  </>;
 }
 
 export function ConsoleDisplayPortal({ role, children }: { role: DisplayRole; children: ReactNode }) {

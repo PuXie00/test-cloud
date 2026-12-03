@@ -1,21 +1,26 @@
 // @vitest-environment jsdom
 import React, { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DISPLAY_VIEW_NAMES, type DisplayState } from "../shared/console-displays";
+import type { PanelStatus } from "../shared/panel/types";
 import { ConsoleDisplayPortal, ConsoleDisplaysProvider, useConsoleDisplays } from "@/app/display/console-displays";
+import { useDisplayDocument } from "@/app/display/display-document";
 import { guardDisplayModals } from "@/app/display/display-modal";
 import { isEditableHistoryTarget } from "@/app/project/project-history-shortcuts";
 
 const single: DisplayState = { mode: "single", edition: "triple", reason: "missing-displays", assignment: null, displays: [], simulated: false };
 const triple: DisplayState = { ...single, mode: "triple", reason: null, simulated: true };
+vi.mock("@/app/pages/console/components/triple-display/panel-number-pad", () => ({
+  PanelNumberPad: () => <output data-testid="keypad-document">{useDisplayDocument().title}</output>,
+}));
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   document.querySelectorAll("iframe").forEach((frame) => frame.remove());
 });
 
-it("keeps one draft and one execution handler across three views, fallback and recovery", async () => {
+function setUpDisplays() {
   const windows = new Map<string, Window>();
   vi.stubGlobal("open", vi.fn((_url: string, role: string) => {
     const frame = document.createElement("iframe");
@@ -28,6 +33,11 @@ it("keeps one draft and one execution handler across three views, fallback and r
     getState: async () => triple,
     onChange: (listener: typeof publish) => { publish = listener; return () => {}; },
   });
+  return { windows, changeLayout: (next: DisplayState) => publish(next) };
+}
+
+it("keeps one draft and one execution handler across three views, fallback and recovery", async () => {
+  const { windows, changeLayout: publish } = setUpDisplays();
   const execute = vi.fn();
   function Session() {
     const { isTriple } = useConsoleDisplays();
@@ -61,6 +71,37 @@ it("keeps one draft and one execution handler across three views, fallback and r
   act(() => { publish(single); publish(triple); });
   expect(windows.get(DISPLAY_VIEW_NAMES.right)).not.toBe(oldWorkspace);
   expect(windows.get(DISPLAY_VIEW_NAMES.right)!.document.querySelector("#root")?.textContent).toBe("B");
+});
+
+it.each(["disabled", "offline"] as const)("routes number pads by document after the hardware flag is known (%s)", async (state) => {
+  const { windows, changeLayout } = setUpDisplays();
+  let resolveStatus!: (status: PanelStatus) => void;
+  const pending = new Promise<PanelStatus>((resolve) => { resolveStatus = resolve; });
+  const unsubscribe = vi.fn();
+  vi.stubGlobal("panelApi", { getStatus: () => pending, onStatus: () => unsubscribe });
+  const view = render(<ConsoleDisplaysProvider><span>工作台</span></ConsoleDisplaysProvider>);
+  await waitFor(() => expect(windows.size).toBe(2));
+  const documents = () => [document, ...Array.from(windows.values(), (win) => win.document)];
+  const checkPads = (docs: Document[], count: number) => {
+    for (const doc of docs) {
+      const pads = within(doc.body).queryAllByTestId("keypad-document");
+      expect(pads).toHaveLength(count);
+      if (count) expect(pads[0].textContent).toBe(doc.title);
+    }
+  };
+  expect(documents()).toHaveLength(3);
+  checkPads(documents(), 0);
+  await act(async () => resolveStatus({ state, consoleId: "desk", session: 1 }));
+  const count = state === "disabled" ? 0 : 1;
+  checkPads(documents(), count);
+  const oldViews = documents().slice(1);
+  act(() => changeLayout(single));
+  checkPads([document], count);
+  checkPads(oldViews, 0);
+  act(() => changeLayout(triple));
+  checkPads(documents(), count);
+  view.unmount();
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
 it("keeps native editing and modal confirmation on the originating screen", () => {

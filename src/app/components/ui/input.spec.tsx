@@ -262,6 +262,8 @@ describe("Input number editing (like NumericInput's draft)", () => {
     );
     const integer = screen.getByLabelText("整数");
     const decimal = screen.getByLabelText("小数");
+    expect(integer.dataset.numericPrecision).toBe("0");
+    expect(decimal.dataset.numericPrecision).toBe("1");
     expect(fireEvent.keyDown(integer, { key: "." })).toBe(false);
     expect(fireEvent.keyDown(decimal, { key: "." })).toBe(true);
     expect(fireEvent.keyDown(integer, { key: "e" })).toBe(false);

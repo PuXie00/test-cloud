@@ -32,6 +32,9 @@ export const NetworkSettingsPanel = () => (
       </SettingsFieldRow>
       <SettingsFieldRow label="通讯端口">
         <Input
+          inputMode="numeric"
+          min={0}
+          max={65535}
           defaultValue={NETWORK_PLACEHOLDER.port}
           className="w-48 bg-input-background font-mono tabular-nums"
         />

@@ -27,7 +27,6 @@ import { LogTab } from "../right-tab-panel/log-tab/log-tab";
 import { ManualControlPanel } from "../right-tab-panel/manual-control-tab/manual-control-panel";
 import { ManualControlTab } from "../right-tab-panel/manual-control-tab/manual-control-tab";
 import { ActionParameterTable } from "./action-parameter-table";
-import { PanelNumberPad } from "./panel-number-pad";
 import { ChannelReadings } from "./channel-readings";
 
 /** 两块业务屏直接展示工作区。锁屏或切换用户时，与主屏同时拦住操作。 */
@@ -163,7 +162,6 @@ const BuildScreen = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab
               : visibleTab === selectionTab ? <PropertySection className="w-full max-w-none" />
               : <p className="p-3 text-body-sm text-muted-foreground">{visibleTab === "motor" ? "请选择电机" : "请选择受控物体"}</p>}
           </div>
-          <PanelNumberPad />
         </AuxiliaryScreen>
       </ConsoleDisplayPortal>
     </>
@@ -201,7 +199,6 @@ export const TripleConsoleContent = ({ activeNav, isShow, devicesTab, onDevicesT
           <ConsoleDisplayPortal role="panel">
             <AuxiliaryScreen role="panel">
               <PerformancePanel action={activeNav === "sequences"} isShow={isShow} channelIndex={channelIndex} />
-              <PanelNumberPad />
             </AuxiliaryScreen>
           </ConsoleDisplayPortal>
         </>

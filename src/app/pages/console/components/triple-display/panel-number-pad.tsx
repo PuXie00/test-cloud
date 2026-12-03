@@ -1,54 +1,120 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { Delete } from "lucide-react";
 import { useDisplayDocument } from "@/app/display/display-document";
+import { editNumberPadField } from "./panel-number-pad-edit";
+import "./panel-number-pad.css";
 
-const keys = ["7", "8", "9", "⌫", "4", "5", "6", "−", "1", "2", "3", ".", "0", "确认"];
+const digits = ["7", "8", "9", "4", "5", "6", "1", "2", "3"];
+const numericField = 'input[type="number"],input[inputmode="numeric"],input[inputmode="decimal"]';
+const unavailable = ':disabled,[readonly],[hidden],[inert],[aria-hidden="true"]';
+type NumberPadTarget = { field: HTMLInputElement; decimal: boolean; signed: boolean };
 
-/** 编辑数值时保持原输入框的焦点，让表单沿用自己的校验、撤销和失焦提交。 */
-export const PanelNumberPad = () => {
-  const doc = useDisplayDocument();
-  const [field, setField] = useState<HTMLInputElement | null>(null);
-  useEffect(() => {
-    const update = () => {
-      const input = doc.activeElement;
-      setField(input?.matches("input[inputmode=decimal],input[inputmode=numeric],input[type=number]")
-        && !input.matches(":disabled,[readonly]") ? input as HTMLInputElement : null);
-    };
-    const onBlur = () => queueMicrotask(update);
-    doc.addEventListener("focusin", update);
-    doc.addEventListener("focusout", onBlur);
+function getActiveField(doc: Document) {
+  const input = doc.activeElement;
+  return input?.matches(numericField) && !input.closest(unavailable) ? input as HTMLInputElement : null;
+}
+
+function allowsDecimal(field: HTMLInputElement) {
+  if (field.dataset.numericPrecision !== undefined) return Number(field.dataset.numericPrecision) > 0;
+  if (field.type === "number") {
+    return field.step === "any" || [field.step, field.min].some(value => !Number.isInteger(Number(value)));
+  }
+  return field.inputMode === "decimal";
+}
+
+function keepFieldFocused(event: PointerEvent | MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function NumberPad({ field, signed, decimal }: NumberPadTarget) {
+  const ref = useRef<HTMLDivElement>(null);
+  const doc = field.ownerDocument;
+
+  useLayoutEffect(() => {
+    // Anchor the complete control (including its label/unit) when one is available.
+    const anchor = field.closest('label,[data-history-interaction="numeric"]') ?? field;
+    anchor.setAttribute("data-number-pad-anchor", "");
+    const pad = ref.current!;
+    if (typeof pad.showPopover === "function") {
+      pad.popover = "manual";
+      pad.showPopover();
+    }
     return () => {
-      doc.removeEventListener("focusin", update);
-      doc.removeEventListener("focusout", onBlur);
+      anchor.removeAttribute("data-number-pad-anchor");
+    };
+  }, [field]);
+
+  const keyButton = (key: string, className = "", name = key) => (
+    <button
+      key={key}
+      type="button"
+      tabIndex={-1}
+      aria-label={name}
+      className={`flex h-full min-h-10 touch-manipulation items-center justify-center rounded-sm bg-input-background font-mono text-base tabular-nums hover:bg-accent active:bg-accent ${className}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (getActiveField(doc) === field) editNumberPadField(field, key);
+      }}
+    >
+      {key === "⌫" ? <Delete aria-hidden className="size-5" /> : key}
+    </button>
+  );
+
+  return createPortal(
+    <div
+      ref={ref}
+      className="console-number-pad pointer-events-auto grid grid-cols-4 grid-rows-4 gap-1 rounded-md bg-card p-1.5 text-foreground shadow-lg"
+      role="group"
+      aria-label="数字键盘"
+      onPointerDown={keepFieldFocused}
+      onMouseDown={keepFieldFocused}
+    >
+      {digits.map(key => keyButton(key))}
+      {keyButton("0", decimal ? "col-span-2" : "col-span-3")}
+      {decimal && keyButton(".")}
+      {keyButton("⌫", "col-start-4 row-start-1", "退格")}
+      {signed && keyButton("±", "col-start-4 row-start-2", "切换正负号")}
+      {keyButton("确认", `col-start-4 row-end-5 font-sans font-semibold text-primary ${signed ? "row-start-3" : "row-start-2"}`)}
+    </div>,
+    field.closest('dialog,[role="dialog"],[role="alertdialog"]') ?? doc.body,
+  );
+}
+
+export function PanelNumberPad() {
+  const doc = useDisplayDocument();
+  const [target, setTarget] = useState<NumberPadTarget | null>(null);
+
+  useEffect(() => {
+    const observer = new MutationObserver(sync);
+    const close = () => {
+      observer.disconnect();
+      setTarget(null);
+    };
+    function sync() {
+      const field = getActiveField(doc);
+      if (!field) { close(); return; }
+      observer.disconnect();
+      observer.observe(field, {
+        attributes: true,
+        attributeFilter: ["min", "step", "data-numeric-precision", "inputmode", "type", "disabled", "readonly"],
+      });
+      setTarget({ field, signed: field.min === "" || Number(field.min) < 0, decimal: allowsDecimal(field) });
+    }
+    if (doc.hasFocus()) sync();
+    doc.addEventListener("focusin", sync);
+    doc.addEventListener("focusout", close);
+    doc.defaultView?.addEventListener("focus", sync);
+    doc.defaultView?.addEventListener("blur", close);
+    return () => {
+      observer.disconnect();
+      doc.removeEventListener("focusin", sync);
+      doc.removeEventListener("focusout", close);
+      doc.defaultView?.removeEventListener("focus", sync);
+      doc.defaultView?.removeEventListener("blur", close);
     };
   }, [doc]);
-  if (!field) return null;
-  const enter = (key: string) => {
-    if (!field.isConnected || doc.activeElement !== field || !doc.defaultView) return;
-    if (key === "确认") { field.blur(); return; }
-    const value = field.value;
-    let from = field.selectionStart ?? value.length;
-    const to = field.selectionEnd ?? value.length;
-    let insertion = key;
-    if (key === "⌫") {
-      if (from === to) from = Math.max(0, from - 1);
-      insertion = "";
-    }
-    const next = key === "−" ? (value.startsWith("-") ? value.slice(1) : "-" + value)
-      : value.slice(0, from) + insertion + value.slice(to);
-    if (!/^-?\d*\.?\d*$/.test(next)) return;
-    const nativeValue = Object.getOwnPropertyDescriptor(doc.defaultView.HTMLInputElement.prototype, "value");
-    nativeValue?.set?.call(field, next);
-    const cursor = key === "−" ? next.length : from + insertion.length;
-    if (field.type !== "number") field.setSelectionRange(cursor, cursor);
-    field.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
-  };
-  return (
-    <div className="grid shrink-0 grid-cols-4 gap-1 bg-muted p-1" role="group" aria-label="数字键盘">
-      {keys.map((key) => <button key={key} type="button"
-        className={`h-10 rounded-sm bg-input-background font-mono hover:bg-accent ${key === "确认" ? "col-span-3 text-primary" : ""}`}
-        onPointerDown={(event) => event.preventDefault()}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => enter(key)}>{key}</button>)}
-    </div>
-  );
-};
+
+  return target && <NumberPad {...target} />;
+}

@@ -46,6 +46,8 @@ describe("NumericInput typing decimals", () => {
   it("keeps a typed decimal on a step-1 / precision-1 field instead of snapping to the step", () => {
     const { onCommit } = renderNumeric({ step: 1, precision: 1 });
     const input = startEditing();
+    expect(input.inputMode).toBe("decimal");
+    expect(input.dataset.numericPrecision).toBe("1");
     expect(typeEach(input, ["1", "12", "12.", "12.5"])).toEqual(["1", "12", "12.", "12.5"]);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onCommit).toHaveBeenCalledWith(12.5);
@@ -69,6 +71,8 @@ describe("NumericInput typing decimals", () => {
   it("integer-only fields reject the decimal point and letters", () => {
     const { onCommit } = renderNumeric({ value: 3 });
     const input = startEditing();
+    expect(input.inputMode).toBe("numeric");
+    expect(input.dataset.numericPrecision).toBe("0");
     expect(input.value).toBe("3");
     expect(typeEach(input, ["3.", "3a", "35"])).toEqual(["3", "3", "35"]);
     fireEvent.keyDown(input, { key: "Enter" });
@@ -78,6 +82,7 @@ describe("NumericInput typing decimals", () => {
   it("still clamps typed values to min / max", () => {
     const { onCommit } = renderNumeric({ precision: 1, min: 0, max: 100 });
     const input = startEditing();
+    expect([input.min, input.max]).toEqual(["0", "100"]);
     typeEach(input, ["250.5"]);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onCommit).toHaveBeenCalledWith(100);

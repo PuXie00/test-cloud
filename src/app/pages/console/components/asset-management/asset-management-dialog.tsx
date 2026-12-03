@@ -49,7 +49,7 @@ function AddDevice({ revision, onWrite, onCancel }: { revision: number; onWrite:
     </label>
     {candidates?.error && <p role="alert" className="text-destructive">{candidates.error}</p>}
     <label className="grid gap-1">设备 ID（HoistId）
-      <input autoFocus inputMode="numeric" required className={assetField} value={input}
+      <input autoFocus inputMode="numeric" min={1} max={65535} required className={assetField} value={input}
         placeholder="输入电机的设备 ID" onChange={(e) => setInput(e.target.value)} />
     </label>
     {input && !isHoistId(id) && <p className="text-destructive">请输入 1 至 65535 的整数设备 ID</p>}

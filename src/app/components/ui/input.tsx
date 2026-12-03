@@ -193,6 +193,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         ref={ref}
         type={type}
         data-slot="input"
+        data-numeric-precision={isNumeric ? resolvedPrecision : undefined}
         readOnly={readOnly}
         value={hasDraft && draft != null ? draft : value}
         onChange={handleChange}
