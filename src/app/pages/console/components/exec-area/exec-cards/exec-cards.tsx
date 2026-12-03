@@ -30,17 +30,18 @@ export const OtherExecTasks = ({ cards }: { cards: ExecCard[] }) => {
   const canRun = usePermissions().can("control.run");
   if (!cards.length) return null;
   return (
-    <div className="ml-auto flex min-w-0 items-center gap-1">
-      <div className="custom-scrollbar flex min-w-0 gap-1 overflow-x-auto">
+    <div className="flex max-h-full min-h-0 w-full flex-col gap-1">
+      <div className="custom-scrollbar flex min-h-0 flex-col gap-1 overflow-y-auto empty:hidden">
         {cards.filter((card) => ["running", "paused", "stopping"].includes(card.status) && !card.emergencyStopped).map((card) =>
           <button type="button" key={card.id} onClick={() => stop(card.id)} aria-label={`停止 ${sourceLabel(card.source)} ${card.name}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-sm bg-input-background px-2 text-body-sm text-foreground hover:bg-accent">
-            <Square className="size-3" aria-hidden />{card.name}
+            title={`停止 ${sourceLabel(card.source)} ${card.name}`}
+            className="flex h-10 shrink-0 items-center gap-1 rounded-sm bg-input-background px-2 text-body-sm text-foreground hover:bg-accent">
+            <Square className="size-3 shrink-0" aria-hidden /><span className="truncate">{card.name}</span>
           </button>)}
       </div>
       <Popover>
-        <PopoverTrigger asChild><button type="button" className="inline-flex h-7 shrink-0 items-center gap-1 rounded-sm bg-input-background px-2 text-body-sm hover:bg-accent"><ListVideo className="size-3.5" />其他任务 {cards.length}</button></PopoverTrigger>
-        <PopoverContent align="end" side="top" className="custom-scrollbar max-h-[65vh] w-80 space-y-2 overflow-y-auto bg-card p-2">
+        <PopoverTrigger asChild><button type="button" className="flex h-10 shrink-0 items-center gap-1 rounded-sm bg-input-background px-2 text-body-sm hover:bg-accent"><ListVideo className="size-3.5 shrink-0" aria-hidden />其他任务 {cards.length}</button></PopoverTrigger>
+        <PopoverContent align="end" side="right" className="custom-scrollbar max-h-[65vh] w-80 space-y-2 overflow-y-auto bg-card p-2">
           {cards.map((card) => {
             const location = locateTask(program, card);
             return <div key={card.id}>

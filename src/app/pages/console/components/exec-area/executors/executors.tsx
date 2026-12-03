@@ -76,23 +76,24 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
     };
 
   return (
-    <section className="flex h-full min-w-0 flex-col bg-muted">
-      <ExecutorPaginationBar>
-        {(scrollEdges.left || scrollEdges.right) && (
-          <div className="flex shrink-0 items-center" role="group" aria-label="浏览通道">
+    <section className="flex h-full min-w-0 gap-1 bg-muted px-2 py-1">
+      <ExecutorPaginationBar
+        scrollControls={(scrollEdges.left || scrollEdges.right) && (
+          <div className="executor-channel-scroll" role="group" aria-label="浏览通道">
             <button type="button" aria-label="向左查看通道" title="向左查看通道" disabled={!scrollEdges.left}
-              className="grid size-10 place-items-center rounded-sm hover:bg-accent disabled:opacity-30" onClick={() => scrollChannels(-1)}>
+              onClick={() => scrollChannels(-1)}>
               <ChevronLeft className="size-4" aria-hidden />
             </button>
             <button type="button" aria-label="向右查看通道" title="向右查看通道" disabled={!scrollEdges.right}
-              className="grid size-10 place-items-center rounded-sm hover:bg-accent disabled:opacity-30" onClick={() => scrollChannels(1)}>
+              onClick={() => scrollChannels(1)}>
               <ChevronRight className="size-4" aria-hidden />
             </button>
           </div>
         )}
+      >
         <OtherExecTasks cards={others} />
       </ExecutorPaginationBar>
-      <div className="min-h-0 flex-1 px-2 py-1">
+      <div className="min-h-0 min-w-0 flex-1">
         <div ref={railRef} onScroll={measureScroll} className="custom-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [&::-webkit-scrollbar]:h-2">
           <div
             data-guide="console-action-exec-cards"

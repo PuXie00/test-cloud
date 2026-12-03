@@ -1,25 +1,42 @@
 import type { ReactNode } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { GoToSequencesButton } from "../../program-panel/go-to-sequences-button";
 import { useProgram } from "../../../hooks/use-program";
 import { usePermissions } from "@/app/auth/permissions";
 
-export const ExecutorPaginationBar = ({ children }: { children?: ReactNode }) => {
+export const ExecutorPaginationBar = ({ children, scrollControls }: { children?: ReactNode; scrollControls?: ReactNode }) => {
   const { program, currentChapterId, setCurrentChapter, isProgramEmpty } = useProgram();
   const canRun = usePermissions().can("control.run");
+  const chapters = program.chapters;
+  const index = Math.max(0, chapters.findIndex((chapter) => chapter.id === currentChapterId));
+  const current = chapters[index];
+  const previous = chapters[index - 1];
+  const next = chapters[index + 1];
   return (
-    <div className="flex h-10 min-w-0 shrink-0 items-center gap-2 bg-muted px-2">
-      <span className="hidden shrink-0 text-body-sm font-semibold sm:inline">通道推子</span>
+    <aside aria-label="推子章节控制" className="executor-chapter-rail">
       {isProgramEmpty ? (
-        <GoToSequencesButton size="sm" />
+        <GoToSequencesButton size="sm" className="h-10 w-full whitespace-normal px-1 leading-tight [&_svg]:hidden" />
       ) : (
-        <select value={currentChapterId} onChange={(event) => setCurrentChapter(event.target.value)}
-          disabled={!canRun} aria-label="选择章节"
-          className="h-10 min-w-0 max-w-[min(12rem,30vw)] truncate rounded-sm bg-input-background px-2 text-body-sm text-foreground disabled:opacity-60">
-          {program.chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}
-        </select>
+        <>
+          <select value={current?.id ?? ""} onChange={(event) => setCurrentChapter(event.target.value)}
+            disabled={!canRun || !current} aria-label="选择章节" title={current?.name}
+            className="h-10 w-full min-w-0 shrink-0 truncate rounded-sm bg-input-background px-1 text-body-sm font-semibold text-foreground disabled:opacity-60">
+            {chapters.map((chapter) => <option key={chapter.id} value={chapter.id}>{chapter.name}</option>)}
+          </select>
+          <div className="executor-chapter-buttons">
+            <button type="button" disabled={!canRun || !previous} title={previous ? `上一章 · ${previous.name}` : "已是第一章"}
+              onClick={() => previous && setCurrentChapter(previous.id)}>
+              <ChevronUp aria-hidden />上章
+            </button>
+            <button type="button" disabled={!canRun || !next} title={next ? `下一章 · ${next.name}` : "已是最后一章"}
+              onClick={() => next && setCurrentChapter(next.id)}>
+              <ChevronDown aria-hidden />下章
+            </button>
+          </div>
+        </>
       )}
-      {children}
-      <span aria-hidden="true" className="console-guide-dock ml-auto size-10 shrink-0" />
-    </div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+      {scrollControls}
+    </aside>
   );
 };

@@ -3101,6 +3101,7 @@ function useWindow(defaultBounds, configuredMinSize) {
   }, PET_SIZE, getViewportSize()));
   const panelRef = useRef(null);
   const petRef = useRef(null);
+  const petDragOrigin = useRef(null);
   const previewPanelMove = useCallback((offset) => {
     const next = clampBounds({
       ...bounds,
@@ -3117,17 +3118,27 @@ function useWindow(defaultBounds, configuredMinSize) {
     }, minSize, getViewportSize()));
   }, [minSize]);
   const previewPetMove = useCallback((offset) => {
+    const pet = petRef.current;
+    if (!pet) return;
+    if (!petDragOrigin.current) {
+      const { left, top } = pet.getBoundingClientRect();
+      petDragOrigin.current = { x: left, y: top };
+      pet.dataset.userPositioned = "true";
+    }
     const next = clampPoint({
-      x: petPosition.x + offset.x,
-      y: petPosition.y + offset.y
+      x: petDragOrigin.current.x + offset.x,
+      y: petDragOrigin.current.y + offset.y
     }, PET_SIZE, getViewportSize());
-    setTranslation(petRef.current, next.x, next.y);
-  }, [petPosition]);
+    setTranslation(pet, next.x, next.y);
+  }, []);
   const commitPetMove = useCallback((offset) => {
-    setPetPosition((current) => clampPoint({
-      x: current.x + offset.x,
-      y: current.y + offset.y
+    const origin = petDragOrigin.current;
+    if (!origin) return;
+    setPetPosition(clampPoint({
+      x: origin.x + offset.x,
+      y: origin.y + offset.y
     }, PET_SIZE, getViewportSize()));
+    petDragOrigin.current = null;
   }, []);
   const panelDrag = usePointerDrag({
     onPreview: previewPanelMove,

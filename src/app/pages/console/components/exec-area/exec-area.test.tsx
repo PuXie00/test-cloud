@@ -153,6 +153,7 @@ const {
     onTriggerSequence: null as null | ((slotIndex: number, sequenceId: number) => void),
   },
   programState: {
+    selectedChapterId: null as string | null,
     current: {
       id: "program-a",
       name: "节目 A",
@@ -290,9 +291,9 @@ vi.mock("../../hooks/use-program", () => ({
     moveItemToChannel: vi.fn(),
     reorderItemInChapter: vi.fn(),
     moveItemAcrossChapter: vi.fn(),
-    currentChapterId: programState.current.chapters[0]?.id ?? "ch-1",
+    currentChapterId: programState.selectedChapterId ?? programState.current.chapters[0]?.id ?? "ch-1",
     currentPageIndex: 0,
-    setCurrentChapter: vi.fn(),
+    setCurrentChapter: (id: string) => { programState.selectedChapterId = id; },
     nextPage: vi.fn(),
     prevPage: vi.fn(),
     addChapter: vi.fn(),
@@ -584,6 +585,7 @@ afterEach(() => {
   invalidateSlotReadyMock.mockClear();
   coupledObjectIdsRef.current = new Set([1]);
   capturedTriggers.onTriggerSequence = null;
+  programState.selectedChapterId = null;
   documentRef.current = null;
   snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 10, p: 0, y: 0 } }];
   programState.current = {
@@ -1183,6 +1185,50 @@ describe("ExecArea launch guard", () => {
       }),
       ...Array.from({ length: 10 }, (_, idx) => makeFaderSlot({ index: idx + 2 })),
     ];
+  });
+
+  it("上下章按节目顺序切换，到首尾停住；章节下拉与快捷键均不触发设备", () => {
+    programState.current.chapters = ["ch-30", "ch-10", "ch-20"].map((id, i) => ({
+      id, name: `第 ${i + 1} 章`, items: [],
+    }));
+    const { rerender } = render(withMode(<ExecArea />));
+    const rail = within(screen.getByRole("complementary", { name: "推子章节控制" }));
+    const select = rail.getByRole<HTMLSelectElement>("combobox", { name: "选择章节" });
+    const prev = rail.getByRole<HTMLButtonElement>("button", { name: "上章" });
+    const next = rail.getByRole<HTMLButtonElement>("button", { name: "下章" });
+    expect(screen.getAllByRole("group", { name: /^F\d+$/ })).toHaveLength(12);
+    expect(prev.disabled).toBe(true);
+    fireEvent.click(prev);
+    expect(programState.selectedChapterId).toBeNull();
+    fireEvent.click(next);
+    rerender(withMode(<ExecArea />));
+    expect(select.value).toBe("ch-10");
+    expect(prev.disabled).toBe(false);
+    fireEvent.change(select, { target: { value: "ch-20" } });
+    rerender(withMode(<ExecArea />));
+    expect(next.disabled).toBe(true);
+    fireEvent.click(next);
+    expect(programState.selectedChapterId).toBe("ch-20");
+    fireEvent.click(prev);
+    expect(programState.selectedChapterId).toBe("ch-10");
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    expect(cancelPreparedSequenceMock).not.toHaveBeenCalled();
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
+    expect(stopCardMock).not.toHaveBeenCalled();
+  });
+
+  it("只读用户看得到当前章，章节下拉与两个切章键均不可操作", () => {
+    programState.current.chapters = ["a", "b", "c"].map((id) => ({ id, name: id, items: [] }));
+    programState.selectedChapterId = "b";
+    render(<TestPermissionsProvider permissions={[]}>{withMode(<ExecArea />)}</TestPermissionsProvider>);
+    const rail = within(screen.getByRole("complementary", { name: "推子章节控制" }));
+    const select = rail.getByRole<HTMLSelectElement>("combobox", { name: "选择章节" });
+    expect(select.value).toBe("b");
+    expect(select.disabled).toBe(true);
+    expect(rail.getByRole<HTMLButtonElement>("button", { name: "上章" }).disabled).toBe(true);
+    expect(rail.getByRole<HTMLButtonElement>("button", { name: "下章" }).disabled).toBe(true);
   });
 
   it("blocks launch for an empty sequence even when trigger is forced", async () => {

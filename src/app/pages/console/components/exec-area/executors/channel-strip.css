@@ -1,3 +1,37 @@
+.executor-chapter-rail {
+  display: flex;
+  flex: 0 0 clamp(96px, 8.5%, 132px);
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 4px;
+  background: var(--card);
+}
+.executor-chapter-buttons, .executor-channel-scroll {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+}
+.executor-chapter-buttons button, .executor-channel-scroll button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  height: 40px;
+  border-radius: 3px;
+  background: var(--accent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.executor-chapter-buttons svg { width: 14px; height: 14px; }
+.executor-chapter-rail :is(button, select):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.executor-chapter-buttons button:enabled:hover, .executor-channel-scroll button:enabled:hover { background: var(--muted); }
+.executor-chapter-buttons button:disabled, .executor-channel-scroll button:disabled { opacity: .4; }
+
 /* Keep both key pairs and the fader travel aligned across all twelve channels. */
 .channel-strip {
   --phase-color: var(--muted-foreground);
