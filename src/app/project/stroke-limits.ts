@@ -24,11 +24,16 @@ const angleLimits = (minStrokeFloor: number): StrokeLimits => ({
   maxStroke: { min: 0, max: UNBOUNDED },
 });
 
-/** 多点摆虚轴3 是无极轴：PLC 只收最小 0、最大 360 / 720 / 1080… */
-const ENDLESS_YAW: StrokeLimits = {
+const FULL_TURN_DEGREES = 360;
+
+/** 旋转虚轴 1 和多点摆偏转角：下限固定 0，上限按整圈设置。 */
+const WHOLE_TURN_STROKE: StrokeLimits = {
   minStroke: { min: 0, max: 0 },
-  maxStroke: { min: 360, max: UNBOUNDED },
-  maxStrokeMultiple: 360,
+  maxStroke: {
+    min: FULL_TURN_DEGREES,
+    max: Math.floor(UNBOUNDED / FULL_TURN_DEGREES) * FULL_TURN_DEGREES,
+  },
+  maxStrokeMultiple: FULL_TURN_DEGREES,
 };
 
 /**
@@ -37,15 +42,15 @@ const ENDLESS_YAW: StrokeLimits = {
  */
 export const STROKE_LIMITS: Record<ControlType, Partial<Record<MotionAxisId, StrokeLimits>>> = {
   singlePointMove: { h: NON_NEGATIVE },
-  singlePointRotation: { h: NON_NEGATIVE },
-  continuousRotation: { h: NON_NEGATIVE },
+  singlePointRotation: { h: WHOLE_TURN_STROKE },
+  continuousRotation: { h: WHOLE_TURN_STROKE },
   multiLevelHoist: {
     h: {
       minStroke: { min: -200000, max: 0 },
       maxStroke: { min: 0, max: 200000 },
     },
   },
-  multiPointSwing: { h: NON_NEGATIVE, p: angleLimits(-89.9), y: ENDLESS_YAW },
+  multiPointSwing: { h: NON_NEGATIVE, p: angleLimits(-89.9), y: WHOLE_TURN_STROKE },
   dualTiltFourPointSwing: { h: NON_NEGATIVE, p: angleLimits(-89.9), y: angleLimits(-89.9) },
   railCar: {},
   staticProp: {},

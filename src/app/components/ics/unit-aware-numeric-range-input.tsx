@@ -29,8 +29,10 @@ export const UnitAwareNumericRangeInput = ({
   maxFloor,
 }: UnitAwareNumericRangeInputProps) => {
   const sharedProps = { step, precision, unit, disabled, readOnly };
+  const minFixed = min !== undefined && min === minCeiling;
+  const minForEdit = minFixed ? min : value.min;
   const { minInputMax, maxInputMin } = rangeInputBounds({
-    value,
+    value: { min: minForEdit, max: value.max },
     min,
     max,
     minCeiling,
@@ -43,13 +45,13 @@ export const UnitAwareNumericRangeInput = ({
     onChange({ min: next, max: value.max });
   };
   const handleMaxChange = (next: number) => {
-    onChange({ min: value.min, max: next });
+    onChange({ min: minForEdit, max: next });
   };
   const handleMinCommit = (next: number) => {
     onCommit?.({ min: next, max: value.max });
   };
   const handleMaxCommit = (next: number) => {
-    onCommit?.({ min: value.min, max: next });
+    onCommit?.({ min: minForEdit, max: next });
   };
 
   return (
@@ -61,6 +63,7 @@ export const UnitAwareNumericRangeInput = ({
     >
       <UnitAwareNumericInput
         {...sharedProps}
+        readOnly={readOnly || minFixed}
         mixed={minMixed}
         value={value.min}
         min={min}

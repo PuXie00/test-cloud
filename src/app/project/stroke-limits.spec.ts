@@ -9,12 +9,12 @@ describe("stroke limits by object type", () => {
       maxStroke: { min: 0, max: 200000 },
     });
     expect(STROKE_LIMITS.singlePointMove.h?.minStroke.min).toBe(0);
-    expect(STROKE_LIMITS.singlePointRotation.h?.minStroke.min).toBe(0);
-    expect(STROKE_LIMITS.continuousRotation.h?.maxStroke.min).toBe(0);
+    expect(STROKE_LIMITS.singlePointRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
+    expect(STROKE_LIMITS.continuousRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
     expect(STROKE_LIMITS.multiPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
     expect(STROKE_LIMITS.multiPointSwing.y).toEqual({
       minStroke: { min: 0, max: 0 },
-      maxStroke: { min: 360, max: 4294967295 },
+      maxStroke: { min: 360, max: 4294967040 },
       maxStrokeMultiple: 360,
     });
     expect(STROKE_LIMITS.dualTiltFourPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
@@ -30,20 +30,31 @@ describe("stroke limits by object type", () => {
     });
     expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "y")).toEqual({
       minStroke: { min: 0, max: 0 },
-      maxStroke: { min: 360, max: 4294967295 },
+      maxStroke: { min: 360, max: 4294967040 },
       maxStrokeMultiple: 360,
     });
+    expect(strokeLimitsFor(["singlePointRotation", "continuousRotation"], "h"))
+      .toEqual(STROKE_LIMITS.singlePointRotation.h);
     expect(strokeLimitsFor(["railCar"], "h")).toBeUndefined();
   });
 
-  it("keeps the endless yaw axis at 0 to a multiple of 360", () => {
-    const yaw = (minAngle: number, maxAngle: number) => ({ ...MOTION_DEFAULTS.yawY, minAngle, maxAngle });
-    const limits = STROKE_LIMITS.multiPointSwing.y;
-    expect(clampStroke(yaw(-20, 20), limits)).toMatchObject({ minAngle: 0, maxAngle: 360 });
-    expect(clampStroke(yaw(0, 500), limits)).toMatchObject({ maxAngle: 360 });
-    expect(clampStroke(yaw(0, 540), limits)).toMatchObject({ maxAngle: 720 });
-    expect(clampStroke(yaw(-360, 1080), limits)).toMatchObject({ minAngle: 0, maxAngle: 1080 });
-    const inside = yaw(0, 720);
+  it.each([
+    ["singlePointRotation", "h"],
+    ["continuousRotation", "h"],
+    ["multiPointSwing", "y"],
+  ] as const)("keeps %s at 0 to a multiple of 360", (controlType, axis) => {
+    const params = (minAngle: number, maxAngle: number) => ({
+      ...(axis === "h" ? MOTION_DEFAULTS.rotation : MOTION_DEFAULTS.yawY),
+      minAngle,
+      maxAngle,
+    });
+    const limits = STROKE_LIMITS[controlType][axis];
+    expect(clampStroke(params(-20, 20), limits)).toMatchObject({ minAngle: 0, maxAngle: 360 });
+    expect(clampStroke(params(0, 500), limits)).toMatchObject({ maxAngle: 360 });
+    expect(clampStroke(params(0, 540), limits)).toMatchObject({ maxAngle: 720 });
+    expect(clampStroke(params(50, 1080), limits)).toMatchObject({ minAngle: 0, maxAngle: 1080 });
+    expect(clampStroke(params(0, 4294967295), limits).maxAngle).toBe(4294967040);
+    const inside = params(0, 720);
     expect(clampStroke(inside, limits)).toBe(inside);
   });
 
