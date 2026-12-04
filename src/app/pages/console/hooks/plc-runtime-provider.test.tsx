@@ -81,7 +81,6 @@ describe("PlcRuntimeProvider master status", () => {
     await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
     await act(async () => plc.applyPolling({ success: true, data: result.current.plc.runtimes.map(({ plcId }) => ({
       deviceId: plcId, plcModel: 1, masterStatus: 1, simulationStatus: 0, busStatus: 0,
-      ruleStartStatus: 0, ruleId: 0, autoRunStatus: 0, autoId: 0,
     })) }));
     const token = result.current.plc.physicalSession;
     expect(typeof token).toBe("symbol");
@@ -147,10 +146,6 @@ describe("PlcRuntimeProvider master status", () => {
             masterStatus: 1,
             simulationStatus: 0,
             busStatus: 0,
-            ruleStartStatus: 0,
-            ruleId: 0,
-            autoRunStatus: 0,
-            autoId: 0,
           },
         ],
       });
@@ -208,10 +203,6 @@ describe("PlcRuntimeProvider master status", () => {
       masterStatus: 1,
       simulationStatus: 0,
       busStatus: 0,
-      ruleStartStatus: 0,
-      ruleId: 0,
-      autoRunStatus: 0,
-      autoId: 0,
     };
     const push = async (overrides: Partial<typeof status>) => {
       status = { ...status, ...overrides };
@@ -225,7 +216,7 @@ describe("PlcRuntimeProvider master status", () => {
     await waitFor(() => expect(result.current.plc.scan.masters).toHaveLength(1));
     expect(mocks.scanAllMaster).toHaveBeenCalledTimes(1);
 
-    await push({ ruleId: 5, autoRunStatus: 1 });
+    await push({ plcModel: 2 });
     expect(mocks.scanAllMaster).toHaveBeenCalledTimes(1);
 
     const changes: Partial<typeof status>[] = [
@@ -251,10 +242,6 @@ describe("PlcRuntimeProvider master status", () => {
           masterStatus: 1,
           simulationStatus: 0,
           busStatus: 0,
-          ruleStartStatus: 0,
-          ruleId: 0,
-          autoRunStatus: 0,
-          autoId: 0,
         },
       ],
     } as never);

@@ -2084,33 +2084,11 @@
       "addr": "0x1020",
       "param": [],
       "response": [
-        {
-          "id": "deviceId"
-        },
-        {
-          "id": "plcModel"
-        },
-        {
-          "id": "masterStatus"
-        },
-        {
-          "id": "simulationStatus"
-        },
-        {
-          "id": "busStatus"
-        },
-        {
-          "id": "ruleStartStatus"
-        },
-        {
-          "id": "ruleId"
-        },
-        {
-          "id": "autoRunStatus"
-        },
-        {
-          "id": "autoId"
-        }
+        { "id": "deviceId"},
+        { "id": "plcModel"},
+        { "id": "masterStatus"},
+        { "id": "simulationStatus"},
+        { "id": "busStatus"}
       ],
       "display": false,
       "confirmationLevel": "none",

@@ -8,10 +8,6 @@ export type PlcMasterStatus = {
   masterStatus: number;
   simulationStatus: number;
   busStatus: number;
-  ruleStartStatus: number;
-  ruleId: number;
-  autoRunStatus: number;
-  autoId: number;
 };
 
 export const PLC_MASTER_STATUS_KEYS = [
@@ -19,10 +15,6 @@ export const PLC_MASTER_STATUS_KEYS = [
   "masterStatus",
   "simulationStatus",
   "busStatus",
-  "ruleStartStatus",
-  "ruleId",
-  "autoRunStatus",
-  "autoId",
 ] as const;
 
 export type CsocketStatusForClear =
@@ -61,10 +53,6 @@ const parsePlcItem = (raw: unknown): PlcMasterStatus | null => {
     masterStatus: finiteOrZero(item.masterStatus),
     simulationStatus: finiteOrZero(item.simulationStatus),
     busStatus: finiteOrZero(item.busStatus),
-    ruleStartStatus: finiteOrZero(item.ruleStartStatus),
-    ruleId: finiteOrZero(item.ruleId),
-    autoRunStatus: finiteOrZero(item.autoRunStatus),
-    autoId: finiteOrZero(item.autoId),
   };
 };
 
@@ -95,10 +83,6 @@ const disconnectedStub = (deviceId: number): PlcMasterStatus => ({
   masterStatus: DISCONNECTED_MASTER_STATUS,
   simulationStatus: 0,
   busStatus: 0,
-  ruleStartStatus: 0,
-  ruleId: 0,
-  autoRunStatus: 0,
-  autoId: 0,
 });
 
 export class PlcMasterStatusStore {

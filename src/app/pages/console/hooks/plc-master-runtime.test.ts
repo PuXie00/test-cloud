@@ -19,10 +19,6 @@ const item = (
   masterStatus: 1,
   simulationStatus: 0,
   busStatus: 0,
-  ruleStartStatus: 0,
-  ruleId: 0,
-  autoRunStatus: 0,
-  autoId: 0,
   ...overrides,
 });
 
@@ -90,10 +86,8 @@ describe("hasMasterScanTriggerChange", () => {
     expect(hasMasterScanTriggerChange(known, next({ busStatus: 1 }))).toBe(true);
   });
 
-  it("ignores the other status fields", () => {
-    expect(
-      hasMasterScanTriggerChange(known, next({ plcModel: 2, ruleStartStatus: 1, ruleId: 3, autoRunStatus: 1, autoId: 4 })),
-    ).toBe(false);
+  it("ignores plcModel", () => {
+    expect(hasMasterScanTriggerChange(known, next({ plcModel: 2 }))).toBe(false);
   });
 
   it("does not trigger for a master seen for the first time", () => {

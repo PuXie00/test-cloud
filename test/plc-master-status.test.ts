@@ -14,10 +14,6 @@ const plc = (
   masterStatus: 1,
   simulationStatus: 0,
   busStatus: 0,
-  ruleStartStatus: 0,
-  ruleId: 0,
-  autoRunStatus: 0,
-  autoId: 0,
   ...overrides,
 });
 

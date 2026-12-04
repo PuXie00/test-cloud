@@ -8,10 +8,6 @@ const plc = (deviceId: number, masterStatus = 1) => ({
   masterStatus,
   simulationStatus: 0,
   busStatus: 1,
-  ruleStartStatus: 0,
-  ruleId: 0,
-  autoRunStatus: 0,
-  autoId: 0,
 });
 
 const act = (actionId: number, runTime: number) => ({
