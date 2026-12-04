@@ -28,6 +28,7 @@ import type {
   ScreenRect,
   PickTarget,
   SelectionMode,
+  SetupMotionRangePreview,
   PickMode,
   SlotRect,
   TelemetrySnapshotInput,
@@ -120,6 +121,8 @@ import {
 } from "./capture-object-top-view";
 import { resolveVirtualAxisTransform } from "../telemetry/virtual-axis-mapper";
 import { GoShadowController, type GoShadowEntry } from "../state/GoShadowController";
+import { SetupMotionRangeController } from "../state/SetupMotionRangeController";
+import { SetupMotionRangeOverlay } from "../state/SetupMotionRangeOverlay";
 import {
   SequencePreviewController,
   type SequencePreviewEntries,
@@ -216,11 +219,14 @@ export class Viz3DEngine implements Disposable {
   private colors = readThemeColors(domGetCssVar);
   private telemetryController: TelemetryController | null = null;
   private goShadowController: GoShadowController | null = null;
+  private setupMotionRangeController: SetupMotionRangeController | null = null;
+  private setupMotionRangeOverlay: SetupMotionRangeOverlay | null = null;
   private sequencePreviewController: SequencePreviewController | null = null;
   private poseHandles: PoseHandleController | null = null;
   private poseHandleOverlay: PoseHandleOverlay | null = null;
   private poseHandleTargets: PoseHandleTarget[] = [];
   private actionIssueOutlines: readonly ActionIssueOutline[] = [];
+  private setupMotionRangePreview: readonly SetupMotionRangePreview[] = [];
   /** 按虚轴摆的姿态（吸附同角度用） */
   private readonly appliedAxisValues = new Map<string, VirtualAxisValues>();
   /** 动作页成员标识：非成员 visibility 0.7；跨 unmount 保留，dispose 时清空 */
@@ -330,6 +336,11 @@ export class Viz3DEngine implements Disposable {
 
     this.selectionBoxManager?.dispose();
     this.selectionBoxManager = null;
+
+    this.setupMotionRangeController?.dispose();
+    this.setupMotionRangeController = null;
+    this.setupMotionRangeOverlay?.dispose();
+    this.setupMotionRangeOverlay = null;
 
 
     this.objectRegistry?.dispose();
@@ -1309,6 +1320,12 @@ export class Viz3DEngine implements Disposable {
     this.poseHandles?.setActionIssueOutlines(this.actionIssueOutlines);
   }
 
+  setSetupMotionRangePreview(ranges: readonly SetupMotionRangePreview[]): void {
+    this.setupMotionRangePreview = [...ranges];
+    this.setupMotionRangeController?.set(this.setupMotionRangePreview);
+    if (ranges.length === 0) this.setupMotionRangeOverlay?.render([], this.displayLengthUnit);
+  }
+
   /** 动作页位姿手柄：给哪些物体出手柄（空数组收起） */
   setPoseHandles(targets: readonly PoseHandleTarget[]): void {
     this.poseHandleTargets = [...targets];
@@ -2047,6 +2064,13 @@ export class Viz3DEngine implements Disposable {
       this.colors,
       (id) => registry.getMountParent(id),
     );
+    this.setupMotionRangeController = new SetupMotionRangeController(
+      scene,
+      (id) => registry.get(id),
+      this.colors,
+      (id) => registry.getMountParent(id),
+    );
+    this.setupMotionRangeController.set(this.setupMotionRangePreview);
 
     this.sequencePreviewController = new SequencePreviewController(
       scene,
@@ -2071,6 +2095,7 @@ export class Viz3DEngine implements Disposable {
     if (this.slotElement) {
       this.measureOverlay = new MeasureOverlay(this.slotElement);
       this.poseHandleOverlay = new PoseHandleOverlay(this.slotElement);
+      this.setupMotionRangeOverlay = new SetupMotionRangeOverlay(this.slotElement);
     }
     this.poseHandles = new PoseHandleController(
       this.createPoseHandleHost(),
@@ -2100,12 +2125,15 @@ export class Viz3DEngine implements Disposable {
     this.syncTransformCenterMarker();
 
     const slotRect = this.getLocalSlotRect();
-    this.viewportManager.tick(performance.now());
+    const now = performance.now();
+    const rangeReadouts = this.setupMotionRangeController?.update(now) ?? [];
+    this.viewportManager.tick(now);
     this.viewportManager.render(this.sceneManager.scene, slotRect);
     this.syncAxisScreenDirections();
 
     this.renderMeasureOverlay(slotRect);
     this.poseHandles?.render();
+    this.setupMotionRangeOverlay?.render(rangeReadouts, this.displayLengthUnit);
 
     // 屏幕标签固定画在主透视格（不随当前格跳；多格时 DOM 数量不翻倍）
     const labelCellId = this.viewportManager.getLabelCellId();

@@ -34,7 +34,7 @@ import {
   withSwingAxisMaxVelocity,
 } from "@/app/project/virtual-axis-max-velocity";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { motionAxisIdForKind } from "@/app/project/virtual-axis-mapping";
+import { motionAxisIdForKind, virtualAxisForMotionKind } from "@/app/project/virtual-axis-mapping";
 import { getVirtualAxisMeta } from "@/app/pages/console/components/action-builder/virtual-axis-display";
 import {
   CONTROL_TYPE_DEFINITION_BY_ID,
@@ -50,6 +50,7 @@ import { ControlTypeSelector } from "./property-forms/control-type-selector";
 import { ControlTypeChangeConfirmDialog } from "./property-forms/control-type-change-confirm-dialog";
 import { clampStroke, STROKE_LIMITS, strokeLimitsFor } from "@/app/project/stroke-limits";
 import { AXIS_RANGE_CONFIG } from "./property-forms/motion-axis-range";
+import { MotionRangePreviewButton } from "./property-forms/motion-range-preview-button";
 import { MotionAxisSection } from "./property-forms/motion-axis-section";
 import { SceneArrangeSection } from "./scene-arrange-section";
 
@@ -645,6 +646,10 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
                 const minShared = getSharedAxisField(axis, rangeConfig.minKey);
                 const maxShared = getSharedAxisField(axis, rangeConfig.maxKey);
                 const display = getAxisDisplayParams(axis);
+                const label = sharedMotionAxes.length > 1
+                  ? `${MOTION_AXIS_LABELS[axis]} · ${rangeConfig.label}`
+                  : rangeConfig.label;
+                const virtualAxis = virtualAxisForMotionKind(axis);
                 // 各物体类型的行程范围取交集
                 const limits = strokeLimitsFor(
                   selectedObjects.map((object) => object.controlType),
@@ -652,11 +657,24 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
                 );
                 return (
                   <div key={`range-${axis}`} className="space-y-1">
-                    <span className="text-body-sm text-muted-foreground">
-                      {sharedMotionAxes.length > 1
-                        ? `${MOTION_AXIS_LABELS[axis]} · ${rangeConfig.label}`
-                        : rangeConfig.label}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-body-sm text-muted-foreground">{label}</span>
+                      <MotionRangePreviewButton
+                        engine={engine}
+                        label={label}
+                        requests={selectedObjects.map((object) => {
+                          const params = readAxisParams(object, axis);
+                          const swing = axis === "yawY" ? readAxisParams(object, "swingX") : undefined;
+                          return {
+                            objectId: String(object.id),
+                            axis: virtualAxis,
+                            min: params[rangeConfig.minKey],
+                            max: params[rangeConfig.maxKey],
+                            ...(swing ? { swingRange: { min: swing.minAngle, max: swing.maxAngle } } : {}),
+                          };
+                        })}
+                      />
+                    </div>
                     {rangeFieldSpec ? (
                       <UnitAwareNumericRangeInput
                         value={{

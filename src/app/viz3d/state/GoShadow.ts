@@ -23,11 +23,17 @@ const centerOf = (bounds: WorldBounds): Vector3 =>
     (bounds.min.z + bounds.max.z) / 2,
   );
 
+type GoShadowAppearance = {
+  namePrefix?: string;
+  color?: number;
+  connector?: boolean;
+};
+
 export class GoShadow {
   private readonly root: TransformNode;
   private readonly pivot: TransformNode;
   private readonly visual: TransformNode;
-  private line: LinesMesh;
+  private line: LinesMesh | null = null;
   private disposed = false;
 
   private readonly config: SceneObjectConfig;
@@ -36,28 +42,30 @@ export class GoShadow {
     private readonly handle: SceneObjectHandle,
     target: VirtualAxisValues,
     private readonly scene: Scene,
-    private readonly colors: Viz3DColorMap,
-    color?: number,
+    colors: Viz3DColorMap,
+    appearance: GoShadowAppearance | number = {},
   ) {
+    const options: GoShadowAppearance = typeof appearance === "number" ? { color: appearance } : appearance;
     const config = handle.getConfig();
     this.config = config;
     const transform = resolveVirtualAxisTransform(config, target);
-    const ghostColor = color ?? colors.secondary;
+    const ghostColor = options.color ?? colors.secondary;
+    const prefix = options.namePrefix ?? "viz3d-go-shadow";
 
-    this.root = new TransformNode(`viz3d-go-shadow-${handle.id}`, scene);
+    this.root = new TransformNode(`${prefix}-${handle.id}`, scene);
     this.root.position.set(transform.position.x, transform.position.y, transform.position.z);
     this.root.rotation.set(config.rotation.x, config.rotation.y, config.rotation.z);
 
-    this.pivot = new TransformNode(`viz3d-go-shadow-${handle.id}-pivot`, scene);
+    this.pivot = new TransformNode(`${prefix}-${handle.id}-pivot`, scene);
     this.pivot.parent = this.root;
     applyRuntimePivot(this.pivot, transform);
 
-    this.visual = cloneHierarchy(handle.getVisualRoot(), scene, `viz3d-go-shadow-${handle.id}-visual`);
+    this.visual = cloneHierarchy(handle.getVisualRoot(), scene, `${prefix}-${handle.id}-visual`);
     this.visual.parent = this.pivot;
 
     const ghost = createPbrStandardMaterial({
       scene,
-      name: `viz3d-go-shadow-material-${handle.id}`,
+      name: `${prefix}-material-${handle.id}`,
       color: hexToColor3(ghostColor),
       alpha: 0.35,
       backFaceCulling: false,
@@ -69,14 +77,16 @@ export class GoShadow {
       mesh.visibility = 1;
     }
 
-    this.line = MeshBuilder.CreateLines(
-      `viz3d-go-shadow-line-${handle.id}`,
-      { points: [Vector3.Zero(), Vector3.Zero()], updatable: true },
-      scene,
-    );
-    this.line.color = hexToColor3(ghostColor);
-    this.line.isPickable = false;
-    this.updateConnector();
+    if (options.connector !== false) {
+      this.line = MeshBuilder.CreateLines(
+        `${prefix}-line-${handle.id}`,
+        { points: [Vector3.Zero(), Vector3.Zero()], updatable: true },
+        scene,
+      );
+      this.line.color = hexToColor3(ghostColor);
+      this.line.isPickable = false;
+      this.updateConnector();
+    }
   }
 
   /** 挂载子物体的残影挂在父物体残影（或父物体本身）的运动枢轴下 */
@@ -86,7 +96,7 @@ export class GoShadow {
 
   /** 换个目标：只挪根节点和运动枢轴；物体已被换掉（配置不同）时返回 false，要重建 */
   setTarget(target: VirtualAxisValues): boolean {
-    if (this.disposed) return false;
+    if (this.disposed || this.root.isDisposed()) return false;
     const config = this.handle.getConfig();
     if (config !== this.config) return false;
     const transform = resolveVirtualAxisTransform(config, target);
@@ -96,12 +106,12 @@ export class GoShadow {
   }
 
   setParentNode(parent: TransformNode | null): void {
-    if (this.disposed || this.root.parent === parent) return;
+    if (this.disposed || this.root.isDisposed() || this.root.parent === parent) return;
     this.root.parent = parent;
   }
 
   updateConnector(): void {
-    if (this.disposed) return;
+    if (this.disposed || !this.line) return;
     const sourceCenter = centerOf(getWorldBounds(this.handle.selectionBoundsTarget));
     const shadowCenter = centerOf(getWorldBounds(this.visual));
     this.line = MeshBuilder.CreateLines(
@@ -117,7 +127,7 @@ export class GoShadow {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.line.dispose();
+    this.line?.dispose();
     disposeNodeHierarchy(this.visual);
     this.pivot.dispose(false, true);
     this.root.dispose(false, true);

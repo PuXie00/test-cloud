@@ -44,6 +44,7 @@ export type {
   SceneObjectStatus,
   ScreenRect,
   SelectionMode,
+  SetupMotionRangePreview,
   PickMode,
   SlotRect,
   ToolMode,

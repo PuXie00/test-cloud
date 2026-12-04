@@ -257,6 +257,16 @@ export type RuntimeTransform = {
 
 export type { VirtualAxisId, VirtualAxisValues };
 
+/** 搭建页临时展示的虚轴行程，长度用 mm，角度用 °。 */
+export type SetupMotionRangePreview = {
+  objectId: string;
+  axis: VirtualAxisId;
+  min: number;
+  max: number;
+  /** 多点摆的偏转预览使用摆动 X 的设定角度范围。 */
+  swingRange?: { min: number; max: number };
+};
+
 export type TrajectoryPoint = Vec3;
 
 export type DriveUnitLabelFields = {

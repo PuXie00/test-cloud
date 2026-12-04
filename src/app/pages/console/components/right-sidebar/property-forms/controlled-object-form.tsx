@@ -414,6 +414,9 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
               
               {motionAxes.map((axis) => {
                 const axisValue = motionParams[motionAxisIdForKind(axis)] ?? MOTION_DEFAULTS[axis];
+                const swing = axis === "yawY"
+                  ? motionParams[motionAxisIdForKind("swingX")] ?? MOTION_DEFAULTS.swingX
+                  : undefined;
 
                 return (
                   <div key={axis} className="space-y-3">
@@ -422,6 +425,11 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
                       value={axisValue}
                       onChange={(value) => handleMotionAxisChange(axis, value)}
                       limits={STROKE_LIMITS[object.controlType][motionAxisIdForKind(axis)]}
+                      preview={{
+                        engine,
+                        objectId: String(object.id),
+                        swingRange: swing ? { min: swing.minAngle, max: swing.maxAngle } : undefined,
+                      }}
                     />
                   </div>
                 );
