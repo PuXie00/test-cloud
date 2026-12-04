@@ -27,7 +27,6 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const detailAxes = useDetailAxes();
   const selectedMotorIds = useMemo(() => detailAxes.map(axis => axis.id), [detailAxes]);
   const [entity, setEntity] = useState<"object" | "motor">("object");
-  const [multiSelect, setMultiSelect] = useState(false);
   const [objectLayout, setObjectLayout] = useState<"card" | "table">("card");
   const [search, setSearch] = useState("");
   const [objectStatusFilter, setObjectStatusFilter] = useState<ControlledObjectStatus | "all">("all");
@@ -83,7 +82,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   );
 
   const handleObjectSelect = (id: number, event: MouseEvent | KeyboardEvent) => {
-    const mode = resolveSelectionMode(event, multiSelect);
+    const mode = resolveSelectionMode(event);
     if (mode === "toggle") {
       replaceSelection(toggleSelectionId(multiSelectedIds, id));
       return;
@@ -119,8 +118,6 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
         onEntityChange={setEntity}
         objectLayout={objectLayout}
         onObjectLayoutChange={setObjectLayout}
-        multiSelect={multiSelect}
-        onMultiSelectChange={setMultiSelect}
         search={search}
         onSearchChange={setSearch}
         statusFilter={entity === "object" ? objectStatusFilter : motorStatusFilter}

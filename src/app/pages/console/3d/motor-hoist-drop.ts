@@ -35,3 +35,22 @@ export const readMotorHoistDrag = (dataTransfer: DataTransfer): string[] | null 
 
   return [raw];
 };
+
+type MotorHoistDropTarget = (offsetX: number, offsetY: number, motorIds: readonly number[]) => void;
+
+const dropTargets = new WeakMap<Element, MotorHoistDropTarget>();
+
+export const registerMotorHoistDropTarget = (canvas: HTMLCanvasElement, onDrop: MotorHoistDropTarget) => {
+  dropTargets.set(canvas, onDrop);
+  return () => { dropTargets.delete(canvas); };
+};
+
+/** Resolve the actual release point in the display where the tree drag started. */
+export const dropMotorsAtPoint = (doc: Document, clientX: number, clientY: number, motorIds: readonly number[]) => {
+  const target = doc.elementFromPoint(clientX, clientY);
+  if (!target) return;
+  const drop = dropTargets.get(target);
+  if (!drop) return;
+  const rect = target.getBoundingClientRect();
+  drop(clientX - rect.left, clientY - rect.top, motorIds);
+};

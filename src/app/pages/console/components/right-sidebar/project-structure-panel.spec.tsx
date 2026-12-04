@@ -6,12 +6,16 @@ import type { ScannedMaster } from "@/app/pages/console/hooks/plc-runtime-types"
 import { SelectionProvider } from "@/app/pages/console/hooks/selection-provider";
 import type { ControlledObject, Motor, Plc } from "./config-wizard/config-wizard-types";
 import { ProjectStructurePanel } from "./project-structure-panel";
+import { registerMotorHoistDropTarget } from "../../3d/motor-hoist-drop";
+import { trackStructureDragPointer } from "./structure-drag-pointer";
 
 const HOIST = "YZ_AXIS_HOIST_500KG";
 
 let store: { objects: ControlledObject[]; plcs: Plc[]; motors: Motor[] };
 let scanMasters: ScannedMaster[] | null;
 const addMotorsFromScannedAxes = vi.fn();
+const mountObjects = vi.fn();
+let readOnly = false;
 
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
   useProjectStore: () => ({
@@ -31,7 +35,7 @@ vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
     removeMotors: vi.fn(),
     bindAxis: vi.fn(),
     addMotorsFromScannedAxes,
-    mountObjects: vi.fn(),
+    mountObjects,
   }),
 }));
 vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
@@ -45,7 +49,7 @@ vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
   }),
 }));
 vi.mock("@/app/pages/console/hooks/axis-motion", () => ({
-  useSetupEditState: () => ({ readOnly: false }),
+  useSetupEditState: () => ({ readOnly }),
 }));
 vi.mock("@/app/pages/console/hooks/use-master-scan", () => ({
   useMasterScan: () => ({ scanning: false, resultsOpen: false, setResultsOpen: vi.fn(), startScan: vi.fn() }),
@@ -121,6 +125,8 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  readOnly = false;
+  mountObjects.mockReset();
   scanMasters = null;
   addMotorsFromScannedAxes.mockReset();
   store = {
@@ -136,20 +142,170 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+describe("工程结构 · 松手挂载", () => {
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => {
+    // DnD Kit keeps its click suppressor in the document for 50ms after release.
+    act(() => { vi.advanceTimersByTime(100); });
+    vi.useRealTimers();
+    if (originalHitTest) Object.defineProperty(document, "elementFromPoint", originalHitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  const point = (clientY: number) => ({
+    clientX: 45, clientY, pointerId: 5, isPrimary: true, pointerType: "touch", button: 0,
+  });
+
+  const start = (selectGroup = false) => {
+    store.objects = [object(40, "源物体"), object(41, "父物体"), { ...object(42, "子物体"), parentId: 41 }];
+    const view = renderPanel();
+    fireEvent.click(screen.getByText("物体", { exact: true }));
+    const tree = screen.getByRole("tree", { name: "受控物体" });
+    const rows = [...tree.querySelectorAll<HTMLElement>("[data-tree-id]")];
+    const source = rows.find((item) => item.dataset.treeId === "40")!;
+    const target = rows.find((item) => item.dataset.treeId === "42")!;
+    if (selectGroup) {
+      fireEvent.click(source);
+      fireEvent.click(target, { ctrlKey: true });
+    }
+    source.getBoundingClientRect = () => new DOMRect(0, 0, 160, 60);
+    target.getBoundingClientRect = () => new DOMRect(0, 100, 160, 60);
+    // jsdom has no layout. The active drag's collision rectangle stays at its source.
+    document.elementFromPoint = (_x, y) => y >= 100 && y < 160 ? target : y < 60 ? source : document.body;
+    fireEvent.pointerDown(source, point(20));
+    fireEvent.pointerMove(document, point(35));
+    fireEvent.pointerMove(document, point(50));
+    return view;
+  };
+
+  it.each([[130, 42], [103, 41], [156, 41]])("用抬手位置 %i 判定实际父物体 %i", (y, expected) => {
+    start();
+    fireEvent.pointerUp(document, point(y));
+    expect(mountObjects.mock.calls).toEqual([[[40], expected]]);
+  });
+
+  it("拖过合法行后在面板外抬手不修改工程", () => {
+    start();
+    fireEvent.pointerMove(document, point(130));
+    fireEvent.pointerUp(document, point(400));
+    expect(mountObjects).not.toHaveBeenCalled();
+  });
+
+  it("多选不同父物体时，在起拖行自己的边缘松手保留所有挂载", () => {
+    start(true);
+    fireEvent.pointerUp(document, point(3));
+    expect(mountObjects).not.toHaveBeenCalled();
+  });
+
+  it("自动滚动改变了指尖下的行时，使用松手时的行", () => {
+    start();
+    fireEvent.pointerMove(document, point(130));
+    const parent = document.querySelector<HTMLElement>('[data-tree-id="41"]')!;
+    parent.getBoundingClientRect = () => new DOMRect(0, 100, 160, 60);
+    document.elementFromPoint = () => parent;
+    fireEvent.pointerUp(document, point(130));
+    expect(mountObjects.mock.calls).toEqual([[[40], 41]]);
+  });
+
+  it("第二根手指先抬起时不会提交第一根手指移过的行", () => {
+    start();
+    fireEvent.pointerMove(document, point(130));
+    fireEvent.pointerUp(document, { ...point(130), pointerId: 8, isPrimary: false });
+    expect(mountObjects).not.toHaveBeenCalled();
+  });
+
+  it("拖动中工程变为只读，到合法行抬手也不挂载", () => {
+    const view = start();
+    readOnly = true;
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    fireEvent.pointerUp(document, point(130));
+    expect(mountObjects).not.toHaveBeenCalled();
+  });
+
+  it("副窗口里只有起拖手指松开才提供落点", () => {
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const doc = frame.contentDocument!;
+    const pointer = (type: string, pointerId: number, clientX: number, clientY: number) => {
+      const event = doc.createEvent("Event");
+      event.initEvent(type, true, true);
+      return Object.assign(event, { pointerId, clientX, clientY, button: 0 }) as PointerEvent;
+    };
+    const tracker = trackStructureDragPointer(doc, pointer("pointerdown", 5, 12, 20));
+    doc.dispatchEvent(pointer("pointerup", 6, 50, 75));
+    expect(tracker.point()).toEqual({ x: 12, y: 20 });
+    expect(tracker.releasePoint()).toBeNull();
+    doc.dispatchEvent(pointer("pointerup", 5, 26, 130));
+    expect(tracker.point()).toEqual({ x: 26, y: 130 });
+    expect(tracker.releasePoint()).toEqual({ x: 26, y: 130 });
+    tracker.stop();
+    frame.remove();
+  });
+});
+
+describe("工程结构 · 拖动电机绑定", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => {
+    // DnD Kit suppresses the click following a drag for another 50ms.
+    act(() => { vi.advanceTimersByTime(100); });
+    vi.useRealTimers();
+  });
+
+  const finger = { pointerType: "touch", pointerId: 3, isPrimary: true, button: 0 };
+  const onCanvas = { ...finger, clientX: 150, clientY: 110 };
+  const start = () => {
+    fireEvent.pointerDown(row("10"), { ...finger, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(document, { ...finger, clientX: 22, clientY: 10 });
+    fireEvent.pointerMove(document, onCanvas);
+  };
+
+  it.each(["drop", "cancel", "lock", "outside"])("从电机行立即拖动保留多选，松手或中断：%s", (end) => {
+    const view = renderPanel();
+    fireEvent.click(toggleButton("co:1:50"));
+    fireEvent.click(row("11"));
+    fireEvent.click(row("10"), { ctrlKey: true });
+    expect(row("10").querySelector('[aria-label="拖动此项"], [data-motor-hoist-handle]')).toBeNull();
+    const canvas = document.createElement("canvas");
+    const originalHit = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    document.elementFromPoint = () => end === "outside" ? document.body : canvas;
+    const drop = vi.fn();
+    const unregister = registerMotorHoistDropTarget(canvas, drop);
+    try {
+      start();
+      if (end === "lock") {
+        readOnly = true;
+        view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+      }
+      if (end === "cancel") fireEvent.pointerCancel(document, onCanvas);
+      fireEvent.pointerUp(document, onCanvas);
+      if (end === "drop") expect(drop).toHaveBeenCalledWith(150, 110, [11, 10]);
+      else expect(drop).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+      if (originalHit) Object.defineProperty(document, "elementFromPoint", originalHit);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+});
+
 describe("工程结构 · 在线", () => {
-  it("用多选按钮逐项选择、取消电机和物体", () => {
+  it("按住 Ctrl 可追加或取消选择，松开后点按恢复单选", () => {
     renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "工程结构多选" }));
+    expect(screen.queryByRole("button", { name: "工程结构多选" })).toBeNull();
     fireEvent.click(toggleButton("co:1:50"));
     fireEvent.click(row("10"));
-    fireEvent.click(row("11"));
+    fireEvent.click(row("11"), { ctrlKey: true });
     expect(row("10").getAttribute("aria-selected")).toBe("true");
     expect(row("11").getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(row("11"));
+    fireEvent.click(row("11"), { ctrlKey: true });
     expect(row("11").getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(row("11"));
+    expect(row("11").getAttribute("aria-selected")).toBe("true");
+    expect(row("10").getAttribute("aria-selected")).toBe("false");
     fireEvent.click(row("co:1:50"));
     expect(row("co:1:50").getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(row("co:1:50"));
+    fireEvent.click(row("co:1:50"), { ctrlKey: true });
     expect(row("co:1:50").getAttribute("aria-selected")).toBe("false");
   });
 

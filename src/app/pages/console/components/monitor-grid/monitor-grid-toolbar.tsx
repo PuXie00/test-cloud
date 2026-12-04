@@ -1,5 +1,4 @@
 import { Search } from "lucide-react";
-import { MultiSelectToggle } from "@/app/components/ics/multi-select-toggle";
 import { cn } from "@/app/components/ui/utils";
 import { AXIS_STATUS } from "./monitor-status";
 import type { ControlledObjectStatus } from "./monitor-data";
@@ -12,8 +11,6 @@ type MonitorGridToolbarProps = {
   onEntityChange: (value: EntityTab) => void;
   objectLayout: ObjectLayout;
   onObjectLayoutChange: (value: ObjectLayout) => void;
-  multiSelect: boolean;
-  onMultiSelectChange: (value: boolean) => void;
   search: string;
   onSearchChange: (value: string) => void;
   statusFilter: string;
@@ -91,8 +88,6 @@ export const MonitorGridToolbar = ({
   onEntityChange,
   objectLayout,
   onObjectLayoutChange,
-  multiSelect,
-  onMultiSelectChange,
   search,
   onSearchChange,
   statusFilter,
@@ -129,7 +124,6 @@ export const MonitorGridToolbar = ({
       )}
       {showFilters ? (
         <>
-          {entity === "object" && <MultiSelectToggle active={multiSelect} onChange={onMultiSelectChange} label="多选受控物体" />}
           <select
             value={statusFilter}
             onChange={(event) => onStatusFilterChange(event.target.value)}

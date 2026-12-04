@@ -47,3 +47,21 @@ export function subscribePanelFocus(windows: readonly Window[], listener: () => 
   })
   return () => subscriptions.forEach(remove => remove())
 }
+
+/** Moving focus between console displays should preserve a held physical Select key. */
+export function trackPanelSelectFocus(windows: readonly Window[], setFocused: (focused: boolean) => void) {
+  const hasFocus = () => windows.some(view => !view.closed && !view.document.hidden && view.document.hasFocus())
+  let pending: ReturnType<typeof setTimeout> | undefined
+  const refresh = () => {
+    clearTimeout(pending)
+    if (hasFocus()) setFocused(true)
+    else pending = setTimeout(() => setFocused(hasFocus()), 0)
+  }
+  setFocused(hasFocus())
+  const unsubscribe = subscribePanelFocus(windows, refresh)
+  return () => {
+    unsubscribe()
+    clearTimeout(pending)
+    setFocused(false)
+  }
+}

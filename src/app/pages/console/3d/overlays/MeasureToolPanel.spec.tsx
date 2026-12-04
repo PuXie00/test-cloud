@@ -50,7 +50,7 @@ describe("MeasureToolPanel", () => {
   it("prompts to draw, then shows the selected ruler's length and X / Y / Z", () => {
     const tool = createEngine();
     renderPanel();
-    expect(screen.getByRole("region", { name: "测量" }).textContent).toContain("按住左键拖动，画一条标尺");
+    expect(screen.getByRole("region", { name: "测量" }).textContent).toContain("在画布上拖动画标尺");
     expect(screen.getByRole("button", { name: "删除" })).toHaveProperty("disabled", true);
 
     act(() => draw(tool, [300, 400]));

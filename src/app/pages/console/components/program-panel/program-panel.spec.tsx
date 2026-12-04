@@ -190,9 +190,16 @@ describe("ProgramPanel variants", () => {
     expect(actionBuilderState.current.handleProgramItemInsert)
       .toHaveBeenCalledWith("c", { kind: "sequence", refId: 15, channelIndex: 0 }, 0, "p");
     payload.clear();
-    fireEvent.dragStart(screen.getByRole("button", { name: "移动 正常序列 到通道" }), { dataTransfer });
+    const row = screen.getByLabelText("正常序列");
+    const remove = screen.getByRole("button", { name: "移除 正常序列" });
+    fireEvent.pointerDown(remove, { button: 0 });
+    expect(fireEvent.dragStart(row, { dataTransfer })).toBe(false);
+    expect(payload.size).toBe(0);
+    const name = within(row).getByText("正常序列");
+    fireEvent.pointerDown(name, { button: 0 });
+    fireEvent.dragStart(row, { dataTransfer });
     fireEvent.drop(screen.getByRole("button", { name: "F12" }), { dataTransfer });
-    expect(actionBuilderState.current.handleProgramItemMove).toHaveBeenCalledWith("c", 0, 1, 11, "p");
+    expect(actionBuilderState.current.handleProgramItemMove).toHaveBeenCalledWith("c", 0, 1, 11, "p", "row-0");
     expect(screen.getByRole("button", { name: "F12", pressed: true })).toBeTruthy();
   });
 
@@ -484,7 +491,7 @@ describe("ProgramPanel variants", () => {
     expect(screen.getByText("13 项")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
     const move = screen.getByRole("button", { name: "移动 S1 到通道" });
-    expect(move.getAttribute("draggable")).toBe("true");
+    expect(move.closest("[draggable=true]")?.getAttribute("aria-label")).toBe("S1");
     fireEvent.click(move);
     const dialog = within(screen.getByRole("dialog", { name: "移动到通道" }));
     fireEvent.click(dialog.getByRole("button", { name: "F2" }));
@@ -516,8 +523,11 @@ describe("ProgramPanel variants", () => {
     fireEvent.pointerDown(row, { button: 0, clientX: 4, clientY: 4 });
     vi.advanceTimersByTime(400);
     expect(startPreviewMock).toHaveBeenCalledWith(1, { autoplay: true, holdMode: true });
+    fireEvent.pointerMove(row, { clientX: 30, clientY: 4 });
+    expect(stopPreviewMock).toHaveBeenCalledTimes(1);
+    expect(fireEvent.dragStart(row, { dataTransfer: { setData: vi.fn() } })).toBe(false);
     fireEvent.pointerUp(row);
-    expect(stopPreviewMock).toHaveBeenCalled();
+    expect(stopPreviewMock).toHaveBeenCalledTimes(1);
     fireEvent.click(row);
     expect(togglePreviewMock).not.toHaveBeenCalled();
     vi.useRealTimers();

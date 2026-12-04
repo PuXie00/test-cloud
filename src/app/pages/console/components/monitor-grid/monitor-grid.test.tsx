@@ -2,6 +2,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { KeySnapshots } from "@shared/panel/mapping";
+import type { PanelInput, PanelStatus } from "@shared/panel/types";
+import { panel } from "@/app/panel/panel-events";
 import type { ControlledObjectSnapshot, MotorMonitorSnapshot } from "./monitor-data";
 
 const { selectMock, toggleMultiMock, replaceSelectionMock, mockSnapshots, mockMotorSnapshots } =
@@ -149,21 +152,21 @@ describe("MonitorGrid", () => {
     expect(selection.togglePanel).toHaveBeenCalledOnce();
   });
 
-  it("adds and removes objects by tapping in both layouts", () => {
+  it("selects one object on click and toggles objects with Ctrl or Cmd in both layouts", () => {
     const base = mockSnapshots[0]!;
     mockSnapshots.push({ ...base, descriptor: { ...base.descriptor, id: 2, name: "灯架 B" } });
     selectedIds.push(1);
     render(<MonitorGrid />);
-    const mode = screen.getByRole("button", { name: "多选受控物体" });
-    fireEvent.click(mode);
-    fireEvent.click(screen.getByText("灯架 B"));
-    expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
-    fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
-    fireEvent.click(screen.getByText("测试物体"));
-    expect(replaceSelectionMock).toHaveBeenLastCalledWith([]);
-    fireEvent.click(mode);
-    fireEvent.click(screen.getByText("灯架 B"));
-    expect(selectMock).toHaveBeenLastCalledWith(2);
+    for (const layout of ["card", "table"]) {
+      fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: layout } });
+      expect(screen.queryByRole("button", { name: "多选受控物体" })).toBeNull();
+      fireEvent.click(screen.getByText("灯架 B"), { ctrlKey: true });
+      expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
+      fireEvent.click(screen.getByText("测试物体"), { metaKey: true });
+      expect(replaceSelectionMock).toHaveBeenLastCalledWith([]);
+      fireEvent.click(screen.getByText("灯架 B"));
+      expect(selectMock).toHaveBeenLastCalledWith(2);
+    }
   });
 
   it("carries model axes into checkbox selection and uses displayed motor order for keyboard ranges", () => {
@@ -182,6 +185,60 @@ describe("MonitorGrid", () => {
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
     fireEvent.click(screen.getByText("7"), { ctrlKey: true });
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
+  });
+
+  it("uses the physical Select switch to toggle objects and motor rows until released", () => {
+    let input!: (event: PanelInput) => void;
+    const status: PanelStatus = { state: "online", session: 1, consoleId: "desk", keyLocked: false };
+    let publish!: (status: PanelStatus) => void;
+    window.panelApi = {
+      getStatus: async () => status,
+      onInput: listener => { input = listener; return () => {}; },
+      onStatus: listener => { publish = listener; return () => {}; },
+      setLights: vi.fn(), setDiagnostic: vi.fn(), setStopTargets: vi.fn(), getStopResult: vi.fn(),
+    };
+    panel.connect();
+    publish(status);
+    panel.setSelectInputFocused(true);
+    const decoder = new KeySnapshots();
+    const frame = new Uint8Array(256);
+    frame[0] = 2;
+    decoder.accept(frame);
+    const setSelect = (down: boolean) => {
+      frame[54] = Number(down);
+      for (const change of decoder.accept(frame) ?? []) {
+        input({ ...change, consoleId: status.consoleId, session: status.session });
+      }
+    };
+
+    try {
+      const base = mockSnapshots[0]!;
+      mockSnapshots.push({ ...base, descriptor: { ...base.descriptor, id: 2, name: "灯架 B" } });
+      mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id: 8, displayName: "电机-B" });
+      selectedIds.push(1);
+      render(<MonitorGrid />);
+      setSelect(true);
+      fireEvent.click(screen.getByText("灯架 B"));
+      expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
+      fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
+      fireEvent.click(screen.getByText("测试物体"));
+      expect(replaceSelectionMock).toHaveBeenLastCalledWith([]);
+      fireEvent.click(screen.getByRole("button", { name: "电机" }));
+      fireEvent.click(screen.getByText("8"));
+      expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
+      fireEvent.click(screen.getByText("7"));
+      expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
+      setSelect(false);
+      fireEvent.click(screen.getByText("8"));
+      expect(selection.replaceMotors).toHaveBeenLastCalledWith([8]);
+      fireEvent.click(screen.getByRole("button", { name: "物体" }));
+      fireEvent.click(screen.getByText("灯架 B"));
+      expect(selectMock).toHaveBeenLastCalledWith(2);
+    } finally {
+      panel.setSelectInputFocused(false);
+      publish({ ...status, state: "offline" });
+      delete window.panelApi;
+    }
   });
 
   it("sorts table names naturally, follows displayed rows for Shift and preserves the order across views", () => {

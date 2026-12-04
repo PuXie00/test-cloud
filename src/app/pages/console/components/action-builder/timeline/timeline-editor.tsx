@@ -1,6 +1,7 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { panel } from "@/app/panel/panel-events";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type {
   ActionSequenceConfig,
@@ -290,7 +291,8 @@ export const TimelineEditor = ({
   }, []);
   const pxPerSecondRef = useRef(timelinePxPerSecond);
   pxPerSecondRef.current = timelinePxPerSecond;
-  const [multiSelect, setMultiSelect] = useState(false);
+  const [marqueeKeyDown, setMarqueeKeyDown] = useState(false);
+  const panelSelectHeld = useSyncExternalStore(panel.subscribeSelectHeld, panel.isSelectHeld);
   const [rangeSelectMs, setRangeSelectMs] = useState<{ startMs: number; endMs: number } | null>(null);
   // 从动作序列库拖序列过来时落点的时刻
   const [dropAtMs, setDropAtMs] = useState<number | null>(null);
@@ -307,17 +309,28 @@ export const TimelineEditor = ({
     const track = (event: PointerEvent | KeyboardEvent) => {
       altHeldRef.current = event.altKey;
     };
+    // touch-action 必须在手指落下前确定。按住修饰键时允许纵向框选，松手恢复轨道滚动。
+    const trackKeys = (event: KeyboardEvent) => {
+      track(event);
+      setMarqueeKeyDown(event.shiftKey || event.ctrlKey || event.metaKey);
+    };
+    const clearKeys = () => {
+      altHeldRef.current = false;
+      setMarqueeKeyDown(false);
+    };
     const clearIndicator = () => setSnapIndicatorMs(null);
     view.addEventListener("pointerdown", track, { capture: true });
     view.addEventListener("pointermove", track, { capture: true });
-    view.addEventListener("keydown", track, { capture: true });
-    view.addEventListener("keyup", track, { capture: true });
+    view.addEventListener("keydown", trackKeys, { capture: true });
+    view.addEventListener("keyup", trackKeys, { capture: true });
+    view.addEventListener("blur", clearKeys);
     view.addEventListener("pointerup", clearIndicator);
     return () => {
       view.removeEventListener("pointerdown", track, { capture: true });
       view.removeEventListener("pointermove", track, { capture: true });
-      view.removeEventListener("keydown", track, { capture: true });
-      view.removeEventListener("keyup", track, { capture: true });
+      view.removeEventListener("keydown", trackKeys, { capture: true });
+      view.removeEventListener("keyup", trackKeys, { capture: true });
+      view.removeEventListener("blur", clearKeys);
       view.removeEventListener("pointerup", clearIndicator);
     };
   }, [view]);
@@ -538,16 +551,11 @@ export const TimelineEditor = ({
     else onSelectionChange(next);
   };
 
-  const handleObjectClick = (id: number, event: React.MouseEvent<HTMLElement>, order: readonly number[]) => {
-    onObjectClick?.(id, multiSelect ? { ctrlKey: true, metaKey: event.metaKey, shiftKey: event.shiftKey } : event, order);
-  };
-
-  const marqueeBlockIds = (ids: string[]) =>
-    selectionFromBlockIds(multiSelect ? [...selectionBlockIds(selection), ...ids] : ids);
+  const marqueeBlockIds = (ids: string[], additive: boolean) =>
+    selectionFromBlockIds(additive ? [...selectionBlockIds(selection), ...ids] : ids);
 
   /** follow 为 false：曲线视图里点选，物体选中不跟（曲线按选中的物体显示） */
-  const handleBlockSelect = (blockId: string, modifier: boolean, follow = true) => {
-    const additive = multiSelect || modifier;
+  const handleBlockSelect = (blockId: string, additive: boolean, follow = true) => {
     selectAndFollow(
       additive ? toggleBlockSelection(selection, blockId) : { kind: "block", blockId },
       follow ? (additive ? "add" : "replace") : null,
@@ -557,10 +565,9 @@ export const TimelineEditor = ({
   /** 点区间等于选中它两端的块 */
   const handleSegmentSelect = (
     segment: ResolvedMotionSegment,
-    modifier: boolean,
+    additive: boolean,
     follow = true,
   ) => {
-    const additive = multiSelect || modifier;
     selectAndFollow(
       additive
         ? toggleSegmentSelection(resolved, selection, segment)
@@ -714,8 +721,8 @@ export const TimelineEditor = ({
     if (event.button !== 0) return;
     event.preventDefault();
     const frame = rulerFrame(event.currentTarget);
-    if (event.shiftKey || multiSelect) {
-      startRangeSelect(frame, event, multiSelect || isAdditiveClick(event));
+    if (event.shiftKey || panel.isSelectHeld()) {
+      startRangeSelect(frame, event, isAdditiveClick(event));
       return;
     }
     onCursorChange(snapCursor(frameMs(frame, event.clientX)));
@@ -735,7 +742,7 @@ export const TimelineEditor = ({
   const handleColumnSelect = (atMs: number, additive: boolean) => {
     const ids = columnBlockIds(sequence, atMs);
     if (ids.length === 0) return;
-    if (!multiSelect && !additive) {
+    if (!additive) {
       onSelectionChange(selectionFromBlockIds(ids), "replace");
       return;
     }
@@ -751,7 +758,7 @@ export const TimelineEditor = ({
   const handleColumnPointerDown = (column: RulerColumn, event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    const additive = multiSelect || isAdditiveClick(event);
+    const additive = isAdditiveClick(event);
     const startX = event.clientX;
     const ids = columnBlockIds(sequence, column.atMs);
     let lastClientX = startX;
@@ -803,6 +810,53 @@ export const TimelineEditor = ({
     scrollEl.addEventListener("wheel", onWheel, { passive: false });
     return () => scrollEl.removeEventListener("wheel", onWheel);
   }, [setViewStart]);
+
+  // 双指在编辑区平移时间；第二指接触时结束第一指可能启动的块、游标或框选拖动。
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+    let primary: PointerEvent | null = null;
+    let lastCenter: number | null = null;
+    const remember = (event: PointerEvent) => {
+      if (event.pointerType === "touch" && event.isPrimary) primary = event;
+    };
+    const center = (event: TouchEvent) => (event.touches[0].clientX + event.touches[1].clientX) / 2;
+    const start = (event: TouchEvent) => {
+      if (event.touches.length !== 2 || !primary || !event.cancelable) return;
+      for (const touch of Array.from(event.touches)) {
+        if (!(touch.target instanceof view.Node) || !scroll.contains(touch.target)) return;
+      }
+      primary.target?.dispatchEvent(new view.PointerEvent("pointercancel", {
+        pointerId: primary.pointerId, pointerType: "touch", bubbles: true, isPrimary: true,
+      }));
+      primary = null;
+      lastCenter = center(event);
+      event.preventDefault();
+    };
+    const move = (event: TouchEvent) => {
+      if (lastCenter === null || event.touches.length !== 2) return;
+      event.preventDefault();
+      const next = center(event);
+      setViewStart(panViewStartMs(viewStartRef.current, next - lastCenter, pxPerSecondRef.current));
+      lastCenter = next;
+    };
+    const end = () => { lastCenter = null; primary = null; };
+    scroll.addEventListener("pointerdown", remember, true);
+    scroll.addEventListener("touchstart", start, { capture: true, passive: false });
+    scroll.addEventListener("touchmove", move, { capture: true, passive: false });
+    scroll.addEventListener("touchend", end, true);
+    scroll.addEventListener("touchcancel", end, true);
+    view.addEventListener("blur", end);
+    return () => {
+      end();
+      scroll.removeEventListener("pointerdown", remember, true);
+      scroll.removeEventListener("touchstart", start, true);
+      scroll.removeEventListener("touchmove", move, true);
+      scroll.removeEventListener("touchend", end, true);
+      scroll.removeEventListener("touchcancel", end, true);
+      view.removeEventListener("blur", end);
+    };
+  }, [setViewStart, view]);
 
   const syncLabelScroll = (scrollEl: HTMLDivElement) => {
     const labelsEl = labelNamesRef.current;
@@ -882,6 +936,7 @@ export const TimelineEditor = ({
     // 运动区间上按住 Shift 拖也是框选（直接拖是平移，由区间自己处理）；位姿、预设等块有自己的拖动
     if (button && !button.hasAttribute("data-marquee-start")) return;
     const startedOnBand = button !== null;
+    const additive = isAdditiveClick(event);
     event.preventDefault();
     const start: MarqueeDrag = {
       startClientX: event.clientX,
@@ -929,7 +984,7 @@ export const TimelineEditor = ({
         },
         pxPerSecond,
       );
-      onSelectionChange(marqueeBlockIds(hits), "add");
+      onSelectionChange(marqueeBlockIds(hits, additive), "add");
     };
 
     followDragPointer(view, event.pointerId, handleMove, handleUp, () => setMarquee(null));
@@ -1060,7 +1115,7 @@ export const TimelineEditor = ({
 
   /** 点标记：选中它并把指针移过去；Ctrl/⌘ 单击加选或减选 */
   const handleMarkerSelect = (marker: TimelineMarker, additive: boolean) => {
-    if (multiSelect || additive) {
+    if (additive) {
       onSelectionChange(toggleMarkerSelection(selection, marker.id));
       return;
     }
@@ -1184,8 +1239,6 @@ export const TimelineEditor = ({
         <TimelineRulerReadout
           cursorMs={cursorMs}
           occupiedEndMs={occupiedEndMs}
-          multiSelect={multiSelect}
-          onMultiSelectChange={setMultiSelect}
         />
         {curveMode ? (
           <div className="flex min-h-0 flex-1 overflow-hidden bg-card">
@@ -1198,7 +1251,7 @@ export const TimelineEditor = ({
               emphasizedObjectIds={emphasizedObjectIds}
               cursorMs={cursorMs}
               objectsById={objectsById}
-              onObjectClick={handleObjectClick}
+              onObjectClick={onObjectClick}
             />
             <CurveScaleGutter
               layout={curveLayout}
@@ -1225,7 +1278,7 @@ export const TimelineEditor = ({
                   key={row.objectId}
                   type="button"
                   aria-pressed={objectSelected}
-                  onClick={(event) => handleObjectClick(row.objectId, event, objectIdsInRowOrder)}
+                  onClick={(event) => onObjectClick?.(row.objectId, event, objectIdsInRowOrder)}
                   className={cn(
                     "flex h-9 w-full shrink-0 items-center truncate border-l-2 px-3 text-left text-body-sm",
                     objectSelected
@@ -1260,7 +1313,7 @@ export const TimelineEditor = ({
         <div
           ref={scrollRef}
           data-testid="timeline-scroll"
-          className="custom-scrollbar flex min-h-0 min-w-0 flex-1 flex-col overflow-x-clip overflow-y-auto"
+          className="custom-scrollbar flex min-h-0 min-w-0 flex-1 touch-pan-y flex-col overflow-x-clip overflow-y-auto"
           onScroll={handleScroll}
           onPointerDown={handleMiddlePanStart}
         >
@@ -1332,7 +1385,7 @@ export const TimelineEditor = ({
                   onCurveSelect={handleCurveSelect}
                   onBackgroundClick={handleCurveBackgroundClick}
                   onPlayheadPress={handlePlayheadDrag}
-                  onMarquee={(blockIds) => onSelectionChange(marqueeBlockIds(blockIds))}
+                  onMarquee={(blockIds, additive) => onSelectionChange(marqueeBlockIds(blockIds, additive))}
                   onKeyDrag={onPoseAxisDrag ? handleCurveKeyDrag : undefined}
                   onKeyDragEnd={handleCurveKeyDragEnd}
                 />
@@ -1341,7 +1394,7 @@ export const TimelineEditor = ({
               <div
                 ref={tracksRef}
                 data-testid="timeline-tracks"
-                className={cn("relative min-h-0 flex-1 [&_button]:touch-none", multiSelect ? "touch-none" : "touch-pan-y")}
+                className={cn("relative min-h-0 flex-1 [&_button]:touch-none", marqueeKeyDown || panelSelectHeld ? "touch-none" : "touch-pan-y")}
                 style={{ width: canvasWidth }}
                 onPointerDown={handleTracksPointerDown}
                 onDoubleClick={handleTracksDoubleClick}

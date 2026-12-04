@@ -130,6 +130,22 @@ describe("timeline toolbar zoom", () => {
   });
 });
 
+it("pans from a pose with two fingers without also dragging the pose", () => {
+  const props = createTimelineProps(sequence);
+  render(<TimelineEditor {...props} />);
+  const pose = screen.getByRole("button", { name: /位姿 a2/ });
+  const finger = { pointerId: 7, pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(pose, { ...finger, clientX: 200, button: 0 });
+  const touches = (x: number) => [x, x + 40].map(clientX => ({ target: pose, clientX }));
+  fireEvent.touchStart(pose, { touches: touches(200) });
+  fireEvent.touchMove(pose, { touches: touches(150) });
+  fireEvent.pointerMove(window, { ...finger, clientX: 150 });
+  fireEvent.touchEnd(pose);
+  fireEvent.pointerUp(window, finger);
+  expect(playheadLeft()).toBe(`${TIMELINE_PAD_LEFT - 50}px`);
+  expect(props.onPoseMove).not.toHaveBeenCalled();
+});
+
 describe("edge auto-scroll", () => {
   it("scrolls faster the further the pointer goes past an edge", () => {
     const bounds = { left: 100, right: 900 };

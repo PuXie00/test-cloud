@@ -1,10 +1,12 @@
-import { ArrowRightLeft, ChevronDown, ChevronUp, GripVertical, NotebookPen, Trash2 } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronUp, NotebookPen, Trash2 } from "lucide-react";
 import { targetWindow } from "@/app/display/target-window";
 import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { ProgramItemRef } from "@/app/project/project-document-types";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
 import { LoopBadge } from "../loop-badge";
+import { isNestedDragControl, useTouchHtmlDrag } from "../use-touch-html-drag";
+import { TouchListScrollGutter } from "@/app/components/ics/touch-list-scroll-gutter";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import type { ReadProgramNoteItem } from "./use-program-note-item";
 import {
@@ -91,6 +93,7 @@ export const ProgramSequenceRow = ({
   onPreviewHoldEnd,
   onRemove,
 }: ProgramSequenceRowProps) => {
+  const startTouchDrag = useTouchHtmlDrag();
   const [editingNote, setEditingNote] = useState<{ item?: ProgramItemRef; note?: string }>();
   const noteButton = useRef<HTMLButtonElement>(null);
   const noteId = useId();
@@ -112,6 +115,7 @@ export const ProgramSequenceRow = ({
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
   const holdActiveRef = useRef(false);
   const suppressClickRef = useRef(false);
+  const pressedControl = useRef(false);
 
   const clearTimer = () => {
     if (timerRef.current != null) {
@@ -146,10 +150,10 @@ export const ProgramSequenceRow = ({
 
   const handlePointerMove = (event: PointerEvent) => {
     const start = startPointRef.current;
-    if (!start || timerRef.current == null) return;
+    if (!start || (timerRef.current == null && !holdActiveRef.current)) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    if (Math.hypot(dx, dy) > LONG_PRESS_MOVE_PX) clearTimer();
+    if (Math.hypot(dx, dy) > LONG_PRESS_MOVE_PX) endHold();
   };
 
   const handleClick = () => {
@@ -163,6 +167,19 @@ export const ProgramSequenceRow = ({
   const row = (
     <div
       role={role}
+      draggable={draggable}
+      onPointerDownCapture={(event) => {
+        pressedControl.current = isNestedDragControl(event.currentTarget, event.target);
+      }}
+      onTouchStart={startTouchDrag}
+      onDragStart={(event) => {
+        if (pressedControl.current || holdActiveRef.current || suppressClickRef.current || !draggable) {
+          event.preventDefault();
+          return;
+        }
+        clearTimer();
+        onDragStart?.(event);
+      }}
       aria-selected={ariaSelected ? true : undefined}
       aria-label={accessibleLabel}
       aria-describedby={note ? noteId : undefined}
@@ -179,34 +196,16 @@ export const ProgramSequenceRow = ({
       onPointerCancel={endHold}
       onContextMenu={(event) => event.preventDefault()}
       className={cn(
-        "group mx-1 flex min-h-[40px] cursor-pointer items-center gap-2 rounded-sm border-l-2 border-t-2 px-2 transition-colors",
+        "group mx-1 flex min-h-[40px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm border-l-2 border-t-2 px-2 transition-colors",
+        draggable && "cursor-grab touch-none select-none active:cursor-grabbing",
         dropActive ? "border-t-primary" : "border-t-transparent",
         ariaSelected ? "border-l-primary bg-accent" : "border-l-transparent",
         !ariaSelected && (striped ? "bg-accent/40" : "bg-input-background"),
         "hover:bg-accent",
       )}
     >
-      <span className="inline-flex shrink-0 items-center gap-0.5">
-        {draggable ? (
-          <button
-            data-row-chrome=""
-            type="button"
-            aria-label={onChooseChannel ? `移动 ${name} 到通道` : `拖动 ${name}`}
-            aria-haspopup={onChooseChannel ? "dialog" : undefined}
-            title={onChooseChannel ? "移动到通道" : "拖动"}
-            draggable
-            onDragStart={onDragStart}
-            onClick={(event) => { event.stopPropagation(); onChooseChannel?.(); }}
-            className="inline-flex size-7 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground hover:bg-accent active:cursor-grabbing pointer-coarse:size-10"
-          >
-            {onChooseChannel ? <ArrowRightLeft className="size-3.5" aria-hidden /> : <GripVertical className="size-3.5" aria-hidden />}
-          </button>
-        ) : (
-          <span className="w-7 shrink-0" aria-hidden />
-        )}
-        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-          {itemNumber}
-        </span>
+      <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+        {itemNumber}
       </span>
       <div className="min-w-0 flex-1 py-1">
         <div className="truncate text-body-sm text-foreground">{name}</div>
@@ -227,6 +226,19 @@ export const ProgramSequenceRow = ({
           {durationLabel}
         </span>
       ) : null}
+      {draggable && onChooseChannel && (
+        <button
+          data-row-chrome=""
+          type="button"
+          aria-label={`移动 ${name} 到通道`}
+          aria-haspopup="dialog"
+          title="移动到通道"
+          onClick={(event) => { event.stopPropagation(); onChooseChannel(); }}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent pointer-coarse:size-10"
+        >
+          <ArrowRightLeft className="size-3.5" aria-hidden />
+        </button>
+      )}
       {onSaveNote && readNoteItem && (
         <button
           ref={noteButton}
@@ -285,7 +297,7 @@ export const ProgramSequenceRow = ({
 
   return (
     <>
-      {row}
+      <div className="flex">{row}{draggable && <TouchListScrollGutter />}</div>
       {editingNote && onSaveNote && readNoteItem && (
         <ProgramItemNoteDialog
           title={`动作备注 · ${noteLocation} · ${name}`}

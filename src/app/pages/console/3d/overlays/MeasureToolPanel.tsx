@@ -70,7 +70,7 @@ export const MeasureToolPanel = ({
           </>
         ) : (
           <span className="text-body-sm text-muted-foreground">
-            {state.rulers.length === 0 ? "按住左键拖动，画一条标尺" : "点标尺选中，拖端点修改"}
+            {state.rulers.length === 0 ? "在画布上拖动画标尺" : "点标尺选中，拖端点修改"}
           </span>
         )}
       </div>

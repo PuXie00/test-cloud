@@ -4,6 +4,7 @@ type Details = Record<PanelInput['type'], PanelInput> & {
   connectionchange: PanelStatus
   contextchange: { keyLocked: boolean; diagnostic: boolean }
   diagnosticinput: PanelInput
+  selectchange: boolean
 }
 type Listener<K extends keyof Details> = (event: CustomEvent<Details[K]>) => void
 const disabled: PanelStatus = { state: 'disabled', consoleId: '', session: 0 }
@@ -16,6 +17,7 @@ export class PanelEvents {
   private readonly lamps = new Map<string, PanelLamp>()
   private diagnostic = false
   private keyLocked = false
+  private selectInputFocused = false
   private testedLamp: number | null = null
   private pendingLights = false
 
@@ -51,6 +53,16 @@ export class PanelEvents {
     this.addEventListener('connectionchange', notify)
     return () => this.removeEventListener('connectionchange', notify)
   }
+  readonly isSelectHeld = () => this.held.has('Select')
+  readonly subscribeSelectHeld = (notify: () => void) => {
+    this.addEventListener('selectchange', notify)
+    return () => this.removeEventListener('selectchange', notify)
+  }
+  setSelectInputFocused(focused: boolean) {
+    this.selectInputFocused = focused
+    const held = this.held.get('Select')
+    if (!focused && held) this.releaseKey({ ...held, type: 'keyup', value: 0 })
+  }
   isHardwareEnabled() { return this.status.state !== 'disabled' }
   isKeyLocked() { return this.keyLocked }
 
@@ -60,9 +72,14 @@ export class PanelEvents {
 
   private releaseHeld() {
     for (const input of this.held.values()) {
-      this.emit('keyup', { ...input, type: 'keyup', value: 0 })
+      this.releaseKey({ ...input, type: 'keyup', value: 0 })
     }
-    this.held.clear()
+  }
+
+  private releaseKey(input: PanelInput) {
+    const wasHeld = this.held.delete(input.control)
+    if (wasHeld && input.control === 'Select') this.emit('selectchange', false)
+    if (wasHeld || input.control === 'KeyboardLock') this.emit('keyup', input)
   }
 
   private updateStatus(next: PanelStatus) {
@@ -96,14 +113,15 @@ export class PanelEvents {
     }
     if (this.diagnostic) return
     if (input.type === 'keyup') {
-      const wasHeld = this.held.delete(input.control)
-      if (wasHeld || input.control === 'KeyboardLock') this.emit(input.type, input)
+      this.releaseKey(input)
       return
     }
     if (this.keyLocked && !['StopAll', 'KeyboardLock'].includes(input.control)) return
     if (input.type === 'keydown' && input.control !== 'KeyboardLock') {
       if (this.held.has(input.control)) return
+      if (input.control === 'Select' && !this.selectInputFocused) return
       this.held.set(input.control, input)
+      if (input.control === 'Select') this.emit('selectchange', true)
     }
     this.emit(input.type, input)
   }

@@ -13,7 +13,7 @@ import { goTargetSummary, pendingGoEntries } from '@/app/pages/console/hooks/go-
 import { usePhysicalPlcSession } from '@/app/pages/console/hooks/plc-runtime-provider'
 import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/console-login-context'
 import { panel } from './panel-events'
-import { readPanelFocus, subscribePanelFocus, usePanelWindows } from './panel-focus'
+import { readPanelFocus, subscribePanelFocus, trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { editPanelField } from './panel-keypad'
 import { PanelDiagnostics, statusText } from './panel-diagnostics'
 
@@ -50,6 +50,9 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const windows = usePanelWindows()
   const { program, currentChapterId, setCurrentChapter } = useProgram()
   const available = isAuthenticated && !isLocked && !switchUserOpen
+  useEffect(() => {
+    if (available) return trackPanelSelectFocus(windows, focused => panel.setSelectInputFocused(focused))
+  }, [available, windows])
   const consumedStops = useRef(new Set<string>())
   const projectName = currentProject?.name
   const receiveStop = useCallback((request: NonNullable<PanelInput['stopRequest']>) => {

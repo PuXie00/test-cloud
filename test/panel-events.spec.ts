@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest'
 import { PanelEvents } from '../src/app/panel/panel-events'
+import { trackPanelSelectFocus } from '../src/app/panel/panel-focus'
+import { KeySnapshots } from '../shared/panel/mapping'
 import type { PanelApi, PanelInput, PanelStatus } from '../shared/panel/types'
 
 const online: PanelStatus = { state: 'online', consoleId: 'desk', session: 1, keyLocked: false }
@@ -18,10 +20,93 @@ function setup() {
   const bus = new PanelEvents(() => api)
   bus.connect()
   const key = (control: string, session = 1, diagnosticOnly = false) => input({ type:'keydown', control, value:1, consoleId:'desk', session, diagnosticOnly })
-  return { api, bus, status, key, resolve }
+  return { api, bus, status, key, resolve, input }
 }
 
 describe('console panel input and feedback', () => {
+  it('uses Select press/release edges from the panel protocol and ignores a key held at connect', () => {
+    const { bus, status, input } = setup()
+    status(online)
+    bus.setSelectInputFocused(true)
+    const frames = new KeySnapshots()
+    const levels: boolean[] = []
+    const unsubscribe = bus.subscribeSelectHeld(() => levels.push(bus.isSelectHeld()))
+    for (const level of [1, 1, 0, 1, 1, 0]) {
+      const bytes = new Uint8Array(256)
+      bytes[0] = 0x02
+      bytes[54] = level
+      for (const change of frames.accept(bytes)!) {
+        input({ ...change, session: online.session, consoleId: online.consoleId })
+      }
+    }
+    expect(levels).toEqual([true, false])
+    unsubscribe()
+  })
+
+  it('releases Select on lock, diagnostics, disconnect and session replacement', () => {
+    const { bus, status, key } = setup()
+    status(online)
+    bus.setSelectInputFocused(true)
+    const levels: boolean[] = []
+    bus.subscribeSelectHeld(() => levels.push(bus.isSelectHeld()))
+    key('Select', 0)
+    key('Select', 1, true)
+    key('Select')
+    key('KeyboardLock')
+    key('Select')
+    status(online)
+    key('Select')
+    bus.setDiagnostic(true)
+    key('Select')
+    bus.setDiagnostic(false)
+    key('Select')
+    status({ ...online, state: 'offline' })
+    key('Select')
+    status(online)
+    key('Select')
+    status({ ...online, session: 2 })
+    key('Select', 1)
+    expect(levels).toEqual([true, false, true, false, true, false, true, false])
+  })
+
+  it('keeps Select across console displays and clears it when the operator leaves the console', () => {
+    const { bus, status, key } = setup()
+    status(online)
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const other = frame.contentWindow!
+    let focused: Window | null = window
+    const windows: readonly Window[] = [window, other]
+    const focusSpies = windows.map(view => vi.spyOn(view.document, 'hasFocus').mockImplementation(() => focused === view))
+    vi.useFakeTimers()
+    const unsubscribe = trackPanelSelectFocus(windows, value => bus.setSelectInputFocused(value))
+    try {
+      key('Select')
+      expect(bus.isSelectHeld()).toBe(true)
+      focused = null
+      window.dispatchEvent(new Event('blur'))
+      focused = other
+      other.dispatchEvent(new Event('focus'))
+      vi.runOnlyPendingTimers()
+      expect(bus.isSelectHeld()).toBe(true)
+      focused = null
+      other.dispatchEvent(new Event('blur'))
+      vi.runOnlyPendingTimers()
+      expect(bus.isSelectHeld()).toBe(false)
+      key('Select')
+      focused = window
+      window.dispatchEvent(new Event('focus'))
+      expect(bus.isSelectHeld()).toBe(false)
+      key('Select')
+      expect(bus.isSelectHeld()).toBe(true)
+    } finally {
+      unsubscribe()
+      vi.useRealTimers()
+      focusSpies.forEach(spy => spy.mockRestore())
+      frame.remove()
+    }
+    expect(bus.isSelectHeld()).toBe(false)
+  })
+
   it('composes simultaneous lamp changes into one whole-panel write', async () => {
     const {bus,status,api} = setup()
     status(online)

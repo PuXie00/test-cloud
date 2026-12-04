@@ -1,4 +1,5 @@
 import { useRef } from "react";
+export { hasAdditiveSelectionModifier as isAdditiveClick } from "../../../hooks/selection-range";
 
 /** 按下后横向移动超过这个距离才算拖动，松手时不再当作一次单击 */
 export const DRAG_CLICK_THRESHOLD_PX = 3;
@@ -33,7 +34,3 @@ export const suppressNextClick = (view: Window) => {
   view.addEventListener("click", stop, { capture: true, once: true });
   view.setTimeout(() => view.removeEventListener("click", stop, { capture: true }), 0);
 };
-
-/** Ctrl/⌘ 单击是加选/减选 */
-export const isAdditiveClick = (event: Pick<MouseEvent, "ctrlKey" | "metaKey">): boolean =>
-  event.ctrlKey || event.metaKey;

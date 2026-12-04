@@ -48,10 +48,7 @@ export const DropIndicator = ({ position }: { position: DropPosition }) => {
 };
 
 export type DndRowProps = {
-  dragHandleProps: React.HTMLAttributes<HTMLButtonElement>;
-  /** 鼠标可拖动整行，触屏通过行尾把手拖动。 */
   rowDragListeners?: React.HTMLAttributes<HTMLDivElement>;
-  showDragHandle: boolean;
   dropIndicator: ReactNode;
   setRowElement: (el: HTMLDivElement | null) => void;
 };
@@ -77,7 +74,7 @@ const DndTreeRow = <T,>({
 }: DndTreeRowProps<T>) => {
   const dndId = toDndId(prefix, row.id);
 
-  const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({
+  const { listeners, setNodeRef: setDragRef, isDragging } = useDraggable({
     id: dndId,
     disabled: !draggable,
     data: {
@@ -88,7 +85,7 @@ const DndTreeRow = <T,>({
     } satisfies TreeDndDragData<T>,
   });
 
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
+  const { setNodeRef: setDropRef } = useDroppable({
     id: dndId,
     disabled: !droppable,
     data: {
@@ -106,11 +103,7 @@ const DndTreeRow = <T,>({
     [setDropRef],
   );
 
-  const showDrop =
-    isOver &&
-    dropHighlight &&
-    dropHighlight.overId === dndId &&
-    !isDragging;
+  const showDrop = dropHighlight?.overId === dndId && !isDragging;
 
   const dragListeners = draggable ? listeners : undefined;
 
@@ -121,9 +114,7 @@ const DndTreeRow = <T,>({
       style={{ minHeight: rowHeight }}
     >
       {children({
-        dragHandleProps: { ...attributes, ...dragListeners },
         rowDragListeners: dragListeners,
-        showDragHandle: draggable,
         dropIndicator: showDrop ? (
           <DropIndicator position={dropHighlight!.position} />
         ) : null,

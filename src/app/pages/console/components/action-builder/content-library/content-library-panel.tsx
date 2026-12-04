@@ -11,6 +11,8 @@ import { PanelHeader } from "@/app/components/ics/panel-header";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import { Button } from "@/app/components/ui/button";
 import { ProgramChannelSelector } from "../../program-panel/program-channel-selector";
+import { useTouchHtmlDrag } from "../../use-touch-html-drag";
+import { TouchListScrollGutter } from "@/app/components/ics/touch-list-scroll-gutter";
 import { groupProgramIndices } from "../../program-panel/program-utils";
 import { cn } from "@/app/components/ui/utils";
 import { useActionBuilder } from "../use-action-builder";
@@ -254,6 +256,7 @@ const AddToProgramDialog = ({ entry, programs, onClose, onInsert }: {
 };
 
 export const ContentLibraryPanel = ({ className }: { className?: string }) => {
+  const startTouchDrag = useTouchHtmlDrag();
   const view = useDisplayDocument().defaultView ?? window;
   const {
     sequences,
@@ -368,7 +371,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
       .join("，");
 
     return (
-      <div key={`${entry.kind}:${id}`} className="relative">
+      <div key={`${entry.kind}:${id}`} className="flex">
         <div
           role="button"
           tabIndex={0}
@@ -376,6 +379,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           aria-label={rowLabel}
           aria-pressed={selected}
           draggable={canProgram || canEdit}
+          onTouchStart={startTouchDrag}
           onDragStart={canProgram || canEdit ? handleRowDragStart(entry) : undefined}
           onClick={(event) => handleRowClick(entry, event)}
           onKeyDown={(event) => {
@@ -385,7 +389,8 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
             }
           }}
           className={cn(
-            "flex min-h-[44px] w-full cursor-pointer items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors",
+            "flex min-h-[44px] min-w-0 flex-1 cursor-pointer select-none items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors",
+            (canProgram || canEdit) && "touch-none",
             selected
               ? "border-l-primary bg-muted"
               : "border-l-transparent hover:bg-muted/30",
@@ -432,8 +437,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
             </p>
           </div>
         </div>
-
-
+        {(canProgram || canEdit) && <TouchListScrollGutter />}
       </div>
     );
   };
@@ -534,7 +538,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         ]}
       >
         <div
-          className="custom-scrollbar min-h-0 flex-1 overflow-y-auto py-1 outline-none"
+          className="custom-scrollbar min-h-0 flex-1 touch-pan-y overflow-y-auto py-1 outline-none"
           role="listbox"
           onPointerDownCapture={rememberMenuTarget}
           aria-label="动作序列库列表"

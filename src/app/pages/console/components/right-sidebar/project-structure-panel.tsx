@@ -2,6 +2,7 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
+  pointerWithin,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -16,13 +17,13 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type HTMLAttributes,
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
-import { MultiSelectToggle } from "@/app/components/ics/multi-select-toggle";
 import { TabBar } from "@/app/components/ics/tab-bar";
-import { TreeView, resolveDropPosition } from "@/app/components/ics/tree";
+import { TreeView, resolveDropPosition, toDndId } from "@/app/components/ics/tree";
 import type { TreeDropArgs, TreeDropHighlight, TreeDndDragData } from "@/app/components/ics/tree";
 import {
   ContextMenuContent,
@@ -30,7 +31,7 @@ import {
   ContextMenuSeparator,
 } from "@/app/components/ui/context-menu";
 import { cn } from "@/app/components/ui/utils";
-import { writeMotorHoistDrag } from "@/app/pages/console/3d/motor-hoist-drop";
+import { dropMotorsAtPoint, writeMotorHoistDrag } from "@/app/pages/console/3d/motor-hoist-drop";
 import {
   discoveredAxesThrough,
   toScannedAxes,
@@ -78,6 +79,7 @@ import {
   type StructureTreeNode,
 } from "./project-structure-tree-data";
 import { PropertySection } from "./property-panel";
+import { trackStructureDragPointer } from "./structure-drag-pointer";
 
 const iconBtn =
   "inline-flex h-7 w-7 items-center justify-center rounded-sm border border-border text-muted-foreground hover:bg-accent hover:text-foreground";
@@ -100,6 +102,9 @@ const STATUS_TEXT_CLASS: Record<PlcTreeStatusTone, string> = {
 const BUS_NOS = [0, 1] as const;
 
 type StructurePanelNode = PendingCoNode | StructureTreeNode;
+
+const objectDropTarget = { "data-structure-drop-target": "object" } as HTMLAttributes<HTMLDivElement>;
+const plcDropTarget = { "data-structure-drop-target": "plc" } as HTMLAttributes<HTMLDivElement>;
 
 const isPendingCo = (node: unknown): node is PendingCoNode =>
   typeof node === "object" && node !== null && "kind" in node && node.kind === "pending-co";
@@ -154,7 +159,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     clearSelection,
   } = useSelection();
   const [structureView, setStructureView] = useState<StructureViewId>("all");
-  const [multiSelect, setMultiSelect] = useState(false);
   const masterScan = useMasterScan({ canAdd: canEdit });
   const [plcAddOpen, setPlcAddOpen] = useState(false);
   const [motorAddPlcId, setMotorAddPlcId] = useState<number | null>(null);
@@ -174,11 +178,8 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   const [deleteImpact, setDeleteImpact] = useState<DeleteImpact | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const pendingDeleteRef = useRef<DeleteTarget | null>(null);
-  const dropHighlightRef = useRef<TreeDropHighlight>(null);
-
-  useEffect(() => {
-    dropHighlightRef.current = dropHighlight;
-  }, [dropHighlight]);
+  const dragPointerRef = useRef<ReturnType<typeof trackStructureDragPointer> | null>(null);
+  useEffect(() => () => dragPointerRef.current?.stop(), []);
 
   useEffect(() => {
     const seen = autoExpandedPlcIdsRef.current;
@@ -604,17 +605,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     [mountDragIds, objects, showMountTree],
   );
 
-  const handleCanDrop = useCallback(
-    (args: TreeDropArgs<StructurePanelNode>) => {
-      const { dragNode, dropNode, dropPosition } = args;
-      if (isPendingCo(dragNode) && isPlcNode(dropNode) && dropPosition === "inside") {
-        return true;
-      }
-      return resolveObjectDropParent(args) !== undefined;
-    },
-    [resolveObjectDropParent],
-  );
-
   const handleDrop = useCallback(
     (args: TreeDropArgs<StructurePanelNode>) => {
       const { dragNode, dropNode, dropPosition } = args;
@@ -637,91 +627,94 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     [mountDragIds, mountObjects, resolveObjectDropParent, setTreeFocus],
   );
 
+  const motorDragIds = useCallback(
+    (id: number) => multiSelectedMotorIds.includes(id) ? multiSelectedMotorIds : [id],
+    [multiSelectedMotorIds],
+  );
+
   const getMotorRowProps = useCallback(
     (node: StructureTreeNode) => {
       if (node.kind !== "motor" || !canEdit) return undefined;
       return {
         draggable: true,
+        // 手指由整行的指针传感器接管；鼠标保留原生拖放的数据载荷。
+        onPointerDownCapture: (event: React.PointerEvent<HTMLDivElement>) => {
+          event.currentTarget.draggable = event.pointerType !== "touch" &&
+            !(event.target as Element).closest("button,input");
+        },
         onDragStart: (event: DragEvent<HTMLDivElement>) => {
-          const motorIds =
-            multiSelectedMotorIds.length > 0 &&
-            multiSelectedMotorIds.includes(node.motor.id)
-              ? multiSelectedMotorIds
-              : [node.motor.id];
-          writeMotorHoistDrag(event.dataTransfer, motorIds.map(String));
+          writeMotorHoistDrag(event.dataTransfer, motorDragIds(node.motor.id).map(String));
         },
       };
     },
-    [canEdit, multiSelectedMotorIds],
+    [canEdit, motorDragIds],
   );
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const data = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
+    const doc = treeScrollRef.current?.ownerDocument;
+    dragPointerRef.current?.stop();
+    dragPointerRef.current = doc ? trackStructureDragPointer(doc, event.activatorEvent as PointerEvent) : null;
     setActiveDragNode(data?.node ?? null);
   }, []);
 
-  const handleDragMove = useCallback(
-    (event: DragMoveEvent) => {
-      if (!event.over) {
-        setDropHighlight(null);
-        return;
-      }
-      const dragData = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
-      const overData = event.over.data.current as TreeDndDragData<StructurePanelNode> | undefined;
-      if (!dragData || !overData) {
-        setDropHighlight(null);
-        return;
-      }
-
-      const activeRect = event.active.rect.current.translated ?? event.active.rect.current.initial;
-      if (!activeRect) {
-        setDropHighlight(null);
-        return;
-      }
-      const position = resolveDropPosition(
-        activeRect.top + activeRect.height / 2,
-        event.over.rect.top,
-        event.over.rect.height,
-      );
-
-      const args: TreeDropArgs<StructurePanelNode> = {
-        dragNode: dragData.node,
-        dropNode: overData.node,
-        dropPosition: position,
+  const resolveDragTarget = (
+    event: DragMoveEvent | DragEndEvent,
+    point: { x: number; y: number } | null | undefined,
+  ) => {
+    const panel = treeScrollRef.current;
+    const data = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
+    if (!canEdit || !panel || !point || !isPendingCo(data?.node)) return null;
+    const dragNode = data.node;
+    const hit = panel.ownerDocument.elementFromPoint(point.x, point.y);
+    const row = hit?.closest<HTMLElement>("[data-structure-drop-target]");
+    if (!row || !panel.contains(row)) return null;
+    const id = Number(row.dataset.treeId);
+    const rect = row.getBoundingClientRect();
+    const dropPosition = resolveDropPosition(point.y, rect.top, rect.height);
+    if (row.dataset.structureDropTarget === "plc") {
+      if (structureView !== "all" || dropPosition !== "inside") return null;
+      if (!pendingObjects.some((item) => item.id === dragNode.object.id)) return null;
+      const plc = plcs.find((item) => item.id === id);
+      if (!plc) return null;
+      return {
+        args: { dragNode, dropNode: { kind: "plc" as const, plc }, dropPosition },
+        overId: toDndId("plc-tree", String(id)),
       };
+    }
+    if (id === dragNode.object.id) return null;
+    const object = objects.find((item) => item.id === id);
+    if (!object || !objects.some((item) => item.id === dragNode.object.id)) return null;
+    const args = { dragNode, dropNode: { kind: "pending-co" as const, object }, dropPosition };
+    if (resolveObjectDropParent(args) === undefined) return null;
+    return { args, overId: toDndId("pending-co", String(id)) };
+  };
 
-      if (!handleCanDrop(args)) {
-        setDropHighlight(null);
-        return;
-      }
-
-      setDropHighlight({ overId: String(event.over.id), position });
-    },
-    [handleCanDrop],
-  );
-
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const highlight = dropHighlightRef.current;
-      const dragData = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
-      const overData = event.over?.data.current as TreeDndDragData<StructurePanelNode> | undefined;
-      if (highlight && highlight.overId === String(event.over?.id) && dragData && overData) {
-        handleDrop({
-          dragNode: dragData.node,
-          dropNode: overData.node,
-          dropPosition: highlight.position,
-        });
-      }
-      setDropHighlight(null);
-      setActiveDragNode(null);
-    },
-    [handleDrop],
-  );
+  const handleDragMove = (event: DragMoveEvent) => {
+    const target = resolveDragTarget(event, dragPointerRef.current?.point());
+    setDropHighlight(target ? { overId: target.overId, position: target.args.dropPosition } : null);
+  };
 
   const handleDragCancel = useCallback(() => {
+    dragPointerRef.current?.stop();
+    dragPointerRef.current = null;
     setDropHighlight(null);
     setActiveDragNode(null);
   }, []);
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const point = dragPointerRef.current?.releasePoint();
+    handleDragCancel();
+    if (!canEdit || !point) return;
+    const node = (event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined)?.node;
+    if (isMotorNode(node)) {
+      const doc = treeScrollRef.current?.ownerDocument;
+      if (doc) dropMotorsAtPoint(doc, point.x, point.y, motorDragIds(node.motor.id));
+      return;
+    }
+    const target = resolveDragTarget(event, point);
+    if (target) handleDrop(target.args);
+  };
 
   const renderDragOverlayLabel = (node: StructurePanelNode) => {
     if (isPendingCo(node)) return node.object.name;
@@ -982,11 +975,8 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     );
   };
 
-  const selectionMode = (event: MouseEvent | KeyboardEvent) =>
-    resolveSelectionMode(event, multiSelect && event.type !== "contextmenu");
-
   const handleObjectSelect = (id: number, event: MouseEvent | KeyboardEvent) => {
-    const mode = selectionMode(event);
+    const mode = resolveSelectionMode(event);
     if (mode === "replace") {
       select(id);
       setTreeFocus({ kind: "controlled-object", id });
@@ -1029,7 +1019,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return;
     }
     // motor — 单击选中（再点不取消）；未连接限制仅在调试 Tab
-    const motorMode = selectionMode(event);
+    const motorMode = resolveSelectionMode(event);
     if (motorMode === "toggle") {
       const ids = toggleSelectionId(multiSelectedMotorIds, node.motor.id);
       replaceMotorSelection(ids);
@@ -1056,13 +1046,10 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         ref={treeScrollRef}
         className={cn("custom-scrollbar flex min-h-0 shrink-0 flex-col overflow-y-auto bg-card", treeOnly ? "w-full" : "w-[280px]")}
       >
-        <div className="flex shrink-0 items-center gap-1 pr-1">
-          <TabBar tabs={STRUCTURE_VIEW_TABS} active={structureView} onChange={setStructureView}
-            variant="underline" className="min-w-0 flex-1" />
-          <MultiSelectToggle active={multiSelect} onChange={setMultiSelect} label="工程结构多选" />
-        </div>
+        <TabBar tabs={STRUCTURE_VIEW_TABS} active={structureView} onChange={setStructureView} />
         <DndContext
           sensors={sensors}
+          collisionDetection={pointerWithin}
           onDragStart={handleDragStart}
           onDragMove={handleDragMove}
           onDragEnd={handleDragEnd}
@@ -1102,6 +1089,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                     </ContextMenuContent>
                   ) : undefined}
                   dndIdPrefix="pending-co"
+                  getRowProps={() => objectDropTarget}
                   dndContext="none"
                   draggable={canEdit}
                   droppable={canEdit && showMountTree}
@@ -1180,9 +1168,10 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                 renderIcon={renderStructureIcon}
                 renderExtra={renderStructureExtra}
                 renderContextMenu={canEdit ? renderStructureContextMenu : undefined}
-                getRowProps={getMotorRowProps}
+                getRowProps={(node) => isPlcNode(node) ? plcDropTarget : getMotorRowProps(node)}
                 dndIdPrefix="plc-tree"
                 dndContext="none"
+                draggable={canEdit && isMotorNode}
                 droppable={(node) => canEdit && structureView === "all" && node.kind === "plc"}
                 dropHighlight={dropHighlight}
                 aria-label="主控结构"
@@ -1191,7 +1180,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
           ) : null}
           {/* 点树下面的空白处取消选择 */}
           <div className="min-h-12 flex-1" aria-hidden onClick={clearTreeSelection} />
-          <DragOverlay dropAnimation={null}>
+          <DragOverlay dropAnimation={null} style={{ pointerEvents: "none" }}>
             {activeDragNode ? (
               <div className="flex items-center gap-2 rounded-md bg-card px-3 py-2 opacity-90 shadow-lg">
                 {renderDragOverlayIcon(activeDragNode)}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { panel } from "@/app/panel/panel-events";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { TIMELINE_PAD_LEFT } from "./timeline-data";
 import { TimelineEditor } from "./timeline-editor";
@@ -62,22 +63,60 @@ describe("timeline object list", () => {
     expect(onObjectClick).toHaveBeenCalledWith(7, expect.objectContaining({ ctrlKey: true }), [7, 8]);
   });
 
-  it("adds non-adjacent poses and object rows with the on-screen multi-select toggle", () => {
+  it.each(["ctrlKey", "metaKey"] as const)("adds non-adjacent poses and object rows with %s, and replaces them on a plain tap", (modifier) => {
     const onSelectionChange = vi.fn();
     const onObjectClick = vi.fn();
     render(<TimelineEditor {...createTimelineProps(sequence, onSelectionChange)}
       selection={{ kind: "block", blockId: "a1" }} onObjectClick={onObjectClick} />);
-    const toggle = screen.getByRole("button", { name: "时间轴多选" });
     const pose = screen.getByRole("button", { name: /位姿 b1/ });
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(pose);
+    expect(screen.queryByRole("button", { name: "时间轴多选" })).toBeNull();
+    fireEvent.click(pose, { [modifier]: true });
     expect(onSelectionChange).toHaveBeenLastCalledWith({ kind: "multi-block", blockIds: ["a1", "b1"] }, "add");
-    fireEvent.click(screen.getByRole("button", { name: "模型 8" }));
-    expect(onObjectClick).toHaveBeenCalledWith(8, expect.objectContaining({ ctrlKey: true }), [7, 8]);
-    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "模型 8" }), { [modifier]: true });
+    expect(onObjectClick).toHaveBeenCalledWith(8, expect.objectContaining({ [modifier]: true }), [7, 8]);
     fireEvent.click(pose);
     expect(onSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "b1" }, "replace");
+  });
+
+  it("reserves a vertical touch drag for a marquee only while a modifier is held in this window", () => {
+    render(<TimelineEditor {...createTimelineProps(sequence)} />);
+    const tracks = screen.getByTestId("timeline-tracks");
+    expect(tracks.classList.contains("touch-pan-y")).toBe(true);
+    fireEvent.keyDown(window, { key: "Control", ctrlKey: true });
+    expect(tracks.classList.contains("touch-none")).toBe(true);
+    fireEvent.keyUp(window, { key: "Control" });
+    expect(tracks.classList.contains("touch-pan-y")).toBe(true);
+    fireEvent.keyDown(window, { key: "Shift", shiftKey: true });
+    expect(tracks.classList.contains("touch-none")).toBe(true);
+    fireEvent.blur(window);
+    expect(tracks.classList.contains("touch-pan-y")).toBe(true);
+  });
+
+  it("adds a touched pose or boxed track row with the physical Select key and no browser modifiers", () => {
+    const held = vi.spyOn(panel, "isSelectHeld").mockReturnValue(true);
+    try {
+      const props = createTimelineProps(sequence);
+      const editor = <TimelineEditor {...props} selection={{ kind: "block", blockId: "a2" }} />;
+      const { rerender } = render(editor);
+      fireEvent.click(screen.getByRole("button", { name: /位姿 a1/ }));
+      expect(props.onSelectionChange).toHaveBeenLastCalledWith({ kind: "multi-block", blockIds: ["a2", "a1"] }, "add");
+      const tracks = screen.getByTestId("timeline-tracks");
+      expect(tracks.classList.contains("touch-none")).toBe(true);
+      mockRect(screen.getByTestId("timeline-scroll"), { left: 0, top: 0, width: 800, height: 200 });
+      mockRect(tracks, { left: TIMELINE_PAD_LEFT, top: 32, width: 800, height: 160 });
+      const finger = { pointerType: "touch", pointerId: 4, button: 0, isPrimary: true };
+      fireEvent.pointerDown(tracks, { ...finger, clientX: 185, clientY: 72 });
+      fireEvent.pointerMove(window, { ...finger, clientX: 235, clientY: 84 });
+      fireEvent.pointerUp(window, { ...finger, clientX: 235, clientY: 84 });
+      expect(props.onSelectionChange).toHaveBeenLastCalledWith({ kind: "multi-block", blockIds: ["a2", "b1"] }, "add");
+      held.mockReturnValue(false);
+      rerender(<TimelineEditor {...props} selection={{ kind: "block", blockId: "a2" }} />);
+      expect(tracks.classList.contains("touch-pan-y")).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: /位姿 a1/ }));
+      expect(props.onSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "a1" }, "replace");
+    } finally {
+      held.mockRestore();
+    }
   });
 
   it("discards a cancelled touch marquee before the next tap", () => {

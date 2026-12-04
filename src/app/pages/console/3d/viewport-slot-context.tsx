@@ -25,6 +25,7 @@ import { useConfirmedBinding } from "../hooks/use-confirmed-binding";
 import { useSetupEditState } from "../hooks/axis-motion";
 import { collectUsedSetupEntityIds, SETUP_ENTITY_ID_MAX, toSetupEntityIdSource } from "../hooks/setup-entity-id";
 import { useProjectStore } from "../hooks/use-project-store";
+import { hasAdditiveSelectionModifier } from "../hooks/selection-range";
 import { useSelection } from "../hooks/use-selection";
 import { useViz3DContext } from "./Viz3DProvider";
 import { toast } from "sonner";
@@ -38,6 +39,7 @@ import {
 import {
   isMotorHoistDrag,
   readMotorHoistDrag,
+  registerMotorHoistDropTarget,
 } from "./motor-hoist-drop";
 import { DeleteImpactDialog } from "../components/right-sidebar/delete-impact-dialog";
 import { BoxSelectOverlay } from "./overlays/BoxSelectOverlay";
@@ -77,7 +79,7 @@ type DragState = {
   startOffsetY: number;
   pointerId: number;
   additive: boolean;
-  /** Ctrl / ⌘ 点选时切换模型的选中状态 */
+  /** Ctrl / ⌘ 或面板 Select 点选时切换选中状态。 */
   toggle: boolean;
   /** Alt 点选时仅取消目标的选中状态。 */
   deselect: boolean;
@@ -472,7 +474,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       startOffsetY: event.nativeEvent.offsetY,
       pointerId: event.pointerId,
       additive: event.shiftKey,
-      toggle: event.ctrlKey || event.metaKey,
+      toggle: hasAdditiveSelectionModifier(event),
       deselect: event.altKey,
       cellId: engine.getCellIdAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY),
     };
@@ -658,20 +660,23 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     clearDrag();
   };
 
+  const canEditStage = buildMode && !setupEditState.readOnly;
+
   const handleDragOver = useCallback(
     (event: ReactDragEvent<HTMLCanvasElement>) => {
+      if (!canEditStage) return;
       if (isMotorHoistDrag(event.dataTransfer)) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "link";
         return;
       }
-      if (!buildMode || !isShapePresetDrag(event.dataTransfer)) {
+      if (!isShapePresetDrag(event.dataTransfer)) {
         return;
       }
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
     },
-    [buildMode],
+    [canEditStage],
   );
 
   const bindDroppedMotors = useCallback(
@@ -691,24 +696,32 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     [clearSelection, confirmBindMotorsFromAxis, setTreeFocus],
   );
 
+  const dropMotors = useCallback((offsetX: number, offsetY: number, motorIds: readonly number[]) => {
+    if (!canEditStage) return;
+    const pick = engine.peekPickAt(offsetX, offsetY);
+    if (pick?.kind !== "hoist-axis") {
+      toast.warning("请拖到吊点上以绑定电机");
+      return;
+    }
+    void bindDroppedMotors(Number(pick.objectId), pick.axisKey, motorIds);
+  }, [bindDroppedMotors, canEditStage, engine]);
+
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (canvas && canEditStage) return registerMotorHoistDropTarget(canvas, dropMotors);
+  }, [canEditStage, dropMotors]);
+
   const handleDrop = useCallback(
     (event: ReactDragEvent<HTMLCanvasElement>) => {
+      if (!canEditStage) return;
       const motorIds = readMotorHoistDrag(event.dataTransfer);
       if (motorIds) {
         event.preventDefault();
         event.stopPropagation();
-        const pick = engine.peekPickAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
-        if (pick?.kind !== "hoist-axis") {
-          toast.warning("请拖到吊点上以绑定电机");
-          return;
-        }
-        void bindDroppedMotors(Number(pick.objectId), pick.axisKey, motorIds.map(Number));
+        dropMotors(event.nativeEvent.offsetX, event.nativeEvent.offsetY, motorIds.map(Number));
         return;
       }
 
-      if (!buildMode) {
-        return;
-      }
       const shapeId = readShapePresetDrag(event.dataTransfer);
       if (!shapeId) {
         return;
@@ -716,7 +729,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       event.preventDefault();
       event.stopPropagation();
 
-      const ground = engine.pickGroundAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
+      const rect = event.currentTarget.getBoundingClientRect();
+      const ground = engine.pickGroundAt(event.clientX - rect.left, event.clientY - rect.top);
       const obj = addObjectFromShape(shapeId, {
         x: ground ? mToMm(ground.x) : 0,
         y: placementYForShape(shapeId),
@@ -726,7 +740,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         replaceSelection([obj.id]);
       }
     },
-    [addObjectFromShape, bindDroppedMotors, buildMode, engine, replaceSelection],
+    [addObjectFromShape, canEditStage, dropMotors, engine, replaceSelection],
   );
 
   const handleCanvasDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {

@@ -535,7 +535,7 @@ export type TimelineCurvesProps = {
   onBackgroundClick: (clientX: number) => void;
   /** 在游标附近按下（没按在关键帧上）：交给编辑区拖游标 */
   onPlayheadPress?: (event: PointerEvent<SVGSVGElement>) => void;
-  onMarquee: (blockIds: string[]) => void;
+  onMarquee: (blockIds: string[], additive: boolean) => void;
   /** 上下拖位姿的值（只在位置图）：value 是被拖的关键帧现在要去的值 */
   onKeyDrag?: (curve: AxisCurve, key: CurveKey, value: number) => void;
   onKeyDragEnd?: () => void;
@@ -696,7 +696,7 @@ export const TimelineCurves = ({
           ids.add(point.blockId);
         }
       }
-      onMarquee([...ids]);
+      onMarquee([...ids], additive);
     };
     followDragPointer(view, event.pointerId, handleMove, handleUp, () => setMarquee(null));
   };

@@ -1,3 +1,5 @@
+import { panel } from "@/app/panel/panel-events";
+
 export type SelectionMode = "replace" | "toggle" | "range";
 
 type ModifierKeys = {
@@ -6,10 +8,13 @@ type ModifierKeys = {
   metaKey?: boolean;
 };
 
-/** Shift wins over Ctrl/Meta (matches timeline action-block). */
-export const resolveSelectionMode = (event: ModifierKeys, multiSelect = false): SelectionMode => {
+export const hasAdditiveSelectionModifier = (event: ModifierKeys): boolean =>
+  Boolean(event.ctrlKey || event.metaKey || panel.isSelectHeld());
+
+/** Shift range selection takes precedence over additive selection. */
+export const resolveSelectionMode = (event: ModifierKeys): SelectionMode => {
   if (event.shiftKey) return "range";
-  if (event.ctrlKey || event.metaKey || multiSelect) return "toggle";
+  if (hasAdditiveSelectionModifier(event)) return "toggle";
   return "replace";
 };
 

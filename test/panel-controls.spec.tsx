@@ -14,7 +14,7 @@ const context = vi.hoisted(() => ({
 }))
 const events = new EventTarget()
 vi.mock('../src/app/panel/panel-events', () => ({panel:{
-  getStatus:()=>context.status, subscribeStatus:()=>()=>{}, setLights:vi.fn(),
+  getStatus:()=>context.status, subscribeStatus:()=>()=>{}, setLights:vi.fn(), setSelectInputFocused:vi.fn(),
   addEventListener:(type:string,fn:EventListener)=>events.addEventListener(type,fn),
   removeEventListener:(type:string,fn:EventListener)=>events.removeEventListener(type,fn),
 }}))

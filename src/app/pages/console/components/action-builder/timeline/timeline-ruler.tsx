@@ -1,4 +1,3 @@
-import { MultiSelectToggle } from "@/app/components/ics/multi-select-toggle";
 import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { cn } from "@/app/components/ui/utils";
@@ -43,16 +42,11 @@ const tickColor = (kind: TimelineTick["kind"]): string => {
 export const TimelineRulerReadout = ({
   cursorMs,
   occupiedEndMs,
-  multiSelect,
-  onMultiSelectChange,
 }: {
   cursorMs: number;
   occupiedEndMs: number;
-  multiSelect: boolean;
-  onMultiSelectChange: (active: boolean) => void;
 }) => (
-  <div className="flex h-8 shrink-0 items-center justify-between any-pointer-coarse:h-10 bg-muted px-2">
-    <MultiSelectToggle active={multiSelect} onChange={onMultiSelectChange} label="时间轴多选" />
+  <div className="flex h-8 shrink-0 items-center justify-end bg-muted px-2 any-pointer-coarse:h-10">
     <span className="font-mono text-mono-sm tabular-nums text-muted-foreground">
       {formatTime(cursorMs)}
       <span className="text-muted-foreground/50"> / </span>

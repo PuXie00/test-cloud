@@ -96,7 +96,7 @@ const AuthoredChapterSection = ({
       if (!source || source.chapterId !== chapter.id || source.programId !== programId) return;
       const from = items.findIndex((item) => item.entryId === source.entryId);
       if (from < 0) return;
-      onMove(chapter.id, from, index, dest, programId);
+      onMove(chapter.id, from, index, dest, programId, source.entryId);
     }
     setChannel(dest);
   };

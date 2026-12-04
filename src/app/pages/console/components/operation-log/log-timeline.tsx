@@ -46,7 +46,7 @@ export const markerVisual = (record: LogRecord): string => {
   }
 };
 
-type DragState = { pointerX: number; view: TimeRange; moved: boolean; mode: "pan" | "scrub" };
+type DragState = { pointerId: number; pointerX: number; view: TimeRange; moved: boolean; mode: "pan" | "scrub" };
 
 type LogTimelineProps = {
   records: LogRecord[];
@@ -137,15 +137,15 @@ export const LogTimeline = ({
   const percent = (t: number) => `${timeToRatio(view, t) * 100}%`;
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>, mode: DragState["mode"]) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || dragRef.current) return;
     if ((event.target as HTMLElement).closest("[data-marker]")) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    dragRef.current = { pointerX: event.clientX, view, moved: false, mode };
+    dragRef.current = { pointerId: event.pointerId, pointerX: event.clientX, view, moved: false, mode };
     if (mode === "scrub") onCursorChange(timeAt(event.clientX));
   };
   const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.pointerX;
     if (!drag.moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
     drag.moved = true;
@@ -158,8 +158,13 @@ export const LogTimeline = ({
   };
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    if (drag?.mode === "pan" && !drag.moved) onCursorChange(timeAt(event.clientX));
+    if (drag.mode === "pan" && !drag.moved) onCursorChange(timeAt(event.clientX));
+  };
+
+  const cancelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
   };
 
   const cursorInView = cursor != null && cursor >= view.start && cursor <= view.end ? cursor : null;
@@ -222,9 +227,8 @@ export const LogTimeline = ({
             onPointerDown={(event) => startDrag(event, "pan")}
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
-            onPointerCancel={() => {
-              dragRef.current = null;
-            }}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
           >
             {highlight && (
               <div
@@ -308,9 +312,8 @@ export const LogTimeline = ({
             onPointerDown={(event) => startDrag(event, "scrub")}
             onPointerMove={moveDrag}
             onPointerUp={endDrag}
-            onPointerCancel={() => {
-              dragRef.current = null;
-            }}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
             role="slider"
             aria-label="游标时刻"
             aria-valuemin={view.start}
