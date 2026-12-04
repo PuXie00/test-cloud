@@ -5,7 +5,6 @@ import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ModelPose, PoseBlock } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { PoseFormationEvent } from "@/app/viz3d/pose-handles/pose-formation";
 import {
   poseHandleAxisOf,
@@ -21,10 +20,7 @@ import {
   type PoseHandleEditTarget,
 } from "../components/action-builder/pose-handle-targets";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
-import {
-  formatVirtualAxisCompact,
-  getVirtualAxisMeta,
-} from "../components/action-builder/virtual-axis-display";
+import { getVirtualAxisMeta } from "../components/action-builder/virtual-axis-display";
 import { useGoReady } from "../hooks/go-ready-provider";
 import { useConsoleMode } from "../hooks/use-console-mode";
 import { useConsoleNav } from "../hooks/use-console-nav";
@@ -70,7 +66,6 @@ export const Viz3DPoseHandleSync = () => {
   } = builder;
   const { can } = usePermissions();
   const canEdit = can("action.edit");
-  const display = useSessionDisplayLengthUnit();
   const shown = useActionPreviewPoses();
   const { state: goState } = useGoReady();
 
@@ -160,8 +155,6 @@ export const Viz3DPoseHandleSync = () => {
         live: getLivePose(target.objectId),
       });
       const controlType = object?.controlType;
-      const format = (axis: VirtualAxisId, value: number) =>
-        formatVirtualAxisCompact(axis, value, display, undefined, controlType);
       const axisLabels: Partial<Record<VirtualAxisId, string>> = {};
       for (const kind of target.kinds) {
         const axis = poseHandleAxisOf(kind);
@@ -175,11 +168,9 @@ export const Viz3DPoseHandleSync = () => {
         ranges: object?.rangeByAxis,
         onShadow: start.onShadow,
         blockedReason: target.blockedReason,
-        describe: (axis, value, delta) =>
-          `${getVirtualAxisMeta(axis, controlType).label} ${format(axis, value)} ${delta < 0 ? "−" : "+"}${format(axis, Math.abs(delta))}`,
       };
     });
-  }, [editTargets, sequence, resolved, liveMode, shadowEntryFor, shown, getLivePose, getTimelineObject, display, engine]);
+  }, [editTargets, sequence, resolved, liveMode, shadowEntryFor, shown, getLivePose, getTimelineObject, engine]);
 
   const visibleTargets = manualGoRoute ? manual.targets : engineTargets;
   useEffect(() => {

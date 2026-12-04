@@ -152,7 +152,8 @@ describe("PoseHandleController", () => {
     expect(drag.updates[1].values.v1).toBeCloseTo(500, 0);
 
     controller.render();
-    expect(slot.querySelector('[data-testid="pose-handle-value"]')?.textContent).toContain("v1 300.0 (+300.0)");
+    expect(slot.querySelector('[data-testid="pose-handle-value"]')).toBeNull();
+    expect(slot.querySelector<HTMLElement>('[data-testid="pose-handle-limit"]')?.style.display).toBe("none");
 
     expect(controller.pointerUp(1)).toBe(true);
     expect(host.onDragEnd).toHaveBeenCalledWith({ cancelled: false });
@@ -196,9 +197,9 @@ describe("PoseHandleController", () => {
     controller.pointerDown(arrow, 1);
     controller.pointerMove({ x: arrow.x, y: arrow.y - 30 }, 1, false);
     controller.render();
-    const label = slot.querySelector('[data-testid="pose-handle-value"]');
-    expect(label?.textContent).toContain("v1 200.0 (+200.0)");
-    expect(label?.textContent).toContain("已到行程上限");
+    const label = slot.querySelector<HTMLElement>('[data-testid="pose-handle-limit"]');
+    expect(label?.style.display).toBe("block");
+    expect(label?.textContent).toBe("已到行程上限");
   });
 
   it("leaves clicks away from handles to box select", () => {

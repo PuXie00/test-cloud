@@ -114,17 +114,6 @@ type ActiveDrag = {
   frame: DragFrame | null;
 };
 
-const clampTo = (value: number, range?: { min: number; max: number }): number =>
-  range ? Math.min(range.max, Math.max(range.min, value)) : value;
-
-const formatPlain = (value: number): string => {
-  const text = value.toFixed(1);
-  return /^-0(\.0*)?$/.test(text) ? text.slice(1) : text;
-};
-
-const defaultDescribe = (axis: VirtualAxisId, value: number, delta: number): string =>
-  `${axis} ${formatPlain(value)} (${delta >= 0 ? "+" : ""}${formatPlain(delta)})`;
-
 const rectContains = (rect: SlotRect, point: Pt): boolean =>
   point.x >= rect.left && point.x <= rect.left + rect.width && point.y >= rect.top && point.y <= rect.top + rect.height;
 
@@ -634,33 +623,13 @@ export class PoseHandleController {
     return { layout, state, atLimit: dragging ? this.limitOf(layout.objectId) : null };
   }
 
-  private dragLabelText(): { text: string; warning: boolean } | null {
-    const drag = this.drag;
-    const frame = drag?.frame;
-    if (!drag || !frame) return null;
-    const lead = drag.members[0]!;
-    const target = this.targetOf(drag.objectId);
-    const describe = target?.describe ?? defaultDescribe;
-    const requested = frame.updates.find((update) => update.objectId === drag.objectId)?.values ?? {};
-    const parts: string[] = [];
-    for (const axis of POSE_HANDLE_AXES[drag.kind]) {
-      const raw = requested[axis];
-      if (raw === undefined) continue;
-      const value = clampTo(raw, target?.ranges?.[axis] ?? lead.ranges?.[axis]);
-      parts.push(describe(axis, value, value - lead.input.values[axis]));
-    }
-    const limit = this.limitOf(drag.objectId);
-    if (limit) parts.push(limit === "max" ? "已到行程上限" : "已到行程下限");
-    return parts.length > 0 ? { text: parts.join("  "), warning: limit !== null } : null;
-  }
-
   private overlayDrag(cell: PoseHandleHostCell, layouts: readonly HandleLayout[]): OverlayDrag | null {
     const drag = this.drag;
     const frame = drag?.frame;
     if (!drag || !frame) return null;
     const key = poseHandleKey(drag.objectId, drag.kind);
     const leadLayout = layouts.find((layout) => layout.key === key);
-    const text = this.dragLabelText();
+    const limit = this.limitOf(drag.objectId);
     const project = (point: Parameters<CellProjector["project"]>[0]) => cell.projector.project(point);
 
     const snapLines = (frame.snap?.lines ?? []).flatMap(([a, b]) => {
@@ -684,7 +653,9 @@ export class PoseHandleController {
       sweep = projected.every((point): point is Pt => point !== null) ? projected : null;
     }
     return {
-      label: text && leadLayout ? { at: leadLayout.labelAt, ...text } : null,
+      limitLabel: limit && leadLayout
+        ? { at: leadLayout.labelAt, text: limit === "max" ? "已到行程上限" : "已到行程下限" }
+        : null,
       snapLines,
       snapLabel:
         frame.snap && snapAnchor ? { at: { x: snapAnchor.x + 8, y: snapAnchor.y - 12 }, text: frame.snap.label } : null,

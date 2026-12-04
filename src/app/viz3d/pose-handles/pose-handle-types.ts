@@ -43,9 +43,6 @@ export const poseHandleKindsFor = (
 
 export type PoseHandleAxisRange = { min: number; max: number };
 
-/** 拖动时手柄旁的数值：轴名、值、相对拖动开始的变化量 */
-export type PoseHandleDescribe = (axis: VirtualAxisId, value: number, delta: number) => string;
-
 /** 一台物体的手柄 */
 export type PoseHandleTarget = {
   /** 引擎里的物体 id */
@@ -61,7 +58,6 @@ export type PoseHandleTarget = {
   manualGo?: boolean;
   /** 拖不了的原因：手柄画成虚的，按下时提示 */
   blockedReason?: string | null;
-  describe?: PoseHandleDescribe;
   /** 手柄切换上各虚轴的名字（升降、摆动 X……）；没有时写「虚轴 n」 */
   axisLabels?: Partial<Record<VirtualAxisId, string>>;
 };

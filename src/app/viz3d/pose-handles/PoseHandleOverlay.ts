@@ -25,8 +25,8 @@ export type OverlayHandle = {
 };
 
 export type OverlayDrag = {
-  /** 拖动那台旁边的数值 */
-  label: { at: Pt; text: string; warning: boolean } | null;
+  /** 拖到行程限位时的提示 */
+  limitLabel: { at: Pt; text: string } | null;
   /** 吸附参考线（画布坐标）和说明 */
   snapLines: Pt[][];
   snapLabel: { at: Pt; text: string } | null;
@@ -71,7 +71,7 @@ type CellLayer = {
   sweep: SVGPathElement;
   snap: SVGPathElement;
   handles: Map<string, HandleElements>;
-  label: HTMLDivElement;
+  limitLabel: HTMLDivElement;
   snapLabel: HTMLDivElement;
   switcher: HTMLDivElement;
 };
@@ -162,9 +162,8 @@ export class PoseHandleOverlay implements Disposable {
     const drag = cell.drag;
     setAttr(layer.sweep, "d", drag?.sweep ? polylinePath(drag.sweep, offset, true) : "");
     setAttr(layer.snap, "d", drag ? drag.snapLines.map((line) => polylinePath(line, offset)).join(" ") : "");
-    const labelColor = drag?.label?.warning ? "var(--warning)" : "var(--foreground)";
-    this.renderLabel(layer.label, drag?.label ?? null, offset, cell.rect, labelColor);
-    this.renderLabel(layer.snapLabel, drag?.snapLabel ?? null, offset, cell.rect, "var(--warning)");
+    this.renderLabel(layer.limitLabel, drag?.limitLabel ?? null, offset, cell.rect);
+    this.renderLabel(layer.snapLabel, drag?.snapLabel ?? null, offset, cell.rect);
   }
 
   /** 手柄旁的虚轴切换：一格一个 div，按下标复用 */
@@ -200,7 +199,6 @@ export class PoseHandleOverlay implements Disposable {
     label: { at: Pt; text: string } | null,
     offset: Pt,
     rect: SlotRect,
-    color: string,
   ): void {
     if (!label) {
       setStyle(element, "display", "none");
@@ -215,7 +213,6 @@ export class PoseHandleOverlay implements Disposable {
     const top = Math.min(Math.max(label.at.y - offset.y, height / 2 + margin), rect.height - height / 2 - margin);
     setStyle(element, "left", px(Math.max(margin, left)));
     setStyle(element, "top", px(top));
-    setStyle(element, "color", color);
   }
 
   private renderHandle(layer: CellLayer, handle: OverlayHandle, offset: Pt): void {
@@ -276,19 +273,20 @@ export class PoseHandleOverlay implements Disposable {
     issueOutline.dataset.testid = "action-issue-outline";
     svg.append(issueOutline, sweep, snap);
 
-    const label = document.createElement("div");
-    Object.assign(label.style, LABEL_STYLE, { background: "var(--muted)", display: "none" });
-    label.dataset.testid = "pose-handle-value";
+    const labelStyle = { ...LABEL_STYLE, background: "var(--muted)", color: "var(--warning)", display: "none" };
+    const limitLabel = document.createElement("div");
+    Object.assign(limitLabel.style, labelStyle);
+    limitLabel.dataset.testid = "pose-handle-limit";
     const snapLabel = document.createElement("div");
-    Object.assign(snapLabel.style, LABEL_STYLE, { background: "var(--muted)", display: "none" });
+    Object.assign(snapLabel.style, labelStyle);
     snapLabel.dataset.testid = "pose-handle-snap";
 
     const switcher = document.createElement("div");
     switcher.dataset.testid = "pose-handle-switcher";
 
-    root.append(svg, label, snapLabel, switcher);
+    root.append(svg, limitLabel, snapLabel, switcher);
     this.root.appendChild(root);
-    const layer: CellLayer = { root, svg, issueOutline, sweep, snap, handles: new Map(), label, snapLabel, switcher };
+    const layer: CellLayer = { root, svg, issueOutline, sweep, snap, handles: new Map(), limitLabel, snapLabel, switcher };
     this.cells.set(id, layer);
     return layer;
   }

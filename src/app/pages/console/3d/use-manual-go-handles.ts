@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef } from "react";
-import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import type { Viz3DEngine } from "@/app/viz3d";
 import {
@@ -8,7 +7,7 @@ import {
   type PoseHandleTarget,
   type PoseHandleUpdate,
 } from "@/app/viz3d/pose-handles/pose-handle-types";
-import { formatVirtualAxisCompact, getVirtualAxisMeta } from "../components/action-builder/virtual-axis-display";
+import { getVirtualAxisMeta } from "../components/action-builder/virtual-axis-display";
 import {
   buildDimensionParticipants,
   type DimensionParticipant,
@@ -36,7 +35,6 @@ export const useManualGoHandles = (
   enabled: boolean,
   poseObjectIds?: readonly number[],
 ) => {
-  const display = useSessionDisplayLengthUnit();
   const { selectedId, multiSelectedIds } = useSelection();
   const { getById } = useControlledObjects();
   const { objects } = useProjectStore();
@@ -74,8 +72,6 @@ export const useManualGoHandles = (
         const axis = poseHandleAxisOf(kind);
         axisLabels[axis] = getVirtualAxisMeta(axis, controlType).label;
       }
-      const format = (axis: VirtualAxisId, value: number) =>
-        formatVirtualAxisCompact(axis, value, display, undefined, controlType);
       return [{
         objectId: engine.resolveObjectId(objectId) ?? objectId,
         kinds,
@@ -84,11 +80,9 @@ export const useManualGoHandles = (
         onShadow: true,
         manualGo: true,
         axisLabels,
-        describe: (axis, value, delta) =>
-          `${axisLabels[axis]} ${format(axis, value)} ${delta < 0 ? "−" : "+"}${format(axis, Math.abs(delta))}`,
       }];
     });
-  }, [available, poseObjectIds, participants, objects, draft, armed, engine, display]);
+  }, [available, poseObjectIds, participants, objects, draft, armed, engine]);
 
   const canContinue = (active: ManualDrag) => available && poseObjectIds === undefined &&
     active.participants.every(({ objectId }) =>
