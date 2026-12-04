@@ -59,6 +59,26 @@ describe("JogButton 按住时被拿掉也要停", () => {
     expect(onHoldEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("只在点动启动获准后停止", () => {
+    const { onHoldStart, onHoldEnd } = renderJog();
+    const button = screen.getByRole("button", { name: "点动正向" });
+    onHoldStart.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(true);
+
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+    expect(onHoldEnd).toHaveBeenCalledTimes(1);
+
+    fireEvent.pointerDown(button);
+    fireEvent.blur(window);
+    fireEvent.pointerUp(button);
+    expect(onHoldEnd).toHaveBeenCalledTimes(1);
+
+    fireEvent.pointerDown(button);
+    fireEvent.pointerCancel(button);
+    expect(onHoldStart).toHaveBeenCalledTimes(3);
+    expect(onHoldEnd).toHaveBeenCalledTimes(2);
+  });
+
   it("没按住时卸载不发停止", () => {
     const { onHoldEnd, view } = renderJog();
     view.unmount();

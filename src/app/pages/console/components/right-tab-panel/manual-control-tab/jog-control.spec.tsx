@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
+import { JOG_START_INTERVAL_MS } from "../../../hooks/jog-start-throttle";
 import { unionDimensions } from "./shared-dimensions";
 import { JogControl } from "./jog-control";
 
@@ -77,14 +78,22 @@ const renderJog = (dimensions: Dim[]) =>
 const jogButton = (name: "正向点动" | "负向点动", index: number) =>
   screen.getAllByRole("button", { name })[index] as HTMLButtonElement;
 
+let now = 0;
+
 beforeEach(() => {
+  now += JOG_START_INTERVAL_MS;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   hookState.selectedIds = [];
   hookState.snapshots = new Map();
   hookState.objects = [];
   hookState.sendJogModel.mockClear();
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe("JogControl 虚轴并集", () => {
   it("单选只显示该物体有的虚轴", () => {
@@ -128,6 +137,31 @@ describe("JogControl 点动指令", () => {
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 2, direction: 2 }),
     ]);
+  });
+
+  it("立即发送松开的停止指令，冷却期内的按下不补发点动或停止", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    renderJog(select([LIFT]));
+    const button = jogButton("正向点动", 0);
+
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
+
+    now += JOG_START_INTERVAL_MS / 2;
+    fireEvent.pointerDown(button);
+    now += JOG_START_INTERVAL_MS / 2;
+    vi.advanceTimersByTime(JOG_START_INTERVAL_MS);
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(3);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 1 })]);
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(4);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
   });
 
   it("所有物体都有的虚轴发给全部所选物体", () => {

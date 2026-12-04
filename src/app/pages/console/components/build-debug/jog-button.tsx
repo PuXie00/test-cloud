@@ -3,7 +3,7 @@ import { useDisplayDocument } from "@/app/display/display-document";
 import { cn } from "@/app/components/ui/utils";
 
 type JogButtonProps = {
-  onHoldStart: () => void;
+  onHoldStart: () => boolean | void;
   onHoldEnd: () => void;
   disabled?: boolean;
   ariaLabel: string;
@@ -32,7 +32,10 @@ export const JogButton = ({
     pointer.current = event.pointerId;
     holding.current = true;
     stopHeld.current = onHoldEnd;
-    onHoldStart();
+    if (onHoldStart() === false) {
+      holding.current = false;
+      pointer.current = undefined;
+    }
   };
 
   const handlePointerEnd = (event: PointerEvent) => {

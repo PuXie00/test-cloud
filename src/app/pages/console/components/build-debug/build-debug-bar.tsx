@@ -19,6 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/pop
 import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
+import { tryStartJog } from "../../hooks/jog-start-throttle";
 import { preloadMotorModelConfigs } from "@/app/pages/console/hooks/motor-config";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
@@ -617,6 +618,14 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
         ? [primaryMotorId]
         : [];
   const setPositionDisabled = setPositionTargetIds.length === 0;
+  const startJog = (direction: 1 | -1) => {
+    if (!tryStartJog()) return false;
+    void applyJogMotor(setPositionTargetIds, direction, limitRange).catch(() => {});
+    return true;
+  };
+  const stopJog = () => {
+    void applyJogMotor(setPositionTargetIds, 0, limitRange).catch(() => {});
+  };
   const [dynamicOps, setDynamicOps] = useState<DisplayOperation[]>([]);
 
   useEffect(() => {
@@ -993,12 +1002,8 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
           dataGuide="console-real-axis-jog"
           ariaLabel={limitRange ? "限位点动正向" : "点动正向"}
           disabled={setPositionDisabled}
-          onHoldStart={() => {
-            void applyJogMotor(setPositionTargetIds, 1, limitRange).catch(() => {});
-          }}
-          onHoldEnd={() => {
-            void applyJogMotor(setPositionTargetIds, 0, limitRange).catch(() => {});
-          }}
+          onHoldStart={() => startJog(1)}
+          onHoldEnd={stopJog}
         >
           
           {limitRange ? (
@@ -1010,12 +1015,8 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
         <JogButton
           ariaLabel={limitRange ? "限位点动反向" : "点动反向"}
           disabled={setPositionDisabled}
-          onHoldStart={() => {
-            void applyJogMotor(setPositionTargetIds, -1, limitRange).catch(() => {});
-          }}
-          onHoldEnd={() => {
-            void applyJogMotor(setPositionTargetIds, 0, limitRange).catch(() => {});
-          }}
+          onHoldStart={() => startJog(-1)}
+          onHoldEnd={stopJog}
         >
           {limitRange ? (
              <ArrowUpToLine className="h-4 w-4" aria-hidden />

@@ -22,6 +22,7 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { buildJogModelItems, sendJogModel } from "../../../hooks/manual-commands";
+import { tryStartJog } from "../../../hooks/jog-start-throttle";
 import { virtualAxisLabel } from "../../action-builder/virtual-axis-edit";
 import { dimensionAxis } from "./shared-dimensions";
 
@@ -179,13 +180,10 @@ export const JogControl = ({
       velocity: params.velocity,
       accelDecelTime: params.accelDecelTime,
     };
+    const items = buildJogModelItems({ ...snapshot, dir });
+    if (items.length === 0 || !tryStartJog()) return;
     jogHoldRef.current = snapshot;
-    void sendJogModel(
-      buildJogModelItems({
-        ...snapshot,
-        dir,
-      }),
-    );
+    void sendJogModel(items);
   };
 
   const handleJogStop = (dimKey: string, pointerId: number) => {
