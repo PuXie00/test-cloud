@@ -61,7 +61,7 @@ describe("PoseHandleController", () => {
     const controller = new PoseHandleController(host, new PoseHandleOverlay(slot));
     controller.setTargets(targets);
     controller.render();
-    // 升降箭头在顶面中心上方 26..84 px
+    // 指向升降箭杆
     const anchor = projector.project({ x: 0, y: 3.2, z: 0 })!;
     const arrow: Pt = { x: anchor.x, y: anchor.y - 50 };
     return { host, controller, arrow };
@@ -70,6 +70,23 @@ describe("PoseHandleController", () => {
   it("draws one handle per object", () => {
     setup([target("a"), target("r"), target("t")]);
     expect(handleKeys(slot)).toEqual(["a:lift", "r:yaw", "t:lift"]);
+  });
+
+  it("draws and clears the issue outline without adding a pick target", () => {
+    const { controller, host } = setup([]);
+    controller.setActionIssueOutlines([{ objectId: "a", values: { v1: 0 } }]);
+    controller.render();
+
+    const outline = slot.querySelector<SVGPathElement>("[data-testid='action-issue-outline']")!;
+    expect(outline.getAttribute("d")).toMatch(/^M.*L/);
+    expect(outline.getAttribute("stroke")).toBe("var(--destructive)");
+    expect(handleKeys(slot)).toEqual([]);
+    const corner = host.getCells()[0]!.projector.project({ x: -1, y: 2.8, z: -0.5 })!;
+    expect(controller.pointerDown(corner, 1)).toBe(false);
+
+    controller.setActionIssueOutlines([]);
+    controller.render();
+    expect(outline.getAttribute("d")).toBe("");
   });
 
   it("switches every object to the chosen axis, keeping the first handle where it has none", () => {
@@ -87,7 +104,7 @@ describe("PoseHandleController", () => {
   });
 
   it("lists the axes beside the handle and switches on click", () => {
-    const { controller } = setup([target("a"), target("t")]);
+    const { controller, host } = setup([target("a"), target("t")]);
     const chips = [...slot.querySelectorAll<HTMLDivElement>('[data-testid="pose-handle-switch"]')];
     expect(chips.map((chip) => [chip.textContent, chip.dataset.active])).toEqual([
       ["1 升降", "true"],
@@ -96,13 +113,17 @@ describe("PoseHandleController", () => {
     ]);
     // 切换条在画布坐标里：格子的 top 是 -400
     const chip = chips[1]!;
+    const handleX = host.getCells()[0]!.projector.project({ x: 2, y: 3.2, z: 0 })!.x;
+    const chipLeft = parseFloat(chip.style.left);
+    expect(handleX - (chipLeft + parseFloat(chip.style.width))).toBe(46);
     const point = {
-      x: parseFloat(chip.style.left) + parseFloat(chip.style.width) / 2,
+      x: chipLeft + parseFloat(chip.style.width) / 2,
       y: parseFloat(chip.style.top) - 400 + parseFloat(chip.style.height) / 2,
     };
     expect(controller.pointerDown(point, 1)).toBe(true);
     controller.pointerUp(1);
     controller.render();
+    expect(parseFloat(chip.style.left)).toBe(chipLeft);
     expect(handleKeys(slot)).toEqual(["a:lift", "t:tiltX"]);
   });
 

@@ -1,16 +1,14 @@
 import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import { attachmentFrameMatrix } from "../state/preview-path-points";
-import type { SceneObjectConfig, SlotRect, ViewportCellId, VirtualAxisId } from "../types";
+import type { SceneObjectConfig, SlotRect, ViewportCellId, VirtualAxisId, VirtualAxisValues } from "../types";
 import {
-  motionPathWorld,
+  BOX_EDGES,
+  boxCornersOf,
   motionRangeOf,
-  type MotionPathWorld,
   type MotionRangeBounds,
   type ParentFrameAt,
 } from "./motion-path-geometry";
-import { hitTestMotionPaths, layoutMotionPath, type MotionPathHit, type MotionPathLayout } from "./motion-path-layout";
-import type { MotionPathEntry, MotionPathPickEvent, MotionPathSample } from "./motion-path-types";
-import type { MotionPathOverlay } from "./MotionPathOverlay";
+import type { MotionPathSample } from "./motion-path-types";
 import {
   createPoseHandleDragSession,
   type DragFrame,
@@ -42,6 +40,7 @@ import {
   hitTestHandles,
   layoutPoseHandle,
   poseHandleKey,
+  projectPolyline,
   type CellProjector,
   type HandleLayout,
 } from "./pose-handle-layout";
@@ -80,18 +79,14 @@ export type PoseHandleHost = {
   onDrag: (event: PoseHandleDragEvent) => void;
   onDragEnd: (event: PoseHandleDragEndEvent) => void;
   onBlocked: (event: PoseHandleBlockedEvent) => void;
-  /** 挂载的父物体 id（画挂载子物体的轨迹时叠加父物体那一刻的姿态） */
+  /** 挂载的父物体 id，用于计算子物体的运动范围 */
   getMountParentId?: (objectId: string) => string | null;
-  /** 点了轨迹上的位姿点或轨迹线 */
-  onPathPick?: (event: MotionPathPickEvent) => void;
 };
+
+export type ActionIssueOutline = { objectId: string; values: VirtualAxisValues };
 
 /** 按住手柄后移动这么多像素才算开始拖：只点一下不改位姿 */
 export const POSE_HANDLE_DRAG_START_PX = 3;
-/** 点轨迹时按下到抬起移动超过这么多就不算点 */
-const PATH_PICK_SLOP_PX = 4;
-
-const formatSeconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 
 /** 手柄旁的虚轴切换：一格一格竖着排在手柄左边 */
 const SWITCH_CHIP_WIDTH_PX = 58;
@@ -99,14 +94,13 @@ const SWITCH_CHIP_HEIGHT_PX = 18;
 const SWITCH_CHIP_GAP_PX = 3;
 /** 切换条离手柄中心多远（让开环、弧） */
 const SWITCH_OFFSET_PX = 36;
+const SWING_SWITCH_OFFSET_PX = 46;
 
 const AXIS_NUMBER: Record<VirtualAxisId, number> = { v1: 1, v2: 2, v3: 3 };
 
 /** 这台物体有哪几根虚轴的手柄（按 1、2、3） */
 const axesOf = (target: PoseHandleTarget): VirtualAxisId[] =>
   [...new Set(target.kinds.map(poseHandleAxisOf))].sort((left, right) => AXIS_NUMBER[left] - AXIS_NUMBER[right]);
-
-type PendingPick = { pointerId: number; start: Pt; hit: MotionPathHit };
 
 type Pending = { pointerId: number; start: Pt; cellId: ViewportCellId; objectId: string; kind: PoseHandleKind };
 
@@ -145,12 +139,7 @@ export class PoseHandleController {
   private pending: Pending | null = null;
   private drag: ActiveDrag | null = null;
   private shown = false;
-  private paths: MotionPathEntry[] = [];
-  /** 轨迹的世界形状：轨迹变了才重算（挂载的物体还没加载时下一帧再算） */
-  private pathWorlds: MotionPathWorld[] | null = null;
-  private readonly pathLayouts = new Map<ViewportCellId, MotionPathLayout[]>();
-  private pendingPick: PendingPick | null = null;
-  private pathHover: { cellId: ViewportCellId; hit: MotionPathHit } | null = null;
+  private issueOutlines: readonly ActionIssueOutline[] = [];
   private cursor: string | null = null;
   /** 现在出哪根虚轴的手柄：每台只出一个，没有这根轴的出它的第一个 */
   private activeAxis: VirtualAxisId = "v1";
@@ -166,19 +155,11 @@ export class PoseHandleController {
   constructor(
     private readonly host: PoseHandleHost,
     private readonly overlay: PoseHandleOverlay | null,
-    private readonly pathOverlay: MotionPathOverlay | null = null,
     private readonly inputWindow: Window = window,
   ) {}
 
-  /** 动作页 3D 轨迹：选中物体（或全部）的整条动作 */
-  setMotionPaths(entries: readonly MotionPathEntry[]): void {
-    this.paths = [...entries];
-    this.pathWorlds = null;
-    if (this.paths.length === 0) {
-      this.pendingPick = null;
-      this.pathHover = null;
-      this.syncCursor();
-    }
+  setActionIssueOutlines(entries: readonly ActionIssueOutline[]): void {
+    this.issueOutlines = [...entries];
   }
 
   setTargets(targets: readonly PoseHandleTarget[]): void {
@@ -214,24 +195,27 @@ export class PoseHandleController {
   /** 每帧调用 */
   render(): void {
     this.layouts.clear();
-    this.pathLayouts.clear();
+    this.switchers.clear();
     const hasHandles = this.targets.length > 0 || this.drag !== null;
-    if (!hasHandles && this.paths.length === 0) {
+    if (!hasHandles && this.issueOutlines.length === 0) {
       // 别的页面每帧都走这里：没画过就什么都不做
       if (this.shown) {
         const cells = this.host.getCells();
         this.overlay?.render(
-          cells.map((cell) => ({ id: cell.id, rect: cell.rect, handles: [], drag: null, switcher: [] })),
+          cells.map((cell) => ({ id: cell.id, rect: cell.rect, handles: [], drag: null, switcher: [], issueOutlines: [] })),
         );
-        this.pathOverlay?.render(cells.map((cell) => ({ id: cell.id, rect: cell.rect, paths: [], hover: null })));
       }
       this.shown = false;
       return;
     }
     const cells = this.host.getCells();
-    this.renderPaths(cells);
     const models = this.models();
-    this.switchers.clear();
+    const issueBoxes = this.issueOutlines.flatMap(({ objectId, values }) => {
+      const config = this.host.getConfig(objectId);
+      if (!config) return [];
+      const parentWorld = this.host.getParentWorld(objectId, false);
+      return [boxCornersOf({ config, values: toFullAxisValues(values), parentWorld })];
+    });
     const overlayCells: OverlayCell[] = cells.map((cell) => {
       const layouts = models.flatMap(({ target, model }) => {
         const layout = layoutPoseHandle(target.objectId, model, cell.projector);
@@ -246,6 +230,9 @@ export class PoseHandleController {
         handles: layouts.map((layout) => this.overlayHandle(layout)),
         drag: this.overlayDrag(cell, layouts),
         switcher,
+        issueOutlines: issueBoxes.flatMap((corners) =>
+          BOX_EDGES.flatMap(([a, b]) => projectPolyline(cell.projector, [corners[a]!, corners[b]!])),
+        ),
       };
     });
     this.overlay?.render(overlayCells);
@@ -254,7 +241,6 @@ export class PoseHandleController {
 
   /**
    * 按在手柄上时返回 true（这次按下归手柄，不框选）；拖不了的手柄也返回 true 并提示原因。
-   * 没按在手柄上、按在轨迹的位姿点或选中物体的轨迹线上，也返回 true，抬起时算点了轨迹。
    */
   pointerDown(point: Pt, pointerId: number): boolean {
     if (this.drag) return false;
@@ -276,10 +262,7 @@ export class PoseHandleController {
       this.pending = { pointerId, start: point, cellId: cell.id, objectId: target.objectId, kind: hit.layout.kind };
       return true;
     }
-    const pathHit = hitTestMotionPaths(this.pathLayouts.get(cell.id) ?? [], point);
-    if (!pathHit) return false;
-    this.pendingPick = { pointerId, start: point, hit: pathHit };
-    return true;
+    return false;
   }
 
   /** 拖动中（或按住手柄）返回 true；否则只更新悬停 */
@@ -296,12 +279,6 @@ export class PoseHandleController {
       if (this.begin(pending)) this.apply(point, fine);
       return true;
     }
-    if (this.pendingPick) {
-      if (this.pendingPick.pointerId === pointerId && distancePt(point, this.pendingPick.start) > PATH_PICK_SLOP_PX) {
-        this.pendingPick = null;
-      }
-      return true;
-    }
     this.hover(point);
     return false;
   }
@@ -315,24 +292,12 @@ export class PoseHandleController {
       if (this.pending.pointerId === pointerId) this.pending = null;
       return true;
     }
-    if (this.pendingPick) {
-      const { hit, pointerId: pickPointer } = this.pendingPick;
-      if (pickPointer !== pointerId) return true;
-      this.pendingPick = null;
-      this.host.onPathPick?.(
-        hit.kind === "keyframe"
-          ? { kind: "keyframe", objectId: hit.objectId, blockId: hit.blockId, atMs: hit.atMs }
-          : { kind: "time", objectId: hit.objectId, atMs: hit.atMs, segmentKey: hit.segmentKey },
-      );
-      return true;
-    }
     return false;
   }
 
   /** 放弃拖动：位姿回到按下前 */
   cancel(): boolean {
     this.pending = null;
-    this.pendingPick = null;
     if (!this.drag) return false;
     this.finish(true);
     return true;
@@ -346,44 +311,13 @@ export class PoseHandleController {
     const hit = cell && point && !chip ? hitTestHandles(this.layouts.get(cell.id) ?? [], point) : null;
     const target = hit ? this.targetOf(hit.layout.objectId) : undefined;
     this.setHovered(hit && target ? { key: hit.layout.key, blocked: Boolean(target.blockedReason) } : null);
-    // 手柄优先；不在手柄上时看轨迹
-    const pathHit =
-      !this.hovered && !chip && cell && point ? hitTestMotionPaths(this.pathLayouts.get(cell.id) ?? [], point) : null;
-    this.pathHover = pathHit && cell ? { cellId: cell.id, hit: pathHit } : null;
     this.syncCursor();
   }
 
   dispose(): void {
     if (this.drag) this.finish(true);
     this.pending = null;
-    this.pendingPick = null;
     this.inputWindow.removeEventListener("keydown", this.handleKeyDown, true);
-  }
-
-  private renderPaths(cells: readonly PoseHandleHostCell[]): void {
-    const worlds = this.paths.length > 0 ? this.resolvePathWorlds() : [];
-    this.pathOverlay?.render(
-      cells.map((cell) => {
-        const layouts = worlds.map((world) => layoutMotionPath(world, cell.projector));
-        this.pathLayouts.set(cell.id, layouts);
-        const hover = this.pathHover?.cellId === cell.id ? this.pathHover.hit : null;
-        return {
-          id: cell.id,
-          rect: cell.rect,
-          paths: layouts,
-          hover: hover
-            ? {
-                at: hover.at,
-                text:
-                  hover.kind === "time" && hover.segmentKey
-                    ? `${formatSeconds(hover.atMs)} · 这段有问题`
-                    : formatSeconds(hover.atMs),
-                warning: hover.kind === "time" && hover.segmentKey !== null,
-              }
-            : null,
-        };
-      }),
-    );
   }
 
   /**
@@ -411,26 +345,6 @@ export class PoseHandleController {
       const grand = above(atMs);
       return grand ? frame.multiply(grand) : frame;
     };
-  }
-
-  /** 轨迹的世界形状：挂载子物体的轨迹叠加父物体 */
-  private resolvePathWorlds(): MotionPathWorld[] {
-    if (this.pathWorlds) return this.pathWorlds;
-    const samples = new Map(
-      this.paths.map((entry) => [entry.objectId, new Map(entry.samples.map((sample) => [sample.atMs, sample.values]))]),
-    );
-    let complete = true;
-    const worlds = this.paths.flatMap((entry) => {
-      const config = this.host.getConfig(entry.objectId);
-      if (!config) {
-        complete = false;
-        return [];
-      }
-      const world = motionPathWorld(entry, config, this.parentFramesOf(entry.objectId, samples));
-      return world ? [world] : [];
-    });
-    if (complete) this.pathWorlds = worlds;
-    return worlds;
   }
 
   /**
@@ -536,7 +450,7 @@ export class PoseHandleController {
     };
   }
 
-  /** 光标：拖动中、手柄上、轨迹上各不相同 */
+  /** 按拖动和悬停状态更新光标 */
   private syncCursor(): void {
     const next = this.drag
       ? "grabbing"
@@ -544,7 +458,7 @@ export class PoseHandleController {
         ? this.hovered.blocked
           ? "not-allowed"
           : "grab"
-        : this.pathHover || this.switchHover
+        : this.switchHover
           ? "pointer"
           : null;
     if (next === this.cursor) return;
@@ -596,7 +510,10 @@ export class PoseHandleController {
     const axes = axesOf(target);
     const shownAxis = poseHandleAxisOf(this.activeKindOf(target)!);
     const total = axes.length * SWITCH_CHIP_HEIGHT_PX + (axes.length - 1) * SWITCH_CHIP_GAP_PX;
-    const left = spot.x - SWITCH_OFFSET_PX - SWITCH_CHIP_WIDTH_PX;
+    // 有摆动轴时给大弧留出点击空间，切轴时保持按钮位置。
+    const hasSwing = target.kinds.includes("tiltX") || target.kinds.includes("tiltY");
+    const offset = hasSwing ? SWING_SWITCH_OFFSET_PX : SWITCH_OFFSET_PX;
+    const left = spot.x - offset - SWITCH_CHIP_WIDTH_PX;
     return axes.map((axis, index) => ({
       axis,
       text: `${AXIS_NUMBER[axis]} ${target.axisLabels?.[axis] ?? `虚轴 ${AXIS_NUMBER[axis]}`}`,

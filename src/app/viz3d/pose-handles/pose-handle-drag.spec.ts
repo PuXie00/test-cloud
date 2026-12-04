@@ -10,14 +10,7 @@ import {
   worldPointOf,
   type PoseKinematics,
 } from "./pose-handle-kinematics";
-import {
-  COMPACT_RING_RADIUS_PX,
-  HANDLE_SPOT_PX,
-  hitTestHandles,
-  layoutPoseHandle,
-  placeRingModel,
-  ringPoint,
-} from "./pose-handle-layout";
+import { hitTestHandles, layoutPoseHandle, placeRingModel, ringPoint } from "./pose-handle-layout";
 import { angleBetween, normalizeVec, rotateVec, subVec, type Pt } from "./pose-handle-math";
 import { poseHandleModel, type RingHandleModel } from "./pose-handle-model";
 import { FRONT_VIEW, orthoCamera, testObject, TOP_VIEW } from "./pose-handle-test-utils";
@@ -279,21 +272,28 @@ describe("hitTestHandles", () => {
     const lead = member("a", testObject("singlePointMove"));
     const layout = layoutPoseHandle("a", poseHandleModel("lift", lead.input)!, projector)!;
     const anchor = projector.project({ x: 0, y: 3.2, z: 0 })!;
+    expect(layout.fills[1]![0]!.y).toBeCloseTo(anchor.y - 14, 3);
     expect(hitTestHandles([layout], { x: anchor.x + 2, y: anchor.y - 50 })?.layout.kind).toBe("lift");
     expect(hitTestHandles([layout], { x: anchor.x + 40, y: anchor.y - 50 })).toBeNull();
   });
 
-  it("puts the swing arc where the lift arrow is, about as big", () => {
-    const { projector } = FRONT_VIEW();
+  it.each([
+    ["tiltX", FRONT_VIEW],
+    ["tiltY", () => orthoCamera({ x: -1, y: 0, z: 0 }, { x: 0, y: 1, z: 0 })],
+  ] as const)("draws and picks the larger %s arc close to the model", (kind, camera) => {
+    const { projector } = camera();
     const lead = member("a", testObject("dualTiltFourPointSwing"));
-    const layout = layoutPoseHandle("a", poseHandleModel("tiltX", lead.input)!, projector)!;
-    const anchor = projector.project({ x: 0, y: 3.2, z: 0 })!;
-    // 圆头在手柄中心正上方一个半径
+    const model = poseHandleModel(kind, lead.input) as RingHandleModel;
+    const placed = placeRingModel(model, projector);
+    const anchor = projector.project(model.anchor)!;
+    const center = projector.project(placed.center)!;
+    const layout = layoutPoseHandle("a", model, projector)!;
     const knob = layout.knobs[0]!;
-    expect(knob.x).toBeCloseTo(anchor.x, 3);
-    expect(knob.y).toBeCloseTo(anchor.y - HANDLE_SPOT_PX - COMPACT_RING_RADIUS_PX, 3);
-    expect(hitTestHandles([layout], knob)?.layout.kind).toBe("tiltX");
-    // 弧两头有箭头
+
+    expect(center.y).toBeCloseTo(anchor.y - 43, 3);
+    expect(knob.x).toBeCloseTo(center.x, 3);
+    expect(knob.y).toBeCloseTo(center.y - 34, 3);
+    expect(hitTestHandles([layout], knob)?.layout.kind).toBe(kind);
     expect(layout.fills).toHaveLength(2);
   });
 });

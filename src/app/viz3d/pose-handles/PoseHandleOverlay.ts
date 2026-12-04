@@ -51,6 +51,7 @@ export type OverlayCell = {
   handles: OverlayHandle[];
   drag: OverlayDrag | null;
   switcher: OverlaySwitchChip[];
+  issueOutlines: Pt[][];
 };
 
 type HandleElements = {
@@ -66,6 +67,7 @@ type HandleElements = {
 type CellLayer = {
   root: HTMLDivElement;
   svg: SVGSVGElement;
+  issueOutline: SVGPathElement;
   sweep: SVGPathElement;
   snap: SVGPathElement;
   handles: Map<string, HandleElements>;
@@ -130,9 +132,11 @@ export class PoseHandleOverlay implements Disposable {
 
   private renderCell(cell: OverlayCell): void {
     const layer = this.ensureCell(cell.id);
-    const show = cell.handles.length > 0 || cell.drag !== null;
+    const show = cell.handles.length > 0 || cell.drag !== null || cell.issueOutlines.length > 0;
     setStyle(layer.root, "display", show ? "block" : "none");
-    this.renderSwitcher(layer.switcher, show ? cell.switcher : [], { x: cell.rect.left, y: cell.rect.top });
+    const offset: Pt = { x: cell.rect.left, y: cell.rect.top };
+    this.renderSwitcher(layer.switcher, show ? cell.switcher : [], offset);
+    setAttr(layer.issueOutline, "d", cell.issueOutlines.map((edge) => polylinePath(edge, offset)).join(" "));
     if (!show) {
       // 收起时把手柄也去掉：下次出来的是新的一组，不留旧的
       for (const elements of layer.handles.values()) elements.group.remove();
@@ -143,7 +147,6 @@ export class PoseHandleOverlay implements Disposable {
     setStyle(layer.root, "top", px(cell.rect.top));
     setStyle(layer.root, "width", px(cell.rect.width));
     setStyle(layer.root, "height", px(cell.rect.height));
-    const offset: Pt = { x: cell.rect.left, y: cell.rect.top };
 
     const live = new Set<string>();
     for (const handle of cell.handles) {
@@ -269,7 +272,9 @@ export class PoseHandleOverlay implements Disposable {
     snap.setAttribute("stroke", "var(--warning)");
     snap.setAttribute("stroke-width", "1.5");
     snap.setAttribute("stroke-dasharray", "6 4");
-    svg.append(sweep, snap);
+    const issueOutline = svgPath({ fill: "none", stroke: "var(--destructive)", "stroke-width": "1.6" });
+    issueOutline.dataset.testid = "action-issue-outline";
+    svg.append(issueOutline, sweep, snap);
 
     const label = document.createElement("div");
     Object.assign(label.style, LABEL_STYLE, { background: "var(--muted)", display: "none" });
@@ -283,7 +288,7 @@ export class PoseHandleOverlay implements Disposable {
 
     root.append(svg, label, snapLabel, switcher);
     this.root.appendChild(root);
-    const layer: CellLayer = { root, svg, sweep, snap, handles: new Map(), label, snapLabel, switcher };
+    const layer: CellLayer = { root, svg, issueOutline, sweep, snap, handles: new Map(), label, snapLabel, switcher };
     this.cells.set(id, layer);
     return layer;
   }

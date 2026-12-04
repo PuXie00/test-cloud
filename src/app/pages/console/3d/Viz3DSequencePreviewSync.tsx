@@ -16,6 +16,7 @@ export const Viz3DSequencePreviewSync = () => {
   const transitionPlan = timeline?.plan ?? null;
   const paths = useMemo<SequencePreviewPath[] | null>(() => {
     if (!resolved) return null;
+    if (activeNav !== "control") return [];
     const program = [...sampleSequencePaths(resolved)].map(([objectId, samples]) => ({
       objectId: String(objectId),
       poses: samples.map((sample) => sample.pose),
@@ -28,7 +29,7 @@ export const Viz3DSequencePreviewSync = () => {
       tone: "transition" as const,
     }));
     return [...program, ...transition];
-  }, [resolved, transitionPlan]);
+  }, [activeNav, resolved, transitionPlan]);
   const previewedIdsRef = useRef<number[]>([]);
   const snapshotsRef = useRef(snapshots);
   snapshotsRef.current = snapshots;

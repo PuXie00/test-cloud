@@ -280,7 +280,6 @@ export const ViewportOverlay = () => {
             key={currentProject?.id}
             projectId={currentProject?.id}
             onPointerGuard={stopPointer}
-            showMotionPaths={isSequences}
           />
           <QuickGroupMenu canEdit={canEdit} />
         </div>

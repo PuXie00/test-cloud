@@ -51,10 +51,11 @@ describe("action editor collision detection", () => {
     expect(openCollision).toHaveBeenCalledOnce();
   });
 
-  it("keeps collision detection out of the 3D viewport View menu even on the actions page", () => {
-    render(<CollisionMenuProvider><ActiveSequence /><ViewMenu showMotionPaths /></CollisionMenuProvider>);
+  it("omits trajectory and collision detection from the action page 3D viewport View menu", () => {
+    render(<CollisionMenuProvider><ActiveSequence /><ViewMenu /></CollisionMenuProvider>);
     openMenu("视图菜单");
-    expect(screen.getByRole("menuitem", { name: "轨迹" })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: "区域" })).toBeDefined();
+    expect(screen.queryByRole("menuitem", { name: "轨迹" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "碰撞检测" })).toBeNull();
   });
 

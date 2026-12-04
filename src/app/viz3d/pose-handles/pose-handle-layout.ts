@@ -21,16 +21,15 @@ export type CellProjector = {
 };
 
 /** 升降箭头离顶面中心的空隙：让开虚轴标签 */
-export const LIFT_GAP_PX = 26;
+export const LIFT_GAP_PX = 14;
 export const LIFT_LENGTH_PX = 58;
 /** 手柄（升降箭头的中间，环、弧的圆心）离顶面中心多远 */
 export const HANDLE_SPOT_PX = LIFT_GAP_PX + LIFT_LENGTH_PX / 2;
-/** 环、弧手柄的半径：和升降箭头差不多大 */
+/** 旋转环、偏转环的半径 */
 export const COMPACT_RING_RADIUS_PX = 26;
+const TILT_ARC_RADIUS_PX = 34;
 const ARROW_HEAD_PX = 10;
 const ARROW_HALF_WIDTH_PX = 6;
-/** 物体上的环（轨迹刻点）在屏幕上至少这么大 */
-export const MIN_RING_RADIUS_PX = 34;
 export const HANDLE_HIT_PX = 9;
 const KNOB_RADIUS_PX = 6;
 const END_ON_RADIUS_PX = 9;
@@ -103,10 +102,6 @@ const tickAt = (at: Pt, dir: Pt | null): Pt[] => {
   return [offsetPt(at, normal, -5), offsetPt(at, normal, 5)];
 };
 
-/** 物体上的环（轨迹刻点）的世界半径：模型半径，屏幕上不小于 MIN_RING_RADIUS_PX */
-export const ringRadiusIn = (model: RingHandleModel, projector: CellProjector): number =>
-  Math.max(model.radius, MIN_RING_RADIUS_PX / Math.max(projector.pixelsPerMeter(model.center), 1e-6));
-
 export const ringPoint = (model: RingHandleModel, radius: number, angle: number): Vec3 =>
   addVec(
     model.center,
@@ -123,10 +118,11 @@ const metersPerPixelAt = (projector: CellProjector, point: Vec3): number =>
 export const handleSpotOf = (anchor: Vec3, up: Vec3, projector: CellProjector): Vec3 =>
   addVec(anchor, scaleVec(up, HANDLE_SPOT_PX * metersPerPixelAt(projector, anchor)));
 
-/** 环、弧手柄在这一格里的样子：圆心挪到升降箭头的位置，半径按屏幕上和箭头差不多大 */
+/** 环、弧手柄共用升降箭头的中心位置，摆动弧用更大的屏幕半径 */
 export const placeRingModel = (model: RingHandleModel, projector: CellProjector): RingHandleModel => {
   const center = handleSpotOf(model.anchor, model.up, projector);
-  return { ...model, center, radius: COMPACT_RING_RADIUS_PX * metersPerPixelAt(projector, center) };
+  const radiusPx = model.arc ? TILT_ARC_RADIUS_PX : COMPACT_RING_RADIUS_PX;
+  return { ...model, center, radius: radiusPx * metersPerPixelAt(projector, center) };
 };
 
 type LayoutBase = Pick<HandleLayout, "key" | "objectId" | "kind">;

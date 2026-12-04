@@ -1,45 +1,12 @@
 import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import type { SceneObjectConfig, Vec3 } from "../types";
 import {
-  frontDirectionOf,
-  localTopCenter,
   poseWorldMatrix,
   toFullAxisValues,
   transformPoint,
   type PoseKinematics,
 } from "./pose-handle-kinematics";
-import { crossVec, dotVec } from "./pose-handle-math";
-import { poseHandleModel, type RingHandleModel } from "./pose-handle-model";
-import type { MotionPathEntry, MotionPathIssueSpan, MotionPathSample } from "./motion-path-types";
-
-/** 旋转类不画轨迹线，在旋转环上画各位姿的刻点 */
-const RING_CONTROL_TYPES = new Set(["singlePointRotation", "continuousRotation"]);
-
-/** 游标正在有问题的那段里：物体套红框 */
-export type MotionPathOutlineKind = "issue";
-
-/** 一台物体整条动作在世界里的样子 */
-export type MotionPathWorld = {
-  objectId: string;
-  selected: boolean;
-  style: "path" | "ring";
-  /** 顶面中心随时间的位置（style 为 path 时） */
-  points: Array<{ atMs: number; point: Vec3 }>;
-  /** 关键点：path 时在轨迹上，ring 时是环上的角度（相对游标处朝前方向，弧度） */
-  keyframes: Array<{
-    atMs: number;
-    point: Vec3;
-    angle: number | null;
-    blockId: string | null;
-    selected: boolean;
-    invalid: boolean;
-  }>;
-  cursorPoint: Vec3 | null;
-  /** style 为 ring 时游标处的旋转环 */
-  ring: RingHandleModel | null;
-  issues: MotionPathIssueSpan[];
-  outlines: Array<{ kind: MotionPathOutlineKind; corners: Vec3[] }>;
-};
+import type { MotionPathSample } from "./motion-path-types";
 
 /** 父物体运动枢轴的世界矩阵：给了时刻按父物体那一刻的姿态，null 取父物体现在的样子 */
 export type ParentFrameAt = (atMs: number | null) => Matrix | null;
@@ -97,57 +64,4 @@ export const motionRangeOf = (
     }
   }
   return Number.isFinite(min.x) ? { min, max } : null;
-};
-
-export const motionPathWorld = (
-  entry: MotionPathEntry,
-  config: SceneObjectConfig,
-  parentFrameAt: ParentFrameAt,
-): MotionPathWorld | null => {
-  const controlType = config.kinematics?.controlType;
-  if (!controlType) return null;
-  const inputAt = (sample: MotionPathSample): PoseKinematics => ({
-    config,
-    values: toFullAxisValues(sample.values),
-    parentWorld: parentFrameAt(sample.atMs),
-  });
-  const style = RING_CONTROL_TYPES.has(controlType) ? "ring" : "path";
-  const anchor = localTopCenter(config);
-  const anchorOf = (input: PoseKinematics) => transformPoint(poseWorldMatrix(input), anchor);
-
-  const cursorInput = entry.cursor ? inputAt(entry.cursor) : null;
-  // 只为标红而来的物体（没画轨迹）：只画红框，不画环和亮点
-  const outlineOnly = entry.samples.length === 0 && entry.keyframes.length === 0;
-  const ringModel = style === "ring" && cursorInput && !outlineOnly ? poseHandleModel("yaw", cursorInput) : null;
-  const ring = ringModel && ringModel.kind === "yaw" ? ringModel : null;
-  const angleOf = (input: PoseKinematics): number | null => {
-    if (!ring) return null;
-    const front = frontDirectionOf(input);
-    return Math.atan2(dotVec(front, crossVec(ring.rotationAxis, ring.ref)), dotVec(front, ring.ref));
-  };
-
-  const outlines: MotionPathWorld["outlines"] = [];
-  if (entry.issueAtCursor && cursorInput) outlines.push({ kind: "issue", corners: boxCornersOf(cursorInput) });
-
-  return {
-    objectId: entry.objectId,
-    selected: entry.selected,
-    style,
-    points: style === "path" ? entry.samples.map((sample) => ({ atMs: sample.atMs, point: anchorOf(inputAt(sample)) })) : [],
-    keyframes: entry.keyframes.map((keyframe) => {
-      const input = inputAt(keyframe);
-      return {
-        atMs: keyframe.atMs,
-        point: anchorOf(input),
-        angle: angleOf(input),
-        blockId: keyframe.blockId,
-        selected: keyframe.selected,
-        invalid: keyframe.invalid,
-      };
-    }),
-    cursorPoint: style === "path" && cursorInput && !outlineOnly ? anchorOf(cursorInput) : null,
-    ring,
-    issues: entry.issues,
-    outlines,
-  };
 };

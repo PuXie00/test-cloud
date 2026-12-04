@@ -27,8 +27,7 @@ export type LiftHandleModel = {
 
 /**
  * 旋转环 / 摆动弧 / 偏转环：绕 rotationAxis（右手定则，值增大的方向）转；ref 是手柄圆头的方向。
- * center、radius 是物体上的样子（轨迹的刻点环用）；3D 手柄画在升降箭头的位置（anchor 沿 up 往上），
- * 大小和升降箭头差不多，见 placeRingModel。
+ * 视口布局以顶面中心 anchor 为基准摆放手柄，并按屏幕像素设定半径，见 placeRingModel。
  */
 export type RingHandleModel = {
   kind: "yaw" | "tiltX" | "tiltY" | "heading";
