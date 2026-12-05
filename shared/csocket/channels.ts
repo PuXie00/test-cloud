@@ -28,6 +28,7 @@ export const CSOCKET_CHANNELS = {
   brakeTestMotor: 'csocket:brake-test-motor',
   commTestMotor: 'csocket:comm-test-motor',
   readAxisStateMotor: 'csocket:read-axis-state-motor',
+  readAxisDiagnosticsPolling: 'csocket:read-axis-diagnostics-polling',
   readAxisStatusMotor: 'csocket:read-axis-status-motor',
   configureAxisRunParamMotor: 'csocket:configure-axis-run-param-motor',
   readAxisRunParamMotor: 'csocket:read-axis-run-param-motor',

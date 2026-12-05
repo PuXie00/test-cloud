@@ -3,7 +3,7 @@ import { Radio } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { formatClock, formatClockMs } from "../../operation-log/log-display";
-import { AXIS_DETAIL_WINDOW_MS, axisDetailFreshnessMs, type AxisDetailSample } from "./axis-detail-series";
+import { AXIS_DETAIL_WINDOW_MS, AXIS_DETAIL_STALE_MS, type AxisDetailSample } from "./axis-detail-series";
 import { formatReading, METRICS, metricUnit, sampleAt, type DetailViewData, type MetricKey } from "./axis-detail-metrics";
 
 type Point = { at: number; value: number; move: boolean };
@@ -44,11 +44,10 @@ export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onM
   const at = cursor != null && cursor >= start && cursor <= now ? cursor : now;
   const activeCursor = at !== now;
   const { series, low, high, hasPoints } = useMemo(() => {
-    const maxGap = axisDetailFreshnessMs(METRICS[metric].source, axes.length);
     let min = Infinity;
     let max = -Infinity;
     const series = axes.map(axis => {
-      const points = fieldPoints(samples.get(axis.id) ?? [], metric, start, now, maxGap);
+      const points = fieldPoints(samples.get(axis.id) ?? [], metric, start, now, AXIS_DETAIL_STALE_MS);
       for (const point of points) {
         min = Math.min(min, point.value);
         max = Math.max(max, point.value);
@@ -74,7 +73,7 @@ export function AxisDetailTrend({ axes, samples, now, diagnosticIds, metric, onM
   const unit = metricUnit(metric, display);
   const source = METRICS[metric].source;
   const unsupported = source === "diagnostic" && diagnosticIds && axes.every(axis => !diagnosticIds.has(axis.id));
-  const cursorSamples = axes.map(axis => sampleAt(samples.get(axis.id), metric, source, at, axes.length));
+  const cursorSamples = axes.map(axis => sampleAt(samples.get(axis.id), metric, source, at));
   const setPointer = (event: PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (bounds.width <= 0) return;

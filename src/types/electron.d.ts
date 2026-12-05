@@ -35,6 +35,7 @@ import type {
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
+import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
 import type {
@@ -158,6 +159,7 @@ export type CsocketAPI = {
   brakeTestMotor: CsocketSendFn
   commTestMotor: CsocketSendFn
   readAxisStateMotor: CsocketSendFn
+  readAxisDiagnosticsPolling: CsocketSendFn<CppAckResult<AxisInfo>, { deviceId: number }>
   readAxisStatusMotor: CsocketSendFn
   configureAxisRunParamMotor: CsocketSendFn
   readAxisRunParamMotor: CsocketSendFn
@@ -232,7 +234,7 @@ export type CsocketAPI = {
   onReadMasterStatusPolling: (cb: (msg: CppAckResult) => void) => () => void
   onReadModelInfoPolling: (cb: (msg: CppAckResult) => void) => () => void
   onReadAxisInfoPolling: (cb: (msg: CppAckResult) => void) => () => void
-  setAxisDetailSelection: (deviceIds: number[], diagnosticIds: number[]) => Promise<void>
+  setAxisDetailSelection: (deviceIds: number[]) => Promise<void>
   onAxisDetailFrame: (cb: (frame: AxisDetailFrame) => void) => () => void
   onReadActionRun: (cb: (msg: CppAckResult) => void) => () => void
   onVerifyProject: (cb: (msg: CppAckResult) => void) => () => void

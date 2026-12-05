@@ -3,6 +3,7 @@ import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
+import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
 import type {
   CsocketConfigureContext,
@@ -56,6 +57,7 @@ export const createCsocketApi = () => ({
   brakeTestMotor: invokeSend(CSOCKET_CHANNELS.brakeTestMotor),
   commTestMotor: invokeSend(CSOCKET_CHANNELS.commTestMotor),
   readAxisStateMotor: invokeSend(CSOCKET_CHANNELS.readAxisStateMotor),
+  readAxisDiagnosticsPolling: invokeSend<CppAckResult<AxisInfo>, { deviceId: number }>(CSOCKET_CHANNELS.readAxisDiagnosticsPolling),
   readAxisStatusMotor: invokeSend(CSOCKET_CHANNELS.readAxisStatusMotor),
   configureAxisRunParamMotor: invokeSend(CSOCKET_CHANNELS.configureAxisRunParamMotor),
   readAxisRunParamMotor: invokeSend(CSOCKET_CHANNELS.readAxisRunParamMotor),
@@ -126,8 +128,8 @@ export const createCsocketApi = () => ({
     ipcRenderer.invoke(CSOCKET_CHANNELS.getModelInfoSnapshot) as Promise<CppAckResult>,
   getAxisInfoSnapshot: () =>
     ipcRenderer.invoke(CSOCKET_CHANNELS.getAxisInfoSnapshot) as Promise<CppAckResult>,
-  setAxisDetailSelection: (deviceIds: number[], diagnosticIds: number[]): Promise<void> =>
-    ipcRenderer.invoke(CSOCKET_CHANNELS.setAxisDetailSelection, deviceIds, diagnosticIds),
+  setAxisDetailSelection: (deviceIds: number[]): Promise<void> =>
+    ipcRenderer.invoke(CSOCKET_CHANNELS.setAxisDetailSelection, deviceIds),
   onAxisDetailFrame: (cb: (frame: AxisDetailFrame) => void) => onChannel(CSOCKET_CHANNELS.axisDetailFrame, cb),
 
   onReadMasterStatusPolling: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.readMasterStatusPolling, cb),

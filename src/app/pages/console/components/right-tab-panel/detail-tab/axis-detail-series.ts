@@ -1,9 +1,5 @@
 import { AXIS_INFO_STALE_MS } from "@shared/csocket/axis-info";
-import {
-  AXIS_DETAIL_ACK_TIMEOUT_MS,
-  AXIS_DETAIL_POLL_INTERVAL_MS,
-  type AxisDetailFrame,
-} from "@shared/csocket/axis-detail";
+import type { AxisDetailFrame } from "@shared/csocket/axis-detail";
 
 export const AXIS_DETAIL_WINDOW_MS = 30_000;
 
@@ -14,11 +10,7 @@ export type AxisDetailSample = {
   reset?: boolean;
 };
 
-export const axisDetailFreshnessMs = (source: AxisDetailSample["source"], axisCount: number) =>
-  source === "base" ? AXIS_INFO_STALE_MS : Math.max(
-    AXIS_INFO_STALE_MS,
-    (axisCount + 1) * (AXIS_DETAIL_ACK_TIMEOUT_MS + AXIS_DETAIL_POLL_INTERVAL_MS),
-  );
+export const AXIS_DETAIL_STALE_MS = AXIS_INFO_STALE_MS;
 
 /** Keep the raw receive times, including unchanged values. Publish snapshots at the UI refresh rate. */
 export class AxisDetailSeries {
@@ -48,7 +40,7 @@ export class AxisDetailSeries {
   }
 
   private insert(samples: AxisDetailSample[], sample: AxisDetailSample) {
-    // An ACK can be held briefly while an independent diagnostic report is pending.
+    // Independent push and request channels can deliver samples out of timestamp order.
     let index = samples.length;
     while (index > 0 && samples[index - 1].at > sample.at) index--;
     samples.splice(index, 0, sample);

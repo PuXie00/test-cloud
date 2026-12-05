@@ -138,6 +138,8 @@ describe('command classes', () => {
     expect(classifyHaCommand('CONFIG|DEV|addPlc')).toBe('config')
     expect(classifyHaCommand('CONFIG|Pro|download')).toBe('whole-plc')
     expect(classifyHaCommand('Information|projectVerify')).toBe('local')
+    expect(classifyHaCommand('Info|readAxisDiagnosticsPolling')).toBe('local')
+    expect(isHaSyncedCommand('Info|readAxisDiagnosticsPolling', [{ deviceId: 7 }, { deviceId: 8 }])).toBe(false)
     expect(classifyHaCommand('CONFIG|Pro|open')).toBe('local')
     expect(classifyHaCommand('HA|send')).toBe('local')
     expect(classifyHaCommand('Opera|jog')).toBe('write')

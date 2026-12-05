@@ -1,5 +1,5 @@
 import { formatLengthFamilyValue, getDisplayLengthFamilyUnit, type DisplayLengthUnit } from "@/app/project/display-length-units";
-import { axisDetailFreshnessMs, type AxisDetailSample } from "./axis-detail-series";
+import { AXIS_DETAIL_STALE_MS, type AxisDetailSample } from "./axis-detail-series";
 
 type Source = AxisDetailSample["source"];
 type Metric = { label: string; short: string; source: Source; unit: string; precision: number };
@@ -47,10 +47,10 @@ export const formatReading = (key: MetricKey, value: number, display: DisplayLen
   });
 
 export function sampleAt(
-  samples: readonly AxisDetailSample[] | undefined, key: string, source: Source, at: number, axisCount: number,
+  samples: readonly AxisDetailSample[] | undefined, key: string, source: Source, at: number,
 ): AxisDetailSample | undefined {
   if (!samples) return;
-  const cutoff = at - axisDetailFreshnessMs(source, axisCount);
+  const cutoff = at - AXIS_DETAIL_STALE_MS;
   for (let i = samples.length - 1; i >= 0; i--) {
     const sample = samples[i];
     if (sample.at < cutoff) break;
@@ -61,5 +61,5 @@ export function sampleAt(
 }
 
 export const readingAt = (
-  samples: readonly AxisDetailSample[] | undefined, key: string, source: Source, at: number, axisCount: number,
-) => sampleAt(samples, key, source, at, axisCount)?.values[key];
+  samples: readonly AxisDetailSample[] | undefined, key: string, source: Source, at: number,
+) => sampleAt(samples, key, source, at)?.values[key];

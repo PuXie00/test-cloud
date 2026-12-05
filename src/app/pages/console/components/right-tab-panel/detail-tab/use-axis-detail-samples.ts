@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { AXIS_DETAIL_POLL_INTERVAL_MS } from "@shared/csocket/axis-detail";
 import { getCachedCatalog, loadDeviceCatalog } from "../../../hooks/motor-config";
 import { useTelemetryListening } from "../../../hooks/plc-runtime-provider";
 import { getLastOpenProjectAck, subscribeLastOpenProjectAck } from "../../../hooks/project-verify";
@@ -6,6 +7,8 @@ import { AxisDetailSeries } from "./axis-detail-series";
 
 type AxisModel = { id: number; productModel: string };
 const refreshMs = 200;
+// An IPC request can outlive the tab or project that sent it.
+let diagnosticsInFlight = false;
 
 export function useAxisDetailSamples(axes: readonly AxisModel[]) {
   const listening = useTelemetryListening();
@@ -35,10 +38,12 @@ export function useAxisDetailSamples(axes: readonly AxisModel[]) {
   useEffect(() => {
     const api = window.csocketApi;
     if (!active || !api?.onAxisDetailFrame || !api.setAxisDetailSelection) return;
-    const off = api.onAxisDetailFrame(frame => series.ingest(frame));
+    const off = api.onAxisDetailFrame(frame => {
+      if (frame.source === "base") series.ingest(frame);
+    });
     return () => {
       off();
-      void api.setAxisDetailSelection([], []).catch(error => console.warn("[axis-detail] 取消采集失败", error));
+      void api.setAxisDetailSelection([]).catch(error => console.warn("[axis-detail] 取消采集失败", error));
     };
   }, [active, series]);
 
@@ -56,9 +61,35 @@ export function useAxisDetailSamples(axes: readonly AxisModel[]) {
     setView({ now, samples: series.snapshot(now) });
     const api = window.csocketApi;
     if (active && typeof api?.setAxisDetailSelection === "function") {
-      void api.setAxisDetailSelection(ids, diagnosticIds).catch(error => console.warn("[axis-detail] 订阅采集失败", error));
+      void api.setAxisDetailSelection(ids).catch(error => console.warn("[axis-detail] 订阅采集失败", error));
     }
-  }, [active, ids, diagnosticIds, series]);
+  }, [active, ids, series]);
+
+  useLayoutEffect(() => {
+    const api = window.csocketApi;
+    if (!active || !diagnosticIds.length || !api?.readAxisDiagnosticsPolling) return;
+    let current = true;
+    const requested = new Set(diagnosticIds);
+    const items = diagnosticIds.map(deviceId => ({ deviceId }));
+    const timer = window.setInterval(async () => {
+      if (diagnosticsInFlight) return;
+      diagnosticsInFlight = true;
+      try {
+        const ack = await api.readAxisDiagnosticsPolling(items);
+        if (!current || !ack.success || !Array.isArray(ack.data)) return;
+        const data = ack.data.filter(axis => requested.has(axis.deviceId));
+        if (data.length) series.ingest({ source: "diagnostic", receivedAt: Date.now(), data });
+      } catch {
+        // A missed batch leaves prior samples to expire individually. Retry at the next tick.
+      } finally {
+        diagnosticsInFlight = false;
+      }
+    }, AXIS_DETAIL_POLL_INTERVAL_MS);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [active, diagnosticIds, series]);
 
   useEffect(() => {
     if (!watching) return;

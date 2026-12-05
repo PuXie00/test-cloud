@@ -8,6 +8,8 @@
  * 另一台收到同步来的指令，一律带上「不写 PLC」标志交给本机 C++。
  */
 
+import { AXIS_DETAIL_QUERY } from '../csocket/axis-detail'
+
 export type HaCommandClass = 'stop' | 'config' | 'whole-plc' | 'local' | 'write'
 
 const STOP_COMMANDS = new Set([
@@ -44,6 +46,7 @@ const WHOLE_PLC_COMMANDS = new Set([
 const LOCAL_COMMANDS = new Set([
   'CONFIG|Pro|open',
   'Info|scan',
+  AXIS_DETAIL_QUERY,
   'Opera|readrunconfig',
   'Opera|clockSync',
 ])

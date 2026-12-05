@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { AxisDetailFrame } from "../shared/csocket/axis-detail";
+import { AXIS_DETAIL_POLL_INTERVAL_MS, type AxisDetailFrame } from "../shared/csocket/axis-detail";
 import type { CppEnvelope } from "../shared/csocket/types";
 import type { CppSocketClient } from "../electron/main/cSocket/client";
 import { CsocketApiService } from "../electron/main/cSocket/api";
@@ -56,11 +56,20 @@ const ControlPanels = () => {
   return <><MonitorGrid />{rightPanelVisible && <RightTabPanel />}</>;
 };
 
-it("selects four motors in the control grid, compares independent reports in the dialog, and stops when switching tabs", async () => {
+it("requests the four selected motors in one command, compares the reply and base telemetry, and stops on exit", async () => {
   vi.useFakeTimers();
   let receive!: (msg: Partial<CppEnvelope>) => void;
   let handler: ((frame: AxisDetailFrame) => void) | undefined;
-  const send = vi.fn(async (_request: { addr: string; params: unknown[] }) => ({ ok: true, data: { success: true } }));
+  const currents = new Map([[7, 0], [8, 7.4], [9, 5.1], [10, 5.0]]);
+  const send = vi.fn(async (request: { OptCmd: string; addr: string; params: { deviceId: number }[] }) => {
+    const samples = request.params.map(({ deviceId }) => ({
+      deviceId, motorPhaseCurrent: currents.get(deviceId), commandSpeed: deviceId * 2,
+    }));
+    return {
+      ok: true,
+      data: { success: true, data: [...samples.reverse(), { deviceId: 99, motorPhaseCurrent: 123 }] },
+    };
+  });
   const service = new CsocketApiService({
     getStatus: () => ({ state: "connected" }), onStatus: vi.fn(), send,
     onMessage: (cb: typeof receive) => { receive = cb; },
@@ -68,8 +77,9 @@ it("selects four motors in the control grid, compares independent reports in the
   service.wireClientEvents();
   service.configure({ projectId: "stage" });
   window.csocketApi = {
-    setAxisDetailSelection: async (ids: number[], diagnostics: number[]) =>
-      service.setAxisDetailSelection(1, ids, diagnostics, frame => handler?.(frame)),
+    readAxisDiagnosticsPolling: service.readAxisDiagnosticsPolling.bind(service),
+    setAxisDetailSelection: async (ids: number[]) =>
+      service.setAxisDetailSelection(1, ids, frame => handler?.(frame)),
     onAxisDetailFrame: (cb: typeof handler) => { handler = cb; return () => { handler = undefined; }; },
   } as Window["csocketApi"];
   render(
@@ -78,26 +88,20 @@ it("selects four motors in the control grid, compares independent reports in the
     </ConsoleNavProvider>,
   );
   fireEvent.click(screen.getByRole("button", { name: "电机" }));
-  for (const id of [7, 8, 9, 10]) {
+  for (const id of currents.keys()) {
     fireEvent.click(screen.getByRole("checkbox", { name: new RegExp(`^选择电机 ${id} `) }));
   }
   expect(screen.getByRole("tab", { name: "详情", selected: true })).toBeDefined();
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(450);
-    expect(send.mock.calls.map(([request]) => [request.addr, request.params])).toEqual(
-      [7, 8, 9, 10].map(deviceId => ["0x0031", [{ deviceId }]]),
-    );
+    await vi.advanceTimersByTimeAsync(AXIS_DETAIL_POLL_INTERVAL_MS);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][0]).toMatchObject({
+      OptCmd: "Info|readAxisDiagnosticsPolling",
+      addr: "0x0031",
+      params: [...currents.keys()].map(deviceId => ({ deviceId })),
+    });
     receive({ OptCmd: "Info|axis", addr: "", messageId: "base-push", result: {
-      success: true, data: [7, 8, 9, 10].map(deviceId => ({ deviceId, actualSpeed: deviceId * 10 })),
-    } });
-    receive({ OptCmd: "Info|axis", addr: "0x0031", projectId: "stage", messageId: "independent-push", result: {
-      success: true, data: [
-        { deviceId: 7, motorPhaseCurrent: 0, commandSpeed: 22 },
-        { deviceId: 8, motorPhaseCurrent: 7.4, commandSpeed: 33 },
-        { deviceId: 9, motorPhaseCurrent: 5.1, commandSpeed: 44 },
-        { deviceId: 10, motorPhaseCurrent: 5.0, commandSpeed: 55 },
-        { deviceId: 99, motorPhaseCurrent: 77 },
-      ],
+      success: true, data: motors.map(({ id }) => ({ deviceId: id, actualSpeed: id * 10 })),
     } });
     await vi.advanceTimersByTimeAsync(200);
   });
@@ -105,9 +109,17 @@ it("selects four motors in the control grid, compares independent reports in the
   const modal = within(screen.getByRole("dialog"));
   expect(modal.getByText("近 30 秒")).toBeDefined();
   expect(modal.getAllByLabelText(/相电流 · 电机/)).toHaveLength(4);
-  expect(modal.getByRole("cell", { name: "0.0" })).toBeDefined();
-  expect(modal.getByRole("cell", { name: "7.4" })).toBeDefined();
-  expect(modal.queryByText("77.0")).toBeNull();
+  const rowFor = (id: number) => within(modal.getByRole("table")).getByText(`#${id}`).closest("tr")!;
+  for (const [id, current] of currents) {
+    expect(within(rowFor(id)).getByRole("cell", { name: current.toFixed(1) })).toBeDefined();
+  }
+  expect(within(modal.getByRole("table")).queryByText("#99")).toBeNull();
+  fireEvent.click(modal.getByRole("tab", { name: "运动" }));
+  for (const id of currents.keys()) {
+    const row = within(rowFor(id));
+    expect(row.getByRole("cell", { name: (id * 10).toFixed(1) })).toBeDefined();
+    expect(row.getByRole("cell", { name: (id * 2).toFixed(1) })).toBeDefined();
+  }
   fireEvent.change(modal.getByRole("combobox"), { target: { value: "actualSpeed" } });
   expect(modal.getAllByLabelText(/实际速度 · 电机/)).toHaveLength(4);
   expect(modal.queryByLabelText(/指令速度 · 电机/)).toBeNull();

@@ -161,6 +161,9 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   handleItems(CSOCKET_CHANNELS.readAxisStateMotor, (items, opts) =>
     api.readAxisStateMotor(items, opts),
   )
+  handleItems(CSOCKET_CHANNELS.readAxisDiagnosticsPolling, (items, opts) =>
+    api.readAxisDiagnosticsPolling(items as Parameters<CsocketApiService['readAxisDiagnosticsPolling']>[0], opts),
+  )
   handleItems(CSOCKET_CHANNELS.readAxisStatusMotor, (items, opts) =>
     api.readAxisStatusMotor(items, opts),
   )
@@ -353,17 +356,17 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   ipcMain.handle(CSOCKET_CHANNELS.getAxisInfoSnapshot, () => api.getAxisInfoSnapshot())
 
   const watched = new WeakSet<Electron.WebContents>()
-  ipcMain.handle(CSOCKET_CHANNELS.setAxisDetailSelection, ({ sender }, ids: number[], diagnosticIds: number[]) => {
+  ipcMain.handle(CSOCKET_CHANNELS.setAxisDetailSelection, ({ sender }, ids: number[]) => {
     const owner = sender.id
-    if (!Array.isArray(ids) || !Array.isArray(diagnosticIds)) throw new TypeError('电机选择应为数组')
+    if (!Array.isArray(ids)) throw new TypeError('电机选择应为数组')
     if (!watched.has(sender)) {
       watched.add(sender)
-      const release = () => api.setAxisDetailSelection(owner, [], [], () => {})
+      const release = () => api.setAxisDetailSelection(owner, [], () => {})
       sender.on('did-navigate', release)
       sender.on('render-process-gone', release)
       sender.once('destroyed', release)
     }
-    api.setAxisDetailSelection(owner, ids, diagnosticIds, frame => {
+    api.setAxisDetailSelection(owner, ids, frame => {
       if (!sender.isDestroyed()) sender.send(CSOCKET_CHANNELS.axisDetailFrame, frame)
     })
   })

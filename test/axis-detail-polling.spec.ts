@@ -1,132 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { WebSocketServer } from 'ws'
-import { AxisDetailPolling } from '../electron/main/cSocket/axis-detail-polling'
-import { AXIS_DETAIL_POLL_INTERVAL_MS, type AxisDetailFrame } from '../shared/csocket/axis-detail'
-import type { CppAckResult } from '../shared/csocket/types'
+import { describe, expect, it, vi } from 'vitest'
+import { WebSocketServer, type WebSocket } from 'ws'
+import { AxisDetailBaseSubscriptions } from '../electron/main/cSocket/axis-detail-base-subscriptions'
+import type { AxisDetailFrame } from '../shared/csocket/axis-detail'
+import { buildEnvelope, parseEnvelope } from '../shared/csocket/codec'
 import type { CppSocketClient } from '../electron/main/cSocket/client'
-import { buildEnvelope } from '../shared/csocket/codec'
 
+const { handlers } = vi.hoisted(() => ({ handlers: new Map<string, (...args: unknown[]) => unknown>() }))
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => '' },
   BrowserWindow: { getAllWindows: () => [] },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
+  ipcRenderer: { invoke: (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args) },
 }))
 
-const tick = () => vi.advanceTimersByTimeAsync(AXIS_DETAIL_POLL_INTERVAL_MS)
-const diagnostic = (id: number) => ({ success: true, data: [{ deviceId: id, motorPhaseCurrent: 4.2 }] })
-const pushFor = (id: number) => buildEnvelope({
-  OptCmd: 'Info|axis', addr: '0x0031', params: [], result: diagnostic(id),
-})
-
 describe('按详情选择采集', () => {
-  beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
-
-  it('每次只通过 0x0031 读取当前一台；全场基础帧仍走原有地址和协议', async () => {
-    const { CsocketApiService } = await import('../electron/main/cSocket/api')
-    let receive!: (msg: unknown) => void
-    const send = vi.fn(async () => ({ ok: true, data: diagnostic(7) }))
-    const api = new CsocketApiService({
-      getStatus: () => ({ state: 'connected' }),
-      onMessage: (fn: typeof receive) => { receive = fn },
-      onStatus: () => {},
-      send,
-    } as unknown as CppSocketClient)
-    const deliver = vi.fn()
-    api.wireClientEvents()
-    api.configure({ projectId: 'current', userName: 'operator' })
-    api.setAxisDetailSelection(1, [7], [7], deliver)
-    const frame = { OptCmd: 'Info|axis', result: { success: true, data: [
-      { deviceId: 7, actualSpeed: 0 }, { deviceId: 200, actualSpeed: 1 },
-    ] } }
-    receive(frame)
-    receive(frame)
-    await tick()
-    expect(send).toHaveBeenCalledOnce()
-    expect(send).toHaveBeenCalledWith({
-      OptCmd: 'Information|readAxisDiagnosticsPolling', addr: '0x0031',
-      params: [{ deviceId: 7 }], projectId: 'current', userName: 'operator',
-    }, { timeoutMs: 800 })
-    await tick()
-    expect(deliver.mock.calls.map(([event]) => [event.source, event.data])).toEqual([
-      ['base', [{ deviceId: 7, actualSpeed: 0 }]], ['base', [{ deviceId: 7, actualSpeed: 0 }]],
-      ['diagnostic', diagnostic(7).data],
-    ])
-  })
-
-  it('同一轴跨窗口只请求一次，基础包覆盖所有选中轴，静止数据照常发送', async () => {
-    const read = vi.fn(async (id: number) => diagnostic(id))
-    const polling = new AxisDetailPolling(read)
-    const first = vi.fn()
-    const second = vi.fn()
-    polling.setConnected(true)
-    polling.setSelection(1, [1, 2], [1], first)
-    polling.setSelection(2, [1, 3], [1, 3, 999], second)
-
-    const base = { success: true, data: [1, 2, 3].map(deviceId => ({ deviceId, actualSpeed: 0 })) }
-    polling.ingestBase(base)
-    await tick()
-    polling.ingestBase(base)
-    await tick()
-    expect(read.mock.calls).toEqual([[1], [3]])
-    const frames = first.mock.calls.map(([f]) => f as AxisDetailFrame)
-    expect(frames.map(f => [f.source, f.data.map(d => d.deviceId)])).toEqual([
-      ['base', [1, 2]], ['base', [1, 2]], ['diagnostic', [1]],
-    ])
-    expect(frames[1].receivedAt).toBeGreaterThan(frames[0].receivedAt)
-    await tick()
-    expect(second.mock.calls.at(-1)?.[0].data).toEqual(diagnostic(3).data)
-    polling.setSelection(1, [], [], first)
-    polling.setSelection(2, [], [], second)
-    await tick()
-    expect(read).toHaveBeenCalledTimes(3)
-  })
-
-  it('仅有异步上报也每个周期轮转；迟到的 ACK 不占用或释放下一台轴的请求', async () => {
-    const pending: Array<(ack: CppAckResult) => void> = []
-    const read = vi.fn((_: number) => new Promise<CppAckResult>(resolve => { pending.push(resolve) }))
-    const polling = new AxisDetailPolling(read)
-    const deliver = vi.fn()
-    polling.setConnected(true)
-    polling.setSelection(1, [1, 2, 3, 4], [1, 2, 3, 4], deliver)
-    await tick()
-    polling.ingestDiagnosticPush(pushFor(1))
-    await tick()
-    expect(read.mock.calls).toEqual([[1], [2]])
-    pending[0](diagnostic(1))
-    await tick()
-    expect(read.mock.calls).toEqual([[1], [2]])
-    for (const id of [2, 3, 4]) {
-      polling.ingestDiagnosticPush(pushFor(id))
-      await tick()
-    }
-    expect(read.mock.calls).toEqual([[1], [2], [3], [4], [1]])
-    expect(deliver.mock.calls.map(([f]) => f.data[0].deviceId)).toEqual([1, 2, 3, 4])
-    polling.setSelection(1, [], [], deliver)
-    await tick()
-    expect(read).toHaveBeenCalledTimes(5)
-  })
-
-  it('兼容 ACK 先到的实现，同轮独立上报优先，连续相同读数各保留一次', async () => {
-    const polling = new AxisDetailPolling(async id => diagnostic(id))
-    const deliver = vi.fn()
-    polling.setConnected(true)
-    polling.setSelection(1, [1], [1], deliver)
-    await tick()
-    polling.ingestDiagnosticPush(pushFor(1))
-    polling.ingestDiagnosticPush(pushFor(1))
-    await tick()
-    expect(deliver).toHaveBeenCalledTimes(2)
-    const ackAt = Date.now()
-    await tick()
-    expect(deliver).toHaveBeenCalledTimes(3)
-    expect(deliver.mock.lastCall?.[0]).toEqual({ source: 'diagnostic', receivedAt: ackAt, data: diagnostic(1).data })
-  })
-
-  it('模拟 C++ 经 WebSocket 独立上报，与请求不同的消息 ID 仍按轴分流；随后的 ACK 不重复采样', async () => {
-    vi.useRealTimers()
+  it('前端一次查询多轴，按消息 ID 返回独立 ACK；基础订阅不触发请求也不接收诊断推送', async () => {
     const { CsocketApiService } = await import('../electron/main/cSocket/api')
     const { CppSocketClient } = await import('../electron/main/cSocket/client')
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
@@ -138,115 +28,118 @@ describe('按详情选择采集', () => {
     const frames: AxisDetailFrame[] = []
     try {
       await client.connect('ws://127.0.0.1:' + (server.address() as AddressInfo).port)
-      const [socket] = await peer
-      api.configure({ projectId: 'new' })
-      api.setAxisDetailSelection(1, [7, 8], [7], f => frames.push(f))
-      const [raw] = await once(socket, 'message')
-      const query = JSON.parse(raw.toString())
-      const send = (OptCmd: string, addr: string, data: unknown[], overrides = {}) =>
-        socket.send(JSON.stringify(buildEnvelope({ OptCmd, addr, params: [], projectId: 'new', result: { success: true, data }, ...overrides })))
-      const sample = { deviceId: 7, motorPhaseCurrent: 4.2 }
-      send('Info|axis', '0x0031', [sample], { projectId: 'old' })
-      send('Info|axis', '0x0031', [sample, { ...sample, deviceId: 8 }, { ...sample, deviceId: 9 }])
-      send('Info|axisExtended', '', [sample])
-      send('Info|log', '', [sample])
-      send('Info|unknown', '', [{ ...sample, modelStatus: 2 }])
-      send('Info|axisExtended', '', [])
-      send(query.OptCmd, query.addr, [sample], { messageId: query.messageId })
-      send('Info|axis', '0x0031', [])
-      const extendedBase = [
-        { deviceId: 7, actualPosition: 12, commandSpeed: 1 },
-        { deviceId: 8, axisStatus: 2 },
+      const [socket] = await peer as [WebSocket, ...unknown[]]
+      const received: string[] = []
+      socket.on('message', raw => received.push(raw.toString()))
+      api.configure({ projectId: 'current', userName: 'operator' })
+      api.setAxisDetailSelection(1, [7, 8], frame => frames.push(frame))
+
+      const incoming = once(socket, 'message')
+      const response = api.readAxisDiagnosticsPolling([7, 8, 7, -1, 0, 65536, 8.5].map(deviceId => ({ deviceId })))
+      const [raw] = await incoming
+      const query = parseEnvelope(raw.toString())
+      expect(query).toMatchObject({
+        OptCmd: 'Info|readAxisDiagnosticsPolling', addr: '0x0031', params: [{ deviceId: 7 }, { deviceId: 8 }],
+        projectId: 'current', userName: 'operator',
+      })
+      expect(query.messageId).toBeTruthy()
+      const strayResult = { success: true, data: [{ deviceId: 7, motorPhaseCurrent: 100 }] }
+      socket.send(JSON.stringify({ ...query, messageId: 'another-message-id', result: strayResult }))
+      socket.send(JSON.stringify(buildEnvelope({
+        OptCmd: 'Info|axis', addr: '0x0031', params: [], result: strayResult,
+      })))
+      const base = [
+        { deviceId: 7, actualPosition: 12, commandSpeed: 1 }, { deviceId: 8, axisStatus: 2 }, { deviceId: 9, axisStatus: 2 },
       ]
-      send('Info|axis', '', extendedBase)
-      send('Info|axis', '0x0030', [{ deviceId: 8, actualPosition: 20 }])
-      await vi.waitFor(() => expect(frames.at(-1)?.data[0]?.actualPosition).toBe(20))
-      expect(frames.map(f => [f.source, f.data])).toEqual([
-        ['diagnostic', [sample]], ['diagnostic', [sample]], ['diagnostic', []],
-        ['base', extendedBase],
-        ['base', [{ deviceId: 8, actualPosition: 20 }]],
+      socket.send(JSON.stringify(buildEnvelope({
+        OptCmd: 'Info|axis', addr: '', params: [], result: { success: true, data: base },
+      })))
+      socket.send(JSON.stringify({ ...query, result: { success: true, data: [
+        { deviceId: 8, motorPhaseCurrent: 4.2, ioInputState: 0xffffffff, ioOutputState: 0, axisStatus: 2 },
+        { deviceId: 7, motorPhaseCurrent: 0, dcBusVoltage: 510, driveStatusWord: -1, controlBusVoltage: '24' },
+        { deviceId: 7, ethercatNetworkLinkState: 65536 }, { deviceId: 9, motorPhaseCurrent: 100 },
+      ] } }))
+      expect((await response).data).toEqual([
+        { deviceId: 8, motorPhaseCurrent: 4.2, ioInputState: 0xffffffff, ioOutputState: 0 },
+        { deviceId: 7, motorPhaseCurrent: 0, dcBusVoltage: 510 },
       ])
-      expect(api.getAxisInfoSnapshot().data).toEqual([extendedBase[0], { deviceId: 8, axisStatus: 2, actualPosition: 20 }])
-      api.setAxisDetailSelection(1, [], [], () => {})
+      expect(frames.map(frame => [frame.source, frame.data])).toEqual([['base', base.slice(0, 2)]])
+      expect(api.getAxisInfoSnapshot().data).toEqual(base)
+      expect(received).toHaveLength(1)
     } finally {
+      api.setAxisDetailSelection(1, [], () => {})
       await client.disconnect()
       for (const socket of server.clients) socket.terminate()
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
   })
 
-  it('重选相同轴号和重连时，迟到推送与迟到空包均不能清除或写入新一轮读数', async () => {
-    const polling = new AxisDetailPolling(async () => ({ success: true }))
+  it('空选择不发包；失败或没有数据的 ACK 保留失败原因且不更新基础流', async () => {
+    const { CsocketApiService } = await import('../electron/main/cSocket/api')
+    const send = vi.fn()
+      .mockResolvedValueOnce({ ok: true, data: { success: false, code: 'NO_AXIS', data: [{ deviceId: 7, motorPhaseCurrent: 4 }] } })
+      .mockResolvedValueOnce({ ok: true, data: { success: true } })
+    const api = new CsocketApiService({ send } as unknown as CppSocketClient)
     const deliver = vi.fn()
-    polling.setConnected(true)
-    polling.setSelection(1, [7], [7], deliver)
-    const prior = Date.now()
-    const push = (timestamp: number, data = diagnostic(7).data) => polling.ingestDiagnosticPush(
-      buildEnvelope({ OptCmd: 'Info|axis', addr: '0x0031', params: [], timestamp, result: { success: true, data } }),
-    )
-    polling.setSelection(1, [], [], deliver)
-    await tick()
-    polling.setSelection(1, [7], [7], deliver)
-    push(prior)
-    push(prior, [])
+    api.setAxisDetailSelection(1, [7], deliver)
+    expect(await api.readAxisDiagnosticsPolling([])).toEqual({ success: true, data: [] })
+    expect(await api.readAxisDiagnosticsPolling([0, NaN, 65536].map(deviceId => ({ deviceId })))).toEqual({ success: true, data: [] })
+    expect(send).not.toHaveBeenCalled()
+    expect(await api.readAxisDiagnosticsPolling([{ deviceId: 7 }])).toMatchObject({ success: false, code: 'NO_AXIS', data: [] })
+    expect(await api.readAxisDiagnosticsPolling([{ deviceId: 7 }])).toEqual({ success: true, data: [] })
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ params: [{ deviceId: 7 }] }), { timeoutMs: 800 })
     expect(deliver).not.toHaveBeenCalled()
-    push(Date.now())
-    expect(deliver).toHaveBeenCalledOnce()
-    const beforeReconnect = Date.now()
-    polling.setConnected(false)
-    await tick()
-    polling.setConnected(true)
-    deliver.mockClear()
-    push(beforeReconnect)
-    expect(deliver).not.toHaveBeenCalled()
-    push(Date.now())
-    expect(deliver).toHaveBeenCalledOnce()
   })
 
-  it('只有一个在途请求，换轴后重选同一编号也丢弃旧回包', async () => {
-    const pending: Array<(ack: CppAckResult) => void> = []
-    const read = vi.fn((_: number) => new Promise<CppAckResult>(resolve => { pending.push(resolve) }))
-    const polling = new AxisDetailPolling(read)
-    const deliver = vi.fn()
-    polling.setConnected(true)
-    polling.setSelection(1, [4, 5], [4, 5], deliver)
-    await tick()
-    polling.setSelection(1, [5], [5], deliver)
-    polling.setSelection(1, [4, 5], [4, 5], deliver)
-    await tick()
-    expect(read.mock.calls).toEqual([[4], [5]])
-    pending[0](diagnostic(4))
-    await tick()
-    expect(deliver).not.toHaveBeenCalled()
-    expect(read.mock.calls).toEqual([[4], [5]])
-    pending[1](diagnostic(4))
-    await tick()
-    expect(deliver).not.toHaveBeenCalled()
-    expect(read.mock.calls).toEqual([[4], [5], [4]])
+  it('从 preload 经 IPC 传入发送选项，缺省使用 800 毫秒并允许调用方覆盖', async () => {
+    const { CsocketApiService } = await import('../electron/main/cSocket/api')
+    const { registerCppSocketIpc } = await import('../electron/main/cSocket/ipc')
+    const { createCsocketApi } = await import('../electron/preload/csocket-api')
+    const items = [{ deviceId: 8 }, { deviceId: 7 }]
+    const reply = { success: true, data: [{ deviceId: 7, motorPhaseCurrent: 0 }] }
+    const send = vi.fn().mockResolvedValue({ ok: true, data: reply })
+    const service = new CsocketApiService({
+      send, getStatus: () => ({ state: 'connected' }), onMessage: vi.fn(), onStatus: vi.fn(),
+    } as unknown as CppSocketClient)
+    service.configure({ projectId: 'stage', userName: 'operator' })
+    registerCppSocketIpc(service)
+    const api = createCsocketApi()
+    const opts = { waitAck: true, projectId: false, userName: false, paramHeard: [{ deviceId: 8 }] }
+    await expect(api.readAxisDiagnosticsPolling(items, opts)).resolves.toEqual(reply)
+    const envelope = {
+      OptCmd: 'Info|readAxisDiagnosticsPolling', addr: '0x0031', params: items,
+      projectId: undefined, userName: undefined, paramHeard: opts.paramHeard,
+    }
+    expect(send).toHaveBeenLastCalledWith(envelope, { ...opts, timeoutMs: 800 })
+    const custom = { ...opts, timeoutMs: 1500 }
+    await expect(api.readAxisDiagnosticsPolling(items, custom)).resolves.toEqual(reply)
+    expect(send).toHaveBeenLastCalledWith(envelope, custom)
   })
 
-  it('单轴超时继续下一台；掉线清空两路，重连恢复，切换工程释放全部选择', async () => {
-    const read = vi.fn(async (id: number) => diagnostic(id)).mockRejectedValueOnce(new Error('timeout'))
-    const polling = new AxisDetailPolling(read)
-    const deliver = vi.fn()
-    polling.setSelection(1, [1, 2], [1, 2], deliver)
-    await tick()
-    expect(read).not.toHaveBeenCalled()
-    polling.setConnected(true)
-    await tick()
-    await tick()
-    await tick()
-    expect(deliver.mock.calls.map(([f]) => f.data)).toEqual([diagnostic(2).data])
-    polling.setConnected(false)
-    expect(deliver.mock.calls.slice(-2).map(([f]) => [f.source, f.data])).toEqual([
-      ['base', []], ['diagnostic', []],
-    ])
-    await tick()
-    expect(read).toHaveBeenCalledTimes(3)
-    polling.setConnected(true)
-    await tick()
-    polling.resetProject()
-    await tick()
-    expect(read.mock.calls).toEqual([[1], [2], [1], [2]])
+  it('多个窗口按所选设备接收基础样本，静止值仍上报；掉线、换工程和关闭时清理', () => {
+    const samples = new AxisDetailBaseSubscriptions()
+    const first = vi.fn()
+    const second = vi.fn()
+    const frame = { success: true, data: [1, 2, 3].map(deviceId => ({ deviceId, actualSpeed: 0 })) }
+    samples.setSelection(1, new Set([1, 2]), first)
+    samples.setSelection(2, new Set([2, 3]), second)
+    samples.ingest(frame)
+    expect(first).not.toHaveBeenCalled()
+    samples.setConnected(true)
+    samples.ingest(frame)
+    samples.ingest(frame)
+    expect(first.mock.calls.map(([f]) => f.data)).toEqual([frame.data.slice(0, 2), frame.data.slice(0, 2)])
+    expect(second.mock.calls.map(([f]) => f.data)).toEqual([frame.data.slice(1), frame.data.slice(1)])
+    samples.setSelection(1, new Set(), first)
+    samples.setConnected(false)
+    expect(second.mock.lastCall?.[0]).toMatchObject({ source: 'base', data: [] })
+    samples.ingest(frame)
+    samples.setConnected(true)
+    samples.ingest(frame)
+    samples.resetProject()
+    samples.ingest(frame)
+    expect(first).toHaveBeenCalledTimes(2)
+    expect(second).toHaveBeenCalledTimes(5)
+    expect(second.mock.lastCall?.[0]).toMatchObject({ source: 'base', data: [] })
   })
 })

@@ -4,7 +4,7 @@ import { TabBar } from "@/app/components/ics/tab-bar";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { formatClockMs } from "../../operation-log/log-display";
-import { axisDetailFreshnessMs, type AxisDetailSample } from "./axis-detail-series";
+import { AXIS_DETAIL_STALE_MS, type AxisDetailSample } from "./axis-detail-series";
 import { formatReading, GROUP_METRICS, METRICS, metricUnit, readingAt, TABS, type DetailViewData, type Group, type MetricKey } from "./axis-detail-metrics";
 
 const IO_FIELDS = [
@@ -16,14 +16,14 @@ function hexWord(value: number | undefined, digits: number) {
   return value == null ? "—" : `0x${(value >>> 0).toString(16).toUpperCase().padStart(digits, "0")}`;
 }
 
-function SourceStatus({ history, source, now, count, supported }: {
-  history?: readonly AxisDetailSample[]; source: AxisDetailSample["source"]; now: number; count: number; supported: boolean;
+function SourceStatus({ history, source, now, supported }: {
+  history?: readonly AxisDetailSample[]; source: AxisDetailSample["source"]; now: number; supported: boolean;
 }) {
   if (!supported) return <span title="该型号不支持单轴诊断" aria-label="该型号不支持单轴诊断" role="img" className="shrink-0 text-muted-foreground">
     <CircleMinus aria-hidden className="size-3" />
   </span>;
   const sample = history?.findLast(frame => frame.source === source);
-  if (sample && !sample.reset && now - sample.at <= axisDetailFreshnessMs(source, count)) return null;
+  if (sample && !sample.reset && now - sample.at <= AXIS_DETAIL_STALE_MS) return null;
   const label = source === "base" ? "基础数据" : "诊断数据";
   const status = !sample ? `等待${label}` : sample.reset ? `${label}已中断` : `${label}已过期`;
   const Icon = !sample ? Clock3 : sample.reset ? Unplug : TimerOff;
@@ -89,12 +89,12 @@ export function AxisDetailReadings({ axes, samples, now, diagnosticIds, expanded
         <tbody>
           {axes.map((axis, index) => {
             const history = samples.get(axis.id);
-            const diagnostic = (key: string) => readingAt(history, key, "diagnostic", now, axes.length);
+            const diagnostic = (key: string) => readingAt(history, key, "diagnostic", now);
             const showBits = group === "io" && axis.id === ioAxis;
             const name = <><span className="inline-block size-1.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf(axis.id) }} />
               <span className="shrink-0 font-mono text-mono-sm" title={axis.name}>#{axis.id}</span>
               {expanded && <span className="truncate max-w-60" title={axis.name}>{axis.name}</span>}
-              {sources.map(source => <SourceStatus key={source} source={source} history={history} now={now} count={axes.length}
+              {sources.map(source => <SourceStatus key={source} source={source} history={history} now={now}
                 supported={source === "base" || diagnosticIds == null || diagnosticIds.has(axis.id)} />)}</>;
             return <Fragment key={axis.id}>
               <tr className={index % 2 ? "bg-card" : "bg-input-background"}>
@@ -107,7 +107,7 @@ export function AxisDetailReadings({ axes, samples, now, diagnosticIds, expanded
                 </th>
                 {group === "io" ? ioFields.map(field =>
                   <td key={field.key} className={cell}>{hexWord(diagnostic(field.key), field.digits)}</td>) : metrics.map(key => {
-                  const value = readingAt(history, key, METRICS[key].source, now, axes.length);
+                  const value = readingAt(history, key, METRICS[key].source, now);
                   return <td key={key} className={cell}>{value == null ? "—" : formatReading(key, value, display)}</td>;
                 })}
               </tr>
