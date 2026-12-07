@@ -1,0 +1,252 @@
+<div id="yz-display-plan" lang="zh-CN">
+  <div class="yp-switch" role="group" aria-label="查看场景布局">
+    <button type="button" data-scene="setup" aria-pressed="true">配置</button>
+    <button type="button" data-scene="debug" aria-pressed="false">调试</button>
+    <button type="button" data-scene="edit" aria-pressed="false">编灯</button>
+    <button type="button" data-scene="show" aria-pressed="false">演出</button>
+    <small>布局草图 · 示例数据</small>
+  </div>
+  <div class="yp-desk">
+    <section class="yp-screen yp-left" aria-label="左大屏">
+      <header><span>左大屏</span><strong id="yp-left-title"></strong></header>
+      <div id="yp-left-content"></div>
+    </section>
+    <section class="yp-screen yp-right" aria-label="右大屏">
+      <header><span>右大屏</span><strong id="yp-right-title"></strong></header>
+      <div id="yp-right-content"></div>
+    </section>
+    <div class="yp-note yp-task"><b>怎么操作</b><p id="yp-task"></p></div>
+    <section class="yp-screen yp-strip" aria-label="下方窄屏">
+      <header><span>下方窄屏</span></header>
+      <div id="yp-strip-content"></div>
+    </section>
+    <div class="yp-note yp-check"><b>在哪里确认</b><p id="yp-check"></p></div>
+  </div>
+  <p id="yp-reader" aria-live="polite" class="sr-only"></p>
+</div>
+<style>
+  #yz-display-plan {
+    --yp-shell: #0e1416; --yp-panel: #1b2023; --yp-section: #252b2d; --yp-raised: #303638;
+    --yp-text: #dee3e6; --yp-soft: #aab7bb; --yp-primary: #4cd6fb; --yp-show: #4ade80;
+    --yp-warn: #ffb77d; --yp-pre: #bac3ff; --yp-gap: 10px;
+    width: 100%; container: desk / inline-size;
+    font-family: Inter, "Microsoft YaHei", system-ui, sans-serif;
+  }
+  #yz-display-plan * { box-sizing: border-box; }
+  #yz-display-plan .yp-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
+  #yz-display-plan .yp-switch button { font: inherit; padding: 5px 13px; border: 1px solid var(--border, #879598); border-radius: 5px; color: inherit; background: transparent; }
+  #yz-display-plan .yp-switch button[aria-pressed=true] { background: var(--yp-shell); color: var(--yp-primary); border-color: var(--yp-primary); }
+  #yz-display-plan .yp-switch small { margin-inline-start: 8px; }
+  #yz-display-plan .yp-desk {
+    --screen-width: calc((100cqw - var(--yp-gap)) / 2);
+    --screen-height: max(216px, calc(var(--screen-width) * 0.5625));
+    display: grid; grid-template-columns: 1fr calc(var(--screen-width) / 4) 1fr;
+    grid-template-rows: var(--screen-height) var(--screen-height);
+    column-gap: var(--yp-gap); row-gap: 10px; position: relative;
+  }
+  #yz-display-plan .yp-screen { min-width: 0; color: var(--yp-text); background: var(--yp-shell); border-radius: 5px; overflow: hidden; display: flex; flex-direction: column; text-align: left; }
+  #yz-display-plan .yp-left, #yz-display-plan .yp-right { grid-area: 1/1/2/4; width: var(--screen-width); }
+  #yz-display-plan .yp-right { justify-self: end; }
+  #yz-display-plan .yp-strip { grid-area: 2/2; }
+  #yz-display-plan .yp-screen header { display: flex; align-items: center; gap: 8px; padding: 5px 9px; background: var(--yp-section); min-height: 27px; }
+  #yz-display-plan .yp-screen header span, #yz-display-plan .yp-mini { font-size: 11px; color: var(--yp-soft); }
+  #yz-display-plan .yp-screen header strong { font-size: 13px; font-weight: 650; }
+  #yz-display-plan .yp-screen > div { flex: 1; min-height: 0; }
+  #yz-display-plan .yp-note { align-self: start; max-width: 32em; padding: 11px 8px; }
+  #yz-display-plan .yp-note b { font-size: 13px; }
+  #yz-display-plan .yp-note p { margin: 5px 0 0; font-size: 14px; line-height: 1.65; }
+  #yz-display-plan .yp-task { grid-area: 2/1; }
+  #yz-display-plan .yp-check { grid-area: 2/3; }
+  #yz-display-plan .yp-body { height: 100%; display: flex; flex-direction: column; gap: 3px; padding: 4px; font-size: 12px; line-height: 1.35; }
+  #yz-display-plan .yp-pane { padding: 5px 7px; min-width: 0; background: var(--yp-panel); }
+  #yz-display-plan .yp-block-title { color: var(--yp-soft); font-size: 11px; margin-bottom: 3px; }
+  #yz-display-plan .yp-stage-row { display: flex; gap: 3px; min-height: 0; flex: 1; }
+  #yz-display-plan .yp-tree { width: 29%; min-width: 0; padding: 5px; background: var(--yp-panel); }
+  #yz-display-plan .yp-tree div { padding: 3px 1px; }
+  #yz-display-plan .yp-tree .yp-indent { padding-left: 8px; }
+  #yz-display-plan .yp-selected { background: var(--yp-raised); color: var(--yp-primary); }
+  #yz-display-plan .yp-view { flex: 1; min-width: 0; position: relative; display: grid; place-items: center; background: #171c1f; }
+  #yz-display-plan .yp-view svg { width: 100%; height: 100%; position: absolute; inset: 0; }
+  #yz-display-plan .yp-view-label { position: absolute; left: 6px; top: 4px; font-size: 11px; color: var(--yp-text); }
+  #yz-display-plan .yp-preview .yp-view-label { color: var(--yp-pre); }
+  #yz-display-plan .yp-live { color: var(--yp-show); }
+  #yz-display-plan .yp-warn { color: var(--yp-warn); }
+  #yz-display-plan .yp-action { color: var(--yp-primary); }
+  #yz-display-plan .yp-bar { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 11px; }
+  #yz-display-plan .yp-bar span { white-space: nowrap; }
+  #yz-display-plan .yp-key { display: inline-block; background: var(--yp-raised); padding: 2px 5px; border-radius: 3px; }
+  #yz-display-plan .yp-split { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+  #yz-display-plan .yp-data { display: grid; gap: 1px; }
+  #yz-display-plan .yp-data > div { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); align-items: center; column-gap: 3px; padding: 2px 4px; }
+  #yz-display-plan .yp-data > div:not(.yp-selected):nth-child(even) { background: #171c1f; }
+  #yz-display-plan .yp-data .yp-head { font-size: 11px; color: var(--yp-soft); }
+  #yz-display-plan .yp-data span { font-variant-numeric: tabular-nums; }
+  #yz-display-plan .yp-lane { display: grid; align-items: center; gap: 5px; grid-template-columns: 45px 1fr; margin-top: 5px; }
+  #yz-display-plan .yp-times { display: flex; justify-content: space-between; margin-left: 50px; color: var(--yp-soft); font-size: 11px; }
+  #yz-display-plan .yp-track { height: 10px; position: relative; background: var(--yp-section); }
+  #yz-display-plan .yp-track i { display: block; height: 100%; background: var(--yp-pre); opacity: .83; }
+  #yz-display-plan .yp-faders { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+  #yz-display-plan .yp-fader { display: grid; justify-items: center; gap: 3px; padding: 3px 1px; background: var(--yp-section); color: var(--yp-soft); font-size: 11px; }
+  #yz-display-plan .yp-slider { width: 3px; height: 20px; background: #546267; position: relative; }
+  #yz-display-plan .yp-slider i { position: absolute; width: 13px; height: 4px; left: -5px; background: var(--yp-soft); }
+  #yz-display-plan .yp-fader.yp-selected { color: var(--yp-primary); }
+  #yz-display-plan .yp-fader.yp-selected .yp-slider i { background: var(--yp-primary); }
+  #yz-display-plan .yp-strip-fields { display: flex; flex-direction: column; gap: 3px; padding: 4px; font-size: 12px; line-height: 1.35; }
+  #yz-display-plan .yp-strip-fields > div { background: var(--yp-panel); padding: 5px; }
+  #yz-display-plan .yp-strip-fields small { display: block; color: var(--yp-soft); font-size: 11px; }
+  #yz-display-plan .yp-strip-fields b { font-weight: 600; display: block; font-variant-numeric: tabular-nums; }
+  #yz-display-plan .yp-mobile { display: none; }
+  @container desk (min-width: 711px) and (max-width: 950px) {
+    #yz-display-plan .yp-pane { padding: 3px 5px; }
+    #yz-display-plan .yp-block-title { margin-bottom: 1px; }
+    #yz-display-plan .yp-body { line-height: 1.2; gap: 2px; }
+    #yz-display-plan .yp-tree div { padding-block: 2px; }
+    #yz-display-plan .yp-slider { height: 13px; }
+    #yz-display-plan .yp-slider i { max-height: 2px; }
+    #yz-display-plan .yp-strip-fields { gap: 2px; padding: 3px; line-height: 1.15; }
+    #yz-display-plan .yp-strip-fields > div { padding: 3px; }
+    #yz-display-plan .yp-strip-fields .yp-key { padding: 0 3px; }
+  }
+  @container desk (min-width: 711px) and (max-width: 820px) {
+    #yz-display-plan .yp-optional { display: none; }
+    #yz-display-plan .yp-body { font-size: 11px; }
+    #yz-display-plan .yp-screen header { min-height: 23px; padding-block: 3px; }
+    #yz-display-plan .yp-lane { margin-top: 3px; }
+  }
+  @container desk (max-width: 710px) {
+    #yz-display-plan .yp-desk { display: flex; flex-direction: column; gap: 8px; }
+    #yz-display-plan .yp-screen.yp-left, #yz-display-plan .yp-screen.yp-right { width: 100%; min-height: 160px; height: auto; }
+    #yz-display-plan .yp-screen.yp-strip { width: 100%; }
+    #yz-display-plan .yp-view { min-height: 92px; }
+    #yz-display-plan .yp-strip-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); }
+    #yz-display-plan .yp-task { order: 4; } #yz-display-plan .yp-check { order: 5; }
+    #yz-display-plan .yp-note { padding: 4px; }
+    #yz-display-plan .yp-note p { font-size: 13px; }
+    #yz-display-plan .yp-mobile { display: flex; gap: 15px; align-items: center; margin: 3px 0 10px; font-size: 12px; color: inherit; }
+    #yz-display-plan .yp-map { display: grid; grid-template-columns: 40px 40px; gap: 2px; justify-items: center; }
+    #yz-display-plan .yp-map i { width: 40px; height: 23px; background: var(--yp-section); border: 1px solid var(--yp-soft); }
+    #yz-display-plan .yp-map i:last-child { grid-column: 1/3; width: 10px; }
+  }
+  @media (pointer: coarse) { #yz-display-plan .yp-switch button { min-height: 44px; } }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('yz-display-plan');
+  const get = id => root.querySelector('#yp-' + id);
+  const desk = root.querySelector('.yp-desk');
+  const miniMap = document.createElement('div');
+  miniMap.className = 'yp-mobile';
+  miniMap.innerHTML = '<span class="yp-map" aria-hidden="true"><i></i><i></i><i></i></span><span>两块大屏并排，下屏同高、宽 ¼<br>以下分屏展开</span>';
+  desk.before(miniMap);
+  const block = (name, inside, extra = '') =>
+    '<div class="yp-pane ' + extra + '"><div class="yp-block-title">' + name + '</div>' + inside + '</div>';
+  const bar = entries => '<div class="yp-bar">' + entries.map(value => '<span>' + value + '</span>').join('') + '</div>';
+  const key = name => '<span class="yp-key">' + name + '</span>';
+  const keys = entries => bar(entries.map(key));
+  const live = text => '<span class="yp-live">' + text + '</span>';
+  const warn = text => '<span class="yp-warn">' + text + '</span>';
+  const selected = text => '<span class="yp-action">' + text + '</span>';
+  const grid = (header, rows, active = -1) => '<div class="yp-data" style="--cols:' + header.length + '">' +
+    [header, ...rows].map((row, i) => '<div class="' + (i === 0 ? 'yp-head' : i - 1 === active ? 'yp-selected' : '') + '">' +
+      row.map(value => '<span>' + value + '</span>').join('') + '</div>').join('') + '</div>';
+  const body = (...parts) => '<div class="yp-body">' + parts.join('') + '</div>';
+  const fields = items => '<div class="yp-strip-fields">' + items.map(([title, value]) =>
+    '<div><small>' + title + '</small><b>' + value + '</b></div>').join('') + '</div>';
+
+  const geometry = (label, preview = false) => {
+    const rods = [42, 82, 122, 162].map(x => '<path d="M' + x + ' 21v41" stroke="#78878c"/>').join('');
+    const braces = [42, 62, 82, 102, 122, 142].map(x => '<path d="M' + x + ' 62l10 10 10-10" />').join('');
+    return '<div class="yp-view ' + (preview ? 'yp-preview' : '') + '"><svg role="img" aria-label="舞台桁架与四个吊点的示意图" viewBox="0 0 205 110" preserveAspectRatio="xMidYMid meet">' +
+      '<g fill="none" stroke="#3d494d" stroke-width="0.8"><path d="M2 93l67-30m-30 43l76-34m-28 37l72-31m-25 33l64-30M2 78l138 32M23 69l181 41M70 64l134 30M107 60l97 22"/></g>' +
+      '<g fill="none" stroke-width="1.7">' + rods + '<g stroke="#8b999f"><path d="M42 62h120v10H42zm0 0 9-5h120l-9 5m0 10 9-5V57"/>' + braces + '</g>' +
+      '<circle cx="42" cy="62" r="3" fill="#1b2023" stroke="#4cd6fb"/><circle cx="82" cy="62" r="2" fill="#aab7bb"/><circle cx="122" cy="62" r="2" fill="#aab7bb"/><circle cx="162" cy="62" r="2" fill="#aab7bb"/>' +
+      (preview ? '<path d="M42 45h120v6H42z" stroke="#bac3ff" stroke-dasharray="4 3"/>' : '') +
+      '</g></svg><span class="yp-view-label">' + label + '</span></div>';
+  };
+  const stage = (treeTitle, nodes, viewLabel, preview = false) =>
+    '<div class="yp-stage-row"><div class="yp-tree"><div class="yp-block-title">' + treeTitle + '</div>' +
+    nodes.map(([name, chosen]) => '<div class="yp-indent' + (chosen ? ' yp-selected' : '') + '">' + name + '</div>').join('') +
+    '</div>' + geometry(viewLabel, preview) + '</div>';
+  const lanes = '<div class="yp-times"><span>0 s</span><span>4 s</span><span>8 s</span><span>12 s</span></div>' +
+    '<div class="yp-lane"><span>前桁架</span><span class="yp-track"><i style="margin-left:16.67%;width:50%"></i></span></div>' +
+    '<div class="yp-lane"><span>后桁架</span><span class="yp-track"><i style="margin-left:30%;width:55%"></i></span></div>';
+  const faders = '<div class="yp-faders">' + Array.from({length: 8}, (_, i) =>
+    '<div class="yp-fader ' + (i === 1 ? 'yp-selected' : '') + '"><span>' + (i + 1) + '</span><span class="yp-slider"><i style="top:' + (i < 2 ? 5 : 14) + 'px"></i></span></div>').join('') + '</div>';
+
+  const scenes = {
+    setup: {
+      leftTitle: '工程结构与 3D 搭建', rightTitle: '设备与参数',
+      left: body(stage('工程结构', [['前桁架', true], ['吊点 A1'], ['主控 01'], ['电机 M03']], '模型移动工具'),
+        block('前桁架 · 吊点 A1', bar([selected('电机 M03'), '拖到吊点完成绑定']))),
+      right: body(block('配置向导', bar(['物体', '主控与电机', selected('轴绑定'), '检查'])),
+        block('设备扫描', bar([key('扫描'), '主控 01 · 发现 4 台电机', key('添加')])),
+        block('前桁架 · 轴绑定', grid(['吊点','电机','状态'], [['A1','M03',live('已绑定')],['A2','—',warn('待绑定')]], 0)),
+        block('所选模型 / 电机参数', bar(['尺寸与吊点', '运动范围', '速度限制']), 'yp-extra')),
+      strip: fields([['当前物体','前桁架'],['当前吊点',selected('A1 · M03')],['绑定进度','3 / 4'],['待处理',warn('A2 待绑定')]]),
+      task: '从左屏工程树将电机拖到同屏的 3D 吊点。扫描现场设备、填写电机参数在右屏完成。',
+      check: '绑定后，吊点旁立即出现电机名。右屏同一行显示吊点、电机和绑定状态，下屏汇总还缺哪一项。'
+    },
+    debug: {
+      leftTitle: '物体与吊点核对', rightTitle: '轴调试与诊断',
+      left: body(stage('物体 / 吊点', [['前桁架', true],['A1 · M03'],['A2 · M04']], '现场位置 · A1 高亮'),
+        block('现场点位核对', bar(['前桁架', selected('吊点 A1'), '电机 M03']))),
+      right: body(block('前桁架 · 多轴监控', grid(['电机','位置 m','负载率','状态'], [['M03','2.410','48%',live('在线')],['M04','2.405','51%',live('在线')]],0)),
+        block('M03 · 实时位置 2.410 m', keys(['反向点动','停止','正向点动','设原点'])),
+        block('当前轴参数', bar(['方向', '速度', '行程限值']), 'yp-optional'),
+        block('通讯与告警', bar(['主控 01 / M03', '关联日志']))),
+      strip: fields([['当前轴','M03'],['对应吊点','前桁架 A1'],['实时位置','2.410 m'],['驱动状态',live('在线')]]),
+      task: '右屏选中 M03，在位置读数旁按住点动、松开停止。设原点沿用已有确认。左屏同步标出对应吊点。',
+      check: '调平时在右屏按轴逐行比较称重或负载率（取设备支持的量）。遇到通讯异常，从该轴直接看所属主控和关联日志。'
+    },
+    edit: {
+      leftTitle: '走位与 3D 对位', rightTitle: '节目与动作编排',
+      left: body(stage('受控物体', [['前桁架',true],['后桁架']], '现场 / 目标影子', true),
+        block('前桁架 · 高度', bar(['实际 2.410 m', selected('目标 2.500 m')]))),
+      right: body(block('节目顺序', bar(['01 开场', selected('02 起景'), '03 转场', key('调整顺序')])),
+        block('Cue 02 起景 · 动作时间轴', lanes),
+        block('所选动作段 · 前桁架', bar(['起点 2.0 s', '终点 8.0 s', '时长 6.0 s'])),
+        block('整段校验', bar(['指标', '峰值', '限值', '发生时刻']), 'yp-extra')),
+      strip: fields([['联机编辑','前桁架'],['实际 / 目标','2.410 m<br>2.500 m'],['走位',selected('点动 / 到位')],['写入 Cue 02 · 8 s',key('取当前')]]),
+      task: '右屏排 Cue、拖时间轴、改所选段属性。需要现场微调时，显式进入联机编辑，在下屏走位并“取当前”。',
+      check: '取当前前就能在下屏核对物体、Cue 和写入时刻。采集结果就地回显，右屏对应位姿同步更新；虚拟预览与现场走位有明确标识。'
+    },
+    show: {
+      leftTitle: '舞台预览与机械监控', rightTitle: '节目与执行',
+      left: body(stage('监控对象', [['前桁架',true],['后桁架']], '现场 · 下一 Cue 目标影子', true),
+        block('参与物体 / 电机', grid(['物体','实际位置','状态'], [['前桁架','2.410 m',live('运行中')],['后桁架','2.100 m','待机']]))),
+      right: body(block('节目单', bar([live('当前 02 起景'), selected('下一 03 转场'), key('预览')])),
+        block('自动推子', faders),
+        block('Cue 02 起景 · 运行任务', bar([live('运行中'), '4.0 / 12.0 s', key('调速 100%'), key('停止')])),
+        block('Cue 03 转场 · 待准备', bar([key('准备'), '准备就绪后可 GO']))),
+      strip: fields([['当前 Cue','02 起景'],['执行状态',live('运行中')],['运行时间','4.0 / 12.0 s'],['下一 Cue','03 转场'],['准备状态','待准备']]),
+      task: '右屏在节目单核对下一 Cue，可先预览；准备、GO、调速和停止都在推子与任务卡旁。临场改走非起点时，在发起屏比较接入方案并确认。',
+      check: '运行卡就地显示实际进度与停止结果，停下后出现继续或反向回。左屏看预览与机械状态，下屏给操作员读当前和下一 Cue。'
+    }
+  };
+  const choose = (name, save = false) => {
+    if (!Object.hasOwn(scenes, name)) name = 'setup';
+    const scene = scenes[name];
+    for (const button of root.querySelectorAll('[data-scene]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.scene === name));
+    }
+    get('left-title').textContent = scene.leftTitle;
+    get('right-title').textContent = scene.rightTitle;
+    get('left-content').innerHTML = scene.left;
+    get('right-content').innerHTML = scene.right;
+    get('strip-content').innerHTML = scene.strip;
+    get('task').textContent = scene.task;
+    get('check').textContent = scene.check;
+    get('reader').textContent = scene.leftTitle + '，' + scene.rightTitle;
+    if (save && window.openai?.setWidgetState) {
+      window.openai.setWidgetState({modelContent: {scene: name}, privateContent: null}).catch(() => {});
+    }
+  };
+  root.querySelectorAll('[data-scene]').forEach(button =>
+    button.addEventListener('click', () => choose(button.dataset.scene, true)));
+  choose(window.openai?.widgetState?.modelContent?.scene);
+  window.addEventListener('openai:set_globals', event => {
+    const state = event.detail?.globals?.widgetState;
+    if (state) choose(state.modelContent?.scene);
+  });
+})();
+</script>

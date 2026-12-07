@@ -701,9 +701,9 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
               })}
 
               <div className="space-y-1">
-                <span className="text-body-sm text-muted-foreground">最大轴速度（比例基准）</span>
+                <span className="text-body-sm text-muted-foreground">默认速度比例</span>
                 <UnitAwareNumericInput
-                  aria-label="最大轴速度（比例基准）"
+                  aria-label="默认速度比例"
                   mixed={sharedMaxAxisVelocity === MIXED}
                   value={sharedMaxAxisVelocity === MIXED ? 0 : (sharedMaxAxisVelocity ?? 0)}
                   onChange={handleMaxAxisVelocityChange}

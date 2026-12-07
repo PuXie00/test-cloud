@@ -298,7 +298,7 @@ export class CsocketApiService {
         return
       }
       if (optCmd === 'Info|plc') {
-        //console.log('Info|plc', JSON.stringify(msg));
+        // console.log('Info|plc', JSON.stringify(msg));
         const next = this.plcMasterStatus.ingestPlc(msg)
         if (next) this.broadcastMasterStatus(next)
       }
@@ -308,7 +308,7 @@ export class CsocketApiService {
         if (next) this.broadcastMasterStatus(next)
       }
       if (optCmd === 'Info|model') {
-        //console.log('Info|model', JSON.stringify(msg));
+        // console.log('Info|model', JSON.stringify(msg));
         const models = this.modelInfo.ingest(msg)
         if (models) {
           // console.log('Info|model ingest>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>');
@@ -318,10 +318,10 @@ export class CsocketApiService {
       }
       if (optCmd === 'Info|axis') {
         if (Number(envelope.addr) === Number(AXIS_DETAIL_ADDRESS)) return
+          // console.log('Info|axis', JSON.stringify(msg));
         this.axisDetailBase.ingest(msg)
         const axes = this.axisInfo.ingest(msg)
         if (axes) {
-          // console.log('Info|axis', JSON.stringify(msg));
           this.broadcast(CSOCKET_CHANNELS.readAxisInfoPolling, msg)
           this.statusSink?.axes(axes)
         }
@@ -440,8 +440,7 @@ export class CsocketApiService {
     const paramHeard =
       opts?.paramHeard && opts.paramHeard.length > 0 ? opts.paramHeard : undefined
     const userName = userNameEnabled ? this.ctx.userName : undefined
-    const logCommand = id !== AXIS_DETAIL_QUERY
-    if (logCommand) console.log('sendBuilt', id, JSON.stringify(params))
+    console.log('sendBuilt', id, JSON.stringify(params))
     const sending = this.client.send(
       {
         OptCmd: id,
@@ -462,7 +461,6 @@ export class CsocketApiService {
     if (forward) this.haSent(forward, 'sent')
     return new Promise<SendData>((resolve) => {
       sending.then((result) => {
-        if (logCommand) console.log('sendBuilt result', JSON.stringify(result))
         if(result.ok && result.data) {
           if (forward && isCppAckOk(result.data)) this.haSent(forward, 'acked')
           resolve(result.data)
@@ -1094,6 +1092,7 @@ export class CsocketApiService {
       ...opts,
       timeoutMs: opts?.timeoutMs ?? AXIS_DETAIL_ACK_TIMEOUT_MS,
     })
+    console.log('readAxisDiagnosticsPolling', JSON.stringify(ack));
     return { ...ack, data: ack.success ? readAxisDiagnosticRows(ack.data, selected) : [] }
   }
   // 读取轴参数
@@ -1178,6 +1177,10 @@ export class CsocketApiService {
     items: SyncMovePrepareSource[],
     opts?: CsocketSendOpts,
   ) {
+    opts = {
+      ...opts,
+      timeoutMs: 30000,
+    }
     return this.sendBuilt('Opera|syncMovePrepare', '0x010A', toSyncMovePrepareItems(items), opts)
   }
   // 动作 同步模型目标位置运动开始
@@ -1319,6 +1322,7 @@ export class CsocketApiService {
     }))
     opts = {
       ...opts,
+      timeoutMs: 30000,
       paramHeard: mapped
     }
     const paramsMapped: any[] = []

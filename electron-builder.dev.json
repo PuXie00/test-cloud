@@ -25,9 +25,7 @@
       "from": "Runtime",
       "to": "Runtime",
       "filter": [
-        "**/*",
-        "!config/project.json",
-        "!**/Project/**"
+        "**/*"
       ]
     },
     {

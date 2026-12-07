@@ -13,6 +13,7 @@
   },
   "type": "module",
   "scripts": {
+    "com":"single为实体控台单屏模式，three为3屏模式",
     "dev": "vite --mode development",
     "dev:single": "node scripts/dev-console.mjs single",
     "dev:three": "node scripts/dev-console.mjs three",
