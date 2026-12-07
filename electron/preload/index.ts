@@ -51,8 +51,12 @@ contextBridge.exposeInMainWorld('configAPI', {
 
 contextBridge.exposeInMainWorld('assetAPI', {
   list: (filter) => ipcRenderer.invoke(ASSET_CHANNELS.list, filter),
-  candidates: () => ipcRenderer.invoke(ASSET_CHANNELS.candidates),
+  candidates: (filter) => ipcRenderer.invoke(ASSET_CHANNELS.candidates, filter),
   detail: (deviceId) => ipcRenderer.invoke(ASSET_CHANNELS.detail, deviceId),
+  dailyStats: (deviceId, filter) => ipcRenderer.invoke(ASSET_CHANNELS.dailyStats, deviceId, filter),
+  projects: (deviceId, filter) => ipcRenderer.invoke(ASSET_CHANNELS.projects, deviceId, filter),
+  alarms: (deviceId, filter) => ipcRenderer.invoke(ASSET_CHANNELS.alarms, deviceId, filter),
+  remarks: (deviceId, filter) => ipcRenderer.invoke(ASSET_CHANNELS.remarks, deviceId, filter),
 } satisfies AssetReadAPI)
 
 contextBridge.exposeInMainWorld('projectAPI', {

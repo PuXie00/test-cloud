@@ -37,6 +37,7 @@ export type AssetAlarm = {
 export type AssetRemark = {
   id: number
   alarmId: number | null
+  alarm: Pick<AssetAlarm, 'id' | 'alarmCode' | 'triggeredAt'> | null
   content: string
   createdAt: number
   createdBy: string | null
@@ -44,24 +45,32 @@ export type AssetRemark = {
   updatedBy: string | null
 }
 
-export type AssetDetail = {
-  device: AssetDevice
-  dailyStats: AssetDailyStat[]
-  projects: AssetProject[]
-  alarms: AssetAlarm[]
-  remarks: AssetRemark[]
+export const ASSET_PAGE_SIZE = 50
+export type AssetPageRequest = { page?: number }
+export type AssetPage<T> = { rows: T[]; total: number; page: number }
+export type AssetListFilter = AssetPageRequest & { keyword?: string; focusDeviceId?: number }
+export type AssetDateFilter = AssetPageRequest & { from?: string; to?: string }
+export type AssetAlarmFilter = AssetPageRequest & { state?: 'active' | 'recovered' }
+export type AssetDailyPage = AssetPage<AssetDailyStat> & {
+  totals: { runMs: number; actions: number; distance: number }
 }
 
-export type AssetListFilter = { keyword?: string }
-
 export type AssetReadAPI = {
-  list(filter?: AssetListFilter): Promise<AssetDevice[]>
-  candidates(): Promise<number[]>
-  detail(deviceId: number): Promise<AssetDetail | null>
+  list(filter?: AssetListFilter): Promise<AssetPage<AssetDevice>>
+  candidates(filter?: AssetPageRequest): Promise<AssetPage<number>>
+  detail(deviceId: number): Promise<AssetDevice | null>
+  dailyStats(deviceId: number, filter?: AssetDateFilter): Promise<AssetDailyPage>
+  projects(deviceId: number, filter?: AssetPageRequest): Promise<AssetPage<AssetProject>>
+  alarms(deviceId: number, filter?: AssetAlarmFilter): Promise<AssetPage<AssetAlarm>>
+  remarks(deviceId: number, filter?: AssetPageRequest): Promise<AssetPage<AssetRemark>>
 }
 
 export const ASSET_CHANNELS = {
   list: 'asset:list',
   candidates: 'asset:candidates',
   detail: 'asset:detail',
+  dailyStats: 'asset:daily-stats',
+  projects: 'asset:projects',
+  alarms: 'asset:alarms',
+  remarks: 'asset:remarks',
 } as const

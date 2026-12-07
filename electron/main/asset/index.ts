@@ -2,9 +2,13 @@ import { ipcMain } from 'electron'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import type Database from 'better-sqlite3'
-import { ASSET_CHANNELS, type AssetListFilter } from '../../../shared/asset/types'
+import {
+  ASSET_CHANNELS, type AssetAlarmFilter, type AssetDateFilter, type AssetListFilter, type AssetPageRequest,
+} from '../../../shared/asset/types'
 import { getProjectsRoot } from '../project/paths'
-import { listAssetCandidates, listAssets, readAssetDetail } from './queries'
+import {
+  listAssetCandidates, listAssets, readAssetAlarms, readAssetDailyStats, readAssetDetail, readAssetProjects, readAssetRemarks,
+} from './queries'
 
 async function readAssets<T>(read: (db: Database.Database) => T, empty: T): Promise<T> {
   const file = path.join(getProjectsRoot(), 'assets.db')
@@ -23,9 +27,19 @@ async function readAssets<T>(read: (db: Database.Database) => T, empty: T): Prom
 }
 
 export function registerAssetHandlers() {
+  const empty = { rows: [], total: 0, page: 1 }
   ipcMain.handle(ASSET_CHANNELS.list, (_event, filter?: AssetListFilter) =>
-    readAssets((db) => listAssets(db, filter), []))
-  ipcMain.handle(ASSET_CHANNELS.candidates, () => readAssets(listAssetCandidates, []))
+    readAssets((db) => listAssets(db, filter), empty))
+  ipcMain.handle(ASSET_CHANNELS.candidates, (_event, filter?: AssetPageRequest) =>
+    readAssets((db) => listAssetCandidates(db, filter), empty))
   ipcMain.handle(ASSET_CHANNELS.detail, (_event, deviceId: number) =>
     readAssets((db) => readAssetDetail(db, deviceId), null))
+  ipcMain.handle(ASSET_CHANNELS.dailyStats, (_event, id: number, filter?: AssetDateFilter) =>
+    readAssets((db) => readAssetDailyStats(db, id, filter), { ...empty, totals: { runMs: 0, actions: 0, distance: 0 } }))
+  ipcMain.handle(ASSET_CHANNELS.projects, (_event, id: number, filter?: AssetPageRequest) =>
+    readAssets((db) => readAssetProjects(db, id, filter), empty))
+  ipcMain.handle(ASSET_CHANNELS.alarms, (_event, id: number, filter?: AssetAlarmFilter) =>
+    readAssets((db) => readAssetAlarms(db, id, filter), empty))
+  ipcMain.handle(ASSET_CHANNELS.remarks, (_event, id: number, filter?: AssetPageRequest) =>
+    readAssets((db) => readAssetRemarks(db, id, filter), empty))
 }
