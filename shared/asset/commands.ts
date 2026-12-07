@@ -21,13 +21,13 @@ export const assetWriteRequest = (command: AssetWriteCommand) => {
     case 'deviceEdit': {
       if (!isHoistId(command.deviceId)) throw new Error('设备 ID 无效')
       const params = command.type === 'deviceEdit'
-        ? [{ deviceId: command.deviceId, managed: 0 }]
-        : [{ deviceId: command.deviceId }]
+        ? [{ deviceUuid: command.deviceId, managed: 0 }]
+        : [{ deviceUuid: command.deviceId }]
       return { OptCmd: `Asset|${command.type}`, params }
     }
     case 'remarkAdd':
     case 'remarkEdit': {
-      const target = command.type === 'remarkAdd' ? { deviceId: command.deviceId } : { remarkId: command.remarkId }
+      const target = command.type === 'remarkAdd' ? { deviceUuid: command.deviceId } : { remarkId: command.remarkId }
       if (command.type === 'remarkAdd' ? !isHoistId(command.deviceId) : !isPositiveInt(command.remarkId)) {
         throw new Error('设备或备注 ID 无效')
       }
@@ -42,7 +42,7 @@ export const assetWriteRequest = (command: AssetWriteCommand) => {
     }
     case 'remarkDelete':
       if (!isPositiveInt(command.remarkId)) throw new Error('备注 ID 无效')
-      return { OptCmd: 'Asset|remarkDelete', params: [{ remarkId: command.remarkId }] }
+      return { OptCmd: 'Asset|remarkDelete', params: [{ id: command.remarkId }] }
     default:
       throw new Error('未知资产操作')
   }

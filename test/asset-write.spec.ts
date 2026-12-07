@@ -12,13 +12,13 @@ vi.mock('electron', () => ({
 describe('设备资产写入协议', () => {
   const deviceId = 65535
   const cases: [AssetWriteCommand, object][] = [
-    [{ type: 'deviceAdd', deviceId }, { deviceId }],
-    [{ type: 'deviceEdit', deviceId }, { deviceId, managed: 0 }],
+    [{ type: 'deviceAdd', deviceId }, { deviceUuid: deviceId }],
+    [{ type: 'deviceEdit', deviceId }, { deviceUuid: deviceId, managed: 0 }],
     [{ type: 'remarkAdd', deviceId, alarmId: 12, content: ' 原因\n处理 ' },
-      { deviceId, alarmId: 12, content: '原因\n处理' }],
+      { deviceUuid: deviceId, alarmId: 12, content: '原因\n处理' }],
     [{ type: 'remarkEdit', remarkId: 13, content: '已修复', alarmId: null },
       { remarkId: 13, content: '已修复', alarmId: null }],
-    [{ type: 'remarkDelete', remarkId: 13 }, { remarkId: 13 }],
+    [{ type: 'remarkDelete', remarkId: 13 }, { id: 13 }],
   ]
   it.each(cases)('按操作发送到本机，透传 C++ 应答', async (command, item) => {
     const ack = { success: false, message: '保存失败' }
