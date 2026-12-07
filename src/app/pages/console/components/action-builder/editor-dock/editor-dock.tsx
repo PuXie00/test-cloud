@@ -16,6 +16,7 @@ import { useActionBuilder } from "../use-action-builder";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
 import { useRunningActionIds } from "../../../hooks/action-run";
+import { programKeyEvents } from "../../program-panel/program-key-events";
 import { runningSequenceMessage } from "@/app/project/running-sequence-lock";
 import {
   ClipboardContextMenu,
@@ -293,7 +294,7 @@ const SequenceEditor = () => {
 
   useEffect(() => {
     const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (reportOpen) return;
+      if (reportOpen || programKeyEvents.has(event)) return;
       if (isEditableTarget(event.target)) return;
       // Ctrl/⌘+C / V 只作用于时间轴动作块，焦点在哪都一样；动作序列只能用序列库的右键菜单复制粘贴
       const shortcut = event.defaultPrevented ? null : clipboardShortcutOf(event);
@@ -688,7 +689,7 @@ export const EditorDock = ({ className }: { className?: string }) => {
       {dockMode === "empty" && (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body-sm text-muted-foreground">
           <MousePointerClick className="h-4 w-4" aria-hidden />
-          在右侧动作序列库选择动作进行编辑
+          从动作序列库选择要编辑的动作
         </div>
       )}
     </div>

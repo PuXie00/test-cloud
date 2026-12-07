@@ -193,9 +193,9 @@ const AuthoredChapterSection = ({
   );
 };
 
-type AuthoringProgramPanelProps = { className?: string };
+type AuthoringProgramPanelProps = { className?: string; title?: string };
 
-export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps) => {
+export const AuthoringProgramPanel = ({ className, title = "节目管理" }: AuthoringProgramPanelProps) => {
   const {
     programs,
     sequences,
@@ -241,7 +241,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
       className={cn("flex min-h-0 flex-1 flex-col", className)}
     >
       <PanelHeader
-        title="节目管理"
+        title={title}
         extra={
           canEdit ? (
             <button

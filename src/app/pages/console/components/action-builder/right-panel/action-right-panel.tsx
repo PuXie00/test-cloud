@@ -1,6 +1,7 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { TabBar } from "@/app/components/ics/tab-bar";
+import { cn } from "@/app/components/ui/utils";
 import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type {
   ActionSequenceConfig,
@@ -24,7 +25,7 @@ const RIGHT_TABS: { id: ActionRightTab; label: string; guide?: string }[] = [
 ];
 
 type ActionRightPanelProps = {
-  separateManual?: boolean;
+  propertiesOnly?: boolean;
   activeTab: ActionRightTab;
   /** 「当前位置」开着（在「手动控制」页）：选中位姿绑成 GO 目标 */
   liveMode?: boolean;
@@ -49,7 +50,7 @@ type ActionRightPanelProps = {
 };
 
 export const ActionRightPanel = ({
-  separateManual = false,
+  propertiesOnly = false,
   activeTab,
   liveMode = false,
   onTabChange,
@@ -71,14 +72,15 @@ export const ActionRightPanel = ({
   // 没有「编辑动作序列」属性只读；手动控制要手动运动 / 设备状态 / 耦合之一
   const readOnly = !can("action.edit");
   const canManual = canAny("control.manual", "control.device", "control.couple");
-  const manualInSidebar = canManual && !separateManual;
-  const tabs = manualInSidebar ? RIGHT_TABS : RIGHT_TABS.filter((tab) => tab.id !== "manual");
-  const shownTab: ActionRightTab = activeTab === "manual" && !manualInSidebar ? "selection" : activeTab;
+  const tabs = canManual ? RIGHT_TABS : RIGHT_TABS.filter((tab) => tab.id !== "manual");
+  const shownTab: ActionRightTab = propertiesOnly || (activeTab === "manual" && !canManual) ? "selection" : activeTab;
 
   return (
-  <aside className="flex h-full w-[320px] shrink-0 flex-col overflow-hidden rounded-lg bg-card">
+  <aside aria-label={propertiesOnly ? "属性" : undefined}
+    className={cn("flex h-full min-w-0 flex-col overflow-hidden rounded-lg bg-card",
+      propertiesOnly ? "w-full" : "w-[320px] shrink-0")}>
     {liveMode ? <LivePoseGoBinding /> : null}
-    <TabBar tabs={tabs} active={shownTab} onChange={onTabChange} variant="underline" />
+    {!propertiesOnly && <TabBar tabs={tabs} active={shownTab} onChange={onTabChange} variant="underline" />}
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {shownTab === "selection" && readOnly && (
         <p className="shrink-0 bg-muted/60 px-3 py-1.5 text-body-sm text-muted-foreground">

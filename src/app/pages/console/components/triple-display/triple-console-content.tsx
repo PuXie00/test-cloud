@@ -7,27 +7,24 @@ import { ConsoleDisplayPortal } from "@/app/display/console-displays";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { ViewportSlot } from "../../3d/viewport-slot-context";
 import { useConsoleMode } from "../../hooks/use-console-mode";
+import { useControlLayout } from "../../hooks/use-control-layout";
 import { useProjectStore } from "../../hooks/use-project-store";
 import { RulesProvider } from "../../hooks/use-rules";
 import { useSelection } from "../../hooks/use-selection";
-import { ActionBuilderRightSidebar } from "../action-builder/action-builder-right-sidebar";
-import { ContentLibraryPanel } from "../action-builder/content-library/content-library-panel";
-import { EditorDock } from "../action-builder/editor-dock/editor-dock";
 import { ActionManualControlTab } from "../action-builder/right-panel/action-manual-control-tab";
 import { useActionBuilder } from "../action-builder/use-action-builder";
-import { ExecArea } from "../exec-area/exec-area";
 import type { LeftNavId } from "../LeftSidebar";
 import { useConsoleLogin } from "../login-overlay/console-login-context";
 import { MonitorGrid } from "../monitor-grid/monitor-grid";
-import { ProgramPanel } from "../program-panel/program-panel";
 import { RightSidebar, type RightPanelTab } from "../RightSidebar";
 import { ProjectStructurePanel } from "../right-sidebar/project-structure-panel";
 import { PropertySection } from "../right-sidebar/property-panel";
+import { DetailTab } from "../right-tab-panel/detail-tab/detail-tab";
 import { LogTab } from "../right-tab-panel/log-tab/log-tab";
 import { ManualControlPanel } from "../right-tab-panel/manual-control-tab/manual-control-panel";
 import { ManualControlTab } from "../right-tab-panel/manual-control-tab/manual-control-tab";
-import { ActionParameterTable } from "./action-parameter-table";
-import { ChannelReadings } from "./channel-readings";
+import { ActionWorkspace } from "./action-workspace";
+import { ControlWorkspace } from "./control-workspace";
 
 /** 两块业务屏直接展示工作区。锁屏或切换用户时，与主屏同时拦住操作。 */
 const AuxiliaryScreen = ({ role, children }: { role: "workspace" | "panel"; children: ReactNode }) => {
@@ -66,7 +63,7 @@ type Props = {
   onDevicesTabChange: (tab: RightPanelTab) => void;
 };
 
-const CONTROL_TABS = [{ id: "manual", label: "手控" }, { id: "parameters", label: "参数表" }] as const;
+const CONTROL_TABS = [{ id: "manual", label: "手控" }, { id: "detail", label: "详情" }] as const;
 const SETUP_TABS = [{ id: "object", label: "物体" }, { id: "motor", label: "轴" }, { id: "manual", label: "手控" }] as const;
 type SetupTab = typeof SETUP_TABS[number]["id"];
 
@@ -84,18 +81,18 @@ const StageScreen = ({ view }: { view: LeftNavId }) => (
   </section>
 );
 
-const PerformancePanel = ({ action, isShow, channelIndex }: { action: boolean; isShow: boolean; channelIndex: number | null }) => {
+const PerformancePanel = ({ action, isShow }: { action: boolean; isShow: boolean }) => {
   const { canAny } = usePermissions();
   const canManual = !isShow && canAny("control.manual", "control.device", "control.couple");
-  const [controlTab, setControlTab] = useState<"manual" | "parameters">("manual");
+  const { activeRightTab, setActiveRightTab } = useControlLayout();
   const { liveMode, setLiveMode } = useActionBuilder();
-  const active = canManual && (action ? liveMode : controlTab === "manual") ? "manual" : "parameters";
+  const active = canManual && (action ? liveMode : activeRightTab !== "detail") ? "manual" : "detail";
   return (
     <>
-      <TabBar tabs={canManual ? CONTROL_TABS : CONTROL_TABS.filter(({ id }) => id === "parameters")}
-        active={active} onChange={(tab) => action ? setLiveMode(tab === "manual") : setControlTab(tab)} />
-      <div className="min-h-0 flex-1">
-        {active === "parameters" ? <ActionParameterTable editing={action} channelIndex={channelIndex} /> : action ? <ActionManualControlTab /> : <ManualControlTab />}
+      <TabBar tabs={canManual ? CONTROL_TABS : CONTROL_TABS.filter(({ id }) => id !== "manual")}
+        active={active} onChange={(tab) => action ? setLiveMode(tab === "manual") : setActiveRightTab(tab)} />
+      <div className="min-h-0 flex-1 bg-card">
+        {active === "detail" ? <DetailTab /> : action ? <ActionManualControlTab /> : <ManualControlTab />}
       </div>
     </>
   );
@@ -169,11 +166,6 @@ const BuildScreen = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab
 };
 
 export const TripleConsoleContent = ({ activeNav, isShow, devicesTab, onDevicesTabChange }: Props) => {
-  const [channelIndex, setChannelIndex] = useState<number | null>(null);
-  const inspectChannel = (event: { target: EventTarget | null }) => {
-    const index = (event.target as Element | null)?.closest?.("[data-executor-channel]")?.getAttribute("data-executor-channel");
-    if (index != null) setChannelIndex(Number(index));
-  };
   return (
     <>
       <StageScreen view={activeNav} />
@@ -181,24 +173,12 @@ export const TripleConsoleContent = ({ activeNav, isShow, devicesTab, onDevicesT
         <>
           <ConsoleDisplayPortal role="workspace">
             <AuxiliaryScreen role="workspace">
-              {activeNav === "sequences" ? (
-                <div className="flex min-h-0 min-w-0 flex-1 gap-1">
-                  <ContentLibraryPanel className="w-[17%] min-w-40 shrink-0" />
-                  <EditorDock className="h-full min-w-0 flex-1" />
-                  <ActionBuilderRightSidebar separateManual />
-                </div>
-              ) : (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1" onFocusCapture={inspectChannel} onPointerDownCapture={inspectChannel}>
-                  <ChannelReadings channelIndex={channelIndex} />
-                  <ProgramPanel variant="control" className="min-h-0 flex-1 rounded-lg bg-card" />
-                  <ExecArea className="h-[clamp(344px,45vh,50%)] shrink-0" />
-                </div>
-              )}
+              {activeNav === "sequences" ? <ActionWorkspace /> : <ControlWorkspace />}
             </AuxiliaryScreen>
           </ConsoleDisplayPortal>
           <ConsoleDisplayPortal role="panel">
             <AuxiliaryScreen role="panel">
-              <PerformancePanel action={activeNav === "sequences"} isShow={isShow} channelIndex={channelIndex} />
+              <PerformancePanel action={activeNav === "sequences"} isShow={isShow} />
             </AuxiliaryScreen>
           </ConsoleDisplayPortal>
         </>

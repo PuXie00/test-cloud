@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { DisplayDocumentContext } from "@/app/display/display-document";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
 import type { TimelineEditorProps } from "../timeline/timeline-editor";
 import { EditorDock } from "./editor-dock";
+import { ActionWorkspace } from "../../triple-display/action-workspace";
 
 const sequence: ActionSequenceConfig = {
   id: 1,
@@ -29,6 +30,11 @@ const { builderState, capturedEditor, selectionState, replaceSelection, runningA
 vi.mock("../../../hooks/action-run", () => ({
   useRunningActionIds: () => runningActions.ids,
 }));
+
+vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: null }) }));
+vi.mock("../../../hooks/use-sequence-preview", () => ({ useSequencePreview: () => ({ sequenceId: null }) }));
+vi.mock("../content-library/content-library-panel", () => ({ ContentLibraryPanel: () => null }));
+vi.mock("../action-builder-right-sidebar", () => ({ ActionBuilderRightSidebar: () => null }));
 
 vi.mock("sonner", () => ({
   toast: { warning: toastWarning, success: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -734,6 +740,51 @@ describe("timeline copy / paste", () => {
     expect(handleBlockCopy).not.toHaveBeenCalled();
     expect(fireEvent.keyDown(doc.body, { key: "c", ctrlKey: true })).toBe(false);
     expect(handleBlockCopy).toHaveBeenCalledTimes(1);
+    unmount();
+    frame.remove();
+  });
+
+  it("leaves keys on a program channel and its portaled note dialog to those controls", () => {
+    const handleBlockDelete = vi.fn();
+    mockBuilder({
+      sequence: { ...sequence, blocks: [
+        { id: "pose-1", kind: "pose", objectId: 7, atMs: 1000, pose: { v1: 1 } },
+      ] },
+      programs: [{ id: "p1", type: "program", name: "演出", children: [
+        { id: "c1", type: "chapter", name: "开场", children: [] },
+      ] }],
+      selection: { kind: "block", blockId: "pose-1" },
+      handleBlockDelete, handleBlockPaste,
+    });
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const doc = frame.contentDocument!;
+    const { unmount } = render(
+      <DisplayDocumentContext.Provider value={doc}><ActionWorkspace /></DisplayDocumentContext.Provider>,
+      { container: doc.body.appendChild(doc.createElement("div")) },
+    );
+    const workbench = within(doc.body);
+    const windowShortcut = vi.fn();
+    doc.defaultView!.addEventListener("keydown", windowShortcut);
+    const expectProgramKeys = (button: HTMLElement) => {
+      button.focus();
+      windowShortcut.mockClear();
+      expect(fireEvent.keyDown(button, { key: "Delete" })).toBe(true);
+      expect(fireEvent.keyDown(button, { key: "v", ctrlKey: true })).toBe(true);
+      expect(fireEvent.keyDown(button, { key: " ", code: "Space" })).toBe(true);
+      expect(windowShortcut).toHaveBeenCalledTimes(3);
+      expect(handleBlockDelete).not.toHaveBeenCalled();
+      expect(handleBlockPaste).not.toHaveBeenCalled();
+    };
+    expectProgramKeys(workbench.getByRole("button", { name: "F1" }));
+    fireEvent.click(workbench.getByRole("button", { name: "编辑通道备注 开场 · F1" }));
+    const dialog = workbench.getByRole("dialog", { name: "通道备注 · 开场 · F1" });
+    const cancel = within(dialog).getByRole("button", { name: "取消" });
+    expectProgramKeys(cancel);
+    fireEvent.keyDown(cancel, { key: "Escape" });
+    expect(workbench.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(workbench.getByRole("button", { name: "位姿 pose-1" }), { key: "Delete" });
+    expect(handleBlockDelete).toHaveBeenCalledTimes(1);
+    doc.defaultView!.removeEventListener("keydown", windowShortcut);
     unmount();
     frame.remove();
   });

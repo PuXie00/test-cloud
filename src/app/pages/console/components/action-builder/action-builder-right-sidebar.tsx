@@ -4,7 +4,7 @@ import type { TimelineBlock } from "@/app/project/action-sequence/types";
 import { ActionRightPanel } from "./right-panel/action-right-panel";
 import { useActionBuilder } from "./use-action-builder";
 
-export const ActionBuilderRightSidebar = ({ separateManual = false }: { separateManual?: boolean }) => {
+export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { propertiesOnly?: boolean }) => {
   const {
     activeRightTab,
     setActiveRightTab,
@@ -38,7 +38,7 @@ export const ActionBuilderRightSidebar = ({ separateManual = false }: { separate
 
   return (
     <ActionRightPanel
-      separateManual={separateManual}
+      propertiesOnly={propertiesOnly}
       activeTab={activeRightTab}
       liveMode={liveMode}
       onTabChange={setActiveRightTab}
