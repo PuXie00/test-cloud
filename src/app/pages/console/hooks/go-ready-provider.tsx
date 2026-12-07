@@ -67,9 +67,6 @@ type GoReadyContextValue = {
   /** 走法：各自默认速度 / 同时到达 / 指定时长，本次运行期间记住 */
   timing: GoTiming;
   setTiming: (timing: GoTiming) => void;
-  /** 无极旋转物体手选的方向；没选的按转得少的那边 */
-  directions: Readonly<Record<string, 1 | 2>>;
-  setDirection: (objectId: string, direction: 1 | 2 | null) => void;
   /** 还没下发的目标按现在的走法怎么走、要多久（按设目标时的位置算，不随遥测变） */
   plan: GoPlan;
 };
@@ -94,7 +91,6 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   const [recheck, setRecheck] = useState(0);
   const bindingsRef = useRef<GoBindings>(NO_BINDINGS);
   const [timing, setTiming] = useState<GoTiming>({ kind: "default" });
-  const [directions, setDirections] = useState<Record<string, 1 | 2>>({});
 
   const infoById = useMemo(() => {
     const map = new Map<string, GoObjectInfo>();
@@ -106,26 +102,16 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   }, [setup]);
   const infoOf = useCallback((objectId: string) => infoById.get(objectId) ?? null, [infoById]);
   const plan = useMemo(
-    () => planGo(pendingGoEntries(state.entries), infoOf, timing, directions),
-    [state.entries, infoOf, timing, directions],
+    () => planGo(pendingGoEntries(state.entries), infoOf, timing),
+    [state.entries, infoOf, timing],
   );
   // GO 时按最新位置再算一次
-  const latestRef = useRef({ infoOf, timing, directions, getById });
-  latestRef.current = { infoOf, timing, directions, getById };
-
-  const setDirection = useCallback((objectId: string, direction: 1 | 2 | null) => {
-    setDirections((current) => {
-      const next = { ...current };
-      if (direction === null) delete next[objectId];
-      else next[objectId] = direction;
-      return next;
-    });
-  }, []);
+  const latestRef = useRef({ infoOf, timing, getById });
+  latestRef.current = { infoOf, timing, getById };
 
   const clear = useCallback(() => {
     bindingsRef.current = NO_BINDINGS;
     stateRef.current = IDLE_STATE;
-    setDirections({});
     setState(IDLE_STATE);
   }, []);
 
@@ -149,7 +135,6 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
 
   const setTargets = useCallback((entries: GoReadyEntry[]) => {
     bindingsRef.current = NO_BINDINGS;
-    setDirections({});
     setState(
       entries.length === 0
         ? IDLE_STATE
@@ -209,7 +194,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
         ...positionsToAxisValues(latest.getById(Number(entry.objectId))?.positions ?? null),
       },
     }));
-    const goPlan = planGo(live, latest.infoOf, latest.timing, latest.directions);
+    const goPlan = planGo(live, latest.infoOf, latest.timing);
     if (goPlan.error) {
       toast.warning(goPlan.error);
       return;
@@ -318,11 +303,9 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       setTargets,
       timing,
       setTiming,
-      directions,
-      setDirection,
       plan,
     }),
-    [state, arm, go, cancel, clear, bind, setTargets, timing, directions, setDirection, plan],
+    [state, arm, go, cancel, clear, bind, setTargets, timing, plan],
   );
 
   return <GoReadyContext.Provider value={value}>{children}</GoReadyContext.Provider>;

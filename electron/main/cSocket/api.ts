@@ -1024,7 +1024,6 @@ export class CsocketApiService {
       velocity: 0,
       acceleration: 0,
       deceleration: 0,
-      moveDirection: 0,// 移动方向 0为自动 1为正向 2为反向
     }))
     return this.sendBuilt('Opera|moveAbs', '0x0007', mapped, opts)
   }
@@ -1166,7 +1165,6 @@ export class CsocketApiService {
       yVelocity: number,//虚轴3速度
       yAcceleration: number,//虚轴3加速度
       yDeceleration: number,//虚轴3减速度
-      moveDirection: number,//移动方向 0为自动 1为正向 2为反向
     }[],
     opts?: CsocketSendOpts,
   ) {

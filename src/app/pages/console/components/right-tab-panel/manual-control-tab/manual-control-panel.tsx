@@ -6,11 +6,6 @@ import {
   sendResetModel,
   sendStopModel,
 } from "../../../hooks/manual-commands";
-import {
-  goObjectInfoFromSetup,
-  shorterRotation,
-  type GoDirection,
-} from "../../../hooks/go-motion";
 import { useSelection } from "../../../hooks/use-selection";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useProject } from "@/app/project/use-project";
@@ -180,18 +175,8 @@ export const ManualControlPanel = ({
     void sendResetModel(deviceIds);
   };
 
-  // 回原：无极旋转只有正转、反转，按现在的角度选转得少的那边
   const handleHome = () => {
-    const setup = currentProject?.document?.setup;
-    const directionOf = (deviceId: number): GoDirection => {
-      const object = setup?.controlledObjects.find((item) => item.id === deviceId);
-      if (!setup || !object) return 0;
-      const rotation = goObjectInfoFromSetup(object, setup.motors).rotation;
-      if (!rotation) return 0;
-      const angle = snapshots.find((snapshot) => snapshot.descriptor.id === deviceId)?.positions?.h;
-      return angle === undefined ? 1 : shorterRotation(angle, 0, rotation.period);
-    };
-    void sendHomeModel(deviceIds, directionOf);
+    void sendHomeModel(deviceIds);
   };
 
   const handleStop = () => {

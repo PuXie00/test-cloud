@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { minimumMotionProfile } from "@/app/project/action-sequence/nearest-start-motion";
-import { goAxisTravel, planGo, shorterRotation, type GoObjectInfo } from "./go-motion";
+import { goAxisTravel, planGo, type GoObjectInfo } from "./go-motion";
 import { buildMoveTargetItem } from "./go-ready";
 
 // 默认 100 mm/s、100 mm/s²；上限 400 mm/s、400 mm/s²
@@ -27,7 +27,6 @@ describe("planGo", () => {
     expect(plan.objects[0]?.seconds).toBeCloseTo(5);
     expect(plan.objects[1]?.seconds).toBeCloseTo(2);
     expect(plan.objects[0]?.axes).toEqual({});
-    expect(plan.objects[0]?.direction).toBe(0);
   });
 
   it("stretches the quicker objects so everyone arrives with the slowest", () => {
@@ -74,34 +73,25 @@ describe("continuous rotation", () => {
     rotation: { period: 360 },
   });
 
-  it("turns the shorter way, forward at exactly half a turn or when already there", () => {
-    expect(shorterRotation(10, 350, 360)).toBe(2);
-    expect(shorterRotation(350, 10, 360)).toBe(1);
-    expect(shorterRotation(0, 180, 360)).toBe(1);
-    expect(shorterRotation(90, 90, 360)).toBe(1);
+  it("measures the turn the shorter way round, at most half a turn", () => {
+    expect(goAxisTravel("v1", 10, 350, { period: 360 })).toBeCloseTo(20);
+    expect(goAxisTravel("v1", 350, 10, { period: 360 })).toBeCloseTo(20);
+    expect(goAxisTravel("v1", 0, 180, { period: 360 })).toBeCloseTo(180);
+    expect(goAxisTravel("v1", 10, 730, { period: 360 })).toBeCloseTo(0);
+    expect(goAxisTravel("v2", 10, 350, { period: 360 })).toBeCloseTo(340);
   });
 
-  it("measures the turn in the chosen direction, less than one turn", () => {
-    expect(goAxisTravel("v1", 10, 350, { period: 360 }, 2)).toBeCloseTo(20);
-    expect(goAxisTravel("v1", 10, 350, { period: 360 }, 1)).toBeCloseTo(340);
-    expect(goAxisTravel("v1", 10, 730, { period: 360 }, 1)).toBeCloseTo(0);
-    expect(goAxisTravel("v2", 10, 350, { period: 360 }, 1)).toBeCloseTo(340);
-  });
-
-  it("picks the direction for GO and lets the operator take the long way", () => {
-    const short = planGo([entry("9", 10, 350)], () => rotating, { kind: "default" });
-    expect(short.objects[0]?.direction).toBe(2);
-    const long = planGo([entry("9", 10, 350)], () => rotating, { kind: "default" }, { "9": 1 });
-    expect(long.objects[0]?.direction).toBe(1);
-    expect(long.totalSeconds!).toBeGreaterThan(short.totalSeconds!);
+  it("times GO on a continuous rotation by the shorter turn", () => {
+    const plan = planGo([entry("9", 10, 350)], () => rotating, { kind: "default" });
+    expect(plan.totalSeconds).toBeCloseTo(minimumMotionProfile(20, 10, 10, 10).time);
   });
 });
 
 describe("buildMoveTargetItem with a plan", () => {
-  it("sends the planned speeds and direction, zeros elsewhere", () => {
+  it("sends the planned speeds, zeros elsewhere, and no direction", () => {
     const item = buildMoveTargetItem(
       { objectId: "9", target: { v1: 350 }, current: { v1: 10, v2: 0 } },
-      { direction: 2, axes: { v1: { velocity: 12, acceleration: 3, deceleration: 4 } } },
+      { axes: { v1: { velocity: 12, acceleration: 3, deceleration: 4 } } },
     );
     expect(item).toMatchObject({
       deviceId: 9,
@@ -111,14 +101,14 @@ describe("buildMoveTargetItem with a plan", () => {
       hDeceleration: 4,
       pTargetPosition: 0,
       pVelocity: 0,
-      moveDirection: 2,
     });
+    expect(item).not.toHaveProperty("moveDirection");
   });
 
   it("drops float noise but keeps small rates non-zero", () => {
     const item = buildMoveTargetItem(
       { objectId: "3", target: { v1: 3000 }, current: { v1: 1200 } },
-      { direction: 0, axes: { v1: { velocity: 110.00000000000001, acceleration: 30.250000000000007, deceleration: 0.000123456789 } } },
+      { axes: { v1: { velocity: 110.00000000000001, acceleration: 30.250000000000007, deceleration: 0.000123456789 } } },
     );
     expect(item.hVelocity).toBe(110);
     expect(item.hAcceleration).toBe(30.25);

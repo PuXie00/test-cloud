@@ -11,7 +11,6 @@ const { state } = vi.hoisted(() => ({
     go: vi.fn(),
     cancel: vi.fn(),
     setTiming: vi.fn(),
-    setDirection: vi.fn(),
   },
 }));
 
@@ -29,7 +28,6 @@ vi.mock("../../hooks/go-ready-provider", () => ({
     cancel: state.cancel,
     timing: state.timing,
     setTiming: state.setTiming,
-    setDirection: state.setDirection,
     plan: state.plan,
   }),
 }));
@@ -43,8 +41,8 @@ vi.mock("../../components/action-builder/use-action-builder", () => ({
 
 const plan = (overrides: Partial<GoPlan> = {}): GoPlan => ({
   objects: [
-    { objectId: "1", direction: 0, axes: {}, defaultSeconds: 5, fastestSeconds: 2, seconds: 5 },
-    { objectId: "9", direction: 2, axes: {}, defaultSeconds: 2, fastestSeconds: 1, seconds: 2 },
+    { objectId: "1", axes: {}, defaultSeconds: 5, fastestSeconds: 2, seconds: 5 },
+    { objectId: "9", axes: {}, defaultSeconds: 2, fastestSeconds: 1, seconds: 2 },
   ],
   totalSeconds: 5,
   slowestId: "1",
@@ -54,7 +52,7 @@ const plan = (overrides: Partial<GoPlan> = {}): GoPlan => ({
 beforeEach(() => {
   state.plan = plan();
   state.timing = { kind: "default" };
-  for (const fn of [state.go, state.cancel, state.setTiming, state.setDirection]) fn.mockClear();
+  for (const fn of [state.go, state.cancel, state.setTiming]) fn.mockClear();
 });
 afterEach(cleanup);
 
@@ -64,26 +62,15 @@ describe("GO bar", () => {
     expect(screen.getByText("GO 准备 · 手动目标 · 2 台")).not.toBeNull();
     expect(screen.getByText("约 5.0 s")).not.toBeNull();
     expect(screen.getByText("升降台-01 最慢")).not.toBeNull();
-    // 只有无极旋转单独一行（选转向），普通物体不逐台列出
-    const turning = within(screen.getByRole("list", { name: "无极旋转转向" }));
-    expect(turning.getAllByRole("listitem")).toHaveLength(1);
-    expect(turning.getByText("转台")).not.toBeNull();
-    expect(screen.queryByText("升降台-01", { exact: true })).toBeNull();
+    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByText("转台")).toBeNull();
+    expect(screen.queryByRole("button", { name: /正转|反转/ })).toBeNull();
   });
 
-  it("has no per-object rows when nothing turns", () => {
+  it("does not name the slowest object when there is only one", () => {
     state.plan = plan({ objects: [plan().objects[0]!] });
     render(<GoReadyOverlay />);
-    expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByText(/最慢/)).toBeNull();
-  });
-
-  it("lets a continuous rotation turn the other way", () => {
-    render(<GoReadyOverlay />);
-    const turn = within(screen.getByRole("group", { name: "转台 转向" }));
-    expect(turn.getByRole("button", { name: "反转" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(turn.getByRole("button", { name: "正转" }));
-    expect(state.setDirection).toHaveBeenCalledWith("9", 1);
   });
 
   it("switches to arriving together or a set time, starting from the current time", () => {
