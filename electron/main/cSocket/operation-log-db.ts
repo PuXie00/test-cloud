@@ -156,7 +156,7 @@ export const reviewAlarm = (db: SqlDatabase, alarmId: string): LogAlarmReview | 
   const id = Number(alarmId)
   if (!Number.isSafeInteger(id)) return null
   const row = db
-    .prepare(`SELECT ${LOG_COLUMNS} FROM log WHERE id = ? AND category = 'axisAlarm'`)
+    .prepare(`SELECT ${LOG_COLUMNS} FROM log WHERE id = ? AND category = 'alarm'`)
     .get(id) as LogRow | undefined
   if (!row) return null
   const alarm = rowToRecord(row)

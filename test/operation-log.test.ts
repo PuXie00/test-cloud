@@ -92,7 +92,7 @@ const SCHEMA = `
 CREATE TABLE log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   ts          INTEGER NOT NULL,
-  category    TEXT    NOT NULL CHECK (category IN ('optCall','optRet','axisAlarm','system')),
+  category    TEXT    NOT NULL CHECK (category IN ('optCall','optRet','alarm','system')),
   level       TEXT    NOT NULL CHECK (level IN ('debug','info','warning','error')),
   message     TEXT    NOT NULL,
   user_name   TEXT,
@@ -135,8 +135,8 @@ const ROWS: Row[] = [
   [15_000, "system", "info", "主控已连接"],
   [16_000, "system", "debug", "内部细节"],
   [18_000, "optCall", "info", "下发启动", "u2", "device", "0x0103", null],
-  [20_000, "axisAlarm", "error", "电机过载"],
-  [40_000, "axisAlarm", "error", "限位触发"],
+  [20_000, "alarm", "error", "电机过载"],
+  [40_000, "alarm", "error", "限位触发"],
 ];
 
 const openDb = (): SqlDatabase => {
@@ -192,10 +192,10 @@ describe.skipIf(!sqlite)("operation log db", () => {
       result: 1,
     });
     const alarm = rowToRecord({
-      id: 9, ts: 1, category: "axisAlarm", level: "error", message: "x",
+      id: 9, ts: 1, category: "alarm", level: "error", message: "x",
       user_name: null, op_group: null, result_ok: null,
     });
-    expect(alarm).toEqual({ id: "9", timestamp: 1, category: "axisAlarm", level: "error", message: "x" });
+    expect(alarm).toEqual({ id: "9", timestamp: 1, category: "alarm", level: "error", message: "x" });
   });
 
   it("scopes users to op returns only", () => {
@@ -211,7 +211,7 @@ describe.skipIf(!sqlite)("operation log db", () => {
 
   it("filters categories, log levels and an inclusive time range", () => {
     const db = openDb();
-    expect(messages(db, { categories: ["axisAlarm"] })).toEqual(["电机过载", "限位触发"]);
+    expect(messages(db, { categories: ["alarm"] })).toEqual(["电机过载", "限位触发"]);
     expect(messages(db, { categories: ["optCall" as never] })).toEqual([]);
     expect(messages(db, { categories: ["system"], logLevels: ["info", "warning", "error"] })).toEqual(["主控已连接"]);
     expect(messages(db, { startTime: 2_000, endTime: 12_000 })).toEqual(["保存工程：磁盘已满", "耦合", "启动"]);

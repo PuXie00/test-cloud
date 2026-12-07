@@ -152,7 +152,7 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
 
   act(() => push({ success: true, data: [
     { id: "1", timestamp: 1000, category: "system", level: "info", message: "演出工程已加载" },
-    { id: "2", timestamp: 2000, category: "axisAlarm", level: "error", message: "轴 02 报警" },
+    { id: "2", timestamp: 2000, category: "alarm", level: "error", message: "轴 02 报警" },
   ] }));
   expect(within(leftLog).getByText("演出工程已加载")).toBeTruthy();
   fireEvent.click(within(leftLog).getByRole("button", { name: "实时" }));

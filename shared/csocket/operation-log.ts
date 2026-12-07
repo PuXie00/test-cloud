@@ -5,14 +5,14 @@
 
 /**
  * 记录类别：optCall 前端下发的指令（只存库，不查不显示）/ optRet 操作回码（PLC 回码后写，界面上的「操作」）/
- * axisAlarm 轴报警 / system 系统
+ * alarm 轴报警 / system 系统
  */
-export type LogCategory = 'optCall' | 'optRet' | 'axisAlarm' | 'system'
+export type LogCategory = 'optCall' | 'optRet' | 'alarm' | 'system'
 
 /** 界面查询和显示的类别 */
 export type VisibleLogCategory = Exclude<LogCategory, 'optCall'>
 
-export const VISIBLE_LOG_CATEGORIES: VisibleLogCategory[] = ['optRet', 'axisAlarm', 'system']
+export const VISIBLE_LOG_CATEGORIES: VisibleLogCategory[] = ['optRet', 'alarm', 'system']
 
 /** 日志级别；debug 为用户无感的内部细节，默认隐藏 */
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
@@ -142,7 +142,7 @@ export const deviceKey = (series: Pick<LogSnapshotSeries, 'deviceId'>): string =
 /** 快照里只有电机 id */
 export const motorLabel = (deviceId: number): string => `电机 ${deviceId}`
 
-const LOG_CATEGORIES = new Set<LogCategory>(['optCall', 'optRet', 'axisAlarm', 'system'])
+const LOG_CATEGORIES = new Set<LogCategory>(['optCall', 'optRet', 'alarm', 'system'])
 const LOG_LEVELS = new Set<LogLevel>(['debug', 'info', 'warning', 'error'])
 const LOG_OP_GROUPS = new Set<LogOpGroup>(['config', 'device'])
 
