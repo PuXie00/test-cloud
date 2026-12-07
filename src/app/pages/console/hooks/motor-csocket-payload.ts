@@ -3,6 +3,7 @@ import type {
   Plc,
 } from "../components/right-sidebar/config-wizard/config-wizard-types";
 import { isCppAckFailed } from "@shared/csocket/ack";
+import { normalizeMotorLimitEnable } from "@shared/csocket/motor-limits";
 import type { CppAckResult } from "@shared/csocket/types";
 import { getMotorDisplayIndex } from "./motor-mid";
 
@@ -37,6 +38,8 @@ export type MotorAxisParamCount = {
   weightHigh: number;
   loadLow: number;
   loadHigh: number;
+  xUpperLimitEnable: 0 | 1;
+  xLowerLimitEnable: 0 | 1;
 };
 
 export type MotorDeletePayload = {
@@ -61,6 +64,8 @@ export const buildMotorParamPayload = (
     weightHigh: numParam(motor.params, "weightHigh"),
     loadLow: numParam(motor.params, "loadLow"),
     loadHigh: numParam(motor.params, "loadHigh"),
+    xUpperLimitEnable: normalizeMotorLimitEnable(motor.params.xUpperLimitEnable),
+    xLowerLimitEnable: normalizeMotorLimitEnable(motor.params.xLowerLimitEnable),
   },
 });
 

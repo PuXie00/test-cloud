@@ -946,6 +946,8 @@ export class CsocketApiService {
       weightHigh: number,// 称重上限
       loadLow: number,// 力矩下限
       loadHigh: number,// 力矩上限
+      xUpperLimitEnable: 0 | 1,// 驱动器上限位开关
+      xLowerLimitEnable: 0 | 1,// 驱动器下限位开关
     }
   }[], opts?: CsocketSendOpts) {
     const mapped = items.map((item) => ({

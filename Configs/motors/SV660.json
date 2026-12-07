@@ -12,7 +12,7 @@
     "encoderBits": 23
   },
   "Attribute": {
-    "configurationAttributes": [
+    "configAttributes": [
       {
         "id": "paramCount",
         "type": "basic",
@@ -294,6 +294,54 @@
         "min": 0,
         "max": 65535,
         "values": []
+      },
+      {
+        "id": "xUpperLimitEnable",
+        "type": "basic",
+        "label": "驱动器上限位开关",
+        "addr": "0x002B",
+        "dataType": "enum",
+        "byteLength": 1,
+        "unit": "",
+        "DefaultValue": 1,
+        "scale": 1,
+        "display": true,
+        "min": 0,
+        "max": 1,
+        "values": [
+          [
+            0,
+            "关闭"
+          ],
+          [
+            1,
+            "开启"
+          ]
+        ]
+      },
+      {
+        "id": "xLowerLimitEnable",
+        "type": "basic",
+        "label": "驱动器下限位开关",
+        "addr": "0x002C",
+        "dataType": "enum",
+        "byteLength": 1,
+        "unit": "",
+        "DefaultValue": 1,
+        "scale": 1,
+        "display": true,
+        "min": 0,
+        "max": 1,
+        "values": [
+          [
+            0,
+            "关闭"
+          ],
+          [
+            1,
+            "开启"
+          ]
+        ]
       }
     ],
     "stateAttributes":  [
@@ -973,6 +1021,12 @@
         },
         {
           "id": "loadHigh"
+        },
+        {
+          "id": "xUpperLimitEnable"
+        },
+        {
+          "id": "xLowerLimitEnable"
         }
       ],
       "response": [
@@ -1140,6 +1194,12 @@
             },
             {
               "id": "maxAxisVelocity"
+            },
+            {
+              "id": "xUpperLimitEnable"
+            },
+            {
+              "id": "xLowerLimitEnable"
             }
           ]
         }

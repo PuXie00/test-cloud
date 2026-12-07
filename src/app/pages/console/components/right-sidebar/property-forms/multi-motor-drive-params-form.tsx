@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { CollapsePanel } from "@/app/components/ics/collapse-panel";
 import { NumericInput } from "@/app/components/ics/numeric-input";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { Select } from "@/app/components/ui/select";
+import { Switch } from "@/app/components/ui/switch";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { loadMotorModelConfig } from "@/app/pages/console/hooks/motor-config";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { isLengthFamilyUnit, normalizeLengthFamilyUnit } from "@/app/project/display-length-units";
-import type { DisplayAttribute } from "@shared/config";
+import type { DisplayAttribute, MotorModelConfig } from "@shared/config";
+import { normalizeMotorLimitEnable } from "@shared/csocket/motor-limits";
 import type { Motor } from "../config-wizard/config-wizard-types";
 import {
   AXIS_TYPE_OPTIONS,
@@ -16,6 +18,7 @@ import {
   formatDriveAttrLabel,
   indexAttributesById,
   isFixedMotorDriveParamId,
+  isMotorLimitSwitchParamId,
   resolveAxisType,
   resolveDriveFieldHelp,
   resolveDriveFieldLabel,
@@ -28,6 +31,7 @@ type MultiMotorDriveParamsFormProps = {
 };
 
 const MIXED = Symbol("mixed");
+const EMPTY_ATTRIBUTES: readonly DisplayAttribute[] = [];
 
 type SharedValue = number | boolean | string | typeof MIXED | undefined;
 
@@ -38,20 +42,28 @@ const valuesEqual = (a: unknown, b: unknown): boolean => {
   return a === b;
 };
 
-const getSharedParam = (motors: Motor[], key: string): SharedValue => {
+const getSharedParam = (
+  motors: Motor[],
+  key: string,
+  defaultValue?: DisplayAttribute["DefaultValue"],
+): SharedValue => {
   if (motors.length === 0) return undefined;
-  const first = motors[0]?.params[key];
+  const limitSwitch = isMotorLimitSwitchParamId(key);
+  const read = (motor: Motor) => limitSwitch
+    ? normalizeMotorLimitEnable(motor.params[key] ?? defaultValue)
+    : motor.params[key];
+  const first = read(motors[0]);
   for (let i = 1; i < motors.length; i += 1) {
-    if (!valuesEqual(motors[i]?.params[key], first)) return MIXED;
+    if (!valuesEqual(read(motors[i]), first)) return MIXED;
   }
-  return first as number | boolean | string | undefined;
+  return first;
 };
 
 export const MultiMotorDriveParamsForm = ({ motorIds }: MultiMotorDriveParamsFormProps) => {
   const displayUnit = useSessionDisplayLengthUnit();
+  const mixedHintId = useId();
   const { motors, updateMotor } = useProjectStore();
-  const [configAttributes, setConfigAttributes] = useState<DisplayAttribute[]>([]);
-  const [variableConfig, setVariableConfig] = useState<DisplayAttribute[]>([]);
+  const [modelConfig, setModelConfig] = useState<MotorModelConfig | null>(null);
 
   const selectedMotors = useMemo(
     () =>
@@ -62,14 +74,15 @@ export const MultiMotorDriveParamsForm = ({ motorIds }: MultiMotorDriveParamsFor
   );
 
   const modelType = selectedMotors[0]?.productModel || "";
+  const currentConfig = modelConfig?.id === modelType ? modelConfig : null;
+  const configAttributes = currentConfig?.configAttributes ?? EMPTY_ATTRIBUTES;
+  const variableConfig = currentConfig?.variableConfig ?? EMPTY_ATTRIBUTES;
 
   useEffect(() => {
     if (!modelType) return;
     let cancelled = false;
     void loadMotorModelConfig(modelType).then((config) => {
-      if (cancelled || !config) return;
-      setConfigAttributes(config.configAttributes);
-      setVariableConfig(config.variableConfig);
+      if (!cancelled) setModelConfig(config);
     });
     return () => {
       cancelled = true;
@@ -146,11 +159,29 @@ export const MultiMotorDriveParamsForm = ({ motorIds }: MultiMotorDriveParamsFor
   const renderFixedField = (id: FixedMotorDriveParamId) => {
     const attr = attrById.get(id);
     if (!attr) return null;
-    const shared = getSharedParam(selectedMotors, id);
+    const shared = getSharedParam(selectedMotors, id, attr.DefaultValue);
     const mixed = shared === MIXED;
     const label = resolveDriveFieldLabel(id, attr, axisType, displayUnit);
     const help = resolveDriveFieldHelp(id, axisType, displayUnit);
     const unit = resolveDriveFieldUnit(id, attr, axisType);
+
+    if (isMotorLimitSwitchParamId(id)) {
+      const hintId = `${mixedHintId}-${id}`;
+      return (
+        <div key={id} className="flex min-h-9 items-center justify-between gap-2" title={help}>
+          <span className="text-body-sm text-muted-foreground">{label}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            {mixed && <span id={hintId} className="text-body-sm text-muted-foreground">多项不同</span>}
+            <Switch
+              aria-label={label}
+              aria-describedby={mixed ? hintId : undefined}
+              checked={shared === 1}
+              onCheckedChange={(checked) => handleNumberChange(id, checked ? 1 : 0)}
+            />
+          </div>
+        </div>
+      );
+    }
 
     if (attr.dataType === "enum") {
       return (

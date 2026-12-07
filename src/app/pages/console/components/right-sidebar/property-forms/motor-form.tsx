@@ -5,6 +5,7 @@ import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-i
 import { Form } from "@/app/components/ui/forms";
 import { Input } from "@/app/components/ui/input";
 import { Select } from "@/app/components/ui/select";
+import { Switch } from "@/app/components/ui/switch";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { getMotorIdForAxis, getObjectBoundBusNo, getObjectBoundPlcId } from "@/app/pages/console/hooks/binding-utils";
 import { useConfirmedBinding } from "@/app/pages/console/hooks/use-confirmed-binding";
@@ -18,17 +19,20 @@ import {
   isLengthFamilyUnit,
   normalizeLengthFamilyUnit,
 } from "@/app/project/display-length-units";
-import type { DisplayAttribute } from "@shared/config";
+import type { DisplayAttribute, MotorModelConfig } from "@shared/config";
+import { normalizeMotorLimitEnable } from "@shared/csocket/motor-limits";
 import { formatAxisLabel } from "../config-wizard/axis-utils";
 import type { BusNo, Motor } from "../config-wizard/config-wizard-types";
 import {
   AXIS_TYPE,
   AXIS_TYPE_OPTIONS,
   FIXED_MOTOR_DRIVE_PARAM_IDS,
+  MOTOR_LIMIT_SWITCH_PARAM_IDS,
   enumOptionsFromAttr,
   formatDriveAttrLabel,
   indexAttributesById,
   isFixedMotorDriveParamId,
+  isMotorLimitSwitchParamId,
   resolveAxisType,
   resolveDriveFieldHelp,
   resolveDriveFieldLabel,
@@ -44,6 +48,7 @@ type MotorFormValues = Omit<Motor, "busNo" | "axisType"> & {
 };
 
 const BIND_NONE = "__unbound__";
+const EMPTY_ATTRIBUTES: readonly DisplayAttribute[] = [];
 
 const BUS_OPTIONS = [
   { label: "C口", value: "0" },
@@ -56,24 +61,24 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
     useProjectStore();
   const { confirmBindAxis, confirmDialog } = useConfirmedBinding();
   const motor = findMotor(motorId);
-  const [configAttributes, setConfigAttributes] = useState<DisplayAttribute[]>([]);
-  const [variableConfig, setVariableConfig] = useState<DisplayAttribute[]>([]);
+  const modelType = motor?.productModel;
+  const [modelConfig, setModelConfig] = useState<MotorModelConfig | null>(null);
+  const currentConfig = modelConfig?.id === modelType ? modelConfig : null;
+  const configAttributes = currentConfig?.configAttributes ?? EMPTY_ATTRIBUTES;
+  const variableConfig = currentConfig?.variableConfig ?? EMPTY_ATTRIBUTES;
   /** 绑定被取消/拒绝时递增，重建表单把绑定下拉还原为实际值 */
   const [formRevision, setFormRevision] = useState(0);
 
   useEffect(() => {
-    if (!motor) return;
+    if (!modelType) return;
     let cancelled = false;
-    const modelType = motor.productModel;
     void loadMotorModelConfig(modelType).then((config) => {
-      if (cancelled || !config) return;
-      setConfigAttributes(config.configAttributes);
-      setVariableConfig(config.variableConfig);
+      if (!cancelled) setModelConfig(config);
     });
     return () => {
       cancelled = true;
     };
-  }, [motor?.id, motor?.productModel]);
+  }, [modelType]);
 
   const attrById = useMemo(() => indexAttributesById(configAttributes), [configAttributes]);
 
@@ -198,6 +203,10 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
   for (const id of FIXED_MOTOR_DRIVE_PARAM_IDS) {
     const attr = attrById.get(id);
     if (!attr) continue;
+    if (isMotorLimitSwitchParamId(id)) {
+      initialParams[id] = normalizeMotorLimitEnable(initialParams[id] ?? attr.DefaultValue) === 1;
+      continue;
+    }
     if (initialParams[id] === undefined && attr.DefaultValue !== undefined) {
       initialParams[id] = attr.DefaultValue;
     }
@@ -488,6 +497,22 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
                   resolveDriveFieldHelp("loadHigh", axisType, displayUnit),
                 )}
 
+                {MOTOR_LIMIT_SWITCH_PARAM_IDS.map(id => {
+                  const attr = attrById.get(id);
+                  if (!attr) return null;
+                  return (
+                    <Form.Item
+                      key={id}
+                      name={["params", id]}
+                      label={attr.label}
+                      labelWidth={120}
+                      valuePropName="checked"
+                      trigger="onCheckedChange"
+                    >
+                      <Switch aria-label={attr.label} className="mt-1.5" />
+                    </Form.Item>
+                  );
+                })}
                 {extraVariableAttrs.map((attr) =>
                   attr.dataType === "enum" ? (
                     <Form.Item

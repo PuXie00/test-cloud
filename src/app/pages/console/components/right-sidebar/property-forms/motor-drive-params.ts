@@ -18,10 +18,20 @@ export const MOTOR_DRIVE_PARAM_IDS = {
   weightHigh: "weightHigh",
   loadLow: "loadLow",
   loadHigh: "loadHigh",
+  xUpperLimitEnable: "xUpperLimitEnable",
+  xLowerLimitEnable: "xLowerLimitEnable",
 } as const;
 
 export type FixedMotorDriveParamId =
   (typeof MOTOR_DRIVE_PARAM_IDS)[keyof typeof MOTOR_DRIVE_PARAM_IDS];
+
+export const MOTOR_LIMIT_SWITCH_PARAM_IDS = [
+  MOTOR_DRIVE_PARAM_IDS.xUpperLimitEnable,
+  MOTOR_DRIVE_PARAM_IDS.xLowerLimitEnable,
+] as const;
+
+export const isMotorLimitSwitchParamId = (id: string): id is typeof MOTOR_LIMIT_SWITCH_PARAM_IDS[number] =>
+  MOTOR_LIMIT_SWITCH_PARAM_IDS.some(switchId => switchId === id);
 
 /** 驱动参数表单字段（不含顶层 axisType） */
 export const FIXED_MOTOR_DRIVE_PARAM_IDS = [
@@ -34,6 +44,7 @@ export const FIXED_MOTOR_DRIVE_PARAM_IDS = [
   MOTOR_DRIVE_PARAM_IDS.weightHigh,
   MOTOR_DRIVE_PARAM_IDS.loadLow,
   MOTOR_DRIVE_PARAM_IDS.loadHigh,
+  ...MOTOR_LIMIT_SWITCH_PARAM_IDS,
 ] as const satisfies readonly FixedMotorDriveParamId[];
 
 export const AXIS_TYPE = {
@@ -115,6 +126,8 @@ export const FIXED_DRIVE_PARAM_UI: Record<FixedMotorDriveParamId, FixedDrivePara
   loadHigh: {
     help: "力矩保护上限。超过此值可能触发保护。",
   },
+  xUpperLimitEnable: {},
+  xLowerLimitEnable: {},
 };
 
 export const isFixedMotorDriveParamId = (id: string): id is FixedMotorDriveParamId =>

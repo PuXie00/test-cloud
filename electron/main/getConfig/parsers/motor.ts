@@ -19,15 +19,18 @@ export const parseMotorDescription = (
   if (!meta) return null
 
   const hardware = isRecord(raw.HardwareParameters) ? { ...raw.HardwareParameters } : {}
+  const configurationAttributes = Array.isArray(attribute.configurationAttributes)
+    ? attribute.configurationAttributes
+    : attribute.configAttributes
 
   return {
     id: meta.id,
     name: meta.name,
     configPath: `/motors/${fileBaseName}`,
     hardware,
-    variableConfig: filterVariableDisplayAttrs(attribute.configurationAttributes),
+    variableConfig: filterVariableDisplayAttrs(configurationAttributes),
     variableStateAttri: filterVariableDisplayAttrs(attribute.stateAttributes),
-    configAttributes: filterDefaultAttrs(attribute.configurationAttributes),
+    configAttributes: filterDefaultAttrs(configurationAttributes),
     stateAttributes: filterDefaultAttrs(attribute.stateAttributes),
     variableOperation: filterVariableOperationAttrs(raw.Operation),
     supportsAxisDiagnostics: Array.isArray(raw.Monitoring) && raw.Monitoring.some(
