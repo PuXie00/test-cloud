@@ -1,6 +1,7 @@
 import { Keyboard } from 'lucide-react'
 import { toast } from 'sonner'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { useAuth } from '@/app/auth/use-auth'
 import { usePermissions } from '@/app/auth/permissions'
@@ -14,7 +15,7 @@ import { usePhysicalPlcSession } from '@/app/pages/console/hooks/plc-runtime-pro
 import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/console-login-context'
 import { panel } from './panel-events'
 import { editPanelField } from './panel-keypad'
-import { PanelDiagnostics, statusText } from './panel-diagnostics'
+import { statusText } from './panel-diagnostics'
 
 interface Props {
   onStop: (alreadySent?: Promise<boolean>) => void
@@ -22,6 +23,8 @@ interface Props {
   onUndo: () => void
   onRedo: () => void
   onSave: () => void
+  onOpenCalibration: () => void
+  calibrationOpen: boolean
   canUndo: boolean
   canRedo: boolean
   canSave: boolean
@@ -33,8 +36,10 @@ export function ConsolePanelControls(props: Props) {
   return <ActivePanelControls {...props} status={status} />
 }
 
-function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, canRedo, canSave, status }: Props & { status: PanelStatus }) {
-  const [diagnostic, setDiagnostic] = useState(false)
+function ActivePanelControls({
+  onStop, onShow, onUndo, onRedo, onSave, onOpenCalibration,
+  calibrationOpen, canUndo, canRedo, canSave, status,
+}: Props & { status: PanelStatus }) {
   const { isAuthenticated } = useAuth()
   const { currentProject } = useProject()
   const { switchUserOpen } = useConsoleLogin()
@@ -82,15 +87,6 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
     !plan.error && manualPending.length > 0 && status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
-  const openDiagnostic = () => {
-    if (!available) return
-    panel.setDiagnostic(true)
-    setDiagnostic(true)
-  }
-
-  useEffect(() => {
-    if (!available) setDiagnostic(false)
-  }, [available])
 
   useEffect(() => {
     const enabled = available && !status.keyLocked && status.state === 'online'
@@ -115,16 +111,20 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
       panel.setLights([{ control: 'Go', rgb: manualReady && focused && !manualSending.current ? [205,245,255] : [0,0,0] }])
     }
     draw()
+    // 弹窗退场后可能直接回到 body，没有新的 focusin。
+    const portals = new MutationObserver(draw)
+    portals.observe(document.body, { childList: true })
     document.addEventListener('focusin', draw)
     window.addEventListener('focus', draw)
     window.addEventListener('blur', draw)
     return () => {
+      portals.disconnect()
       document.removeEventListener('focusin', draw)
       window.removeEventListener('focus', draw)
       window.removeEventListener('blur', draw)
       panel.setLights([{ control: 'Go', rgb: [0,0,0] }])
     }
-  }, [manual.phase, manualReady, diagnostic, status.session, sending])
+  }, [manual.phase, manualReady, calibrationOpen, status.session, sending])
 
   useEffect(() => {
     const keydown = ({ detail }: CustomEvent<PanelInput>) => {
@@ -137,8 +137,14 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
       }
       if (!available || !document.hasFocus()) return
       if (editPanelField(key)) return
+      if (document.activeElement?.closest('input,textarea,select,[contenteditable="true"]')) return
+      if (key === 'Info') {
+        if (calibrationOpen || document.querySelector('[role="dialog"]:not([data-system-settings]), [role="alertdialog"], [role="menu"], [role="listbox"]')) return
+        // 同一帧可能还有业务按键，先让校准页接管输入再处理下一键。
+        flushSync(onOpenCalibration)
+        return
+      }
       if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
-      if (document.activeElement?.matches('input,textarea,[contenteditable="true"]')) return
       switch (key) {
         case 'Go':
           if (manualReady && !manualSending.current && !document.activeElement?.closest('[data-panel-go-target]')) {
@@ -151,7 +157,6 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
             })
           }
           return
-        case 'Info': openDiagnostic(); return
         case 'Show': onShow(); return
         case 'Control': navigate('control'); return
         case 'Build': if (mode !== 'show' && can('build.view')) navigate('devices'); return
@@ -177,14 +182,12 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const label = status.stopBlocked ? '总停待确认' :
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
   return <>
-    {manualTarget && !diagnostic && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
-    <button type="button" aria-label={'实体面板诊断 · ' + label} title={status.detail ?? label}
-      disabled={!available} onClick={openDiagnostic}
+    {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
+    <button type="button" aria-label={'控台校准 · ' + label} title={status.detail ?? '打开控台校准'}
+      disabled={!available} onClick={onOpenCalibration}
       className={'inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-body-sm hover:bg-muted ' +
         (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>
       <Keyboard className="size-4" aria-hidden />{label}
     </button>
-    {diagnostic && available && <PanelDiagnostics status={status} allowMaintenance={mode !== 'show' && can('system.settings')}
-      onClose={() => setDiagnostic(false)} />}
   </>
 }

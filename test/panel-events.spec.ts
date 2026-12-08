@@ -22,6 +22,17 @@ function setup() {
 }
 
 describe('console panel input and feedback', () => {
+  it('only exposes calibration after the main process confirms hardware is configured', async () => {
+    const {bus, resolve, status} = setup()
+    expect(bus.hasConfiguredHardware()).toBe(false)
+    expect(bus.isHardwareEnabled()).toBe(true)
+    resolve({state:'disabled', consoleId:'desk', session:0})
+    await Promise.resolve()
+    expect(bus.hasConfiguredHardware()).toBe(false)
+    expect(bus.isHardwareEnabled()).toBe(false)
+    status({...online, state:'offline'})
+    expect(bus.hasConfiguredHardware()).toBe(true)
+  })
   it('composes simultaneous lamp changes into one whole-panel write', async () => {
     const {bus,status,api} = setup()
     status(online)

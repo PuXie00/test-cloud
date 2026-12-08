@@ -12,6 +12,7 @@ const disabled: PanelStatus = { state: 'disabled', consoleId: '', session: 0 }
 export class PanelEvents {
   private readonly target = new EventTarget()
   private status = disabled
+  private statusConfirmed = false
   private api?: PanelApi
   private readonly held = new Map<string, PanelInput>()
   private readonly lamps = new Map<string, PanelLamp>()
@@ -48,6 +49,8 @@ export class PanelEvents {
   }
 
   readonly getStatus = () => this.status
+  /** UI 入口等主进程确认 IS_HARDWARE；启动时的临时离线状态仅供业务保护。 */
+  readonly hasConfiguredHardware = () => this.statusConfirmed && this.isHardwareEnabled()
   readonly subscribeStatus = (notify: () => void) => {
     this.addEventListener('connectionchange', notify)
     return () => this.removeEventListener('connectionchange', notify)
@@ -70,6 +73,7 @@ export class PanelEvents {
     const reset = next.state !== this.status.state || next.session !== this.status.session ||
       next.consoleId !== this.status.consoleId
     this.status = next
+    this.statusConfirmed = true
     if (next.state === 'online') this.updateLock(next.keyLocked ?? true)
     if (reset) {
       this.releaseHeld()

@@ -11,6 +11,7 @@ type SettingsNavItemProps = {
 export const SettingsNavItem = ({ label, icon: Icon, active, onClick }: SettingsNavItemProps) => (
   <button
     type="button"
+    aria-current={active ? "page" : undefined}
     onClick={onClick}
     className={cn(
       "flex h-10 w-full items-center gap-3 rounded-sm px-3 text-left text-body-md transition-colors",

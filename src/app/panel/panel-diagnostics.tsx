@@ -1,6 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Delete, Lightbulb, Power, Trash2, Usb } from 'lucide-react'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog'
 import { lampIndex, LAMP_COUNT } from '@shared/panel/mapping'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
@@ -33,14 +32,19 @@ const channelRows = [
   { prefix: 'B', row: 'row-start-6' }, { prefix: 'D', row: 'row-start-7' },
 ]
 
-export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: {
-  status: PanelStatus; onClose: () => void; allowMaintenance?: boolean
-}) {
+type PanelDiagnosticsProps = { status: PanelStatus; allowMaintenance?: boolean }
+
+export function PanelDiagnostics({ status, allowMaintenance }: PanelDiagnosticsProps) {
+  if (status.state === 'disabled') return null
+  return <ActivePanelDiagnostics status={status} allowMaintenance={allowMaintenance} />
+}
+
+function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagnosticsProps) {
   const [last, setLast] = useState<PanelInput>()
   const [lamp, setLamp] = useState<number | null>(null)
   const [color, setColor] = useState('#ff0000')
   const rgb: PanelLamp['rgb'] = [parseInt(color.slice(1,3),16), parseInt(color.slice(3,5),16), parseInt(color.slice(5,7),16)]
-  useEffect(() => {
+  useLayoutEffect(() => {
     panel.setDiagnostic(true)
     const observe = (event: CustomEvent<PanelInput>) => setLast(event.detail)
     panel.addEventListener('diagnosticinput', observe)
@@ -49,11 +53,10 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
       panel.setDiagnostic(false)
     }
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     setLast(undefined)
     setLamp(null)
-    panel.testLamp(null)
-  }, [status.state, status.session])
+  }, [status.state, status.session, status.consoleId])
   const data = usePanelDiagnostics(status)
   const input = data?.input
   const choose = (index: number | null) => {
@@ -83,12 +86,14 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
   )
   const buttonClass = 'inline-flex h-8 items-center justify-center rounded-sm bg-accent px-2 disabled:opacity-40'
   const numpad = ['Digit1','Digit2','Digit3','Backspace','Digit4','Digit5','Digit6','Sign','Digit7','Digit8','Digit9','Delete','Decimal','Digit0','Escape','Enter']
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
-      <DialogHeader>
-        <DialogTitle>实体面板诊断</DialogTitle>
-        <DialogDescription>{statusText[status.state]} · {status.consoleId || '本机'}　{status.detail}</DialogDescription>
-      </DialogHeader>
+  return <section aria-label="控台校准" className="grid min-w-0 gap-3">
+      <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h2 className="text-heading-md font-semibold">控台校准</h2>
+        <span className="font-mono text-sm">{status.consoleId || '本机'}</span>
+        <span role="status" className={'text-sm ' + (status.state === 'online' ? 'text-show' : 'text-warning')}>{statusText[status.state]}</span>
+        {status.detail && <span className="text-xs text-muted-foreground">{status.detail}</span>}
+        <span className="ml-auto text-body-sm text-muted-foreground">校准期间，面板按键仅供测试（含「总停止」）</span>
+      </header>
       <div className="grid grid-cols-[auto_minmax(4rem,1fr)_minmax(9rem,12rem)] items-center gap-3 rounded-md bg-muted p-3">
         <div className="grid justify-items-center gap-4">
           <span role="img" title="电源" aria-label="电源"><Power className="size-4" aria-hidden /></span>
@@ -98,7 +103,7 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
         <div className="grid min-w-0 gap-1">
           <span className="text-xs text-muted-foreground">最近输入</span>
           <output className="break-words font-mono">{last ? describe(last.control) + '　' + inputType[last.type] + '　' + last.value : '—'}</output>
-          {!!input?.pressed.length && <output>按住　{input.pressed.map(describe).join('、')}</output>}
+          {input && !input.cached && input.pressed.length > 0 && <output>按住　{input.pressed.map(describe).join('、')}</output>}
         </div>
         <div className="grid gap-4">
           <div role="group" aria-label="功能键区" className="grid grid-cols-[1fr_1.5fr] gap-3">
@@ -108,7 +113,7 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
           <div role="group" aria-label="数字键区" className="grid grid-cols-4 gap-1">{numpad.map(key => keycap(key))}</div>
         </div>
       </div>
-      <div className="overflow-x-auto rounded-md bg-muted p-3">
+      <div className="min-w-0 overflow-x-auto rounded-md bg-muted p-3">
         <div className="grid min-w-[46rem] grid-cols-[4rem_3.5rem_repeat(3,minmax(0,1fr))_7.5rem] grid-rows-[1.75rem_1.75rem_1.75rem_1.75rem_7.75rem_1.75rem_1.75rem] gap-x-2 gap-y-1">
           <div className="col-start-1 row-span-full grid grid-rows-subgrid">
             <span role="img" title="电气急停" aria-label="电气急停" className="m-auto size-6 rounded-full bg-destructive" />
@@ -126,9 +131,17 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
           </div>
           {[1,5,9].map(first => <div key={first} role="group" aria-label={`通道 ${first} 至 ${first+3}`} className="row-span-full grid grid-rows-subgrid">
             {channelRows.map(({ prefix, row }) => <div key={prefix} className={'grid grid-cols-4 gap-1 ' + row}>
-              {[first, first+1, first+2, first+3].map(column => prefix === 'Fader' && input && !input.cached ?
-                keycap(prefix + column, 'F' + column, <>F{column}<small className="block font-mono">{input.faders[column - 1]}</small></>) :
-                keycap(prefix + column))}
+              {[first, first+1, first+2, first+3].map(column => {
+                if (prefix !== 'Fader') return keycap(prefix + column)
+                const value = input && !input.cached ? input.faders[column - 1] : undefined
+                return keycap(prefix + column, 'F' + column, <>
+                  <span className="relative mx-auto my-1 block h-14 w-1 rounded-full bg-input-background">
+                    {value !== undefined && <span aria-hidden className="absolute left-1/2 h-2 w-5 -translate-x-1/2 translate-y-1/2 rounded-sm bg-current"
+                      style={{ bottom: `${value / 255 * 100}%` }} />}
+                  </span>
+                  F{column}<small className="block font-mono tabular-nums">{value ?? '—'}</small>
+                </>)
+              })}
             </div>)}
           </div>)}
           <div className="col-start-6 row-span-full grid grid-rows-subgrid">
@@ -153,15 +166,13 @@ export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: 
         <button className={buttonClass} aria-label="上一个灯位" disabled={status.state !== 'online' || lamp === 0} onClick={() => choose(Math.max(0,(lamp ?? 1)-1))}><ChevronLeft className="size-4" /></button>
         <output className="w-16 text-center font-mono">{lamp === null ? '—' : lamp + ' / 115'}</output>
         <button className={buttonClass} aria-label="下一个灯位" disabled={status.state !== 'online' || lamp === LAMP_COUNT-1} onClick={() => choose(Math.min(LAMP_COUNT-1,(lamp ?? -1)+1))}><ChevronRight className="size-4" /></button>
-        <input type="color" aria-label="试灯颜色" title="试灯颜色" className="h-8 w-9 rounded-sm bg-accent"
+        <input type="color" aria-label="试灯颜色" title="试灯颜色" disabled={status.state !== 'online'} className="h-8 w-9 rounded-sm bg-accent"
           value={color} onChange={event => setColor(event.target.value)} />
         <button className={buttonClass} disabled={status.state !== 'online' || lamp === null} onClick={() => choose(lamp)}>点亮此灯</button>
         <button className={buttonClass} disabled={status.state !== 'online' || lamp === null} onClick={() => { if (lamp !== null) panel.testLamp(lamp, [0,0,0]) }}>熄灭此灯</button>
         <button className={buttonClass} disabled={status.state !== 'online'} onClick={() => panel.testAllLamps(rgb)}>全部点亮</button>
         <button className={buttonClass} disabled={status.state !== 'online'} onClick={() => choose(null)}>全部熄灭</button>
-        <span className="ml-auto text-sm text-muted-foreground">诊断期间面板按键仅供核对</span>
       </div>
       <PanelProtocolDiagnostics key={status.session} data={data} online={status.state === 'online'} allowMaintenance={allowMaintenance} />
-    </DialogContent>
-  </Dialog>
+  </section>
 }
