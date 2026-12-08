@@ -21,7 +21,6 @@ export function motionAccessError(
   if (command === 'Opera|enable' && allZero(params, 'enableFlag')) return null
   if (command === 'Opera|couple' && allZero(params, 'coupleFlag')) return null
   if ((command === 'Opera|actionSyncRelease' || command === 'Opera|syncMovebegin') && allZero(header, 'startFlag')) return null
-  if (board !== 'online') return '按键板未通过校验或已离线'
   if (stopped) return '实体总停止尚未确认'
   if (!license.passed || license.info?.status !== 'valid') return '软件授权未通过校验'
   return null

@@ -11,6 +11,7 @@ type PendingStop = {
   scope: PanelStopScope
   direct: boolean
   result?: Promise<boolean>
+  failed?: boolean
   consumer?: number
 }
 
@@ -85,7 +86,10 @@ export class PanelStop {
     this.onFenceChange()
     if (!this.targets.length) return // 可信窗口仍可按活动名册发送 AllStop，收到真实结果后再解除屏障。
     const items = this.targets.map(deviceId => ({ deviceId }))
-    pending.result = this.send(items)
+    pending.result = this.send(items).then(ok => {
+      if (!ok) pending.failed = true
+      return ok
+    })
     return request
   }
 
@@ -116,7 +120,8 @@ export class PanelStop {
     const pending = this.pending
     const renderer = this.renderer
     const valid = Array.isArray(items) && !!plcIds(items.map(item => item?.deviceId))?.length
-    const fallback = !!pending && !pending.result && pending.scope === this.scope &&
+    // 实体总停未得到确认时，屏幕总停成功同样解除屏障，不必等面板重按。
+    const fallback = !!pending && (!pending.result || !!pending.failed) && pending.scope === this.scope &&
       pending.request.project === getCurrentProjectName() && valid
     const ack = send()
     if (fallback) {

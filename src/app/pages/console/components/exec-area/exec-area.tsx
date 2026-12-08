@@ -120,11 +120,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     physicalRef.current = physicalSession;
     return () => { physicalRef.current = null; };
   }, [physicalSession]);
-  const isCurrentPhysicalSession = () => {
-    const board = panel.getStatus();
-    return !!physicalSession && physicalRef.current === physicalSession && board.state === "online" && !board.stopBlocked &&
-      board.consoleId === panelStatus.consoleId && board.session === panelStatus.session;
-  };
+  const isCurrentPhysicalSession = () =>
+    !!physicalSession && physicalRef.current === physicalSession && !panel.getStatus().stopBlocked;
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
   const liveControl = useRef({ projectId: currentProject?.id, canRun, faderSlots, cards });
@@ -269,7 +266,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const generation = executionGeneration();
     if (!document || generation === null) return false;
     if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
-      toast.warning("动作准备需要已认证的控台和实机在线的主控");
+      toast.warning("动作准备需要实机在线的主控");
       return false;
     }
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
@@ -405,7 +402,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const validSession = () => generation !== null && generation === executionGeneration() &&
       (!panel.isHardwareEnabled() || isCurrentPhysicalSession());
     if (!validSession()) {
-      if (generation !== null) toast.warning("动作准备需要已认证的控台和实机在线的主控");
+      if (generation !== null) toast.warning("动作准备需要实机在线的主控");
       return;
     }
     const channelCards = cardsInChannel(slot);

@@ -187,6 +187,15 @@ it('主窗口卡死或尚未创建也按活动工程总停，重按边沿/一次
   const failed = channel('getStatus', true)(event).pendingStop
   expect(await channel('stopResult', true)(event, failed.id)).toBe(false)
   expect(panelMotionFence().blocked).toBe(true)
+  await observePanelFallbackStop(event as never, [{ deviceId: 65535 }], vi.fn().mockResolvedValue({ success: false }))
+  expect(panelMotionFence().blocked).toBe(true)
+  await observePanelFallbackStop(event as never, [{ deviceId: 65535 }], vi.fn().mockResolvedValue({ success: true }))
+  expect(panelMotionFence().blocked).toBe(false)
+  allStopPlc.mockResolvedValueOnce({ success: false })
+  stop(false)
+  stop(true)
+  expect(await channel('stopResult', true)(event, channel('getStatus', true)(event).pendingStop.id)).toBe(false)
+  expect(panelMotionFence().blocked).toBe(true)
   stop(false)
   stop(true)
   const retried = channel('getStatus', true)(event).pendingStop

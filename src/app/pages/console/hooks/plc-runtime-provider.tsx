@@ -202,10 +202,9 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       window.panelApi?.setStopTargets?.(projectName, projectPlcs.map((plc) => plc.id));
     }
   }, [hardwareEnabled, projectName, projectPlcs]);
-  const physicalOnline = board.state === "online" && !board.stopBlocked && systemStatus.kind === "normal" && systemStatus.simulatingCount === 0 &&
+  const physicalOnline = !board.stopBlocked && systemStatus.kind === "normal" && systemStatus.simulatingCount === 0 &&
     !simulationSwitchPending && runtimes.length > 0 && runtimes.every((plc) => plc.connection === "connected");
-  const physicalSession = useMemo(() => physicalOnline ? Symbol("控台与主控会话") : null,
-    [physicalOnline, projectId, board.session, board.consoleId]);
+  const physicalSession = useMemo(() => physicalOnline ? Symbol("主控会话") : null, [physicalOnline, projectId]);
 
   const shouldShowMismatchDialog = useMemo(
     () => shouldShowProjectMismatchDialog(runtimes, mismatchDialogConsumed),
