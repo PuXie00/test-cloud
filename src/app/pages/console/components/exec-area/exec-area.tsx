@@ -266,7 +266,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const generation = executionGeneration();
     if (!document || generation === null) return false;
     if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
-      toast.warning("动作准备需要实机在线的主控");
+      toast.warning("动作准备需要主控全部在线");
       return false;
     }
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
@@ -402,7 +402,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const validSession = () => generation !== null && generation === executionGeneration() &&
       (!panel.isHardwareEnabled() || isCurrentPhysicalSession());
     if (!validSession()) {
-      if (generation !== null) toast.warning("动作准备需要实机在线的主控");
+      if (generation !== null) toast.warning("动作准备需要主控全部在线");
       return;
     }
     const channelCards = cardsInChannel(slot);

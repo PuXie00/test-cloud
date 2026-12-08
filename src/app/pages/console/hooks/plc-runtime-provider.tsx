@@ -46,7 +46,7 @@ type PlcRuntimeContextValue = {
   /** 当前工程主控对应的 runtime 列表（顺序与 plcs 一致） */
   runtimes: PlcRuntimeState[];
   systemStatus: AggregatedSystemStatus;
-  /** 进入实机在线状态时换代，旧连接或仿真时准备的节目项不能用于本次实机执行。 */
+  /** 主控全部在线时有值；主控重连、仿真与实机切换或换工程时换代，之前准备的节目项不能用于本次执行。 */
   physicalSession: symbol | null;
   /** 最近一次扫描主控；工程结构的「在线」只看它 */
   scan: MasterScanState;
@@ -202,9 +202,11 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       window.panelApi?.setStopTargets?.(projectName, projectPlcs.map((plc) => plc.id));
     }
   }, [hardwareEnabled, projectName, projectPlcs]);
-  const physicalOnline = !board.stopBlocked && systemStatus.kind === "normal" && systemStatus.simulatingCount === 0 &&
+  const physicalOnline = !board.stopBlocked && systemStatus.kind === "normal" &&
     !simulationSwitchPending && runtimes.length > 0 && runtimes.every((plc) => plc.connection === "connected");
-  const physicalSession = useMemo(() => physicalOnline ? Symbol("主控会话") : null, [physicalOnline, projectId]);
+  const simulationKey = runtimes.map((plc) => (plc.simulation ? "1" : "0")).join("");
+  const physicalSession = useMemo(() => physicalOnline ? Symbol("主控会话") : null,
+    [physicalOnline, projectId, simulationKey]);
 
   const shouldShowMismatchDialog = useMemo(
     () => shouldShowProjectMismatchDialog(runtimes, mismatchDialogConsumed),
