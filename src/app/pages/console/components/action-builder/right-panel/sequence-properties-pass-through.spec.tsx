@@ -79,6 +79,16 @@ describe("pose axes passing through", () => {
     expect((screen.getByRole("button", { name: "虚轴2 经过" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("disables signed adjustments for an axis passing through the selected pose", () => {
+    const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "p1" });
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    const v1 = within(screen.getByRole("group", { name: "虚轴1 相对控制" }));
+    const adjustment = v1.getByRole<HTMLButtonElement>("button", { name: "+0.5" });
+    expect(adjustment.disabled).toBe(true);
+    fireEvent.click(adjustment);
+    expect(onReplaceBlock).not.toHaveBeenCalled();
+  });
+
   it("edits the whole span of an axis that passes the band's end", () => {
     renderPanel({ kind: "multi-block", blockIds: ["p1", "p2"], focus: "segments" });
     fireEvent.click(screen.getByRole("button", { name: "看 V1 的曲线" }));

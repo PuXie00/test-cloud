@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { ActionBuilderRightSidebar } from "./action-builder-right-sidebar";
@@ -48,6 +48,9 @@ const mockBuilder = (overrides: Record<string, unknown> = {}) => {
     selection: { kind: "block", blockId: "bad-preset" },
     selectedObjectIds: [],
     sequenceMissingHint: false,
+    posePreview: null,
+    clearPosePreview: vi.fn(),
+    handlePreviewPoseAxisWrite: vi.fn(),
     handleReplaceTimelineBlock: vi.fn(),
     handleUpdateSegmentSettings: vi.fn(),
     handleBlockDelete: vi.fn(),
@@ -129,5 +132,152 @@ describe("action builder right sidebar", () => {
     expect(screen.queryByRole("switch", { name: "强制轨迹" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "循环" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "动作序列" })).toBeNull();
+  });
+
+  it("shows the preview properties and restores the previous panel when preview ends", () => {
+    const handleCreatePose = vi.fn();
+    const setActiveRightTab = vi.fn();
+    mockBuilder({
+      activeRightTab: "program",
+      setActiveRightTab,
+      handleCreatePose,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) },
+    });
+    const view = render(<ActionBuilderRightSidebar />);
+
+    expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByText("2.3 s")).toBeTruthy();
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("125");
+    fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenCalledWith([8]);
+    expect(setActiveRightTab).not.toHaveBeenCalled();
+
+    mockBuilder({ activeRightTab: "program" });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "节目管理", selected: true })).toBeTruthy();
+    expect(screen.getByText("节目编排内容")).toBeTruthy();
+  });
+
+  it("edits mixed previews using absolute values and signed relative increments", () => {
+    const handlePreviewPoseAxisWrite = vi.fn();
+    const getTimelineObject = (id: number) => ({
+      name: `模型 ${id}`,
+      enabledAxes: ["v1"],
+      rangeByAxis: { v1: { min: 0, max: 101 } },
+      controlType: "singlePointMove",
+    });
+    mockBuilder({
+      getTimelineObject,
+      handlePreviewPoseAxisWrite,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }], [9, { v1: 101 }]]) },
+    });
+    const view = render(<ActionBuilderRightSidebar propertiesOnly />);
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("--");
+    expect(preview.getByText("模型 8、模型 9")).toBeTruthy();
+
+    mockBuilder({
+      getTimelineObject,
+      handlePreviewPoseAxisWrite,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }]]) },
+    });
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    const singlePreview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    const numeric = singlePreview.getByLabelText("虚轴1").closest("[data-history-interaction='numeric']") as HTMLElement;
+    fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101 });
+
+    fireEvent.click(singlePreview.getByRole("tab", { name: "相对" }));
+    expect(singlePreview.getByLabelText("虚轴1 预览值").textContent).toContain("100 mm");
+    fireEvent.click(singlePreview.getByRole("button", { name: "−0.5" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: -0.5 });
+  });
+
+  it.each([{ objectIds: [8] }, { objectIds: [8, 9] }])("uses ordinary pose properties for $objectIds", ({ objectIds }) => {
+    const handleCreatePose = vi.fn();
+    const handlePreviewPoseAxisWrite = vi.fn();
+    const handleReplaceTimelineBlock = vi.fn();
+    const handleApplyPoseAxisWrite = vi.fn();
+    mockBuilder({
+      sequence: {
+        id: 1, name: "Seq", trajectoryMode: false, segments: [],
+        blocks: objectIds.map((objectId) => ({
+          id: String(objectId), kind: "pose", objectId, atMs: 2300, pose: { v1: 100 },
+        })),
+      },
+      selection: null,
+      getTimelineObject: (id: number) => ({
+        name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove",
+      }),
+      posePreview: { atMs: 2300, values: new Map(objectIds.map((id) => [id, { v1: 125 }])) },
+      handleCreatePose,
+      handlePreviewPoseAxisWrite,
+      handleReplaceTimelineBlock,
+      handleApplyPoseAxisWrite,
+    });
+    render(<ActionBuilderRightSidebar propertiesOnly />);
+
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "位姿" : "多选位姿" })).toBeTruthy();
+    const absolute = screen.getByLabelText("虚轴1");
+    expect(absolute.textContent).toContain("125");
+    const numeric = absolute.closest("[data-history-interaction='numeric']") as HTMLElement;
+    fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126 });
+
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    fireEvent.click(screen.getByRole("button", { name: "+0.5" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: 0.5 });
+    expect(handleReplaceTimelineBlock).not.toHaveBeenCalled();
+    expect(handleApplyPoseAxisWrite).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenCalledWith(objectIds);
+  });
+
+  it("limits the preview properties to the current object while adding every previewed pose", () => {
+    const sequence: ActionSequenceConfig = {
+      id: 1,
+      name: "Seq",
+      trajectoryMode: false,
+      segments: [],
+      blocks: [{ id: "pose-a", kind: "pose", objectId: 8, atMs: 2300, pose: { v1: 100 } }],
+    };
+    const handleCreatePose = vi.fn();
+    const getTimelineObject = (id: number) => ({
+      name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove",
+    });
+    const showPreview = (values: ReadonlyMap<number, { v1: number }>, activeObjectIds: number[]) =>
+      mockBuilder({
+        sequence,
+        selection: null,
+        getTimelineObject,
+        handleCreatePose,
+        posePreview: { atMs: 2300, values, activeObjectIds },
+      });
+
+    showPreview(new Map([[8, { v1: 125 }]]), [8]);
+    const view = render(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
+
+    const pending = new Map([[8, { v1: 125 }], [9, { v1: 240 }]]);
+    showPreview(pending, [9]);
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByText("模型 9")).toBeTruthy();
+    expect(preview.queryByText("模型 8")).toBeNull();
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
+    fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
+
+    showPreview(pending, [8]);
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
+    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
   });
 });

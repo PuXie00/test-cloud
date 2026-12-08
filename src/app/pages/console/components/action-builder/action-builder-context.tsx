@@ -35,6 +35,7 @@ import {
   type ResolvedActionSequence,
 } from "@/app/project/action-sequence/resolve-sequence";
 import { roundProjectCoordinate } from "@/app/project/project-quantity";
+import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
 import { fitPresetParams } from "@/app/project/action-sequence/preset-defaults";
 import {
   dynamicPresetProfileDurationMs,
@@ -157,12 +158,13 @@ import {
   shiftMarkers,
 } from "./marker-ops";
 import { clampCursorMs } from "./timeline/timeline-view-extent";
-import { nearestPoseBlock, poseBlocksAtCursor } from "./pose-handle-targets";
+import { nearestPoseBlock, poseBlocksAtCursor, poseHandleCommitBlockReason } from "./pose-handle-targets";
 import {
   clampTimelinePxPerSecond,
   renameSequenceInProgramTree,
   stripSequenceFromProgramTree,
   TIMELINE_PX_PER_SECOND_DEFAULT,
+  VIRTUAL_AXIS_IDS,
   formatTime,
   snapTimeMs,
   type ControlledObject as TimelineControlledObject,
@@ -173,6 +175,7 @@ import type {
   EditorDockMode,
   PoseHandleDragTarget,
   PoseHandleDragUpdate,
+  PosePreview,
   ProgramItemInput,
   SaveAllResult,
 } from "./action-builder-context-types";
@@ -292,6 +295,12 @@ const UNREPAIRED_SAVE_MESSAGE = "动作序列有待修复的问题，请先修�
 const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
 
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
+
+type PosePreviewSession = PosePreview & {
+  sequence: ActionSequenceConfig;
+  activeObjectIds: readonly number[];
+  startingValues: ReadonlyMap<number, VirtualAxisValues>;
+};
 
 export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => {
   const {
@@ -910,6 +919,97 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   // 时间轴在播放：联机时影子不跟着游标走（停下再跟）
   const [timelinePlaying, setTimelinePlaying] = useState(false);
+
+  const [posePreviewState, setPosePreview] = useState<PosePreviewSession | null>(null);
+  const previewDrag = useRef<{ before: PosePreviewSession | null } | null>(null);
+  const acceptsPosePreview = Boolean(sequence && !liveMode && !timelinePlaying && can("action.edit"));
+  const isCurrentPosePreview = useCallback(
+    (preview: PosePreviewSession | null) =>
+      acceptsPosePreview && preview !== null && preview.sequence === sequence && preview.atMs === cursorMs,
+    [acceptsPosePreview, sequence, cursorMs],
+  );
+  const posePreview = isCurrentPosePreview(posePreviewState) ? posePreviewState : null;
+
+  const clearPosePreview = useCallback(() => {
+    previewDrag.current = null;
+    setPosePreview(null);
+  }, []);
+
+  useEffect(() => {
+    if (posePreviewState && !posePreview) clearPosePreview();
+  }, [posePreviewState, posePreview, clearPosePreview]);
+
+  const handlePosePreviewDragStart = useCallback((values: ReadonlyMap<number, VirtualAxisValues>) => {
+    if (!sequence || !acceptsPosePreview || values.size === 0) return false;
+    previewDrag.current = { before: posePreview };
+    const nextValues = new Map(posePreview?.values);
+    const startingValues = new Map(posePreview?.startingValues);
+    for (const [id, value] of values) {
+      if (nextValues.has(id)) continue;
+      nextValues.set(id, value);
+      startingValues.set(id, value);
+    }
+    setPosePreview({
+      sequence,
+      atMs: cursorMs,
+      activeObjectIds: [...values.keys()],
+      values: nextValues,
+      startingValues,
+    });
+    return true;
+  }, [sequence, acceptsPosePreview, posePreview, cursorMs]);
+
+  const updatePosePreview = useCallback((
+    updatesFor: (preview: PosePreviewSession) => readonly PoseHandleDragUpdate[],
+    mode: PoseAxisWrite["mode"],
+  ) => {
+    setPosePreview((current) => {
+      if (!current || !isCurrentPosePreview(current)) return current;
+      const values = new Map(current.values);
+      let changed = false;
+      for (const update of updatesFor(current)) {
+        const previous = values.get(update.objectId);
+        const object = getTimelineObject(update.objectId);
+        if (!previous || !object) continue;
+        const next = { ...previous };
+        for (const axis of object.enabledAxes ?? VIRTUAL_AXIS_IDS) {
+          const value = update.values[axis];
+          if (value === undefined || !Number.isFinite(value)) continue;
+          const target = roundProjectCoordinate(mode === "rel" ? (previous[axis] ?? 0) + value : value);
+          const range = object.rangeByAxis?.[axis];
+          const clamped = clampNumeric(target, range?.min, range?.max);
+          if (!Number.isFinite(clamped) || clamped === previous[axis]) continue;
+          next[axis] = clamped;
+          changed = true;
+        }
+        values.set(update.objectId, next);
+      }
+      return changed ? { ...current, values } : current;
+    });
+  }, [isCurrentPosePreview, getTimelineObject]);
+
+  const handlePosePreviewDrag = useCallback((updates: readonly PoseHandleDragUpdate[]) => {
+    if (previewDrag.current) {
+      updatePosePreview(
+        (preview) => updates.filter(({ objectId }) => preview.activeObjectIds.includes(objectId)),
+        "abs",
+      );
+    }
+  }, [updatePosePreview]);
+
+  const handlePosePreviewDragEnd = useCallback((commit: boolean) => {
+    const drag = previewDrag.current;
+    previewDrag.current = null;
+    if (drag && !commit) {
+      setPosePreview((current) => isCurrentPosePreview(current) ? drag.before : current);
+    }
+  }, [isCurrentPosePreview]);
+
+  const handlePreviewPoseAxisWrite = useCallback(({ mode, axis, value }: PoseAxisWrite) => {
+    updatePosePreview((preview) => preview.activeObjectIds.map((objectId) => ({
+      objectId, values: { [axis]: value },
+    })), mode);
+  }, [updatePosePreview]);
 
   const setup = currentProject?.document?.setup;
   const projectKey = currentProject?.id;
@@ -1558,20 +1658,47 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [cursorMs, getLivePose],
   );
 
-  /** 在游标处（或给定时刻，如双击轨道的地方）给这些物体加位姿；那一刻已有位姿就选中它 */
+  /** 在游标处添加或更新位姿；头部和属性栏共用当前试调值。 */
   const handleCreatePose = useCallback(
     (objectIds: number[], atMs?: number) => {
       if (!selectedSequenceId || !sequence) {
         setSequenceMissingHint(true);
         return;
       }
-      if (objectIds.length === 0) {
+      const preview = atMs === undefined ? posePreview : null;
+      const ids = preview ? [...preview.values.keys()] : objectIds;
+      if (ids.length === 0) {
         toast.info("先在 3D 或时间轴里选物体");
         return;
       }
       const at = snapTimeMs(atMs ?? cursorMs);
-      const poses = defaultPosesAtCursor(sequence, objectIds, at);
-      const outcome = upsertForObjects(objectIds, (current, objectId) =>
+      const blocked = new Map<string, string[]>();
+      const editableIds = ids.filter((id) => {
+        const reason = poseHandleCommitBlockReason(sequence, id, at);
+        if (!reason) return true;
+        const name = getTimelineObject(id)?.name ?? `物体 ${id}`;
+        blocked.set(reason, [...(blocked.get(reason) ?? []), name]);
+        return false;
+      });
+      if (blocked.size > 0) {
+        toast.warning([...blocked].map(([reason, names]) =>
+          `${names.join("、")}在 ${formatTime(at)}s，${reason}`,
+        ).join("；"));
+      }
+      if (editableIds.length === 0) return;
+      const poses = defaultPosesAtCursor(sequence, editableIds, at);
+      if (preview) {
+        for (const [id, values] of preview.values) {
+          const pose = poses.get(id);
+          if (!pose) continue;
+          const original = preview.startingValues.get(id);
+          for (const axis of VIRTUAL_AXIS_IDS) {
+            const value = values[axis];
+            if (value !== undefined && value !== original?.[axis]) pose[axis] = value;
+          }
+        }
+      }
+      const outcome = upsertForObjects(editableIds, (current, objectId) =>
         upsertPoseBlock(
           current,
           { id: nextId("blk"), kind: "pose", objectId, atMs: at, pose: poses.get(objectId)! },
@@ -1579,8 +1706,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         ),
       );
       reportUpsert(outcome, "位姿", at);
+      if (preview && outcome.committed) clearPosePreview();
     },
-    [selectedSequenceId, sequence, cursorMs, defaultPosesAtCursor, sequenceEditOptions],
+    [selectedSequenceId, sequence, cursorMs, posePreview, getTimelineObject,
+      defaultPosesAtCursor, upsertForObjects, reportUpsert, sequenceEditOptions, clearPosePreview],
   );
 
   /**
@@ -2695,6 +2824,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handlePoseHandleDragStart,
       handlePoseHandleDrag,
       handlePoseHandleDragEnd,
+      posePreview,
+      handlePosePreviewDragStart,
+      handlePosePreviewDrag,
+      handlePosePreviewDragEnd,
+      handlePreviewPoseAxisWrite,
+      clearPosePreview,
       handleResizeDynamicPreset,
       handleUpdateSegmentSettings,
       handleWriteSegmentProfiles,
@@ -2810,6 +2945,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handlePoseHandleDragStart,
       handlePoseHandleDrag,
       handlePoseHandleDragEnd,
+      posePreview,
+      handlePosePreviewDragStart,
+      handlePosePreviewDrag,
+      handlePosePreviewDragEnd,
+      handlePreviewPoseAxisWrite,
+      clearPosePreview,
       handleResizeDynamicPreset,
       handleUpdateSegmentSettings,
       handleWriteSegmentProfiles,

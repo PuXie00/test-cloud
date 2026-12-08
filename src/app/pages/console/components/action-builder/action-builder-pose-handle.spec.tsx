@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { ProjectProvider } from "@/app/project/project-provider";
 import {
   installMemoryProjectAPI,
@@ -89,6 +90,7 @@ const undoCount = () => {
 
 describe("3D pose handles in the action editor", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     installMemoryProjectAPI();
     stubCsocketOpenProject();
   });
@@ -100,7 +102,148 @@ describe("3D pose handles in the action editor", () => {
     handles.current = null;
   });
 
-  it("adds the missing pose at the cursor, writes the dragged value and undoes in one step", async () => {
+  it("keeps the drag and relative adjustments temporary until the common add-pose command", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert(pose("a", 7, 1000, 100));
+    act(() => builder().handleCursorChange(3000));
+    const before = builder().sequence;
+    act(() => {
+      const current = builder();
+      expect(current.handlePosePreviewDragStart(new Map([[7, { v1: 100 }]]))).toBe(true);
+      current.handlePosePreviewDrag([{ objectId: 7, values: { v1: 120 } }]);
+      current.handlePosePreviewDragEnd(true);
+    });
+    act(() => {
+      builder().handlePreviewPoseAxisWrite({ mode: "abs", axis: "v1", value: 130 });
+      builder().handlePreviewPoseAxisWrite({ mode: "rel", axis: "v1", value: 5 });
+    });
+    expect(builder().posePreview?.atMs).toBe(3000);
+    expect(builder().posePreview?.values.get(7)).toEqual({ v1: 135 });
+    expect(builder().sequence).toBe(before);
+    act(() => builder().handleCreatePose([]));
+    expect(posesOf(7)).toEqual([{ atMs: 1000, v1: 100 }, { atMs: 3000, v1: 135 }]);
+    expect(builder().posePreview).toBeNull();
+    act(() => void builder().handleUndoEdit());
+    expect(posesOf(7)).toEqual([{ atMs: 1000, v1: 100 }]);
+  });
+
+  it("updates the existing pose without setting an untouched pass-through axis", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert({ id: "a", kind: "pose", atMs: 1000, objectId: 7, pose: { v1: 100 } });
+    act(() => builder().handleCursorChange(1000));
+    act(() => void builder().handlePosePreviewDragStart(new Map([[7, { v1: 100, v2: 4, v3: 6 }]])));
+    act(() => builder().handlePosePreviewDrag([{ objectId: 7, values: { v1: 140 } }]));
+    act(() => builder().handlePosePreviewDragEnd(true));
+    expect(builder().sequence?.blocks[0]).toMatchObject({ id: "a", pose: { v1: 100 } });
+    act(() => builder().handleCreatePose([7]));
+    expect(builder().sequence?.blocks).toHaveLength(1);
+    const block = builder().sequence?.blocks[0] as PoseBlock;
+    expect(block.id).toBe("a");
+    expect(block.pose).toEqual({ v1: 140 });
+  });
+
+  it("keeps trials for separately selected models and saves them together in a single undo step", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert(pose("a", 7, 1000, 100));
+    insert(pose("b", 8, 1000, 200));
+    act(() => builder().handleCursorChange(3000));
+    const before = builder().sequence;
+
+    act(() => builder().handleObjectsSelect([7]));
+    act(() => {
+      const current = builder();
+      expect(current.handlePosePreviewDragStart(new Map([[7, { v1: 100 }]]))).toBe(true);
+      current.handlePosePreviewDrag([{ objectId: 7, values: { v1: 120 } }]);
+      current.handlePosePreviewDragEnd(true);
+    });
+    act(() => builder().handlePreviewPoseAxisWrite({ mode: "abs", axis: "v1", value: 130 }));
+    expect(builder().posePreview?.values.get(7)).toEqual({ v1: 130 });
+
+    act(() => builder().handleObjectsSelect([8]));
+    act(() => {
+      const current = builder();
+      expect(current.handlePosePreviewDragStart(new Map([[8, { v1: 200 }]]))).toBe(true);
+      current.handlePosePreviewDrag([{ objectId: 8, values: { v1: 220 } }]);
+      current.handlePosePreviewDragEnd(true);
+    });
+    expect(Array.from(builder().posePreview?.activeObjectIds ?? [])).toEqual([8]);
+    act(() => builder().handlePreviewPoseAxisWrite({ mode: "rel", axis: "v1", value: 5 }));
+    expect(builder().posePreview?.values).toEqual(new Map([[7, { v1: 130 }], [8, { v1: 225 }]]));
+    expect(builder().sequence).toBe(before);
+
+    act(() => builder().handleCreatePose([8]));
+    expect(posesOf(7)).toEqual([{ atMs: 1000, v1: 100 }, { atMs: 3000, v1: 130 }]);
+    expect(posesOf(8)).toEqual([{ atMs: 1000, v1: 200 }, { atMs: 3000, v1: 225 }]);
+    expect(builder().posePreview).toBeNull();
+    act(() => void builder().handleUndoEdit());
+    expect(posesOf(7)).toEqual([{ atMs: 1000, v1: 100 }]);
+    expect(posesOf(8)).toEqual([{ atMs: 1000, v1: 200 }]);
+  });
+
+  it("restores the preceding model's trial after cancelling a second model's drag", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert(pose("a", 7, 1000, 100));
+    insert(pose("b", 8, 1000, 200));
+    act(() => builder().handleCursorChange(1000));
+
+    act(() => builder().handleObjectsSelect([7]));
+    act(() => {
+      const current = builder();
+      expect(current.handlePosePreviewDragStart(new Map([[7, { v1: 100 }]]))).toBe(true);
+      current.handlePosePreviewDrag([{ objectId: 7, values: { v1: 130 } }]);
+      current.handlePosePreviewDragEnd(true);
+    });
+    const previousTrial = builder().posePreview;
+    expect(previousTrial?.values.get(7)).toEqual({ v1: 130 });
+
+    act(() => builder().handleObjectsSelect([8]));
+    act(() => void builder().handlePosePreviewDragStart(new Map([[8, { v1: 200 }]])));
+    act(() => builder().handlePosePreviewDrag([{ objectId: 8, values: { v1: 240 } }]));
+    expect(builder().posePreview?.values).toEqual(new Map([[7, { v1: 130 }], [8, { v1: 240 }]]));
+    act(() => builder().handlePosePreviewDragEnd(false));
+    expect(builder().posePreview).toBe(previousTrial);
+  });
+
+  it("drops the preview when the playhead changes and keeps the previous selection", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert(pose("a", 7, 1000, 100));
+    act(() => builder().handleSelectionChange({ kind: "block", blockId: "a" }));
+    act(() => void builder().handlePosePreviewDragStart(new Map([[7, { v1: 100 }]])));
+    act(() => builder().handlePosePreviewDrag([{ objectId: 7, values: { v1: 140 } }]));
+    act(() => builder().handleCursorChange(2000));
+    expect(builder().posePreview).toBeNull();
+    expect(builder().selection).toEqual({ kind: "block", blockId: "a" });
+    act(() => builder().handlePosePreviewDragEnd(false));
+    act(() => builder().handleCursorChange(1000));
+    expect(builder().posePreview).toBeNull();
+    expect(posesOf(7)).toEqual([{ atMs: 1000, v1: 100 }]);
+  });
+
+  it("warns on a preset-owned frame and leaves its trial values available", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert({
+      id: "preset", kind: "static-preset", atMs: 1000,
+      presetId: "static-flat", orderedObjectIds: [7, 8], params: { v1: 100 },
+    });
+    act(() => builder().handleCursorChange(1000));
+    const before = builder().sequence;
+    expect(before?.blocks[0]?.kind).toBe("static-preset");
+    act(() => void builder().handlePosePreviewDragStart(new Map([[7, { v1: 100 }]])));
+    act(() => builder().handlePosePreviewDrag([{ objectId: 7, values: { v1: 140 } }]));
+    act(() => builder().handlePosePreviewDragEnd(true));
+    act(() => builder().handleCreatePose([7]));
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("先拆开预设"));
+    expect(builder().posePreview?.values.get(7)).toEqual({ v1: 140 });
+    expect(builder().sequence).toBe(before);
+  });
+
+  it("adds the missing pose through the direct-write route used by live editing", async () => {
     renderHarness();
     await openWithSequence();
     insert(pose("a", 7, 1000));

@@ -226,6 +226,31 @@ const defaultMotorParams = (productModel: string) => {
 const canManageDriveAxes = (object: ControlledObject) =>
   !controlTypeHasNoDriveAxes(object.controlType);
 
+const applyObjectPatches = (
+  state: WizardSetupState,
+  patches: ReadonlyMap<number, Partial<ControlledObject>>,
+): WizardSetupState => {
+  let next = state;
+  for (const [id, { controlType }] of patches) {
+    if (controlType === undefined) continue;
+    const object = state.objects.find((item) => item.id === id);
+    if (object && controlType !== object.controlType) {
+      next = changeObjectControlTypeInState(next, id, controlType);
+    }
+  }
+  let matched = false;
+  const objects = next.objects.map((object) => {
+    const patch = patches.get(object.id);
+    if (!patch) return object;
+    matched = true;
+    const updated = { ...object, ...patch };
+    return updated.axes.length > 0 && !canManageDriveAxes(updated)
+      ? { ...updated, axes: [] }
+      : updated;
+  });
+  return matched ? { ...next, objects } : state;
+};
+
 const EMPTY_SETUP: WizardSetupState = { objects: [], plcs: [], motors: [] };
 
 /** Keep ephemeral UI selection when re-baselining from authoritative document.setup. */
@@ -668,6 +693,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         "project-command",
       );
       if (result.ok && result.changed && after) {
+        syncMotorAxisTypesByDiff(before.motors, after.motors);
         syncModelsByDiff(before, after, "explicit");
       }
       return result;
@@ -677,31 +703,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
   const updateObject = useCallback(
     (id: number, patch: Partial<ControlledObject>) => {
-      patchSetup("修改受控物体", (prev) => {
-        const current = prev.objects.find((object) => object.id === id);
-        if (!current) return prev;
-
-        if (patch.controlType !== undefined && patch.controlType !== current.controlType) {
-          const { controlType, ...rest } = patch;
-          let next = changeObjectControlTypeInState(prev, id, controlType);
-          if (Object.keys(rest).length > 0) {
-            next = {
-              ...next,
-              objects: next.objects.map((object) =>
-                object.id === id ? { ...object, ...rest } : object,
-              ),
-            };
-          }
-          return next;
-        }
-
-        return {
-          ...prev,
-          objects: prev.objects.map((object) =>
-            object.id === id ? { ...object, ...patch } : object,
-          ),
-        };
-      });
+      patchSetup("修改受控物体", (prev) => applyObjectPatches(prev, new Map([[id, patch]])));
     },
     [patchSetup],
   );
@@ -712,23 +714,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
       patchSetup("批量修改受控物体", (prev) => {
         const patchById = new Map(updates.map(({ id, patch }) => [id, patch]));
-
-        const objects = prev.objects.map((object) => {
-          const patch = patchById.get(object.id);
-          if (!patch) return object;
-
-          if (patch.controlType !== undefined && patch.controlType !== object.controlType) {
-            return (
-              changeObjectControlTypeInState(prev, object.id, patch.controlType).objects.find(
-                (item) => item.id === object.id,
-              ) ?? object
-            );
-          }
-
-          return { ...object, ...patch };
-        });
-
-        return { ...prev, objects };
+        return applyObjectPatches(prev, patchById);
       });
     },
     [patchSetup],
@@ -1305,14 +1291,16 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
   const bindAxis = useCallback(
     (objectId: number, axisKey: string, motorId: number | null): boolean => {
-      if (motorId && !canBindMotorToObject(objectId, motorId, objects, motors)) {
-        return false;
-      }
-
+      let applied = false;
       const label = motorId ? "绑定吊点" : "解绑吊点";
       const result = patchSetup(label, (prev) => {
         const targetObject = prev.objects.find((item) => item.id === objectId);
         if (!targetObject) return prev;
+        if (motorId !== null && (
+          !targetObject.axes.some((axis) => axis.key === axisKey) ||
+          !canBindMotorToObject(objectId, motorId, prev.objects, prev.motors)
+        )) return prev;
+        applied = true;
         const nextMotors = prev.motors.map((m) => {
           if (motorId && m.id === motorId) {
             return bindMotorToAxis(m, objectId, axisKey, targetObject.controlType);
@@ -1325,9 +1313,9 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
         return withClampedObjectsForMotors(prev, nextMotors);
       });
-      return result.ok;
+      return result.ok && applied;
     },
-    [patchSetup, motors, objects],
+    [patchSetup],
   );
 
   const bindMotorsFromAxis = useCallback(

@@ -45,7 +45,7 @@ export const ControlTypeChangeConfirmDialog = ({
         <div className="rounded-md bg-background px-4 py-2">
           {impact.removedDriveAxes > 0 && (
             <SummaryRow
-              label="删除驱动轴"
+              label="移除吊点"
               value={`${impact.removedDriveAxes} 个（解绑 ${impact.unboundMotors} 台电机）`}
             />
           )}

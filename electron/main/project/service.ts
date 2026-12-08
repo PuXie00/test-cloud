@@ -7,7 +7,7 @@ import {
   readFormatVersion,
   toStoredSchemaVersion,
 } from '../../../shared/project/project-format'
-import { assertProjectDocumentStructure } from '../../../src/app/project/project-document-assert'
+import { assertProjectDocumentStructure, readStoredProjectDocument } from '../../../src/app/project/project-document-assert'
 import { createEmptyDocument } from './empty-document'
 import { inFileQueue, publishFile, writeAtomic } from './durable-files'
 import { completePendingRestore, hasAutoRecovery, hasRecoveryHistory } from './recovery'
@@ -109,11 +109,10 @@ export const parseProjectDocument = (text: string): ParsedProjectDocument => {
     return { ok: false, code: tooNew ? 'SCHEMA_TOO_NEW' : 'INVALID_DOCUMENT', formatVersion, message, raw }
   }
   try {
-    assertProjectDocumentStructure(raw)
+    return { ok: true, document: readStoredProjectDocument(raw), formatVersion }
   } catch (err) {
     return { ok: false, code: 'INVALID_DOCUMENT', formatVersion, message: documentStructureError(err), raw }
   }
-  return { ok: true, document: raw, formatVersion }
 }
 
 /** 带错误码的读取失败，IPC 层原样转给界面 */

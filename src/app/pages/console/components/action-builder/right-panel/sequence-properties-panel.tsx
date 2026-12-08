@@ -25,6 +25,8 @@ import type {
   TimelineMarker,
 } from "@/app/project/action-sequence/types";
 import { roundProjectCoordinate } from "@/app/project/project-quantity";
+import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { RelativeAxisRow } from "../../relative-axis-row";
 import { resolveEnabledAxes } from "../motion-profile/motion-profile-status";
 import { EmptySelectionState } from "./empty-selection-state";
 import { MultiSegmentEditor } from "./multi-segment-editor";
@@ -40,11 +42,13 @@ import {
   type SequenceSelection,
 } from "../sequence-selection";
 import type { PoseAxisWrite } from "../sequence-ops";
+import type { PosePreview } from "../action-builder-context-types";
 import {
   VIRTUAL_AXIS_IDS,
   formatTime,
   msToSeconds,
   secondsToMs,
+  snapTimeMs,
 } from "../timeline/timeline-data";
 import { clampMarkerName } from "../marker-ops";
 import { useActionBuilder } from "../use-action-builder";
@@ -53,6 +57,7 @@ import {
   AXIS_MODE_TABS,
   intersectAxisRange,
   virtualAxisLabel,
+  virtualAxisStep,
   type AxisEditMode,
 } from "../virtual-axis-edit";
 import { VirtualAxisRow } from "../virtual-axis-row";
@@ -76,14 +81,14 @@ export type SequencePropertiesPanelProps = {
  * 选着物体时就回到「新建位姿、指令、预设」。
  */
 const BackToAddButton = () => {
-  const { handleSelectionChange } = useActionBuilder();
+  const { handleSelectionChange, posePreview, clearPosePreview } = useActionBuilder();
   if (!handleSelectionChange) return null;
   return (
     <button
       type="button"
       aria-label="返回"
-      title="取消选中的动作块，回到添加位姿、指令"
-      onClick={() => handleSelectionChange(null)}
+      title={posePreview ? "返回试调前的属性" : "取消选中的动作块，回到添加位姿、指令"}
+      onClick={posePreview ? clearPosePreview : () => handleSelectionChange(null)}
       className="-ml-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
     >
       <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -161,8 +166,6 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-const ZERO_POSE: ModelPose = { v1: 0, v2: 0, v3: 0 };
-
 const poseSelectionKey = (poses: readonly PoseBlock[]): string =>
   poses.map((block) => `${block.id}:${block.pose.v1},${block.pose.v2},${block.pose.v3}`).join("|");
 
@@ -226,8 +229,15 @@ const PASS_SPEED_CHOICES: ReadonlyArray<{
   { kind: "follow-next", mode: "next", text: "跟后段", title: "等于后一段的匀速：后段开头不变速，前段末尾减到这个速度（减减速）" },
 ];
 
+const previewValuesForPose = (preview: PosePreview | null | undefined, block: PoseBlock) =>
+  preview && snapTimeMs(preview.atMs) === block.atMs &&
+  (preview.activeObjectIds === undefined || preview.activeObjectIds.includes(block.objectId))
+    ? preview.values.get(block.objectId)
+    : undefined;
+
 const PoseAxesEditor = ({
   pose,
+  previewValues,
   passSpeeds,
   passSpeedModes,
   passThrough,
@@ -237,6 +247,7 @@ const PoseAxesEditor = ({
   onChange,
 }: {
   pose: KeyframePose;
+  previewValues?: KeyframePose;
   passSpeeds: PassSpeeds;
   passSpeedModes: PassSpeedModes;
   /** 解析后的位姿：不设定的轴取这一帧的经过值 */
@@ -248,19 +259,21 @@ const PoseAxesEditor = ({
   objectId: number;
   onChange: (change: PoseAxesChange) => void;
 }) => {
-  const { getTimelineObject, getLivePose } = useActionBuilder();
+  const { getTimelineObject, getLivePose, handlePreviewPoseAxisWrite } = useActionBuilder();
+  const display = useSessionDisplayLengthUnit();
   const object = getTimelineObject(objectId);
   const [mode, setMode] = useState<AxisEditMode>("abs");
+  const editingPreview = Boolean(previewValues);
   const shown: ModelPose = {
-    v1: pose.v1 ?? passThrough?.v1 ?? 0,
-    v2: pose.v2 ?? passThrough?.v2 ?? 0,
-    v3: pose.v3 ?? passThrough?.v3 ?? 0,
+    v1: previewValues?.v1 ?? pose.v1 ?? passThrough?.v1 ?? 0,
+    v2: previewValues?.v2 ?? pose.v2 ?? passThrough?.v2 ?? 0,
+    v3: previewValues?.v3 ?? pose.v3 ?? passThrough?.v3 ?? 0,
   };
   const [drafts, setDrafts] = useState<ModelPose>(shown);
 
   useEffect(() => {
-    setDrafts(mode === "rel" ? ZERO_POSE : { v1: shown.v1, v2: shown.v2, v3: shown.v3 });
-  }, [mode, shown.v1, shown.v2, shown.v3]);
+    if (mode === "abs" && !editingPreview) setDrafts({ v1: shown.v1, v2: shown.v2, v3: shown.v3 });
+  }, [editingPreview, mode, shown.v1, shown.v2, shown.v3]);
 
   const handleModeChange = (next: AxisEditMode) => {
     setMode(next);
@@ -286,19 +299,24 @@ const PoseAxesEditor = ({
   };
 
   const handleDraftChange = (axis: VirtualAxisId, value: number) => {
+    if (previewValues) {
+      handlePreviewPoseAxisWrite({ mode: "abs", axis, value });
+      return;
+    }
     setDrafts((current) => ({ ...current, [axis]: value }));
   };
 
   const handleCommit = (axis: VirtualAxisId, value: number) => {
+    if (previewValues) {
+      handlePreviewPoseAxisWrite({ mode, axis, value });
+      return;
+    }
     const current = pose[axis];
     if (current === undefined) return;
     const range = object?.rangeByAxis?.[axis];
-    const nextValue = mode === "rel" ? current + value : value;
+    const nextValue = mode === "rel" ? roundProjectCoordinate(current + value) : value;
     const clamped = clampNumeric(nextValue, range?.min, range?.max);
-    setDrafts((drafts) => ({
-      ...drafts,
-      [axis]: mode === "rel" ? 0 : clamped,
-    }));
+    if (mode === "abs") setDrafts((drafts) => ({ ...drafts, [axis]: clamped }));
     if (clamped === current) return;
     emit({ ...pose, [axis]: clamped });
   };
@@ -352,22 +370,36 @@ const PoseAxesEditor = ({
       {enabledAxes.map((axis) => {
         const range = object?.rangeByAxis?.[axis];
         const passing = !isAxisSet(pose, axis);
+        const hasPreview = previewValues?.[axis] !== undefined;
         const onlySet = !passing && setCount <= 1;
         const label = virtualAxisLabel(axis);
+        const unit = getVirtualAxisCanonicalUnit(axis, object?.controlType);
         return (
-          <div key={axis} className="flex items-center gap-2">
+          <div key={axis} className={cn("flex gap-2", mode === "rel" ? "items-start" : "items-center")}>
             <div className="min-w-0 flex-1">
-              <VirtualAxisRow
-                axis={axis}
-                value={drafts[axis]}
-                mixed={uncontrolledAxes.includes(axis)}
-                unit={getVirtualAxisCanonicalUnit(axis, object?.controlType)}
-                min={mode === "abs" ? range?.min : undefined}
-                max={mode === "abs" ? range?.max : undefined}
-                disabled={passing}
-                onChange={(value) => handleDraftChange(axis, value)}
-                onCommit={(value) => handleCommit(axis, value)}
-              />
+              {mode === "rel" ? (
+                <RelativeAxisRow
+                  key={display}
+                  label={label}
+                  unit={unit}
+                  step={virtualAxisStep(axis)}
+                  disabled={passing && !hasPreview}
+                  resetOnCommit
+                  onCommit={(value) => handleCommit(axis, value)}
+                />
+              ) : (
+                <VirtualAxisRow
+                  axis={axis}
+                  value={previewValues ? shown[axis] : drafts[axis]}
+                  mixed={uncontrolledAxes.includes(axis) && !hasPreview}
+                  unit={unit}
+                  min={range?.min}
+                  max={range?.max}
+                  disabled={passing && !hasPreview}
+                  onChange={(value) => handleDraftChange(axis, value)}
+                  onCommit={previewValues ? undefined : (value) => handleCommit(axis, value)}
+                />
+              )}
             </div>
             <AxisToggle
               label={`${label} 经过`}
@@ -474,7 +506,7 @@ const PoseBlockFields = ({
   resolved: ResolvedActionSequence;
   onReplaceBlock: (block: TimelineBlock) => void;
 }) => {
-  const { getTimelineObject, sequenceIssues } = useActionBuilder();
+  const { getTimelineObject, sequenceIssues, posePreview } = useActionBuilder();
   const resolvedPoint = resolved.poses.find((point) => point.sourceBlockId === block.id);
   return (
     <>
@@ -486,6 +518,7 @@ const PoseBlockFields = ({
       <PoseAxesEditor
         key={block.id}
         pose={block.pose}
+        previewValues={previewValuesForPose(posePreview, block)}
         passSpeeds={block.passSpeeds ?? {}}
         passSpeedModes={block.passSpeedModes ?? {}}
         passThrough={resolvedPoint?.pose}
@@ -518,9 +551,9 @@ const PoseBlockFields = ({
 };
 
 const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
-  const { getTimelineObject, handleApplyPoseAxisWrite } = useActionBuilder();
+  const { getTimelineObject, handleApplyPoseAxisWrite, posePreview, handlePreviewPoseAxisWrite } = useActionBuilder();
+  const display = useSessionDisplayLengthUnit();
   const [mode, setMode] = useState<AxisEditMode>("abs");
-  const [relDrafts, setRelDrafts] = useState<ModelPose>(ZERO_POSE);
   const [absDrafts, setAbsDrafts] = useState<Partial<ModelPose>>({});
 
   const participants = poses.map((block) => {
@@ -528,23 +561,23 @@ const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
     return {
       block,
       object,
+      previewValues: previewValuesForPose(posePreview, block),
       enabledAxes: resolveEnabledAxes(object?.enabledAxes ?? []),
     };
   });
+  const editingPreview = participants.every(({ previewValues }) => previewValues !== undefined);
   const unionAxes = VIRTUAL_AXIS_IDS.filter((axis) =>
     participants.some((item) => item.enabledAxes.includes(axis)),
   );
   const blockIds = poses.map((block) => block.id);
+  const relativeInputKey = `${blockIds.join(",")}:${display}`;
   const selectionKey = poseSelectionKey(poses);
   const posesRef = useRef(poses);
   posesRef.current = poses;
 
   useEffect(() => {
+    if (mode === "rel") return;
     const currentPoses = posesRef.current;
-    if (mode === "rel") {
-      setRelDrafts(ZERO_POSE);
-      return;
-    }
     const next: Partial<ModelPose> = {};
     for (const axis of VIRTUAL_AXIS_IDS) {
       const values = currentPoses
@@ -567,9 +600,11 @@ const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
 
   const handleApply = (axis: VirtualAxisId, value: number) => {
     const write: PoseAxisWrite = { mode, axis, value };
-    if (mode === "rel") {
-      setRelDrafts((current) => ({ ...current, [axis]: 0 }));
-    } else {
+    if (editingPreview) {
+      handlePreviewPoseAxisWrite(write);
+      return;
+    }
+    if (mode === "abs") {
       setAbsDrafts((current) => ({ ...current, [axis]: value }));
     }
     handleApplyPoseAxisWrite(blockIds, write);
@@ -587,42 +622,51 @@ const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
       </div>
       {unionAxes.map((axis) => {
         const writable = participants.filter((item) => item.enabledAxes.includes(axis));
-        const values = writable.map((item) => item.block.pose[axis]);
-        const shared = values[0];
-        const mixed =
-          mode === "abs" &&
-          (shared === undefined || values.some((value) => value !== shared)) &&
-          absDrafts[axis] === undefined;
+        const values = writable.map((item) => editingPreview
+          ? item.previewValues?.[axis] ?? item.block.pose[axis]
+          : item.block.pose[axis]);
         const units = writable.map((item) =>
           getVirtualAxisCanonicalUnit(axis, item.object?.controlType),
         );
         const unit =
           units[0] !== undefined && units.every((item) => item === units[0]) ? units[0] : undefined;
+        if (mode === "rel") {
+          return (
+            <RelativeAxisRow
+              key={`${axis}:${relativeInputKey}`}
+              label={virtualAxisLabel(axis)}
+              unit={unit}
+              step={virtualAxisStep(axis)}
+              disabled={values.every((value) => value === undefined)}
+              resetOnCommit
+              onCommit={(next) => handleApply(axis, next)}
+            />
+          );
+        }
+        const shared = values[0];
+        const draft = editingPreview ? undefined : absDrafts[axis];
+        const mixed =
+          (shared === undefined || values.some((value) => value !== shared)) &&
+          draft === undefined;
         const range = intersectAxisRange(
           writable.flatMap((item) => {
             const next = item.object?.rangeByAxis?.[axis];
             return next === undefined ? [] : [next];
           }),
         );
-        const value =
-          mode === "rel" ? relDrafts[axis] : (absDrafts[axis] ?? shared ?? 0);
         return (
           <VirtualAxisRow
             key={axis}
             axis={axis}
-            value={value}
+            value={draft ?? shared ?? 0}
             mixed={mixed}
             unit={unit}
-            min={mode === "abs" ? range.min : undefined}
-            max={mode === "abs" ? range.max : undefined}
-            onChange={(next) => {
-              if (mode === "rel") {
-                setRelDrafts((current) => ({ ...current, [axis]: next }));
-                return;
-              }
-              setAbsDrafts((current) => ({ ...current, [axis]: next }));
-            }}
-            onCommit={(next) => handleApply(axis, next)}
+            min={range.min}
+            max={range.max}
+            onChange={editingPreview
+              ? (next) => handleApply(axis, next)
+              : (next) => setAbsDrafts((current) => ({ ...current, [axis]: next }))}
+            onCommit={editingPreview ? undefined : (next) => handleApply(axis, next)}
           />
         );
       })}

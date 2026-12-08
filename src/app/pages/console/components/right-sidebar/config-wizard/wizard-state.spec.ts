@@ -80,7 +80,7 @@ describe("getWizardStepProgress", () => {
   it("物体：没有是 empty，缺名称或吊点不足是 partial", () => {
     expect(getWizardStepProgress("objects", setup())).toBe("empty");
     expect(
-      getWizardStepProgress("objects", setup({ objects: [object(1, "dualTiltFourPointSwing", 2)] })),
+      getWizardStepProgress("objects", setup({ objects: [object(1, "dualTiltFourPointSwing", 1)] })),
     ).toBe("partial");
     expect(
       getWizardStepProgress(

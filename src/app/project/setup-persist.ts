@@ -5,6 +5,7 @@ import type {
 } from "@/app/pages/console/components/right-sidebar/config-wizard/config-wizard-types";
 import { getDefaultPlcRegistryEntry } from "@/app/pages/console/hooks/motor-config";
 import {
+  clearUnsupportedDriveAxes,
   defaultMotionParamsForControlType,
   ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE,
   ensureMinimumDriveAxes,
@@ -217,7 +218,7 @@ export const persistSetupFromWizard = (
     ),
   );
 
-  return {
+  const setup: ProjectSetup = {
     plcs: state.plcs.map((plc) => wizardPlcToConfig(plc, existingPlcsById.get(plc.id))),
     motors: state.motors.map(wizardMotorToConfig),
     controlledObjects: state.objects.map((object) =>
@@ -227,4 +228,6 @@ export const persistSetupFromWizard = (
     ...(existing?.scene !== undefined ? { scene: existing.scene } : {}),
     ...(existing?.manualJog !== undefined ? { manualJog: existing.manualJog } : {}),
   };
+  clearUnsupportedDriveAxes(setup);
+  return setup;
 };

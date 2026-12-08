@@ -1,7 +1,7 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
   ArrowDown,
@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
+import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
 import { Checkbox } from "@/app/components/ui/checkbox";
 import { Input } from "@/app/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
@@ -23,6 +24,7 @@ import { tryStartJog } from "../../hooks/jog-start-throttle";
 import { preloadMotorModelConfigs } from "@/app/pages/console/hooks/motor-config";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { RelativeAdjustmentButtons } from "../relative-adjustment-buttons";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import {
   getDisplayLengthFamilyUnit,
@@ -578,6 +580,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<"absolute" | "relative">("absolute");
   const [targetValue, setTargetValue] = useState("0");
+  const targetInputRef = useRef<HTMLInputElement>(null);
   const [limitRange, setLimitRange] = useState(false);
   const [paramsOpen, setParamsOpen] = useState(false);
   const [setPositionOpen, setSetPositionOpen] = useState(false);
@@ -774,7 +777,15 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
   };
 
   const handleRelativeQuickMove = (deltaMm: number) => {
-    setTargetValue(formatDebugDisplayValue(deltaMm, display, DEBUG_POSITION_PRECISION));
+    targetInputRef.current?.blur();
+    setTargetValue((current) => {
+      const pendingMm = toDebugCanonicalValue(parseNumericInput(current) ?? 0, display);
+      return formatDebugDisplayValue(
+        relativeMoveTargetMm(pendingMm, deltaMm),
+        display,
+        DEBUG_POSITION_PRECISION,
+      );
+    });
   };
 
   const handleSetOrigin = async () => {
@@ -1033,6 +1044,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
               closeMovePopover();
               return;
             }
+            if (moveMode === "relative") setTargetValue("0");
             setMoveOpen(true);
           }}
         >
@@ -1055,7 +1067,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
             onCloseAutoFocus={(event) => {
               event.preventDefault();
             }}
-            className="w-72 border-border/60 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]"
+            className="w-[22rem] max-w-[calc(100vw-1rem)] border-border/60 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]"
           >
             <div className="bg-muted px-3 py-2">
               <p className="text-label-caps text-muted-foreground">位置移动</p>
@@ -1092,31 +1104,14 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
                   </ToggleGroupItem>
                 </ToggleGroup>
               </div>
-              {moveMode === "relative" ? (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-body-sm text-muted-foreground">快捷位移 ({positionUnit})</span>
-                  <div className="grid grid-cols-4 gap-1">
-                    {RELATIVE_MOVE_QUICK_DELTAS_MM.map((delta) => (
-                      <button
-                        key={delta}
-                        type="button"
-                        onClick={() => handleRelativeQuickMove(delta)}
-                        aria-label={`相对移动 ${formatRelativeQuickLabel(delta, display)} ${positionUnit}`}
-                        className="inline-flex h-9 items-center justify-center rounded-md bg-input-background font-mono text-mono-sm tabular-nums text-foreground hover:bg-accent"
-                      >
-                        {formatRelativeQuickLabel(delta, display)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
               <label className="flex flex-col gap-1">
                 <span className="text-body-sm text-muted-foreground">
                   {moveMode === "absolute"
                     ? `目标位置 (${positionUnit})`
-                    : `自定义位移 (${positionUnit})`}
+                    : `待执行位移 (${positionUnit})`}
                 </span>
                 <Input
+                  ref={targetInputRef}
                   type="number"
                   showStepper
                   step={positionStep}
@@ -1125,7 +1120,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
                   aria-label={
                     moveMode === "absolute"
                       ? `目标位置 ${positionUnit}`
-                      : `自定义位移 ${positionUnit}`
+                      : `待执行位移 ${positionUnit}`
                   }
                   onChange={(event) => setTargetValue(event.target.value)}
                   onKeyDown={(event) => {
@@ -1137,6 +1132,15 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
                   className="text-right font-mono text-mono-sm tabular-nums"
                 />
               </label>
+              {moveMode === "relative" && (
+                <RelativeAdjustmentButtons
+                  deltas={RELATIVE_MOVE_QUICK_DELTAS_MM}
+                  label="相对微调"
+                  onAdjust={handleRelativeQuickMove}
+                  formatDelta={(delta) => formatRelativeQuickLabel(delta, display)}
+                  ariaLabelForDelta={(delta) => `相对位移 ${formatRelativeQuickLabel(delta, display)} ${positionUnit}`}
+                />
+              )}
             </div>
             <div className="flex justify-end gap-2 bg-muted px-3 py-2">
               <button

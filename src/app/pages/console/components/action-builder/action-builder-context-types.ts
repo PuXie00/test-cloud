@@ -39,6 +39,13 @@ export type PoseHandleDragTarget = { objectId: number; blockId: string | null; a
 /** 3D 手柄拖到的值（绝对值，写入时按行程截断） */
 export type PoseHandleDragUpdate = { objectId: number; values: Partial<Record<VirtualAxisId, number>> };
 
+export type PosePreview = {
+  atMs: number;
+  /** 当前右侧属性在编辑的物体；同一帧的其余试调也会保存在 values 中。 */
+  activeObjectIds?: readonly number[];
+  values: ReadonlyMap<number, VirtualAxisValues>;
+};
+
 /** 全部保存的结果：blocked = 待修复、running = 对应动作正在运行，这些都留着草稿 */
 export type SaveAllResult = { saved: number; blocked: string[]; running: string[] };
 
@@ -157,6 +164,12 @@ export type ActionBuilderContextValue = {
   handlePoseHandleDrag: (updates: readonly PoseHandleDragUpdate[]) => void;
   /** 松手（commit）或取消（回到拖动前），整次拖动一步撤销 */
   handlePoseHandleDragEnd: (commit: boolean) => void;
+  posePreview: PosePreview | null;
+  handlePosePreviewDragStart: (values: ReadonlyMap<number, VirtualAxisValues>) => boolean;
+  handlePosePreviewDrag: (updates: readonly PoseHandleDragUpdate[]) => void;
+  handlePosePreviewDragEnd: (commit: boolean) => void;
+  handlePreviewPoseAxisWrite: (write: PoseAxisWrite) => void;
+  clearPosePreview: () => void;
   handleResizeDynamicPreset: (blockId: string, startMs: number, endMs: number) => boolean;
   handleUpdateSegmentSettings: (
     fromRef: string,

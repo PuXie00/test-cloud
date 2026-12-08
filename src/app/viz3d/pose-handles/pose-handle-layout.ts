@@ -45,10 +45,6 @@ export type HandleLayout = {
   fills: Pt[][];
   /** 圆头 */
   knobs: Array<Pt & { r: number }>;
-  /** 细虚线：行程条、竖直参考 */
-  guides: Pt[][];
-  /** 行程两端的短横（顶到时变色） */
-  limits: Array<{ end: "min" | "max"; points: Pt[] }>;
   /** 拖动时数值标签放这里 */
   labelAt: Pt;
 };
@@ -79,12 +75,6 @@ export const projectPolyline = (projector: CellProjector, points: readonly Vec3[
   return runs;
 };
 
-const sampleSegment = (a: Vec3, b: Vec3, samples: number): Vec3[] =>
-  Array.from({ length: samples + 1 }, (_, index) => {
-    const t = index / samples;
-    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t };
-  });
-
 const circlePts = (center: Pt, radius: number, segments = 24): Pt[] =>
   Array.from({ length: segments + 1 }, (_, index) => {
     const angle = (index / segments) * Math.PI * 2;
@@ -95,11 +85,6 @@ const arrowHead = (tip: Pt, dir: Pt): Pt[] => {
   const base = offsetPt(tip, dir, -ARROW_HEAD_PX);
   const normal = { x: -dir.y, y: dir.x };
   return [tip, offsetPt(base, normal, ARROW_HALF_WIDTH_PX), offsetPt(base, normal, -ARROW_HALF_WIDTH_PX), tip];
-};
-
-const tickAt = (at: Pt, dir: Pt | null): Pt[] => {
-  const normal = dir ? { x: -dir.y, y: dir.x } : { x: 1, y: 0 };
-  return [offsetPt(at, normal, -5), offsetPt(at, normal, 5)];
 };
 
 export const ringPoint = (model: RingHandleModel, radius: number, angle: number): Vec3 =>
@@ -132,8 +117,6 @@ const emptyLayout = (base: LayoutBase, labelAt: Pt): HandleLayout => ({
   strokes: [],
   fills: [],
   knobs: [],
-  guides: [],
-  limits: [],
   labelAt,
 });
 
@@ -150,13 +133,6 @@ const layoutLift = (
   const dir = probe && distancePt(anchor, probe) >= 4 ? unitPt(anchor, probe) : null;
 
   const layout = emptyLayout(base, anchor);
-  if (model.travel) {
-    layout.guides = projectPolyline(projector, sampleSegment(model.travel.min, model.travel.max, 24));
-    for (const end of ["min", "max"] as const) {
-      const at = projector.project(model.travel[end]);
-      if (at) layout.limits.push({ end, points: tickAt(at, dir) });
-    }
-  }
 
   if (!dir) {
     // 正对着竖直方向看（如顶视）：箭头缩成一个圈，上下拖

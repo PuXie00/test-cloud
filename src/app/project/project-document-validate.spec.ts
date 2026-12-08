@@ -4,8 +4,10 @@ import type { ActionSequenceConfig, TimelineBlock } from "./action-sequence/type
 import { GZ_2025_DOCUMENT } from "./mock-documents/gz-2025.document";
 import { SH_BALLET_DOCUMENT } from "./mock-documents/sh-ballet.document";
 import { createEmptyDocument } from "./project-document-empty";
-import { assertProjectDocumentStructure } from "./project-document-assert";
+import { assertProjectDocumentStructure, readStoredProjectDocument } from "./project-document-assert";
 import { validateProjectDocument } from "./project-document-validate";
+import { hydrateSetupFromDocument } from "./setup-hydrate";
+import { persistSetupFromWizard } from "./setup-persist";
 import {
   getMotionItemRepairIssue,
   getProgramRepairIssues,
@@ -259,6 +261,37 @@ describe("pose blocks with axes left unset", () => {
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeedModes/);
     sequence.blocks[0] = { ...pose, passSpeedModes: { v4: "next" } } as never;
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeedModes/);
+  });
+});
+
+describe("zero-hoist control types", () => {
+  it.each([0, 5] as const)("clears legacy points and bindings on load for control type %i", (controlType) => {
+    const document = structuredClone(GZ_2025_DOCUMENT);
+    for (const setup of [document.setup, document.snapshots[0]!.payload.setup]) {
+      const object = setup.controlledObjects[0]!;
+      object.controlType = controlType;
+      object.enabledVirtualAxes = [];
+      object.motionParams = {};
+      expect(object.driveAxes.length).toBeGreaterThan(0);
+      expect(setup.motors.some(motor => motor.controlledObjectId === object.id)).toBe(true);
+    }
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/expected at most 0 drive axes/);
+    const persisted = persistSetupFromWizard(hydrateSetupFromDocument(document.setup));
+    const normalized = readStoredProjectDocument(document);
+    expect(persisted.controlledObjects[0]!.driveAxes).toEqual([]);
+    expect(persisted.motors.map(({ controlledObjectId, axisKey }) => [controlledObjectId, axisKey])).toEqual(
+      normalized.setup.motors.map(({ controlledObjectId, axisKey }) => [controlledObjectId, axisKey]),
+    );
+    for (const setup of [normalized.setup, normalized.snapshots[0]!.payload.setup]) {
+      const object = setup.controlledObjects[0]!;
+      expect(object.driveAxes).toEqual([]);
+      for (const motor of GZ_2025_DOCUMENT.setup.motors) {
+        expect(setup.motors.find(item => item.id === motor.id)).toEqual(
+          motor.controlledObjectId === object.id ? { ...motor, controlledObjectId: null, axisKey: null } : motor,
+        );
+      }
+    }
+    expect(() => assertProjectDocumentStructure(normalized)).not.toThrow();
   });
 });
 

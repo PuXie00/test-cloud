@@ -6,8 +6,10 @@ import type {
   ShapeDimensionValuesByPreset,
   ShapePresetId,
 } from "./configuration-types";
-import type { VirtualAxisId } from "./project-document-types";
+import type { ProjectSetup, VirtualAxisId } from "./project-document-types";
+import { decodeControlType } from "./control-type-code";
 import { normalizeMotionAxisParams } from "./motion-acceleration";
+import { SWING_STROKE_MAX_DEG } from "./stroke-limits";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
   DEFAULT_SWING_AXIS_MAX_VELOCITY,
@@ -33,9 +35,9 @@ export const CONTROL_TYPE_RULES = {
   singlePointRotation: { minimumDriveAxes: 1, motionAxes: ["rotation"] },
   continuousRotation: { minimumDriveAxes: 1, motionAxes: ["rotation"] },
   multiLevelHoist: { minimumDriveAxes: 1, motionAxes: ["move"] },
-  railCar: { minimumDriveAxes: 0, motionAxes: [] },
+  railCar: { minimumDriveAxes: 0, maxDriveAxes: 0, motionAxes: [] },
   /** 3D 占位/美化：无吊点、无运动参数 */
-  staticProp: { minimumDriveAxes: 0, motionAxes: [] },
+  staticProp: { minimumDriveAxes: 0, maxDriveAxes: 0, motionAxes: [] },
   dualTiltFourPointSwing: {
     minimumDriveAxes: 2,
     motionAxes: ["move", "swingX", "swingY"],
@@ -54,13 +56,30 @@ export const ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE = {
   multiPointSwing: ["v1", "v2", "v3"],
 } as const satisfies Record<ControlType, readonly VirtualAxisId[]>;
 
-/** 无驱动轴：轨道车、静态占位等 */
-export const controlTypeHasNoDriveAxes = (controlType: ControlType): boolean =>
-  CONTROL_TYPE_RULES[controlType].minimumDriveAxes === 0;
-
 /** 驱动轴数量上限；undefined 表示无上限 */
 export const maxDriveAxesForControlType = (controlType: ControlType): number | undefined =>
   (CONTROL_TYPE_RULES[controlType] as ControlTypeRule).maxDriveAxes;
+
+/** 无驱动轴：轨道车、静态占位等 */
+export const controlTypeHasNoDriveAxes = (controlType: ControlType): boolean =>
+  maxDriveAxesForControlType(controlType) === 0;
+
+/** 清理新组装或刚读取的工程配置中，零吊点物体遗留的吊点和电机绑定。 */
+export const clearUnsupportedDriveAxes = (setup: ProjectSetup): void => {
+  const objectIds = new Set<number>();
+  for (const object of setup.controlledObjects) {
+    if (controlTypeHasNoDriveAxes(decodeControlType(object.controlType))) {
+      objectIds.add(object.id);
+      if (object.driveAxes.length) object.driveAxes = [];
+    }
+  }
+  for (const motor of setup.motors) {
+    if (motor.controlledObjectId !== null && objectIds.has(motor.controlledObjectId)) {
+      motor.controlledObjectId = null;
+      motor.axisKey = null;
+    }
+  }
+};
 
 /** 安全范围半径、初始倾斜角度：多点摆和多点倾斜 */
 export const controlTypeHasMultiPointSwingParams = (controlType: ControlType): boolean =>
@@ -109,6 +128,7 @@ export const ensureMinimumDriveAxes = <T extends DriveAxisConfig>(
   controlType: ControlType,
   axes: readonly T[],
 ): DriveAxisConfig[] => {
+  if (controlTypeHasNoDriveAxes(controlType)) return [];
   const usedKeys = new Set<string>();
   for (const axis of axes) {
     if (usedKeys.has(axis.key)) throw new Error(`Duplicate axis key "${axis.key}"`);
@@ -154,8 +174,8 @@ export const MOTION_DEFAULTS = {
     abnormalDeceleration: 0,
   }, UNBOUND_V1_MAX_VELOCITY),
   swingX: normalizeMotionAxisParams({
-    minAngle: -20,
-    maxAngle: 20,
+    minAngle: -SWING_STROKE_MAX_DEG,
+    maxAngle: SWING_STROKE_MAX_DEG,
     speed: 2,
     accelTime: 3,
     minAccelTime: 1,
@@ -168,8 +188,8 @@ export const MOTION_DEFAULTS = {
     defaultMaxVelocity: DEFAULT_SWING_AXIS_MAX_VELOCITY,
   }, DEFAULT_SWING_AXIS_MAX_VELOCITY),
   swingY: normalizeMotionAxisParams({
-    minAngle: -20,
-    maxAngle: 20,
+    minAngle: -SWING_STROKE_MAX_DEG,
+    maxAngle: SWING_STROKE_MAX_DEG,
     speed: 2,
     accelTime: 3,
     minAccelTime: 1,

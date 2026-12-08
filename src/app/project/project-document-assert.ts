@@ -1,5 +1,6 @@
 import {
   CONTROL_TYPE_RULES,
+  clearUnsupportedDriveAxes,
   controlTypeHasMultiPointSwingParams,
   maxDriveAxesForControlType,
   SHAPE_DIMENSION_KEYS,
@@ -44,6 +45,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 class StructuralAssertions {
+  constructor(readonly allowLegacyDriveAxes = false) {}
+
   private invalid(path: string, expected: string): never {
     throw new Error(
       `Invalid ${PROJECT_SCHEMA_VERSION} project document at ${path}: ${expected}`,
@@ -451,7 +454,8 @@ const validateCurrentObject = (value: unknown, path: string, a: StructuralAssert
     a.fail(`${path}.driveAxes`, `expected at least ${minimumDriveAxes} drive axes`);
   }
   const maximumDriveAxes = maxDriveAxesForControlType(controlType);
-  if (maximumDriveAxes !== undefined && driveAxes.length > maximumDriveAxes) {
+  const legacyZeroAxisObject = a.allowLegacyDriveAxes && maximumDriveAxes === 0;
+  if (!legacyZeroAxisObject && maximumDriveAxes !== undefined && driveAxes.length > maximumDriveAxes) {
     a.fail(`${path}.driveAxes`, `expected at most ${maximumDriveAxes} drive axes`);
   }
   const pulleyDistance = a.finite(object.pulleyDistance, `${path}.pulleyDistance`);
@@ -907,8 +911,8 @@ const validateSnapshots = (value: unknown, path: string, a: StructuralAssertions
   });
 };
 
-const validateDocument = (input: unknown): void => {
-  const a = new StructuralAssertions();
+function validateDocument(input: unknown, allowLegacyDriveAxes = false): asserts input is ProjectDocument {
+  const a = new StructuralAssertions(allowLegacyDriveAxes);
   const document = a.record(input, "$");
   a.enum(document.schemaVersion, [PROJECT_SCHEMA_VERSION], "schemaVersion");
   validateMeta(document.meta, CURRENT_WIZARD_STEPS, "meta", a);
@@ -917,10 +921,18 @@ const validateDocument = (input: unknown): void => {
   validateRules(document.rules, "rules", a);
   validateSavedView(document.view, "view", a);
   validateSnapshots(document.snapshots, "snapshots", a);
-};
+}
 
 export function assertProjectDocumentStructure(input: unknown): asserts input is ProjectDocument {
   validateDocument(input);
+}
+
+/** 输入是磁盘数据解析后的对象或 IPC 副本。旧版本可为无驱动类型保存吊点。 */
+export function readStoredProjectDocument(input: unknown): ProjectDocument {
+  validateDocument(input, true);
+  clearUnsupportedDriveAxes(input.setup);
+  for (const snapshot of input.snapshots) clearUnsupportedDriveAxes(snapshot.payload.setup);
+  return input;
 }
 
 /** 单条动作序列的结构，与工程文件里 motion.actionSequences[] 的要求一致 */

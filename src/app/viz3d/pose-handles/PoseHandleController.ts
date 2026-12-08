@@ -14,7 +14,6 @@ import {
   type DragFrame,
   type DragMember,
   type PoseHandleDragSession,
-  type SnapCandidate,
 } from "./pose-handle-drag";
 import {
   localTopCenter,
@@ -23,6 +22,7 @@ import {
   toFullAxisValues,
   worldPointOf,
   type PoseKinematics,
+  type PoseWorldBox,
 } from "./pose-handle-kinematics";
 import {
   edgeHeightOf,
@@ -66,13 +66,13 @@ export type PoseHandleHostCell = {
   rayAt: (point: Pt) => Ray | null;
 };
 
-/** 引擎给手柄的接口：哪几格、物体配置、父物体姿态、吸附参照、事件出口 */
+/** 引擎给手柄的接口：哪几格、物体配置、父物体姿态、队形参照、事件出口 */
 export type PoseHandleHost = {
   getCells: () => PoseHandleHostCell[];
   getConfig: (objectId: string) => SceneObjectConfig | undefined;
   /** 父物体运动枢轴的世界矩阵；手柄挂在影子上、父物体也有影子时用父物体影子的 */
   getParentWorld: (objectId: string, onShadow: boolean) => Matrix | null;
-  getSnapCandidates: (moving: ReadonlySet<string>) => SnapCandidate[];
+  getFormationReferenceBox: (referenceId: string, moving: ReadonlySet<string>) => PoseWorldBox | null;
   setOrbitEnabled: (enabled: boolean) => void;
   setCursor: (cursor: string | null) => void;
   onDragStart: (event: PoseHandleDragStartEvent) => void;
@@ -397,9 +397,8 @@ export class PoseHandleController {
     const input = target ? this.kinematicsOf(target) : null;
     if (input) return edgeHeightOf(poseWorldBox(input), edge);
     const moving = new Set(members.map((member) => member.objectId));
-    const candidate = this.host.getSnapCandidates(moving).find((entry) => entry.objectId === referenceId);
-    if (!candidate) return null;
-    return edge === "bottom" ? candidate.bottom : edge === "top" ? candidate.top : candidate.center.y;
+    const box = this.host.getFormationReferenceBox(referenceId, moving);
+    return box ? edgeHeightOf(box, edge) : null;
   }
 
   /** 右键菜单里队形工具能不能用：参与的物体、高低差、对齐参照 */
@@ -479,7 +478,7 @@ export class PoseHandleController {
       const kind = this.activeKindOf(target);
       const input = this.kinematicsOf(target);
       if (!kind || !input) return [];
-      const model = poseHandleModel(kind, input, target.ranges);
+      const model = poseHandleModel(kind, input);
       return model ? [{ target, model }] : [];
     });
   }
@@ -549,7 +548,6 @@ export class PoseHandleController {
       projector: cell.projector,
       rayAt: cell.rayAt,
       start: pending.start,
-      snapCandidates: this.host.getSnapCandidates(new Set(members.map((member) => member.objectId))),
     });
     if (!session) return false;
     this.drag = {
@@ -632,13 +630,6 @@ export class PoseHandleController {
     const limit = this.limitOf(drag.objectId);
     const project = (point: Parameters<CellProjector["project"]>[0]) => cell.projector.project(point);
 
-    const snapLines = (frame.snap?.lines ?? []).flatMap(([a, b]) => {
-      const from = project(a);
-      const to = project(b);
-      return from && to ? [[from, to]] : [];
-    });
-    const snapAnchor = snapLines[0]?.[1] ?? leadLayout?.labelAt ?? null;
-
     let sweep: Pt[] | null = null;
     if (frame.sweep && Math.abs(frame.sweep.angle) > 1e-3) {
       const { center, axis, ref, radius, angle } = frame.sweep;
@@ -656,9 +647,9 @@ export class PoseHandleController {
       limitLabel: limit && leadLayout
         ? { at: leadLayout.labelAt, text: limit === "max" ? "已到行程上限" : "已到行程下限" }
         : null,
-      snapLines,
-      snapLabel:
-        frame.snap && snapAnchor ? { at: { x: snapAnchor.x + 8, y: snapAnchor.y - 12 }, text: frame.snap.label } : null,
+      levelLabel: frame.atLevel && leadLayout
+        ? { at: { x: leadLayout.labelAt.x + 8, y: leadLayout.labelAt.y - 12 }, text: "水平" }
+        : null,
       sweep,
     };
   }

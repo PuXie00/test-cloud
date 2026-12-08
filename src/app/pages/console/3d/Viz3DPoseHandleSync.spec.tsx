@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import type { ActionSequenceConfig, ModelPose, TimelineBlock } from "@/app/project/action-sequence/types";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 import { Viz3DEngine } from "@/app/viz3d";
 import { selectionFromBlockIds, type SequenceSelection } from "../components/action-builder/sequence-selection";
@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   manualPanelVisible: true,
   canManual: true,
   liveMode: false,
+  cursorMs: 0,
   previewId: null as number | null,
   sequence: null as ActionSequenceConfig | null,
   selection: null as SequenceSelection,
@@ -25,11 +26,17 @@ const state = vi.hoisted(() => ({
   poseStart: vi.fn(() => true),
   poseUpdate: vi.fn(),
   poseEnd: vi.fn(),
+  shown: new Map<number, ModelPose>(),
+  trialStart: vi.fn(() => true),
+  trialUpdate: vi.fn(),
+  trialEnd: vi.fn(),
+  clearPosePreview: vi.fn(),
 }));
 
 const engine = new Viz3DEngine();
 const setShadows = vi.spyOn(engine, "setGoShadows");
 const setHandles = vi.spyOn(engine, "setPoseHandles");
+const cancelDrag = vi.spyOn(engine, "cancelPoseHandleDrag");
 vi.spyOn(engine, "resolveObjectId").mockImplementation((id) => `engine-${id}`);
 vi.spyOn(engine, "resolveSnapshotId").mockImplementation((id) => id.replace("engine-", ""));
 
@@ -51,7 +58,7 @@ const snapshot = (id: number): ControlledObjectSnapshot => ({
 });
 
 vi.mock("./Viz3DProvider", () => ({ useViz3DContext: () => engine }));
-vi.mock("./use-action-preview-poses", () => ({ useActionPreviewPoses: () => new Map() }));
+vi.mock("./use-action-preview-poses", () => ({ useActionPreviewPoses: () => state.shown }));
 vi.mock("../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: state.nav }) }));
 vi.mock("../hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: state.mode, isLocked: false }) }));
 vi.mock("../hooks/use-control-layout", () => ({ useControlLayout: () => ({ manualPanelVisible: state.manualPanelVisible }) }));
@@ -72,7 +79,7 @@ vi.mock("../components/action-builder/use-action-builder", () => ({
     sequence: state.sequence,
     selection: state.selection,
     selectedObjectIds: state.selectionIds,
-    cursorMs: 0,
+    cursorMs: state.cursorMs,
     liveMode: state.liveMode,
     timelinePlaying: false,
     getTimelineObject: (id: number) => objects.find((item) => item.id === id),
@@ -80,6 +87,11 @@ vi.mock("../components/action-builder/use-action-builder", () => ({
     handlePoseHandleDragStart: state.poseStart,
     handlePoseHandleDrag: state.poseUpdate,
     handlePoseHandleDragEnd: state.poseEnd,
+    posePreview: null,
+    handlePosePreviewDragStart: state.trialStart,
+    handlePosePreviewDrag: state.trialUpdate,
+    handlePosePreviewDragEnd: state.trialEnd,
+    clearPosePreview: state.clearPosePreview,
   }),
 }));
 
@@ -116,11 +128,14 @@ beforeEach(() => {
   state.manualPanelVisible = true;
   state.canManual = true;
   state.liveMode = false;
+  state.cursorMs = 0;
   state.previewId = null;
   state.sequence = null;
   state.selection = null;
+  state.selectionIds = [1, 2];
   state.multiSelectedIds = [];
   state.snapshots = [snapshot(1), snapshot(2)];
+  state.shown = new Map();
 });
 afterEach(cleanup);
 
@@ -217,20 +232,8 @@ describe("3D manual GO axis handles", () => {
     expect(state.poseStart).toHaveBeenCalledWith([{ objectId: 1, blockId: "selected", atMs: 0 }]);
     expect(state.poseUpdate).toHaveBeenCalledWith([{ objectId: 1, values: { v1: 190 } }]);
     expect(state.poseEnd).toHaveBeenCalledWith(true);
+    expect(state.trialStart).not.toHaveBeenCalled();
     expect(go.state.entries[0]?.target).toEqual({ v1: 115 });
-  });
-
-  it("keeps offline sequence pose handles available without a GO target", () => {
-    state.nav = "sequences";
-    state.sequence = {
-      blocks: [{ id: "selected", kind: "pose", atMs: 0, objectId: 1, pose: { v1: 115 } }],
-      segments: [],
-    } as unknown as ActionSequenceConfig;
-    state.selection = selectionFromBlockIds(["selected"]);
-    render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith(expect.arrayContaining([
-      expect.objectContaining({ objectId: "engine-1", onShadow: false }),
-    ]));
   });
 
   it.each([
@@ -244,5 +247,83 @@ describe("3D manual GO axis handles", () => {
     render(scene());
     setTarget(130);
     expect(setHandles).toHaveBeenLastCalledWith([]);
+  });
+});
+
+describe("3D pose trial handles", () => {
+  const previousPose: TimelineBlock = {
+    id: "previous", kind: "pose", atMs: 0, objectId: 1, pose: { v1: 115 },
+  };
+  const nextPose: TimelineBlock = {
+    id: "later", kind: "pose", atMs: 2000, objectId: 1, pose: { v1: 180 },
+  };
+  const prepareTrial = (blocks: TimelineBlock[], selectedBlockIds: string[] = []) => {
+    state.nav = "sequences";
+    state.cursorMs = 1000;
+    state.selectionIds = selectedBlockIds.length > 0 ? [] : [1];
+    state.sequence = { blocks, segments: [] } as unknown as ActionSequenceConfig;
+    state.selection = selectionFromBlockIds(selectedBlockIds);
+    state.shown = new Map([[1, { v1: 137.5, v2: 3, v3: 0 }]]);
+  };
+
+  it("starts at the visible cursor frame with offline devices and off-cursor poses selected", () => {
+    prepareTrial([previousPose, nextPose], ["previous", "later"]);
+    state.snapshots[0]!.descriptor.status = "offline";
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: "engine-1", onShadow: false, values: { v1: 137.5, v2: 3, v3: 0 }, blockedReason: null,
+      }),
+    ]);
+
+    start();
+    move(150);
+    finish(false);
+    expect(state.trialStart).toHaveBeenCalledWith(new Map([[1, { v1: 137.5, v2: 3, v3: 0 }]]));
+    expect(state.trialUpdate).toHaveBeenCalledWith([{ objectId: 1, values: { v1: 150 } }]);
+    expect(state.trialEnd).toHaveBeenCalledWith(true);
+    expect(state.poseStart).not.toHaveBeenCalled();
+    expect(state.poseUpdate).not.toHaveBeenCalled();
+    expect(state.poseEnd).not.toHaveBeenCalled();
+    expect(go.state.entries).toEqual([]);
+  });
+
+  it.each([
+    ["preset", {
+      id: "preset", kind: "static-preset", presetId: "fixture", orderedObjectIds: [1], params: {}, atMs: 1000,
+    }],
+    ["reference", {
+      id: "reference", kind: "sequence-ref", sequenceId: 7, atMs: 500, durationMs: 1000, orderedObjectIds: [1],
+      content: { name: "fixture", trajectoryMode: "smooth" as never, blocks: [], segments: [] },
+    }],
+  ] satisfies [string, TimelineBlock][])("allows a trial on a frame controlled by a %s", (_source, block) => {
+    prepareTrial([block]);
+    render(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "engine-1", values: { v1: 137.5, v2: 3, v3: 0 }, blockedReason: null }),
+    ]);
+    start();
+    move(150);
+    finish(true);
+    expect(state.trialStart).toHaveBeenCalledTimes(1);
+    expect(state.trialUpdate).toHaveBeenCalledWith([{ objectId: 1, values: { v1: 150 } }]);
+    expect(state.trialEnd).toHaveBeenCalledWith(false);
+    expect(state.poseStart).not.toHaveBeenCalled();
+  });
+
+  it("cancels an active trial drag and displays the next cursor frame when the time changes", () => {
+    prepareTrial([previousPose, nextPose], ["previous"]);
+    const { rerender } = render(scene());
+    start();
+    move(150);
+    expect(cancelDrag).not.toHaveBeenCalled();
+
+    state.cursorMs = 2000;
+    state.shown = new Map([[1, { v1: 180, v2: 0, v3: 0 }]]);
+    rerender(scene());
+    expect(cancelDrag).toHaveBeenCalled();
+    expect(setHandles).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "engine-1", values: { v1: 180, v2: 0, v3: 0 } }),
+    ]);
   });
 });

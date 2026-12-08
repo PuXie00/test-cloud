@@ -234,6 +234,21 @@ describe("editor dock sequence editor", () => {
     selectionState.ids = [];
   });
 
+  it("adds the objects being adjusted with ＋位姿 or K", () => {
+    const handleCreatePose = vi.fn();
+    selectionState.ids = [7];
+    mockBuilder({
+      handleCreatePose,
+      posePreview: { atMs: 500, values: new Map([[8, { v1: 120 }]]) },
+    });
+    render(<EditorDock />);
+    fireEvent.click(screen.getByRole("button", { name: "加位姿" }));
+    fireEvent.keyDown(window, { key: "k" });
+
+    expect(handleCreatePose.mock.calls).toEqual([[[8]], [[8]]]);
+    selectionState.ids = [];
+  });
+
   it("does not offer an add-action control in the sequence editor header", () => {
     render(<EditorDock />);
     expect(screen.queryByRole("button", { name: /添加动作/ })).toBeNull();

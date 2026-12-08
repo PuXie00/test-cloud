@@ -1,7 +1,7 @@
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
 import { usePermissions } from "@/app/auth/permissions";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/app/components/ui/utils";
@@ -116,6 +116,7 @@ const SequenceEditor = () => {
     poseCursorFollow,
     handlePoseCursorFollowChange,
     handleCreatePose,
+    posePreview,
     handleSaveShapeAtCursor,
     handleStaggerSegments,
     handleRetimeSegmentCurves,
@@ -284,8 +285,12 @@ const SequenceEditor = () => {
     handleCursorChange(followTimeMs);
   }, [selection, followTimeMs]);
 
-  // ＋位姿 / K：在游标处给选中的物体加位姿，不用先回到「添加位姿」
-  const addPoseAtPlayhead = () => handleCreatePose?.([...multiSelectedIds]);
+  // ＋位姿 / K：试调时写入参与试调的物体，否则写入选中的物体。
+  const previewValues = posePreview?.values;
+  const addPoseAtPlayhead = useCallback(
+    () => handleCreatePose?.(previewValues ? [...previewValues.keys()] : [...multiSelectedIds]),
+    [handleCreatePose, multiSelectedIds, previewValues],
+  );
 
   // 直接加，不弹改名框；名字之后双击、F2 或在属性里改
   const addMarkerAtPlayhead = () => {
@@ -380,8 +385,7 @@ const SequenceEditor = () => {
     selection,
     handleAddMarker,
     handleDeleteMarkers,
-    handleCreatePose,
-    multiSelectedIds,
+    addPoseAtPlayhead,
   ]);
 
   if (!sequence) return null;

@@ -15,6 +15,7 @@ import {
 } from "@/app/viz3d/pose-handles/pose-handle-types";
 import { resolveLivePoseSelection } from "../components/action-builder/live-pose-edit";
 import {
+  poseHandleCommitBlockReason,
   poseHandleStartValues,
   resolvePoseHandleEditTargets,
   type PoseHandleEditTarget,
@@ -63,6 +64,8 @@ export const Viz3DPoseHandleSync = () => {
     timelinePlaying,
     getTimelineObject,
     getLivePose,
+    posePreview,
+    clearPosePreview,
   } = builder;
   const { can } = usePermissions();
   const canEdit = can("action.edit");
@@ -179,24 +182,38 @@ export const Viz3DPoseHandleSync = () => {
 
   useEffect(() => () => engine.setPoseHandles([]), [engine]);
 
-  const route = manualGoRoute && manual.available ? "manual" : handlesActive ? "pose" : "inactive";
+  const route = manualGoRoute && manual.available ? "manual"
+    : handlesActive ? (liveMode ? "pose" : "trial")
+    : "inactive";
+  const trialCursor = route === "trial" ? cursorMs : null;
   // 播放、换页或切换手柄作用时，放弃还没松手的拖动。
   useEffect(() => () => {
     engine.cancelPoseHandleDrag();
-  }, [engine, route]);
+  }, [engine, route, trialCursor]);
+  useEffect(() => {
+    if (route !== "trial" && posePreview) clearPosePreview();
+  }, [route, posePreview, clearPosePreview]);
 
-  const latestRef = useRef({ builder, editTargets, pickActive, route, manual });
-  latestRef.current = { builder, editTargets, pickActive, route, manual };
+  const latestRef = useRef({ builder, editTargets, engineTargets, pickActive, route, manual });
+  latestRef.current = { builder, editTargets, engineTargets, pickActive, route, manual };
 
   useEffect(() => {
     const toProjectKey = (id: string) => engine.resolveSnapshotId(id) ?? id;
     const toProjectId = (id: string) => Number(toProjectKey(id));
-    let dragRoute: "manual" | "pose" | null = null;
+    let dragRoute: "manual" | "pose" | "trial" | null = null;
 
     const onDragStart = ({ objectIds, kind }: PoseHandleDragStartEvent) => {
       const { builder: current, editTargets: targets, route: currentRoute, manual: currentManual } = latestRef.current;
       if (currentRoute === "manual") {
         if (currentManual.start(objectIds.map(toProjectKey), poseHandleAxisOf(kind))) dragRoute = "manual";
+        else engine.cancelPoseHandleDrag();
+        return;
+      }
+      if (currentRoute === "trial") {
+        const values = new Map(latestRef.current.engineTargets
+          .filter((target) => objectIds.includes(target.objectId))
+          .map((target) => [toProjectId(target.objectId), target.values]));
+        if (current.handlePosePreviewDragStart(values)) dragRoute = "trial";
         else engine.cancelPoseHandleDrag();
         return;
       }
@@ -215,6 +232,8 @@ export const Viz3DPoseHandleSync = () => {
       const { builder: current, manual: currentManual } = latestRef.current;
       if (dragRoute === "manual") {
         currentManual.update(updates.map(({ objectId, values }) => ({ objectId: toProjectKey(objectId), values })));
+      } else if (dragRoute === "trial") {
+        current.handlePosePreviewDrag(updates.map(({ objectId, values }) => ({ objectId: toProjectId(objectId), values })));
       } else if (dragRoute === "pose") {
         current.handlePoseHandleDrag(updates.map(({ objectId, values }) => ({ objectId: toProjectId(objectId), values })));
       }
@@ -224,6 +243,7 @@ export const Viz3DPoseHandleSync = () => {
       const finishedRoute = dragRoute;
       dragRoute = null;
       if (finishedRoute === "manual") currentManual.finish(cancelled);
+      else if (finishedRoute === "trial") current.handlePosePreviewDragEnd(!cancelled);
       else if (finishedRoute === "pose") current.handlePoseHandleDragEnd(!cancelled);
     };
     const onBlocked = ({ reason }: { reason: string }) => {
@@ -232,14 +252,22 @@ export const Viz3DPoseHandleSync = () => {
     // 右键队形：像拖手柄一样写进各台游标处的位姿（没有就加），一步撤销
     const onFormation = (event: PoseFormationEvent) => {
       const { builder: current, editTargets: targets, route: currentRoute } = latestRef.current;
-      if (currentRoute !== "pose") return;
+      if (currentRoute !== "pose" && currentRoute !== "trial") return;
       const nameOf = (id: string) => {
         const objectId = toProjectId(id);
         return current.getTimelineObject(objectId)?.name ?? `物体 ${objectId}`;
       };
       const names = (ids: readonly string[]) => ids.map(nameOf).join("、");
+      const blocked = [...event.blocked];
       const picked = event.updates.flatMap((update) => {
         const target = targets.find((entry) => entry.objectId === toProjectId(update.objectId));
+        if (target && currentRoute === "trial" && current.sequence) {
+          const reason = poseHandleCommitBlockReason(current.sequence, target.objectId, target.atMs);
+          if (reason) {
+            blocked.push({ objectId: update.objectId, reason });
+            return [];
+          }
+        }
         return target ? [{ objectId: target.objectId, blockId: target.blockId, atMs: target.atMs }] : [];
       });
       if (picked.length > 0 && current.handlePoseHandleDragStart(picked)) {
@@ -254,8 +282,8 @@ export const Viz3DPoseHandleSync = () => {
       if (event.skipped.length > 0) {
         toast.info(`${names(event.skipped)} 升降不改变高度，没动`, { id: "pose-formation-skipped" });
       }
-      if (event.blocked.length > 0) {
-        toast.info(`${names(event.blocked.map((entry) => entry.objectId))} 没动：${event.blocked[0]!.reason}`, {
+      if (blocked.length > 0) {
+        toast.info(`${names(blocked.map((entry) => entry.objectId))} 没动：${blocked[0]!.reason}`, {
           id: "pose-formation-blocked",
         });
       }

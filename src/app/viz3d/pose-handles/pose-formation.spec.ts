@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Matrix } from "@babylonjs/core/Maths/math.vector";
 import type { SceneObjectConfig } from "../types";
 import { motionRangeOf } from "./motion-path-geometry";
-import type { DragMember, SnapCandidate } from "./pose-handle-drag";
-import { toFullAxisValues } from "./pose-handle-kinematics";
+import type { DragMember } from "./pose-handle-drag";
+import { toFullAxisValues, type PoseWorldBox } from "./pose-handle-kinematics";
 import { formationHeightOf, formationSpread, solveFormation, solveLiftForHeight } from "./pose-formation";
 import { PoseHandleController, type PoseHandleHost } from "./PoseHandleController";
 import { FRONT_VIEW, testObject } from "./pose-handle-test-utils";
@@ -146,13 +146,13 @@ describe("PoseHandleController formation", () => {
     ...overrides,
   });
 
-  const setup = (targets: PoseHandleTarget[], candidates: SnapCandidate[] = []) => {
+  const setup = (targets: PoseHandleTarget[], referenceBoxes: Record<string, PoseWorldBox> = {}) => {
     const { projector, rayAt } = FRONT_VIEW();
     const host = {
       getCells: () => [{ id: "main" as const, rect: { left: 0, top: 0, width: 800, height: 600 }, projector, rayAt }],
       getConfig: (id: string) => configs.get(id),
       getParentWorld: () => null,
-      getSnapCandidates: vi.fn(() => candidates),
+      getFormationReferenceBox: (id: string) => referenceBoxes[id] ?? null,
       setOrbitEnabled: vi.fn(),
       setCursor: vi.fn(),
       onDragStart: vi.fn(),
@@ -185,7 +185,7 @@ describe("PoseHandleController formation", () => {
   it("aligns to an object without handles by what the 3D shows", () => {
     const controller = setup(
       [target("a"), target("b")],
-      [{ objectId: "truss", bottom: 4, top: 4.3, center: { x: 0, y: 4.15, z: 0 } }],
+      { truss: { bottom: 4, top: 4.3, center: { x: 0, y: 4.15, z: 0 } } },
     );
     expect(controller.formationInfo("truss").canAlign).toBe(true);
     const plan = controller.planFormation({ kind: "align", referenceId: "truss", edge: "top" })!;

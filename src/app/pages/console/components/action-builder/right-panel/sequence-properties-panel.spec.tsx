@@ -19,6 +19,7 @@ import type {
 } from "@/app/project/action-sequence/types";
 
 import type { SequenceSelection } from "../sequence-selection";
+import { applyPoseAxisWrite, type PoseAxisWrite } from "../sequence-ops";
 
 import {
 
@@ -233,6 +234,19 @@ const stepUp = (ariaLabel: string) => {
 
 };
 
+const relativeControls = (axisLabel: string) =>
+  within(screen.getByRole("group", { name: `${axisLabel} 相对控制` }));
+
+const applyRelativePreset = (axisLabel: string, preset: string) =>
+  fireEvent.click(relativeControls(axisLabel).getByRole("button", { name: preset }));
+
+const expectRelativePresets = (axisLabel: string) => {
+  const row = relativeControls(axisLabel);
+  for (const increment of [0.1, 0.2, 0.5, 1, 2, 5]) {
+    expect(row.getByRole("button", { name: `+${increment}` })).not.toBeNull();
+    expect(row.getByRole("button", { name: `−${increment}` })).not.toBeNull();
+  }
+};
 
 
 afterEach(() => {
@@ -241,7 +255,7 @@ afterEach(() => {
 
   builderState.current.getTimelineObject = () => undefined;
 
-  builderState.current.handleApplyPoseAxisWrite.mockClear();
+  builderState.current.handleApplyPoseAxisWrite.mockReset();
 
   builderState.current.sequenceIssues = [];
 
@@ -353,22 +367,34 @@ describe("SequencePropertiesPanel edits", () => {
 
 
 
-  it("adds a relative delta onto the current pose", () => {
-
+  it("applies signed increments directly to a single pose and clamps to its axis range", () => {
+    builderState.current.getTimelineObject = () => ({ rangeByAxis: { v1: { min: 0, max: 1.25 } } });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    expectRelativePresets("虚轴1");
 
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
-
-    stepUp("虚轴1");
-
-    expect(handlers.onReplaceBlock).toHaveBeenCalledWith(
-
-      expect.objectContaining({ pose: { v1: 2, v2: 2, v3: 3 } }),
-
+    applyRelativePreset("虚轴1", "+0.5");
+    expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pose: { v1: 1.25, v2: 2, v3: 3 } }),
     );
+    applyRelativePreset("虚轴1", "−0.5");
+    expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pose: { v1: 0.5, v2: 2, v3: 3 } }),
+    );
+    expect(handlers.onReplaceBlock).toHaveBeenCalledTimes(2);
+  });
 
+  it("clears a custom single-pose increment after it is confirmed", () => {
+    renderPanel({ selection: { kind: "block", blockId: "pose" } });
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    const input = relativeControls("虚轴1").getByRole<HTMLInputElement>("spinbutton");
+    fireEvent.change(input, { target: { value: "0.5" } });
+    expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(handlers.onReplaceBlock).toHaveBeenCalledWith(
+      expect.objectContaining({ pose: { v1: 1.5, v2: 2, v3: 3 } }),
+    );
+    expect(input.valueAsNumber).toBe(0);
   });
 
 
@@ -847,25 +873,51 @@ describe("SequencePropertiesPanel multi-pose", () => {
 
 
   it("resets the relative draft to 0 after a batch write", () => {
-
     renderPanel({ sequence: withOther, selection: { kind: "multi-block", blockIds: ["pose", "other"] } });
-
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
-
-    stepUp("虚轴1");
+    const input = relativeControls("虚轴1").getByRole<HTMLInputElement>("spinbutton");
+    expect(input.valueAsNumber).toBe(0);
+    fireEvent.change(input, { target: { value: "1" } });
+    expect(builderState.current.handleApplyPoseAxisWrite).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
 
     expect(builderState.current.handleApplyPoseAxisWrite).toHaveBeenCalledWith(
-
       ["pose", "other"],
-
       { mode: "rel", axis: "v1", value: 1 },
-
     );
+    expect(input.valueAsNumber).toBe(0);
+  });
 
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
+  it("applies signed increments to selected poses without setting a pass-through axis", () => {
+    let current: ActionSequenceConfig = {
+      ...withOther,
+      blocks: [
+        { id: "pose", kind: "pose", objectId: 7, atMs: 1000, pose: { v1: 1, v2: 2 } },
+        { id: "other", kind: "pose", objectId: 12, atMs: 2500, pose: { v2: 5 } },
+      ],
+      segments: [],
+    };
+    const apply = builderState.current.handleApplyPoseAxisWrite.mockImplementation(
+      (ids: string[], write: PoseAxisWrite) => {
+        const result = applyPoseAxisWrite(current, ids, write);
+        if (result.ok) current = result.sequence;
+        return result.ok;
+      },
+    );
+    renderPanel({ sequence: current, selection: { kind: "multi-block", blockIds: ["pose", "other"] } });
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    expectRelativePresets("虚轴1");
 
+    applyRelativePreset("虚轴1", "+0.5");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: 0.5 });
+    expect(current.blocks).toMatchObject([
+      { id: "pose", pose: { v1: 1.5, v2: 2 } },
+      { id: "other", pose: { v2: 5 } },
+    ]);
+    expect(current.blocks[1]).not.toHaveProperty("pose.v1");
+    applyRelativePreset("虚轴1", "−0.5");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: -0.5 });
+    expect(current.blocks[0]).toMatchObject({ pose: { v1: 1, v2: 2 } });
   });
 
   it("deletes every selected pose from the multi-pose panel", () => {

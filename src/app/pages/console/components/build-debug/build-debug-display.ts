@@ -71,12 +71,12 @@ export const toRoundedDebugCanonicalValue = (
   });
 
 /** Canonical mm magnitudes for relative-move quick presets (symmetric ±). */
-export const RELATIVE_MOVE_QUICK_PRESETS_MM = [1, 10, 100, 1000] as const;
+export const RELATIVE_MOVE_QUICK_PRESETS_MM = [0.1, 0.5, 1, 10, 100, 1000] as const;
 
-/** Canonical mm deltas: negatives ascending, then positives. */
+/** Canonical mm deltas: positive and negative rows share the same magnitude order. */
 export const RELATIVE_MOVE_QUICK_DELTAS_MM: readonly number[] = [
-  ...[...RELATIVE_MOVE_QUICK_PRESETS_MM].reverse().map((mm) => -mm),
   ...RELATIVE_MOVE_QUICK_PRESETS_MM,
+  ...RELATIVE_MOVE_QUICK_PRESETS_MM.map((mm) => -mm),
 ];
 
 export const formatRelativeQuickLabel = (

@@ -11,14 +11,11 @@ describe("stroke limits by object type", () => {
     expect(STROKE_LIMITS.singlePointMove.h?.minStroke.min).toBe(0);
     expect(STROKE_LIMITS.singlePointRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
     expect(STROKE_LIMITS.continuousRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
-    expect(STROKE_LIMITS.multiPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
     expect(STROKE_LIMITS.multiPointSwing.y).toEqual({
       minStroke: { min: 0, max: 0 },
       maxStroke: { min: 360, max: 4294967040 },
       maxStrokeMultiple: 360,
     });
-    expect(STROKE_LIMITS.dualTiltFourPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
-    expect(STROKE_LIMITS.dualTiltFourPointSwing.y?.minStroke).toEqual({ min: -89.9, max: 0 });
     expect(STROKE_LIMITS.railCar).toEqual({});
     expect(STROKE_LIMITS.staticProp).toEqual({});
   });
@@ -28,14 +25,30 @@ describe("stroke limits by object type", () => {
       minStroke: { min: 0, max: 0 },
       maxStroke: { min: 0, max: 200000 },
     });
-    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "y")).toEqual({
-      minStroke: { min: 0, max: 0 },
-      maxStroke: { min: 360, max: 4294967040 },
-      maxStrokeMultiple: 360,
+    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "p")).toEqual({
+      minStroke: { min: -90, max: 0 },
+      maxStroke: { min: 0, max: 90 },
     });
+    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "y")).toBeUndefined();
     expect(strokeLimitsFor(["singlePointRotation", "continuousRotation"], "h"))
       .toEqual(STROKE_LIMITS.singlePointRotation.h);
     expect(strokeLimitsFor(["railCar"], "h")).toBeUndefined();
+  });
+
+  it.each([
+    ["multiPointSwing", "p", "swingX"],
+    ["dualTiltFourPointSwing", "p", "swingX"],
+    ["dualTiltFourPointSwing", "y", "swingY"],
+  ] as const)("defaults and clamps %s %s to the swing range", (controlType, axis, kind) => {
+    const defaults = MOTION_DEFAULTS[kind];
+    const limits = STROKE_LIMITS[controlType][axis];
+    expect(limits).toEqual({
+      minStroke: { min: -90, max: 0 },
+      maxStroke: { min: 0, max: 90 },
+    });
+    expect(defaults).toMatchObject({ minAngle: -90, maxAngle: 90 });
+    expect(clampStroke(defaults, limits)).toBe(defaults);
+    expect(clampStroke({ ...defaults, minAngle: -100, maxAngle: 360 }, limits)).toEqual(defaults);
   });
 
   it.each([
