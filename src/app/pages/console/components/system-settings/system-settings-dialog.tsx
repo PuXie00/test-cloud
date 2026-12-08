@@ -1,6 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
 import { usePermissions } from "@/app/auth/permissions";
 import {
   Dialog,
@@ -28,18 +27,18 @@ import {
 import type { SettingsNavId } from "./system-settings-types";
 
 export type SystemSettingsDialogProps = {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  section: SettingsNavId | null;
+  onSectionChange: (section: SettingsNavId | null) => void;
+  calibrationAvailable: boolean;
+  showMode: boolean;
 };
 
-const renderPanel = (navId: SettingsNavId, close: () => void) => {
+const renderPanel = (navId: Exclude<SettingsNavId, "calibration">, close: () => void) => {
   switch (navId) {
     case "user":
       return <UserPanel onRequestClose={close} />;
     case "interface":
       return <InterfaceSettingsPanel />;
-    case "calibration":
-      return <CalibrationPanel />;
     case "network":
       return <NetworkSettingsPanel />;
     case "notifications":
@@ -51,30 +50,30 @@ const renderPanel = (navId: SettingsNavId, close: () => void) => {
   }
 };
 
-export const SystemSettingsDialog = ({ open, onOpenChange }: SystemSettingsDialogProps) => {
+export const SystemSettingsDialog = ({
+  section, onSectionChange, calibrationAvailable, showMode,
+}: SystemSettingsDialogProps) => {
   const { can } = usePermissions();
   const { state: licenseState } = useLicense();
-  const [activeNav, setActiveNav] = useState<SettingsNavId>(DEFAULT_SETTINGS_NAV);
-  const navItems = useMemo(
-    () => SETTINGS_NAV_ITEMS.filter((item) => !item.permission || can(item.permission)),
-    [can],
-  );
-  const visibleNav = navItems.some((item) => item.id === activeNav) ? activeNav : DEFAULT_SETTINGS_NAV;
-
-  useEffect(() => {
-    if (open) setActiveNav(DEFAULT_SETTINGS_NAV);
-  }, [open]);
+  const navItems = SETTINGS_NAV_ITEMS.filter((item) => item.id === "calibration"
+    ? calibrationAvailable
+    : !showMode && (!item.permission || can(item.permission)));
+  const visibleNav = navItems.find((item) => item.id === section)?.id ?? DEFAULT_SETTINGS_NAV;
+  const open = section !== null && (!showMode || visibleNav === "calibration");
+  const close = () => onSectionChange(null);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!next) close(); }}>
       <DialogPortal>
         <DialogOverlay className="bg-background/80 backdrop-blur-sm" />
         <DialogPrimitive.Content
+          data-system-settings=""
           className={cn(
             "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
             "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
-            "fixed top-[50%] left-[50%] z-50 flex h-[680px] w-full max-w-[920px] max-h-[calc(100vh-2rem)]",
+            "fixed top-[50%] left-[50%] z-50 flex w-[calc(100%-1rem)] max-h-[calc(100dvh-2rem)]",
+            visibleNav === "calibration" ? "h-[900px] max-w-[1200px]" : "h-[680px] max-w-[920px]",
             "-translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg",
             "shadow-[0_4px_24px_rgba(0,0,0,0.4)] duration-200 outline-none",
           )}
@@ -103,24 +102,30 @@ export const SystemSettingsDialog = ({ open, onOpenChange }: SystemSettingsDialo
             </DialogPrimitive.Close>
           </div>
 
-          <DialogDescription className="sr-only">系统全局配置与控台校准</DialogDescription>
+          <DialogDescription className="sr-only">系统设置分类和内容</DialogDescription>
 
-          <div className="flex min-h-0 flex-1">
-            <nav className="flex w-[200px] shrink-0 flex-col gap-1 bg-background p-2" aria-label="设置分类">
+          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+            <nav className="flex shrink-0 gap-1 overflow-auto bg-background p-2 max-sm:[&>button]:w-auto max-sm:[&>button]:shrink-0 sm:w-[164px] sm:flex-col lg:w-[200px]" aria-label="设置分类">
               {navItems.map((item) => (
                 <SettingsNavItem
                   key={item.id}
                   label={item.label}
                   icon={item.icon}
                   active={visibleNav === item.id}
-                  onClick={() => setActiveNav(item.id)}
+                  onClick={() => onSectionChange(item.id)}
                 />
               ))}
             </nav>
 
-            <ScrollArea className="min-h-0 bg-card flex-1">
-              <div className="p-6">{renderPanel(visibleNav, () => onOpenChange(false))}</div>
-            </ScrollArea>
+            {visibleNav === "calibration" ? (
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background p-3 sm:p-4">
+                {open && <CalibrationPanel allowMaintenance={!showMode && can("system.settings")} />}
+              </div>
+            ) : (
+              <ScrollArea key={visibleNav} className="min-h-0 min-w-0 flex-1 bg-card">
+                <div className="p-6">{open && renderPanel(visibleNav, close)}</div>
+              </ScrollArea>
+            )}
           </div>
         </DialogPrimitive.Content>
       </DialogPortal>

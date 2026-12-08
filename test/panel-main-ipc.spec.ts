@@ -7,12 +7,58 @@ const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn()
 vi.mock('electron', () => ({ ipcMain: electron, utilityProcess: { fork: electron.fork } }))
 const project = vi.hoisted(() => ({ listen: vi.fn(), name: vi.fn(), read: vi.fn() }))
 const allStopPlc = vi.hoisted(() => vi.fn())
+const maintenance = vi.hoisted(() => ({ permitted: vi.fn(), masters: vi.fn(), axes: vi.fn() }))
+vi.mock('../electron/main/auth', () => ({ mayMaintainPanelFirmware: maintenance.permitted }))
 vi.mock('../electron/main/project/service', () => ({
   onCurrentProjectChange: project.listen, getCurrentProjectName: project.name, readProjectDocument: project.read,
 }))
-vi.mock('../electron/main/cSocket', () => ({ getCsocketApiService: () => ({ allStopPlc }) }))
+vi.mock('../electron/main/cSocket', () => ({ getCsocketApiService: () => ({
+  allStopPlc, getStatus: () => ({ state: 'connected' }), getMasterStatusSnapshot: maintenance.masters, getAxisInfoSnapshot: maintenance.axes,
+}) }))
 
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.resetModules(); vi.clearAllMocks() })
+
+it('主进程按当前窗口、权限、工程主控和轴状态决定升级，升级期间拦截运动且不消费总停', async () => {
+  vi.useFakeTimers()
+  vi.stubEnv('IS_HARDWARE', 'true')
+  vi.stubEnv('APP_ROOT', 'test')
+  const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() })
+  electron.fork.mockReturnValue(child)
+  const url = 'http://127.0.0.1:58923/'
+  const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, send: vi.fn() }
+  const event = { sender: contents, senderFrame: contents.mainFrame }
+  const { registerPanelHandlers, panelMotionFence } = await import('../electron/main/panel')
+  const manager = registerPanelHandlers(() => ({ isDestroyed: () => false, webContents: contents }) as never, () => url, () => ({}))
+  const channel = (name: keyof typeof PANEL_CHANNELS, sync = false) =>
+    (sync ? electron.on : electron.handle).mock.calls.find(([c]) => c === PANEL_CHANNELS[name])![1]
+  project.name.mockReturnValue('A')
+  project.read.mockResolvedValue({ meta: { id: 'a' }, setup: { plcs: [{ id: 8 }] } })
+  project.listen.mock.calls[0][0]({ name: 'A', id: 'a' })
+  await Promise.resolve()
+  const session = manager.status.session
+  const run = channel('firmwareUpgrade')
+  child.emit('message', { type: 'status', status: { ...manager.status, state: 'online' } })
+  expect(await run(event, session)).toBe(false)
+  channel('diagnostic', true)(event, true)
+  expect(await run({ ...event, senderFrame: {} }, session)).toBe(false)
+  maintenance.permitted.mockResolvedValue(false)
+  expect(await run(event, session)).toBe(false)
+  maintenance.permitted.mockResolvedValue(true)
+  maintenance.masters.mockReturnValue({ success: true, data: [{ deviceId: 8, masterStatus: 1 }] })
+  expect(await run(event, session)).toBe(false)
+  maintenance.masters.mockReturnValue({ success: true, data: [{ deviceId: 8, masterStatus: 2 }] })
+  maintenance.axes.mockReturnValue({ success: true, data: [{ deviceId: 4, axisStatus: 3 }] })
+  expect(await run(event, session)).toBe(false)
+  maintenance.axes.mockReturnValue({ success: true, data: [{ deviceId: 4, axisStatus: 2 }] })
+  const before = panelMotionFence()
+  expect(await run(event, session)).toBe(true)
+  expect(panelMotionFence()).toEqual({ blocked: true, generation: before.generation + 1 })
+  expect(channel('getStatus')(event).stopBlocked).toBe(false)
+  expect(await run(event, session)).toBe(false)
+  expect(child.postMessage.mock.calls.filter(([m]) => m.type === 'firmware-upgrade')).toHaveLength(1)
+  expect(allStopPlc).not.toHaveBeenCalled()
+  manager.stop()
+})
 
 it('仅由主控台页面收发事件，灯光输入须通过本机 IPC 类型/代次检查', async () => {
   vi.useFakeTimers()

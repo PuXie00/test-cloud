@@ -1,7 +1,8 @@
 import { Keyboard } from 'lucide-react'
 import { toast } from 'sonner'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { PanelInput, PanelStatus } from '@shared/panel/types'
+import { flushSync } from 'react-dom'
+import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { useAuth } from '@/app/auth/use-auth'
 import { usePermissions } from '@/app/auth/permissions'
 import { useProject } from '@/app/project/use-project'
@@ -15,7 +16,7 @@ import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/co
 import { panel } from './panel-events'
 import { readPanelFocus, subscribePanelFocus, trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { editPanelField } from './panel-keypad'
-import { PanelDiagnostics, statusText } from './panel-diagnostics'
+import { statusText } from './panel-diagnostics'
 
 interface Props {
   onStop: (alreadySent?: Promise<boolean>) => void
@@ -23,6 +24,8 @@ interface Props {
   onUndo: () => void
   onRedo: () => void
   onSave: () => void
+  onOpenCalibration: () => void
+  calibrationOpen: boolean
   canUndo: boolean
   canRedo: boolean
   canSave: boolean
@@ -34,8 +37,10 @@ export function ConsolePanelControls(props: Props) {
   return <ActivePanelControls {...props} status={status} />
 }
 
-function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, canRedo, canSave, status }: Props & { status: PanelStatus }) {
-  const [diagnostic, setDiagnostic] = useState(false)
+function ActivePanelControls({
+  onStop, onShow, onUndo, onRedo, onSave, onOpenCalibration,
+  calibrationOpen, canUndo, canRedo, canSave, status,
+}: Props & { status: PanelStatus }) {
   const { isAuthenticated } = useAuth()
   const { currentProject } = useProject()
   const { switchUserOpen } = useConsoleLogin()
@@ -87,15 +92,6 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
     !plan.error && manualPending.length > 0 && status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
-  const openDiagnostic = () => {
-    if (!available) return
-    panel.setDiagnostic(true)
-    setDiagnostic(true)
-  }
-
-  useEffect(() => {
-    if (!available) setDiagnostic(false)
-  }, [available])
 
   useEffect(() => {
     const enabled = available && !status.keyLocked && status.state === 'online'
@@ -104,8 +100,11 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
       ['Control', enabled && activeNav === 'control'], ['Build', enabled && activeNav === 'devices'],
       ['Program', enabled && activeNav === 'sequences'], ['Show', enabled && mode === 'show'],
     ]
-    panel.setLights(controls.map(([control, on]) => ({ control, rgb: on ? [35, 105, 125] : [0, 0, 0] })))
-    return () => panel.setLights(controls.map(([control]) => ({ control, rgb: [0, 0, 0] })))
+    const lights = controls.map(([control, on]): PanelLamp =>
+      ({ control, rgb: on ? [35, 105, 125] : [0, 0, 0] }))
+    lights.push({ control: 'KeyboardLock', rgb: status.state === 'online' && status.keyLocked ? [255, 160, 35] : [0, 0, 0] })
+    panel.setLights(lights)
+    return () => panel.setLights(lights.map(({ control }) => ({ control, rgb: [0, 0, 0] })))
   }, [available, status.state, status.session, status.keyLocked, canUndo, canRedo, canSave, activeNav, mode])
 
   useEffect(() => {
@@ -118,11 +117,17 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
     }
     draw()
     const unsubscribe = subscribePanelFocus(windows, draw)
+    // 弹窗退场后焦点可能直接回到该屏的 body，不会触发 focusin。
+    const portals = new MutationObserver(draw)
+    for (const view of windows) {
+      if (!view.closed) portals.observe(view.document.body, { childList: true })
+    }
     return () => {
+      portals.disconnect()
       unsubscribe()
       panel.setLights([{ control: 'Go', rgb: [0,0,0] }])
     }
-  }, [manual.phase, manualReady, diagnostic, status.session, sending, windows])
+  }, [manual.phase, manualReady, calibrationOpen, status.session, sending, windows])
 
   useEffect(() => {
     const keydown = ({ detail }: CustomEvent<PanelInput>) => {
@@ -137,7 +142,17 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
       const focus = readPanelFocus(windows)
       if (!focus.document) return
       if (focus.canEditField && editPanelField(key, focus.document)) return
-      if (focus.hasModal || focus.editing || focus.activeElement?.matches('input')) return
+      if (focus.editing || focus.activeElement?.matches('input')) return
+      if (key === 'Info') {
+        const selector = '[role="dialog"]:not([data-system-settings]), [role="alertdialog"], [role="menu"], [role="listbox"]'
+        const blocked = windows.some(view => !view.closed && Array.from(view.document.querySelectorAll(selector))
+          .some(element => !element.closest('[hidden], [aria-hidden="true"], [inert], [data-state="closed"]')))
+        if (calibrationOpen || blocked) return
+        // 同一帧可能还有业务按键，先让校准页接管输入再处理下一键。
+        flushSync(onOpenCalibration)
+        return
+      }
+      if (focus.hasModal) return
       switch (key) {
         case 'Go':
           if (manualReady && !manualSending.current && !focus.activeElement?.closest('[data-panel-go-target]')) {
@@ -150,7 +165,6 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
             })
           }
           return
-        case 'Info': openDiagnostic(); return
         case 'Show': onShow(); return
         case 'Control': navigate('control'); return
         case 'Build': if (mode !== 'show' && can('build.view')) navigate('devices'); return
@@ -174,13 +188,12 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const label = status.stopBlocked ? '总停待确认' :
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
   return <>
-    {manualTarget && !diagnostic && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
-    <button type="button" aria-label={'实体面板诊断 · ' + label} title={status.detail ?? label}
-      disabled={!available} onClick={openDiagnostic}
+    {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
+    <button type="button" aria-label={'控台校准 · ' + label} title={status.detail ?? '打开控台校准'}
+      disabled={!available} onClick={onOpenCalibration}
       className={'inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-body-sm hover:bg-muted ' +
         (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>
       <Keyboard className="size-4" aria-hidden />{label}
     </button>
-    {diagnostic && available && <PanelDiagnostics status={status} onClose={() => setDiagnostic(false)} />}
   </>
 }

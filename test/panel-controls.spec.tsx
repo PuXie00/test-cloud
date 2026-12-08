@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConsolePanelControls } from '../src/app/panel/console-panel-controls'
 import type { PanelStatus } from '../shared/panel/types'
 import { KeySnapshots } from '../shared/panel/mapping'
+import { panel } from '../src/app/panel/panel-events'
 
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
@@ -34,9 +35,72 @@ vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePhysicalPlcSes
 vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({switchUserOpen:context.switchUser})}))
 
 const key = (control:string) => act(()=>{ events.dispatchEvent(new CustomEvent('keydown',{ detail:{control, type:'keydown',value:1,session:1,consoleId:'desk'} })) })
-const props = {onStop:vi.fn(),onUndo:vi.fn(),onRedo:vi.fn(),onShow:vi.fn(),onSave:vi.fn(),canUndo:true,canRedo:true,canSave:true}
-beforeEach(()=>{ vi.clearAllMocks(); context.manual=true; context.permitted=true; context.switchUser=false; context.views=null; context.chapter='1'; vi.spyOn(document,'hasFocus').mockReturnValue(true) })
+const props = {
+  onStop:vi.fn(),onUndo:vi.fn(),onRedo:vi.fn(),onShow:vi.fn(),onSave:vi.fn(),
+  onOpenCalibration:vi.fn(),calibrationOpen:false,canUndo:true,canRedo:true,canSave:true,
+}
+beforeEach(()=>{
+  vi.clearAllMocks()
+  context.status={state:'online',session:1,consoleId:'desk',keyLocked:false}
+  context.manual=true; context.permitted=true; context.switchUser=false; context.views=null; context.chapter='1'
+  vi.spyOn(document,'hasFocus').mockReturnValue(true)
+})
 afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); document.body.replaceChildren()})
+
+it('routes the hardware status button and Info key to calibration, including from another settings page', () => {
+  context.permitted = false
+  render(<ConsolePanelControls {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: /控台校准/ }))
+  key('Info')
+  const settings = document.createElement('div')
+  settings.setAttribute('role', 'dialog')
+  settings.setAttribute('data-system-settings', '')
+  document.body.append(settings)
+  key('Info')
+  expect(props.onOpenCalibration).toHaveBeenCalledTimes(3)
+
+  const field = document.createElement('input')
+  settings.append(field)
+  field.focus()
+  key('Info')
+  field.blur()
+  const confirm = document.createElement('div')
+  confirm.setAttribute('role', 'alertdialog')
+  document.body.append(confirm)
+  key('Info')
+  expect(props.onOpenCalibration).toHaveBeenCalledTimes(3)
+})
+
+it('hides hardware shortcuts when disabled and keeps the status button available offline', () => {
+  context.status = { state: 'disabled', session: 0, consoleId: '' }
+  const view = render(<ConsolePanelControls {...props} />)
+  expect(screen.queryByRole('button', { name: /控台校准/ })).toBeNull()
+  key('Info')
+  expect(props.onOpenCalibration).not.toHaveBeenCalled()
+  context.status = { state: 'offline', session: 0, consoleId: 'desk' }
+  view.rerender(<ConsolePanelControls {...props} />)
+  const button = screen.getByRole('button', { name: /控台校准/ })
+  fireEvent.click(button)
+  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  context.switchUser = true
+  view.rerender(<ConsolePanelControls {...props} />)
+  fireEvent.click(button)
+  key('Info')
+  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+})
+
+it('lights the lock indicator while the physical key switch blocks ordinary controls', () => {
+  context.status = { ...context.status, keyLocked: true }
+  const view = render(<ConsolePanelControls {...props} />)
+  expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
+    { control: 'KeyboardLock', rgb: [255, 160, 35] }, { control: 'Info', rgb: [0, 0, 0] },
+  ]))
+  context.status = { ...context.status, keyLocked: false }
+  view.rerender(<ConsolePanelControls {...props} />)
+  expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
+    { control: 'KeyboardLock', rgb: [0, 0, 0] }, { control: 'Info', rgb: [35, 105, 125] },
+  ]))
+})
 
 it('routes manual GO only with a visible target and never alongside a selected programme slot', async () => {
   render(<ConsolePanelControls {...props} />)
@@ -48,6 +112,16 @@ it('routes manual GO only with a visible target and never alongside a selected p
   target.blur()
   await act(async()=>{ key('Go'); key('Go'); await Promise.resolve() })
   expect(context.go).toHaveBeenCalledTimes(1)
+})
+
+it('restores the prepared manual GO lamp when the settings dialog closes without a focus event', async () => {
+  const settings = document.createElement('div')
+  settings.setAttribute('role', 'dialog')
+  document.body.append(settings)
+  render(<ConsolePanelControls {...props} />)
+  expect(panel.setLights).toHaveBeenLastCalledWith([{control:'Go', rgb:[0,0,0]}])
+  await act(async () => { settings.remove() })
+  expect(panel.setLights).toHaveBeenLastCalledWith([{control:'Go', rgb:[205,245,255]}])
 })
 
 it('respects operator permissions and a login overlay, while keeping StopAll available', () => {
@@ -98,6 +172,17 @@ it('routes the keypad and GO through the focused display and honors dialogs anyw
   expect(context.navigate).not.toHaveBeenCalled()
   expect(context.go).not.toHaveBeenCalled()
   expect(props.onStop).toHaveBeenCalledTimes(1)
+  lowerInput.blur()
+  key('Info')
+  expect(props.onOpenCalibration).not.toHaveBeenCalled()
+  modal.setAttribute('data-system-settings', '')
+  key('Info')
+  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  const menu = document.body.appendChild(document.createElement('div'))
+  menu.setAttribute('role', 'listbox')
+  key('Info')
+  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  menu.remove()
 
   focused = right
   const modalInput = modal.appendChild(right.document.createElement('input'))

@@ -1,4 +1,4 @@
-import type { PanelInput, PanelLamp, PanelMainMessage, PanelStatus, PanelWorkerMessage } from '../../../shared/panel/types'
+import type { PanelDiagnosticsSnapshot, PanelInput, PanelLamp, PanelMainMessage, PanelStatus, PanelWireSnapshot, PanelWorkerMessage } from '../../../shared/panel/types'
 
 interface PanelChild {
   on(event: 'message', listener: (message: PanelWorkerMessage) => void): unknown
@@ -8,6 +8,7 @@ interface PanelChild {
 }
 
 const HEARTBEAT_TIMEOUT_MS = 3_500
+const UPGRADE_TIMEOUT_MS = 300_000
 
 /** 每次获取板卡的新快照前，释放上一会话的按键，避免连续操作卡在按下态。 */
 export class PanelSupervisor {
@@ -20,6 +21,16 @@ export class PanelSupervisor {
   private delay = 500
   private startedAt = 0
   private pressed = new Map<string, PanelInput>()
+  private diagnostic = false
+  private wire: PanelWireSnapshot = {}
+  private version?: PanelDiagnosticsSnapshot['version']
+  private versionSession?: number
+  private upgrade: PanelDiagnosticsSnapshot['upgrade'] = { state: 'idle' }
+  private upgradeTimer?: ReturnType<typeof setTimeout>
+  private retryUpgradeAfter = 0
+  private maintaining = false
+  firmwareGeneration = 0
+  diagnosticGeneration = 0
 
   constructor(
     enabled: boolean,
@@ -32,9 +43,12 @@ export class PanelSupervisor {
   }
 
   get status(): PanelStatus {
+    this.expireFirmware()
     this.checkHeartbeat()
     return this.current
   }
+
+  get firmwareMotionBlocked(): boolean { return this.maintaining }
 
   start(): void {
     if (this.current.state === 'disabled' || this.stopped || this.child || this.retry) return
@@ -44,8 +58,31 @@ export class PanelSupervisor {
     try {
       const child = this.fork(session)
       this.child = child
+      this.wire = {}
+      if (this.diagnostic) child.postMessage({ type: 'diagnostic', active: true })
       child.on('message', message => {
         if (child !== this.child || this.stopped) return
+        if (this.expireFirmware()) return
+        if (message?.type === 'diagnostics') {
+          if (this.diagnostic) {
+            this.wire = message.snapshot
+            if (this.versionSession !== session && this.wire.input && !this.wire.input.cached) this.version = undefined
+          }
+          return
+        }
+        if (message?.type === 'firmware-version') {
+          this.version = { major: message.major, minor: message.minor }
+          this.versionSession = session
+          return
+        }
+        if (message?.type === 'firmware-result') {
+          if (this.maintaining && this.upgrade.state === 'pending') {
+            this.upgrade = { state: message.code === 0 ? 'success' : 'error', code: message.code }
+            this.retryUpgradeAfter = 0
+          }
+          return
+        }
+        if (this.maintaining) return
         if (!this.checkHeartbeat()) return
         if (message?.type === 'heartbeat') {
           if (this.current.state === 'online' && message.session === this.current.session &&
@@ -125,6 +162,11 @@ export class PanelSupervisor {
   }
 
   private retryLater(detail = '按键板服务已断开，正在重连'): void {
+    clearTimeout(this.upgradeTimer)
+    if (!this.maintaining || this.upgrade.state !== 'success') this.version = undefined
+    if (this.upgrade.state === 'pending') this.upgrade = { state: 'interrupted' }
+    this.maintaining = false
+    this.wire = {}
     const { consoleId, session } = this.current
     this.update({ consoleId, session, state: 'offline', detail })
     if (this.stopped) return
@@ -146,9 +188,62 @@ export class PanelSupervisor {
     }
   }
 
+  setDiagnostic(active: boolean): void {
+    if (this.diagnostic === active) return
+    this.diagnosticGeneration++
+    this.diagnostic = active
+    if (!active) this.wire = {}
+    try { this.child?.postMessage({ type: 'diagnostic', active }) }
+    catch { this.dropChild() }
+  }
+
+  private firmwareBlock(): string | undefined {
+    this.expireFirmware()
+    if (this.maintaining || this.upgrade.state === 'pending') return '正在维护按键板'
+    if (this.retryUpgradeAfter > Date.now()) return '上次升级应答未确认，等待板卡恢复'
+    if (this.status.state !== 'online') return '按键板尚未在线'
+    if (!this.diagnostic) return '请先打开面板诊断'
+  }
+
+  private expireFirmware(): boolean {
+    if (this.upgrade.state !== 'pending' || Date.now() < this.retryUpgradeAfter) return false
+    this.upgrade = { state: 'timeout' }
+    this.dropChild('升级应答超时，重新校验按键板')
+    return true
+  }
+
+  diagnostics(siteBlock?: string): PanelDiagnosticsSnapshot {
+    const upgradeBlock = this.firmwareBlock() || siteBlock
+    return { ...this.wire, session: this.current.session, consoleId: this.current.consoleId,
+      version: this.version, upgrade: this.upgrade, canUpgrade: !upgradeBlock, upgradeBlock }
+  }
+
+  startFirmwareUpgrade(session: number): boolean {
+    if (session !== this.current.session || this.firmwareBlock() || !this.child) return false
+    this.maintaining = true
+    this.firmwareGeneration++
+    this.version = undefined
+    this.upgrade = { state: 'pending' }
+    this.retryUpgradeAfter = Date.now() + UPGRADE_TIMEOUT_MS
+    // MCU 在重写和重枚举时会停止上报，业务准入随离线状态立即收紧。
+    this.update({ state: 'offline', consoleId: this.current.consoleId, session, detail: '按键板固件维护中' })
+    this.upgradeTimer = setTimeout(() => {
+      if (!this.expireFirmware()) this.dropChild('固件维护结束，重新校验按键板')
+    }, UPGRADE_TIMEOUT_MS)
+    this.upgradeTimer.unref()
+    try {
+      this.child.postMessage({ type: 'firmware-upgrade' })
+      return true
+    } catch {
+      this.dropChild()
+      return false
+    }
+  }
+
   stop(): void {
     if (this.stopped) return
     this.stopped = true
+    clearTimeout(this.upgradeTimer)
     clearTimeout(this.retry)
     this.retry = undefined
     const child = this.child

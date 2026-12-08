@@ -16,6 +16,11 @@ export const getUsersFilePath = (): string => {
 
 let service: AuthService | null = null
 
+export async function mayMaintainPanelFirmware(): Promise<boolean> {
+  const session = await service?.current()
+  return !!(session?.ok && session.data?.permissions.includes('system.settings'))
+}
+
 export type RegisterAuthOptions = {
   onSessionChange?: (session: AuthSession | null) => void
 }

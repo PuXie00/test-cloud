@@ -2,7 +2,7 @@ import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mappi
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
-const CHALLENGE_TIMEOUT_MS = 1_000
+const CHALLENGE_TIMEOUT_MS = 2_500
 const MAX_CHALLENGES = 3
 const AUTH_RETRY_BACKOFF_MS = 30_000
 const KEY_POLL_MS = 500
@@ -48,10 +48,11 @@ export class PanelSession {
   start(now: number) {
     if (this.stopped || this.state !== 'offline') return
     if (!this.profile) {
-      this.diagnose(now, '缺少完整的按键板授权参数')
+      this.diagnose(now, '按键板授权参数无效')
       return
     }
     this.authenticate(now)
+    this.poll(now)
   }
 
   private authenticate(now: number) {
@@ -78,24 +79,30 @@ export class PanelSession {
     this.poll(now)
   }
 
-  receive(packet: Buffer, now: number) {
-    if (this.stopped) return
+  /** 仅本次接收的报文通过待处理挑战时返回 true，供 UDP 层绑定中间层的回包端口。 */
+  receive(packet: Buffer, now: number): boolean {
+    if (this.stopped) return false
     if (this.state === 'authenticating' && this.challenge) {
-      if (packet[0] !== 0x06 || now >= this.authDeadline) return
+      if (packet.length !== this.challenge.responseLength || now >= this.authDeadline) return false
       if (!this.challenge.verify(packet)) {
         this.sawInvalidReply = true
-        return
+        return false
       }
       this.challenge = undefined
       this.verified = true
       this.snapshots = new KeySnapshots()
       this.lastKeys = now
       this.poll(now)
-      return
+      return true
     }
-    if (!this.fresh(now)) return
+    if (!this.fresh(now)) return false
+    // 中间层在首次 MCU INPUT_REPORT 之前可以用仅含 0x02 的空缓存响应 key+request。
+    if (packet.length === 256 && packet[0] === 0x02 && !packet.subarray(1).some(Boolean)) {
+      if (this.state === 'online') this.offline('中间层正在等待 MCU 首次按键上报')
+      return false
+    }
     const changes = this.snapshots.accept(packet)
-    if (!changes) return
+    if (!changes) return false
     this.lastKeys = now
     if (this.verified && this.state !== 'online') {
       // 首次同步只使用本会话状态。先发送全黑，再交给 UI 重算当前动作对应的灯。
@@ -110,6 +117,7 @@ export class PanelSession {
     for (const change of changes) {
       this.io.publish({ type: 'input', input: { ...change, consoleId: this.consoleId, session: this.session } })
     }
+    return false
   }
 
   private poll(now: number) {
