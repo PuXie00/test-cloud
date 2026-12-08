@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react'
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/app/components/ui/alert-dialog'
+import type { PanelDiagnosticsSnapshot, PanelStatus } from '@shared/panel/types'
+
+export function usePanelDiagnostics(status: PanelStatus) {
+  const [snapshot, setSnapshot] = useState<PanelDiagnosticsSnapshot | null>(null)
+  useEffect(() => {
+    const api = window.panelApi
+    setSnapshot(null)
+    if (!api?.getDiagnostics) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const read = async () => {
+      try {
+        const data = await api.getDiagnostics()
+        if (active) setSnapshot(data?.session === status.session && data.consoleId === status.consoleId ? data : null)
+      } catch {
+        if (active) setSnapshot(null)
+      } finally {
+        if (active) timer = setTimeout(read, 200)
+      }
+    }
+    void read()
+    return () => { active = false; clearTimeout(timer) }
+  }, [status.session, status.consoleId, status.state])
+  return snapshot?.session === status.session && snapshot.consoleId === status.consoleId ? snapshot : null
+}
+
+const hex = (byte: number) => '0x' + byte.toString(16).toUpperCase().padStart(2, '0')
+const resultText: Record<number, string> = { 1: '升级包打开失败', 2: '升级包校验或升级失败', 3: '升级命令或路径错误' }
+
+export function PanelProtocolDiagnostics({ data, online, allowMaintenance }: {
+  data: PanelDiagnosticsSnapshot | null
+  online: boolean
+  allowMaintenance: boolean
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [failure, setFailure] = useState('')
+  const input = data?.input
+  const dmx = data?.dmx
+  const versionUnset = input && !input.cached && input.hardware === 0 && input.major === 0 && input.minor === 0
+  const firmware = data?.version ?? (input && !input.cached && !versionUnset ? input : undefined)
+  const upgrade = data?.upgrade
+  const enabled = online && allowMaintenance && data?.canUpgrade === true && !sending && upgrade?.state !== 'pending'
+  useEffect(() => { if (!enabled) setConfirm(false) }, [enabled])
+  const start = async () => {
+    if (!data || !enabled) return
+    setSending(true)
+    setFailure('')
+    try {
+      if (!await window.panelApi?.startFirmwareUpgrade(data.session)) setFailure('升级请求未受理')
+    } catch {
+      setFailure('升级请求发送失败')
+    } finally {
+      setSending(false)
+    }
+  }
+  const activeChannels = dmx?.channels.flatMap((value, i) => value === 0 ? [] : [`CH${i + 1}=${value}`]) ?? []
+  const upgradeText = upgrade?.state === 'error' ? resultText[upgrade.code ?? -1] ?? '升级失败' :
+    upgrade?.state === 'pending' ? '等待按键板应答' : upgrade?.state === 'timeout' ? '升级应答超时' :
+    upgrade?.state === 'interrupted' ? '通讯中断，升级结果待核对' : upgrade?.state === 'success' ? '升级成功' : ''
+  return <section aria-label="中间层通讯" className="grid gap-2 rounded-md bg-muted p-3 text-xs">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono">
+      <span>硬件 {input && !input.cached ? hex(input.hardware) : '—'}</span>
+      <span>固件 {firmware ? `${firmware.major}.${firmware.minor}` : versionUnset ? '板端未填' : '—'}</span>
+      <span>旋钮 R / Y　{input && !input.cached ? input.encoders.join(' / ') : '—'}</span>
+      <span>摇杆 X / Y / Z　{input && !input.cached ? input.joystick.join(' / ') : '—'}</span>
+      {input?.cached && <span className="text-warning">等待 MCU 首帧</span>}
+    </div>
+    <details>
+      <summary className="cursor-pointer py-1">
+        DMX512　{dmx ? `第 ${dmx.sequence} 帧 · 起始码 ${hex(dmx.startCode)} · ${activeChannels.length} 个非零通道` : '等待上报'}
+      </summary>
+      {dmx && <div className="max-h-28 overflow-y-auto bg-input-background p-2 font-mono">
+        <p>接收时间 {new Date(dmx.receivedAt).toLocaleTimeString()}</p>
+        <p className="break-words">{activeChannels.join('　') || '512 个通道均为 0'}</p>
+      </div>}
+    </details>
+    {input && <p className="text-muted-foreground">辅助推杆 27 / 28（协议值）　{input.fader27} / {input.fader28}</p>}
+    {allowMaintenance && <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className="rounded bg-accent px-2 py-1 disabled:opacity-50" disabled={!enabled}
+        onClick={() => setConfirm(true)}>升级按键板固件</button>
+      <span role="status">{failure || upgradeText}</span>
+      {data?.upgradeBlock && upgrade?.state !== 'pending' && <span className="text-muted-foreground">{data.upgradeBlock}</span>}
+      <AlertDialog open={confirm && enabled} onOpenChange={setConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>开始升级按键板固件？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {(upgrade?.state === 'timeout' || upgrade?.state === 'interrupted') && '上次升级结果未确认，请先在工控机核对升级已结束。'}
+              中间层将使用工控机上的 /opt/keyupdate.bin 更新 MCU。升级期间面板操作会中断。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { setConfirm(false); void start() }}>开始升级</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>}
+  </section>
+}

@@ -1,4 +1,5 @@
 import type { PanelApi, PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
+import { LAMP_COUNT } from '@shared/panel/mapping'
 
 type Details = Record<PanelInput['type'], PanelInput> & {
   connectionchange: PanelStatus
@@ -16,7 +17,7 @@ export class PanelEvents {
   private readonly lamps = new Map<string, PanelLamp>()
   private diagnostic = false
   private keyLocked = false
-  private testedLamp: number | null = null
+  private readonly testLamps = new Map<number, PanelLamp>()
   private pendingLights = false
 
   constructor(private readonly getApi: () => PanelApi | undefined) {}
@@ -73,7 +74,7 @@ export class PanelEvents {
     if (reset) {
       this.releaseHeld()
       this.lamps.clear()
-      this.testedLamp = null
+      this.testLamps.clear()
     }
     this.emit('connectionchange', next)
     if (reset && next.state === 'online') this.flush()
@@ -135,22 +136,32 @@ export class PanelEvents {
     this.releaseHeld()
     this.diagnostic = active
     this.api?.setDiagnostic(active)
-    this.testedLamp = null
+    this.testLamps.clear()
     this.emit('contextchange', { keyLocked: this.keyLocked, diagnostic: active })
     this.flush()
   }
 
-  testLamp(index: number | null) {
-    if (!this.diagnostic || (index !== null && (!Number.isInteger(index) || index < 0 || index >= 116))) return
-    this.testedLamp = index
+  testLamp(index: number | null, rgb: PanelLamp['rgb'] = [80, 80, 80]) {
+    if (!this.diagnostic || (index !== null && (!Number.isInteger(index) || index < 0 || index >= LAMP_COUNT))) return
+    if (index === null) this.testLamps.clear()
+    else if (rgb.every(value => value === 0)) this.testLamps.delete(index)
+    else this.testLamps.set(index, { control: 'Light.' + index, rgb })
+    this.flush()
+  }
+
+  testAllLamps(rgb: PanelLamp['rgb']) {
+    if (!this.diagnostic) return
+    this.testLamps.clear()
+    for (let index = 0; index < LAMP_COUNT; index++) {
+      this.testLamps.set(index, { control: 'Light.' + index, rgb })
+    }
     this.flush()
   }
 
   private flush() {
     if (this.status.state !== 'online') return
-    if (!this.diagnostic) { this.api?.setLights([...this.lamps.values()]); return }
-    const number = this.testedLamp
-    this.api?.setLights(number === null ? [] : [{ control: 'Light.' + number, rgb: [80, 80, 80] }])
+    const lights = this.diagnostic ? this.testLamps : this.lamps
+    this.api?.setLights([...lights.values()])
   }
 }
 

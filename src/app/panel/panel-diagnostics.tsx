@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Delete, Lightbulb, Power, Trash2, Usb } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog'
 import { lampIndex, LAMP_COUNT } from '@shared/panel/mapping'
-import type { PanelInput, PanelStatus } from '@shared/panel/types'
+import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
+import { PanelProtocolDiagnostics, usePanelDiagnostics } from './panel-protocol-diagnostics'
 
 export const statusText: Record<PanelStatus['state'], string> = {
   disabled: '硬件关闭', offline: '面板离线', authenticating: '板卡校验中', unverified: '板卡未验证', online: '面板在线',
@@ -11,15 +12,16 @@ export const statusText: Record<PanelStatus['state'], string> = {
 const labels: Record<string, string> = {
   Couple:'耦合', Go:'执行', Reset:'复位', Enable:'使能', Focus:'聚焦', Undo:'撤销', Redo:'重做', Copy:'复制', Paste:'粘贴',
   Check:'检测', Save:'保存', Record:'记录', Info:'信息', Backspace:'退格', Sign:'−/+', Delete:'删除', Decimal:'.', Escape:'返回', Enter:'确定',
-  KeyboardLock:'键盘锁', Usb:'USB 位置灯', StopAll:'总停止', PrevChapter:'上一章', NextChapter:'下一章', PrevPage:'上一页', NextPage:'下一页',
+  KeyboardLock:'键盘锁', StopAll:'总停止', PrevChapter:'上一章', NextChapter:'下一章', PrevPage:'上一页', NextPage:'下一页',
   Show:'演出', Control:'控制', Build:'搭建', Program:'编程', Select:'选择', Talk:'按住说话', V1Stop:'P 停止',
   V2Home:'R 回零', V2Stop:'R 停止', V3Home:'Y 回零', V3Stop:'Y 停止',
+  JoystickX:'摇杆 X', JoystickY:'摇杆 Y', JoystickTwist:'摇杆 Z', Encoder1:'旋钮 R', Encoder2:'旋钮 Y',
+  'Key.43':'回原', 'Key.53':'走平', 'Key.56':'就近',
 }
 const describe = (key: string) => labels[key] ?? key.replace(/^Digit/, '').replace(/^Fader/, 'F')
 const captions: Partial<Record<string, ReactNode>> = {
   Backspace: <Delete className="mx-auto size-4" aria-hidden />,
   Delete: <Trash2 className="mx-auto size-4" aria-hidden />,
-  Usb: <Usb className="mx-auto size-4" aria-hidden />,
   V1Stop: '停止', V2Home: '回零', V2Stop: '停止', V3Home: '回零', V3Stop: '停止',
 }
 const inputType: Record<PanelInput['type'], string> = {
@@ -31,9 +33,13 @@ const channelRows = [
   { prefix: 'B', row: 'row-start-6' }, { prefix: 'D', row: 'row-start-7' },
 ]
 
-export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onClose: () => void }) {
+export function PanelDiagnostics({ status, onClose, allowMaintenance = false }: {
+  status: PanelStatus; onClose: () => void; allowMaintenance?: boolean
+}) {
   const [last, setLast] = useState<PanelInput>()
   const [lamp, setLamp] = useState<number | null>(null)
+  const [color, setColor] = useState('#ff0000')
+  const rgb: PanelLamp['rgb'] = [parseInt(color.slice(1,3),16), parseInt(color.slice(3,5),16), parseInt(color.slice(5,7),16)]
   useEffect(() => {
     panel.setDiagnostic(true)
     const observe = (event: CustomEvent<PanelInput>) => setLast(event.detail)
@@ -48,14 +54,16 @@ export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onC
     setLamp(null)
     panel.testLamp(null)
   }, [status.state, status.session])
-
+  const data = usePanelDiagnostics(status)
+  const input = data?.input
   const choose = (index: number | null) => {
     setLamp(index)
-    panel.testLamp(index)
+    panel.testLamp(index, rgb)
   }
   const keycap = (key: string, label = describe(key), caption: ReactNode = captions[key] ?? label) => {
     const index = lampIndex(key)
-    const active = last?.control === key ? last.type !== 'keyup' : key === 'KeyboardLock' && status.keyLocked
+    const active = input && !input.cached ? input.pressed.includes(key) :
+      last?.control === key ? last.type !== 'keyup' : key === 'KeyboardLock' && status.keyLocked
     return <button type="button" key={key} aria-label={label} title={index === undefined ? label : label + ' · 灯 ' + index}
       disabled={index === undefined || status.state !== 'online'}
       onClick={() => choose(index ?? null)}
@@ -85,11 +93,12 @@ export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onC
         <div className="grid justify-items-center gap-4">
           <span role="img" title="电源" aria-label="电源"><Power className="size-4" aria-hidden /></span>
           {keycap('KeyboardLock')}
-          {keycap('Usb')}
+          <span role="img" title="USB" aria-label="USB"><Usb className="size-4" aria-hidden /></span>
         </div>
         <div className="grid min-w-0 gap-1">
           <span className="text-xs text-muted-foreground">最近输入</span>
           <output className="break-words font-mono">{last ? describe(last.control) + '　' + inputType[last.type] + '　' + last.value : '—'}</output>
+          {!!input?.pressed.length && <output>按住　{input.pressed.map(describe).join('、')}</output>}
         </div>
         <div className="grid gap-4">
           <div role="group" aria-label="功能键区" className="grid grid-cols-[1fr_1.5fr] gap-3">
@@ -117,7 +126,9 @@ export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onC
           </div>
           {[1,5,9].map(first => <div key={first} role="group" aria-label={`通道 ${first} 至 ${first+3}`} className="row-span-full grid grid-rows-subgrid">
             {channelRows.map(({ prefix, row }) => <div key={prefix} className={'grid grid-cols-4 gap-1 ' + row}>
-              {[first, first+1, first+2, first+3].map(column => keycap(prefix + column))}
+              {[first, first+1, first+2, first+3].map(column => prefix === 'Fader' && input && !input.cached ?
+                keycap(prefix + column, 'F' + column, <>F{column}<small className="block font-mono">{input.faders[column - 1]}</small></>) :
+                keycap(prefix + column))}
             </div>)}
           </div>)}
           <div className="col-start-6 row-span-full grid grid-rows-subgrid">
@@ -137,14 +148,20 @@ export function PanelDiagnostics({ status, onClose }: { status: PanelStatus; onC
           </div>
         </div>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Lightbulb className="size-4 text-muted-foreground" aria-hidden /><span className="text-sm">试灯</span>
         <button className={buttonClass} aria-label="上一个灯位" disabled={status.state !== 'online' || lamp === 0} onClick={() => choose(Math.max(0,(lamp ?? 1)-1))}><ChevronLeft className="size-4" /></button>
         <output className="w-16 text-center font-mono">{lamp === null ? '—' : lamp + ' / 115'}</output>
         <button className={buttonClass} aria-label="下一个灯位" disabled={status.state !== 'online' || lamp === LAMP_COUNT-1} onClick={() => choose(Math.min(LAMP_COUNT-1,(lamp ?? -1)+1))}><ChevronRight className="size-4" /></button>
-        <button className={buttonClass} disabled={lamp === null} onClick={() => choose(null)}>熄灭</button>
+        <input type="color" aria-label="试灯颜色" title="试灯颜色" className="h-8 w-9 rounded-sm bg-accent"
+          value={color} onChange={event => setColor(event.target.value)} />
+        <button className={buttonClass} disabled={status.state !== 'online' || lamp === null} onClick={() => choose(lamp)}>点亮此灯</button>
+        <button className={buttonClass} disabled={status.state !== 'online' || lamp === null} onClick={() => { if (lamp !== null) panel.testLamp(lamp, [0,0,0]) }}>熄灭此灯</button>
+        <button className={buttonClass} disabled={status.state !== 'online'} onClick={() => panel.testAllLamps(rgb)}>全部点亮</button>
+        <button className={buttonClass} disabled={status.state !== 'online'} onClick={() => choose(null)}>全部熄灭</button>
         <span className="ml-auto text-sm text-muted-foreground">诊断期间面板按键仅供核对</span>
       </div>
+      <PanelProtocolDiagnostics key={status.session} data={data} online={status.state === 'online'} allowMaintenance={allowMaintenance} />
     </DialogContent>
   </Dialog>
 }

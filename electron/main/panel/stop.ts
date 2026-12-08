@@ -26,6 +26,7 @@ export class PanelStop {
   diagnostic = false
   private targets: number[] = []
   private supplied = false
+  private targetsKnown = false
   private pending?: PendingStop
   private renderer = 0
   private generation = 0
@@ -33,6 +34,7 @@ export class PanelStop {
   constructor(private readonly onFenceChange: () => void) {}
 
   get fence() { return { blocked: !!this.pending, generation: this.generation } }
+  get knownTargets(): readonly number[] | undefined { return this.targetsKnown ? this.targets : undefined }
   get pendingStop(): StopRequest | undefined {
     const pending = this.pending
     // 无目标时原窗口仍需按正常总停流程发令。仅实际发送过且原窗口已销毁时才移交消费。
@@ -51,10 +53,15 @@ export class PanelStop {
     this.scope = scope
     this.targets = []
     this.supplied = false
+    this.targetsKnown = false
     if (!project) return
     void readProjectDocument(project.name).then(doc => {
       if (scope !== this.scope || this.supplied || doc.meta.id !== project.id || !Array.isArray(doc.setup.plcs)) return
-      this.targets = plcIds(doc.setup.plcs.map(plc => plc?.id)) ?? []
+      const ids = plcIds(doc.setup.plcs.map(plc => plc?.id))
+      if (ids) {
+        this.targets = ids
+        this.targetsKnown = true
+      }
     }).catch(() => { /* 工程无法读取时等待运行中的控制台提供清单。 */ })
   }
 
@@ -64,6 +71,7 @@ export class PanelStop {
     const targets = plcIds(values)
     if (!targets) return
     this.targets = targets
+    this.targetsKnown = true
     this.supplied = true
   }
 

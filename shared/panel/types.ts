@@ -27,6 +27,23 @@ export interface PanelLamp {
   rgb: [number, number, number]
 }
 
+export interface PanelWireSnapshot {
+  input?: {
+    hardware: number; major: number; minor: number; cached: boolean; pressed: string[]
+    faders: number[]; fader27: number; fader28: number; encoders: number[]; joystick: number[]
+  }
+  dmx?: { sequence: number; receivedAt: number; startCode: number; channels: number[] }
+}
+
+export interface PanelDiagnosticsSnapshot extends PanelWireSnapshot {
+  consoleId: string
+  session: number
+  version?: { major: number; minor: number }
+  upgrade: { state: 'idle' | 'pending' | 'success' | 'error' | 'timeout' | 'interrupted'; code?: number }
+  canUpgrade: boolean
+  upgradeBlock?: string
+}
+
 export interface PanelApi {
   getStatus(): Promise<PanelStatus>
   onStatus(listener: (status: PanelStatus) => void): () => void
@@ -36,15 +53,21 @@ export interface PanelApi {
   setStopTargets(project: string, plcIds: number[]): void
   getStopResult(id: string): Promise<boolean>
   setDiagnostic(active: boolean): void
+  getDiagnostics(): Promise<PanelDiagnosticsSnapshot | null>
+  startFirmwareUpgrade(session: number): Promise<boolean>
 }
 
 export interface PanelStopScope { project: string; generation: number }
 
 export type PanelMainMessage = { type: 'lights'; lamps: PanelLamp[] } | { type: 'shutdown' }
+  | { type: 'diagnostic'; active: boolean } | { type: 'firmware-upgrade' }
 export type PanelWorkerMessage =
   | { type: 'status'; status: PanelStatus }
   | { type: 'input'; input: PanelInput }
   | { type: 'heartbeat'; session: number; consoleId: string }
+  | { type: 'diagnostics'; snapshot: PanelWireSnapshot }
+  | { type: 'firmware-result'; code: number }
+  | { type: 'firmware-version'; major: number; minor: number }
 
 export const PANEL_CHANNELS = {
   getStatus: 'panel:get-status',
@@ -56,4 +79,6 @@ export const PANEL_CHANNELS = {
   stopTargets: 'panel:stop-targets',
   stopResult: 'panel:stop-result',
   diagnostic: 'panel:diagnostic',
+  getDiagnostics: 'panel:get-diagnostics',
+  firmwareUpgrade: 'panel:firmware-upgrade',
 } as const

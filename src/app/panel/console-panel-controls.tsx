@@ -1,7 +1,7 @@
 import { Keyboard } from 'lucide-react'
 import { toast } from 'sonner'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { PanelInput, PanelStatus } from '@shared/panel/types'
+import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { useAuth } from '@/app/auth/use-auth'
 import { usePermissions } from '@/app/auth/permissions'
 import { useProject } from '@/app/project/use-project'
@@ -99,8 +99,11 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
       ['Control', enabled && activeNav === 'control'], ['Build', enabled && activeNav === 'devices'],
       ['Program', enabled && activeNav === 'sequences'], ['Show', enabled && mode === 'show'],
     ]
-    panel.setLights(controls.map(([control, on]) => ({ control, rgb: on ? [35, 105, 125] : [0, 0, 0] })))
-    return () => panel.setLights(controls.map(([control]) => ({ control, rgb: [0, 0, 0] })))
+    const lights = controls.map(([control, on]): PanelLamp =>
+      ({ control, rgb: on ? [35, 105, 125] : [0, 0, 0] }))
+    lights.push({ control: 'KeyboardLock', rgb: status.state === 'online' && status.keyLocked ? [255, 160, 35] : [0, 0, 0] })
+    panel.setLights(lights)
+    return () => panel.setLights(lights.map(({ control }) => ({ control, rgb: [0, 0, 0] })))
   }, [available, status.state, status.session, status.keyLocked, canUndo, canRedo, canSave, activeNav, mode])
 
   useEffect(() => {
@@ -181,6 +184,7 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
         (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>
       <Keyboard className="size-4" aria-hidden />{label}
     </button>
-    {diagnostic && available && <PanelDiagnostics status={status} onClose={() => setDiagnostic(false)} />}
+    {diagnostic && available && <PanelDiagnostics status={status} allowMaintenance={mode !== 'show' && can('system.settings')}
+      onClose={() => setDiagnostic(false)} />}
   </>
 }

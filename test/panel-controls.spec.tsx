@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConsolePanelControls } from '../src/app/panel/console-panel-controls'
 import type { PanelStatus } from '../shared/panel/types'
 import { KeySnapshots } from '../shared/panel/mapping'
+import { panel } from '../src/app/panel/panel-events'
 
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
@@ -36,6 +37,19 @@ const key = (control:string) => act(()=>{ events.dispatchEvent(new CustomEvent('
 const props = {onStop:vi.fn(),onUndo:vi.fn(),onRedo:vi.fn(),onShow:vi.fn(),onSave:vi.fn(),canUndo:true,canRedo:true,canSave:true}
 beforeEach(()=>{ vi.clearAllMocks(); context.manual=true; context.permitted=true; context.switchUser=false; vi.spyOn(document,'hasFocus').mockReturnValue(true) })
 afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); document.body.replaceChildren()})
+
+it('lights the lock indicator while the physical key switch blocks ordinary controls', () => {
+  context.status = { ...context.status, keyLocked: true }
+  const view = render(<ConsolePanelControls {...props} />)
+  expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
+    { control: 'KeyboardLock', rgb: [255, 160, 35] }, { control: 'Info', rgb: [0, 0, 0] },
+  ]))
+  context.status = { ...context.status, keyLocked: false }
+  view.rerender(<ConsolePanelControls {...props} />)
+  expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
+    { control: 'KeyboardLock', rgb: [0, 0, 0] }, { control: 'Info', rgb: [35, 105, 125] },
+  ]))
+})
 
 it('routes manual GO only with a visible target and never alongside a selected programme slot', async () => {
   render(<ConsolePanelControls {...props} />)

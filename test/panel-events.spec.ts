@@ -13,7 +13,7 @@ function setup() {
     onInput: fn => { input = fn; return () => {} },
     onStatus: fn => { status = fn; return () => {} },
     setLights: vi.fn(),
-    setDiagnostic: vi.fn(), setStopTargets: vi.fn(), getStopResult: vi.fn(),
+    setDiagnostic: vi.fn(), setStopTargets: vi.fn(), getStopResult: vi.fn(), getDiagnostics: vi.fn(), startFirmwareUpgrade: vi.fn(),
   }
   const bus = new PanelEvents(() => api)
   bus.connect()
@@ -79,6 +79,24 @@ describe('console panel input and feedback', () => {
     key('StopAll',1,true)
     expect(action).not.toHaveBeenCalled()
     expect(api.setLights).toHaveBeenLastCalledWith([{control:'A1',rgb:[4,5,6]}])
+  })
+  it('edits individual RGB slots without clearing other test lamps and can fill or clear all 116', () => {
+    const {api,bus,status} = setup()
+    status(online)
+    bus.setDiagnostic(true)
+    bus.testLamp(57, [255,0,0])
+    bus.testLamp(115, [0,255,0])
+    expect(api.setLights).toHaveBeenLastCalledWith([
+      {control:'Light.57',rgb:[255,0,0]}, {control:'Light.115',rgb:[0,255,0]},
+    ])
+    bus.testLamp(57, [0,0,0])
+    expect(api.setLights).toHaveBeenLastCalledWith([{control:'Light.115',rgb:[0,255,0]}])
+    bus.testAllLamps([0,0,255])
+    const frame = vi.mocked(api.setLights).mock.lastCall![0]
+    expect(frame).toHaveLength(116)
+    expect(frame[115]).toEqual({control:'Light.115',rgb:[0,0,255]})
+    bus.testLamp(null)
+    expect(api.setLights).toHaveBeenLastCalledWith([])
   })
   it('exposes unverified input only to diagnostics, and never plays a held action after disconnect', () => {
     const {bus,status,key} = setup()

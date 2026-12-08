@@ -57,5 +57,7 @@ export function createPanelApi(): PanelApi {
     getStopResult: id => ipcRenderer.invoke(PANEL_CHANNELS.stopResult, id),
     // 进入诊断的按钮呈现之前，确认主进程已停止该窗口的业务分派。
     setDiagnostic: active => { ipcRenderer.sendSync(PANEL_CHANNELS.diagnostic, active) },
+    getDiagnostics: () => ipcRenderer.invoke(PANEL_CHANNELS.getDiagnostics),
+    startFirmwareUpgrade: session => ipcRenderer.invoke(PANEL_CHANNELS.firmwareUpgrade, session),
   }
 }
