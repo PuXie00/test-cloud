@@ -173,7 +173,8 @@ export class MeasureTool {
         original: { ...ruler[hit.endpoint] },
         moved: false,
       };
-      this.select(ruler.id);
+      this.selectedId = ruler.id;
+      this.onChange();
       return true;
     }
 
@@ -185,6 +186,7 @@ export class MeasureTool {
       segmentHitId: hit?.id ?? null,
       previousSelectedId: this.selectedId,
     };
+    this.onChange();
     return true;
   }
 

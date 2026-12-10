@@ -3,6 +3,7 @@ import { DisplayDocumentContext } from "@/app/display/display-document";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { editPanelField } from "@/app/panel/panel-keypad";
+import { resolvePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
@@ -157,7 +158,9 @@ describe("editor dock sequence editor", () => {
     selectionState.ids = [8, 7];
     replaceSelection.mockClear();
     render(<EditorDock />);
-    fireEvent.click(screen.getByRole("button", { name: "整体校验" }));
+    const check = screen.getByRole("button", { name: "整体校验" });
+    expect(check.dataset.panelCommand).toBe("Check");
+    fireEvent.click(check);
     fireEvent.click(screen.getByRole("button", { name: "6.725" }));
     expect(exactCursor).toHaveBeenCalledWith(6725);
     expect(replaceSelection).not.toHaveBeenCalled();
@@ -225,7 +228,9 @@ describe("editor dock sequence editor", () => {
     selectionState.ids = [7, 8];
     mockBuilder({ handleCreatePose });
     render(<EditorDock />);
-    fireEvent.click(screen.getByRole("button", { name: "加位姿" }));
+    const record = screen.getByRole("button", { name: "加位姿" });
+    expect(record.dataset.panelCommand).toBe("Record");
+    fireEvent.click(record);
     fireEvent.keyDown(window, { key: "k" });
     expect(handleCreatePose).toHaveBeenNthCalledWith(1, [7, 8]);
     expect(handleCreatePose).toHaveBeenNthCalledWith(2, [7, 8]);
@@ -243,7 +248,9 @@ describe("editor dock sequence editor", () => {
       posePreview: { atMs: 500, values: new Map([[8, { v1: 120 }]]) },
     });
     render(<EditorDock />);
-    fireEvent.click(screen.getByRole("button", { name: "加位姿" }));
+    const record = screen.getByRole("button", { name: "加位姿" });
+    expect(record.dataset.panelState).toBe("active");
+    fireEvent.click(record);
     fireEvent.keyDown(window, { key: "k" });
 
     expect(handleCreatePose.mock.calls).toEqual([[[8]], [[8]]]);
@@ -304,6 +311,7 @@ describe("editor dock sequence editor", () => {
     };
     mockBuilder({ sequence: broken });
     expect(() => render(<EditorDock />)).not.toThrow();
+    expect(screen.getByRole("button", { name: "整体校验" }).dataset.panelState).toBe("warning");
     expect(screen.queryByRole("button", { name: /添加动作/ })).toBeNull();
     expect(screen.getByRole("button", { name: "保存" })).not.toBeNull();
     expect(screen.getByText("预设无法解析，可继续编辑块")).not.toBeNull();
@@ -686,6 +694,39 @@ describe("timeline copy / paste", () => {
     handleSelectionChange.mockClear();
   });
 
+  it("routes panel Copy and Paste to the current block selection and requires a paste target", () => {
+    const prepared = { selection: { kind: "block", blockId: "pose-1" }, handleBlockCopy, handleBlockPaste, canPasteBlock: true };
+    mockBuilder(prepared);
+    const { rerender } = render(<EditorDock />);
+    resolvePanelEditorCommand("Copy", document)?.run();
+    resolvePanelEditorCommand("Paste", document)?.run();
+    expect(handleBlockCopy).toHaveBeenCalledTimes(1);
+    expect(handleBlockPaste).toHaveBeenCalledTimes(1);
+    mockBuilder({ ...prepared, selection: null, selectedObjectIds: [] });
+    rerender(<EditorDock />);
+    expect(resolvePanelEditorCommand("Copy", document)).toBeUndefined();
+    expect(resolvePanelEditorCommand("Paste", document)).toBeUndefined();
+    expect(screen.getByRole("button", { name: "加位姿" }).dataset.panelCommand).toBeUndefined();
+  });
+
+  it("deletes only the currently selected blocks or markers with the physical Delete key", () => {
+    const handleBlockDelete = vi.fn();
+    const handleDeleteMarkers = vi.fn();
+    const actions = { handleBlockDelete, handleDeleteMarkers };
+    mockBuilder({ ...actions, selection: { kind: "block", blockId: "pose-1" } });
+    const { rerender } = render(<EditorDock />);
+    resolvePanelEditorCommand("Delete", document)?.run();
+    expect(handleBlockDelete).toHaveBeenCalledOnce();
+    mockBuilder({ ...actions, selection: { kind: "markers", markerIds: ["m1", "m3"] } });
+    rerender(<EditorDock />);
+    resolvePanelEditorCommand("Delete", document)?.run();
+    expect(handleDeleteMarkers).toHaveBeenCalledWith(["m1", "m3"]);
+    expect(handleBlockDelete).toHaveBeenCalledOnce();
+    mockBuilder(actions);
+    rerender(<EditorDock />);
+    expect(resolvePanelEditorCommand("Delete", document)).toBeUndefined();
+  });
+
   it("selects an unselected block on right-click and copies it from the menu", async () => {
     mockBuilder({ handleBlockCopy, handleBlockPaste, canPasteBlock: false });
     render(<EditorDock />);
@@ -779,6 +820,8 @@ describe("timeline copy / paste", () => {
       { container: doc.body.appendChild(doc.createElement("div")) },
     );
     const workbench = within(doc.body);
+    expect(resolvePanelEditorCommand("Copy", document)).toBeUndefined();
+    expect(resolvePanelEditorCommand("Copy", doc)).toBeDefined();
     const windowShortcut = vi.fn();
     doc.defaultView!.addEventListener("keydown", windowShortcut);
     const expectProgramKeys = (button: HTMLElement) => {
@@ -792,6 +835,7 @@ describe("timeline copy / paste", () => {
       expect(handleBlockPaste).not.toHaveBeenCalled();
     };
     expectProgramKeys(workbench.getByRole("button", { name: "F1" }));
+    expect(resolvePanelEditorCommand("Copy", doc)).toBeUndefined();
     fireEvent.click(workbench.getByRole("button", { name: "编辑通道备注 开场 · F1" }));
     const dialog = workbench.getByRole("dialog", { name: "通道备注 · 开场 · F1" });
     const cancel = within(dialog).getByRole("button", { name: "取消" });

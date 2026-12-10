@@ -1,7 +1,7 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
   ArrowDown,
@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/app/components/ui/alert-dialog";
 import { Checkbox } from "@/app/components/ui/checkbox";
 import { Input } from "@/app/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
@@ -21,6 +25,9 @@ import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
 import { tryStartJog } from "../../hooks/jog-start-throttle";
+import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
+import { panel } from "@/app/panel/panel-events";
+import { useProject } from "@/app/project/use-project";
 import { preloadMotorModelConfigs } from "@/app/pages/console/hooks/motor-config";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
@@ -81,6 +88,8 @@ import { JogButton } from "./jog-button";
 type BuildDebugBarProps = {
   className?: string;
 };
+
+type MotorPanelCommand = "Enable" | "Reset" | "Check";
 
 const barBtnClass =
   "inline-flex h-10 items-center rounded-md border border-border px-2.5 text-body-sm text-foreground hover:bg-accent disabled:opacity-40 [@media(pointer:coarse)]:h-11";
@@ -542,7 +551,11 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
   const doc = useDisplayDocument();
   const display = useSessionDisplayLengthUnit();
   // 设原点、设定位移改的是电机的位置基准，要「零点与标定」
-  const canCalibrate = usePermissions().can("build.calibrate");
+  const { can } = usePermissions();
+  const canCalibrate = can("build.calibrate");
+  const plcSession = usePhysicalPlcSession();
+  const projectId = useProject().currentProject?.id;
+  const stopGeneration = useSyncExternalStore(panel.subscribeStatus, () => panel.getStatus().stopGeneration);
   const speedUnit = debugSpeedDisplayUnit(display);
   const accelUnit = debugAccelDisplayUnit(display);
   const positionUnit = debugPositionDisplayUnit(display);
@@ -573,10 +586,17 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
     selectedMotorIds,
     stop,
     isMotorOnline,
+    telemetryOf,
     displayPositionOf,
   } = useBuildDebug();
 
   const [expanded, setExpanded] = useState(false);
+  const inFlight = useRef<MotorPanelCommand | null>(null);
+  const [sendingCommand, setSendingCommand] = useState<MotorPanelCommand | null>(null);
+  const [resetRequest, setResetRequest] = useState<{
+    motorIds: number[]; session: symbol | null; projectId: typeof projectId; stopGeneration?: number;
+  } | null>(null);
+  const pendingCommand = resetRequest ? "Reset" : sendingCommand;
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<"absolute" | "relative">("absolute");
   const [targetValue, setTargetValue] = useState("0");
@@ -614,6 +634,19 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
   const onlineMotorKey = [...onlineMotorIds].sort((a, b) => a - b).join(",");
   const opsDisabled = !primaryMotorId || !primaryOnline;
   const batchDisabled = batchIds.length === 0;
+  const canReset = can("build.debug") && !batchDisabled;
+  const matchesResetTargets = (generation: number | undefined) => !!resetRequest && canReset &&
+    resetRequest.session === plcSession && resetRequest.projectId === projectId && resetRequest.stopGeneration === generation &&
+    resetRequest.motorIds.length === batchIds.length &&
+    resetRequest.motorIds.every((id) => selectedMotorIds.has(id) && isMotorOnline(id));
+  const resetTargetsCurrent = matchesResetTargets(stopGeneration);
+  useEffect(() => {
+    if (resetRequest && !resetTargetsCurrent) setResetRequest(null);
+  }, [resetRequest, resetTargetsCurrent]);
+  const motorStates = expanded ? batchIds.map(telemetryOf) : [];
+  const hasMotorAlarm = motorStates.some(({ status, values }) => status === "error" || Boolean(values.driveAlarmCode));
+  const motorsPowered = motorStates.length > 0 &&
+    motorStates.every(({ status }) => status === "idle" || status === "moving");
   const setPositionTargetIds =
     batchIds.length > 0
       ? batchIds
@@ -892,18 +925,28 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
     }
   };
 
-  const handleResetAlarm = async () => {
-    if (batchIds.length === 0) return;
-    const ok = await window.toolAPI.confirm({
-      title: "报警复位",
-      message: `对 ${batchIds.length} 台电机执行报警复位？`,
-    });
-    if (!ok) return;
+  const runMotorCommand = async (command: MotorPanelCommand, action: () => Promise<void>) => {
+    if (inFlight.current) return;
+    inFlight.current = command;
+    setSendingCommand(command);
     try {
-      await applyResetAlarmMotor(batchIds);
-    } catch {
-      // silent
+      await action();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "电机操作失败");
+    } finally {
+      inFlight.current = null;
+      setSendingCommand(null);
     }
+  };
+
+  const requestResetAlarm = () => {
+    if (canReset && !inFlight.current) {
+      setResetRequest({ motorIds: batchIds, session: plcSession, projectId, stopGeneration: panel.getStatus().stopGeneration });
+    }
+  };
+  const confirmResetAlarm = () => {
+    if (!resetRequest || !matchesResetTargets(panel.getStatus().stopGeneration)) return;
+    void runMotorCommand("Reset", () => applyResetAlarmMotor(resetRequest.motorIds));
   };
 
   const handleClearAlarm = async () => {
@@ -924,23 +967,15 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
     }
   };
 
-  const handleEnable = async (enabled: boolean) => {
-    if (batchIds.length === 0) return;
-    try {
-      await applyEnableMotor(batchIds, enabled);
-    } catch {
-      // silent
-    }
-  };
+  const handleEnable = (enabled: boolean) => runMotorCommand("Enable", async () => {
+    if (batchIds.length > 0) await applyEnableMotor(batchIds, enabled);
+  });
 
-  const handleCommTest = async () => {
+  const handleCommTest = () => runMotorCommand("Check", async () => {
     if (!primaryMotorId || !primaryOnline) return;
-    try {
-      await applyCommTestMotor([primaryMotorId]);
-    } catch {
-      // silent
-    }
-  };
+    await applyCommTestMotor([primaryMotorId]);
+    toast.success("通讯检测指令已应答");
+  });
 
   const handleEStop = async () => {
     if (batchDisabled && opsDisabled) return;
@@ -954,7 +989,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
   };
 
   return (
-    <div className={cn("flex shrink-0 flex-col gap-2 px-3 py-2", className)}>
+    <div data-panel-command-scope className={cn("flex shrink-0 flex-col gap-2 px-3 py-2", className)}>
       {/* Row1：高频 */}
       <div className="flex min-h-10 flex-wrap items-center gap-2">
         <MotionParamsPopover
@@ -1280,9 +1315,11 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
 
             <button
               data-guide="console-real-axis-reset"
+              data-panel-command="Reset"
+              data-panel-state={pendingCommand === "Reset" ? "pending" : hasMotorAlarm ? "warning" : undefined}
               type="button"
-              disabled={batchDisabled}
-              onClick={() => void handleResetAlarm()}
+              disabled={!canReset || pendingCommand !== null}
+              onClick={requestResetAlarm}
               className={barBtnClass}
             >
               复位
@@ -1306,8 +1343,10 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
             </button>
             <button
               data-guide="console-real-axis-enable"
+              data-panel-command="Enable"
+              data-panel-state={pendingCommand === "Enable" ? "pending" : motorsPowered ? "active" : undefined}
               type="button"
-              disabled={batchDisabled}
+              disabled={batchDisabled || pendingCommand !== null}
               onClick={() => void handleEnable(true)}
               className={barBtnClass}
             >
@@ -1316,7 +1355,7 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
             <button
               data-guide="console-real-axis-disable"
               type="button"
-              disabled={batchDisabled}
+              disabled={batchDisabled || pendingCommand !== null}
               onClick={() => void handleEnable(false)}
               className={barBtnClass}
             >
@@ -1324,7 +1363,9 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
             </button>
             <button
               type="button"
-              disabled={opsDisabled}
+              data-panel-command="Check"
+              data-panel-state={pendingCommand === "Check" ? "pending" : undefined}
+              disabled={opsDisabled || pendingCommand !== null}
               onClick={() => void handleCommTest()}
               className={barBtnClass}
             >
@@ -1350,6 +1391,18 @@ export const BuildDebugBar = ({ className }: BuildDebugBarProps) => {
           ) : null}
         </>
       ) : null}
+      <AlertDialog open={resetTargetsCurrent} onOpenChange={(open) => { if (!open) setResetRequest(null); }}>
+        <AlertDialogContent data-panel-pending-command="Reset" className="bg-card">
+          <AlertDialogHeader>
+            <AlertDialogTitle>报警复位</AlertDialogTitle>
+            <AlertDialogDescription>对 {resetRequest?.motorIds.length} 台电机执行报警复位？</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={!resetTargetsCurrent} onClick={confirmResetAlarm}>确定</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

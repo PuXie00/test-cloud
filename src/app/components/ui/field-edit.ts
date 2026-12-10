@@ -39,13 +39,37 @@ export const selectAllText = (input: HTMLInputElement) => {
  * 像用户亲手改值一样写入：走原生 setter 再派发 input 事件，
  * React onChange、react-hook-form register、ProjectEditBoundary 的 change 捕获都能收到。
  */
-export const setInputValueAsUser = (input: HTMLInputElement, value: string) => {
+export const setInputValueAsUser = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   const win = input.ownerDocument.defaultView ?? window;
-  const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set;
+  const prototype = input instanceof win.HTMLTextAreaElement ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) return;
   setter.call(input, value);
   input.dispatchEvent(new win.Event("input", { bubbles: true }));
 };
+
+export function allowsDecimal(field: HTMLInputElement): boolean {
+  if (field.dataset.numericPrecision !== undefined) return Number(field.dataset.numericPrecision) > 0;
+  if (field.type === "number") {
+    return field.step === "any" || [field.step, field.min].some(value => !Number.isInteger(Number(value)));
+  }
+  return field.inputMode === "decimal";
+}
+
+/** Chromium 的原生 number 编辑器保管选区与未完成的草稿（如 "1."、"-"）。 */
+export function editNativeNumber(
+  field: HTMLInputElement, command: "insertText" | "delete" | "forwardDelete" | "toggleSign", text = "",
+): void {
+  const doc = field.ownerDocument;
+  if (command === "toggleSign") {
+    field.select();
+    const value = doc.getSelection()?.toString() || field.value;
+    text = value.startsWith("-") ? value.slice(1) : "-" + value;
+    command = text ? "insertText" : "delete";
+  }
+  if (command === "insertText") doc.execCommand(command, false, text);
+  else doc.execCommand(command);
+}
 
 export type FieldEditOptions = {
   /** 获得焦点时全选，默认开 */

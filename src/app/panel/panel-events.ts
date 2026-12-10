@@ -69,6 +69,7 @@ export class PanelEvents {
   }
   isHardwareEnabled() { return this.status.state !== 'disabled' }
   isKeyLocked() { return this.keyLocked }
+  isDiagnostic() { return this.diagnostic }
 
   private emit<K extends keyof Details>(type: K, detail: Details[K]) {
     this.target.dispatchEvent(new CustomEvent(type, { detail }))

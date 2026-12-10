@@ -23,6 +23,7 @@ import { poseFromControlSnapshot } from "./pose-from-control-snapshot";
 import { unionDimensions } from "./shared-dimensions";
 import { resolveManualControlAvailability } from "./manual-control-availability";
 import { resolveObjectStatusLabel } from "../../monitor-grid/object-status-badge";
+import { isCoupledModelStatus } from "../../monitor-grid/monitor-status";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -184,7 +185,7 @@ export const ManualControlPanel = ({
   };
 
   return (
-    <div className="custom-scrollbar h-full overflow-y-auto bg-card-muted">
+    <div data-panel-command-scope className="custom-scrollbar h-full overflow-y-auto bg-card-muted">
       {liveLabel ? (
         <div className="px-3 pt-3">
           <div
@@ -198,14 +199,20 @@ export const ManualControlPanel = ({
         </div>
       ) : null}
       <StatusControlBar
+        key={`${currentProject?.id}/${selectedIds.join(",")}/${deviceIds.join(",")}`}
         objectLabel={objectLabel}
         objectSummary={objectSummary}
         batchNames={snapshots.map((snapshot) => snapshot.descriptor.name)}
         status={statusLabels.join(" / ")}
         objectStatus={statusKeys.length === 1 ? (statusKeys[0] ?? "offline") : "offline"}
         notice={primary || previewing ? availability.notice : null}
-        allowed={availability.allowed}
+        allowed={operation => availability.allowed(operation) &&
+          (selectedIds.length === snapshots.length || !["couple", "enable", "reset"].includes(operation))}
         coupleBusy={couple.busy}
+        coupling={snapshots.some((snapshot) => snapshot.live && snapshot.modelStatus === 3)}
+        coupled={snapshots.length > 0 && snapshots.length === selectedIds.length &&
+          snapshots.every((snapshot) => snapshot.live && isCoupledModelStatus(snapshot.modelStatus))}
+        hasAlarm={snapshots.some((snapshot) => snapshot.live && snapshot.descriptor.status === "alarm")}
         onCoupleChoice={handleCoupleChoice}
         onEnableChoice={handleEnableChoice}
         onReset={handleReset}
@@ -241,7 +248,7 @@ export const ManualControlPanel = ({
         />
       )}
       <AlertDialog open={couple.phase === "solving"}>
-        <AlertDialogContent className="bg-card">
+        <AlertDialogContent className="bg-card" data-panel-pending-command="Couple" data-panel-escape-disabled>
           <AlertDialogHeader>
             <AlertDialogTitle>正在计算耦合姿态…</AlertDialogTitle>
             <AlertDialogDescription>请等待反解完成，不要重复点击。</AlertDialogDescription>

@@ -28,6 +28,7 @@ export const QuickActions = ({
           <button
             type="button"
             disabled={!canSave}
+            data-panel-command="Record"
             onClick={onSave}
             className="inline-flex h-10 flex-1 items-center justify-center gap-1 rounded-sm bg-foreground text-background hover:bg-foreground/80 disabled:pointer-events-none disabled:opacity-40"
           >

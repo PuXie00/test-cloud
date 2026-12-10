@@ -7,7 +7,7 @@ import { programKeyEvents } from "../program-panel/program-key-events";
 export const ActionWorkspace = () => (
   <div className="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,23.5fr)_minmax(0,54.5fr)_minmax(0,22fr)] grid-rows-[minmax(0,55fr)_minmax(0,45fr)] gap-1">
     <ContentLibraryPanel className="min-h-0 min-w-0" />
-    <section aria-label="节目列表" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg bg-card"
+    <section aria-label="节目列表" data-panel-edit-scope data-panel-command-scope className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg bg-card"
       onKeyDownCapture={(event) => programKeyEvents.add(event.nativeEvent)}>
       <AuthoringProgramPanel title="节目列表" />
     </section>

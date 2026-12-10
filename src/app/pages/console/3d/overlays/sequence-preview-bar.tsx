@@ -3,6 +3,7 @@ import { Pause, Play, RotateCcw, X } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { targetWindow } from "@/app/display/target-window";
 import { useDisplayDocument } from "@/app/display/display-document";
+import { panelOverlaySelector } from "@/app/panel/panel-focus";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { PREVIEW_MULTIPLIERS } from "../../hooks/sequence-preview-context";
 import { formatExecTime } from "../../hooks/sequence-run-status";
@@ -18,7 +19,7 @@ const stopPointer = (event: ReactPointerEvent) => {
 const isEditableTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof targetWindow(target).HTMLElement)) return false;
   const tagName = target.tagName;
-  return tagName === "INPUT" || tagName === "TEXTAREA" || target.isContentEditable;
+  return tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT" || target.isContentEditable;
 };
 
 const PreviewSegments = ({ timeline }: { timeline: PreviewTimeline }) => {
@@ -58,7 +59,9 @@ export const SequencePreviewBar = () => {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
+      const target = event.target;
+      if (target instanceof targetWindow(target).Element && target.closest(panelOverlaySelector)) return;
 
       if (event.key === " " || event.code === "Space") {
         event.preventDefault();
@@ -167,6 +170,7 @@ export const SequencePreviewBar = () => {
       <button
         type="button"
         aria-label="退出预览"
+        data-panel-command="Escape"
         className="inline-flex h-7 w-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent"
         onClick={() => stopPreview()}
       >

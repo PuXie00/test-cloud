@@ -86,6 +86,49 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+describe("手动控制实体按键灯", () => {
+  it("使能待确认时更换目标或丢失遥测，会关闭旧确认框", () => {
+    const { rerender } = renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "使能" }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    hookState.selectedIds = [2];
+    hookState.snapshots.set(2, snapshot(2, "升降灯架-02"));
+    rerender(<ManualControlPanel />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "使能" }));
+    hookState.snapshots.set(2, { descriptor: { ...snapshot(2, "升降灯架-02").descriptor, status: "offline" } });
+    rerender(<ManualControlPanel />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect((screen.getByRole("button", { name: "使能" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("多选时等待全部物体耦合，遥测告警提示复位，切换物体后重新计算", () => {
+    const first = { ...snapshot(1, "升降灯架-01"), live: true, modelStatus: 16 };
+    const second = { ...snapshot(2, "升降灯架-02"), live: true, modelStatus: 2 };
+    hookState.selectedIds = [1, 2];
+    hookState.snapshots = new Map([[1, first], [2, second]]);
+    const { rerender, container } = renderPanel();
+    const lamp = (command: string) => container.querySelector<HTMLButtonElement>(`[data-panel-command="${command}"]`)?.dataset.panelState;
+    expect(lamp("Couple")).toBeUndefined();
+
+    hookState.snapshots.set(2, { ...second, modelStatus: 3 });
+    rerender(<ManualControlPanel />);
+    expect(lamp("Couple")).toBe("pending");
+    hookState.snapshots.set(2, { ...second, modelStatus: 16 });
+    rerender(<ManualControlPanel />);
+    expect(lamp("Couple")).toBe("active");
+
+    hookState.snapshots.set(2, { ...second, modelStatus: 170, descriptor: { ...second.descriptor, status: "alarm" } });
+    rerender(<ManualControlPanel />);
+    expect(lamp("Couple")).toBeUndefined();
+    expect(lamp("Reset")).toBe("warning");
+    hookState.selectedIds = [1];
+    rerender(<ManualControlPanel />);
+    expect(lamp("Couple")).toBe("active");
+    expect(lamp("Reset")).toBeUndefined();
+  });
+});
+
 describe("ManualControlPanel 预览中", () => {
   it("没有预览时可以操作，也没有预览提示", () => {
     renderPanel();

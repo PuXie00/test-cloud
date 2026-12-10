@@ -90,7 +90,9 @@ describe("SequencePreviewBar", () => {
 
   it("clicking close calls stopPreview", () => {
     render(<SequencePreviewBar />);
-    fireEvent.click(screen.getByRole("button", { name: "退出预览" }));
+    const close = screen.getByRole("button", { name: "退出预览" });
+    expect(close.dataset.panelCommand).toBe("Escape");
+    fireEvent.click(close);
     expect(stopPreview).toHaveBeenCalledTimes(1);
   });
 
@@ -98,6 +100,13 @@ describe("SequencePreviewBar", () => {
     render(<SequencePreviewBar />);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(stopPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Escape to the focused dialog or field before exiting preview", () => {
+    render(<><SequencePreviewBar /><div role="dialog"><button type="button">取消</button></div><input aria-label="备注" /></>);
+    fireEvent.keyDown(screen.getByRole("button", { name: "取消" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "备注" }), { key: "Escape" });
+    expect(stopPreview).not.toHaveBeenCalled();
   });
 
   it("marks the transition segment and switches to program time after it", () => {

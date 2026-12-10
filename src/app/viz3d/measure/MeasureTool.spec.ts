@@ -56,6 +56,15 @@ describe("MeasureTool", () => {
     expect(state.selectedId).toBe(state.rulers[0]!.id);
   });
 
+  it("reports when a drag can be cancelled before the first movement", () => {
+    const { tool, onChange } = createTool();
+    down(tool, 0, 0);
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(tool.isDragging()).toBe(true);
+    expect(tool.cancelDrag()).toBe(true);
+    expect(tool.isDragging()).toBe(false);
+  });
+
   it("does not create a ruler for a click, and a click on empty space deselects", () => {
     drawRuler(tool, [0, 0], [300, 0]);
     down(tool, 100, 300);

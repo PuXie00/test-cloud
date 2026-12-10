@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
+import { allowsDecimal } from "@/app/components/ui/field-edit";
 import { Delete } from "lucide-react";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { editNumberPadField } from "./panel-number-pad-edit";
@@ -13,14 +14,6 @@ type NumberPadTarget = { field: HTMLInputElement; decimal: boolean; signed: bool
 function getActiveField(doc: Document) {
   const input = doc.activeElement;
   return input?.matches(numericField) && !input.closest(unavailable) ? input as HTMLInputElement : null;
-}
-
-function allowsDecimal(field: HTMLInputElement) {
-  if (field.dataset.numericPrecision !== undefined) return Number(field.dataset.numericPrecision) > 0;
-  if (field.type === "number") {
-    return field.step === "any" || [field.step, field.min].some(value => !Number.isInteger(Number(value)));
-  }
-  return field.inputMode === "decimal";
 }
 
 function keepFieldFocused(event: PointerEvent | MouseEvent) {

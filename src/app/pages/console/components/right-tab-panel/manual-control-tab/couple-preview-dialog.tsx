@@ -47,7 +47,7 @@ export const CouplePreviewDialog = ({
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onCancel(); }}>
       {/* 高度限制在窗口内：标题、底部按钮固定，只有对照表滚动（一次耦合很多轴时确认按钮也一直可见） */}
-      <DialogContent className="flex max-h-[min(640px,calc(100vh-2rem))] max-w-3xl flex-col gap-0 overflow-hidden border-0 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
+      <DialogContent data-panel-pending-command="Couple" className="flex max-h-[min(640px,calc(100vh-2rem))] max-w-3xl flex-col gap-0 overflow-hidden border-0 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
         <DialogHeader className="shrink-0 bg-muted px-4 py-3 text-left">
           <DialogTitle className="text-heading-md">耦合对照</DialogTitle>
           <DialogDescription className="text-body-sm text-muted-foreground">

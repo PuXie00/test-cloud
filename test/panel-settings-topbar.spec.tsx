@@ -17,7 +17,7 @@ vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('@/app/license/use-license', () => ({ useLicense: () => ({ state: { info: null } }) }))
 vi.mock('@/app/project/use-project', () => ({ useProject: () => ({}) }))
 vi.mock('@/app/pages/console/hooks/use-project-store', () => ({ useProjectStore: () => ({ plcs: [] }) }))
-vi.mock('@/app/pages/console/hooks/use-program', () => ({ useProgram: () => ({ program: { name: '' } }) }))
+vi.mock('@/app/pages/console/hooks/use-program', () => ({ useProgram: () => ({ program: { name: '', chapters: [] } }) }))
 vi.mock('@/app/pages/console/hooks/use-console-nav', () => ({ useConsoleNav: () => ({ activeNav: 'control' }) }))
 vi.mock('@/app/pages/console/hooks/go-ready-provider', () => ({
   useGoReady: () => ({ state: { phase: 'idle', entries: [] }, plan: {} }),
@@ -71,6 +71,24 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 afterAll(() => { delete window.panelApi; vi.unstubAllGlobals() })
+
+it('keeps Show pending until the operator decides and lets Return cancel the actual dialog', async () => {
+  status('online')
+  render(<TopBar onStop={vi.fn()} />)
+  const press = (control: string) => act(() => {
+    receiveInput({ type: 'keydown', control, value: 1, ...scope })
+    receiveInput({ type: 'keyup', control, value: 0, ...scope })
+  })
+  press('Show')
+  expect(screen.getByRole('alertdialog', { name: '进入演出模式' })).toBeTruthy()
+  press('Enter')
+  expect(screen.getByRole('alertdialog', { name: '进入演出模式' })).toBeTruthy()
+  await act(async () => {})
+  const lights = vi.mocked(window.panelApi!.setLights).mock.lastCall?.[0]
+  expect(lights).toContainEqual({ control: 'Show', rgb: [255, 160, 35] })
+  press('Escape')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
 
 it('uses the confirmed hardware switch for the toolbar, settings category and physical Info shortcut', () => {
   render(<TopBar onStop={vi.fn()} />)

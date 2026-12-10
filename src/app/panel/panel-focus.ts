@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
 import { useConsoleDisplays } from '@/app/display/console-displays'
 
-const modalSelector = ['dialog', 'alertdialog', 'menu']
-  .map(role => `[role="${role}"]:not([hidden]):not([data-state="closed"])`).join(',')
+// The action library is a permanent listbox. Only popup lists take over the console.
+export const panelOverlaySelector = '[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="select-content"]'
 const editingSelector = 'input:not([type="range"]), textarea, select, [contenteditable="true"]'
 
 /** Only the main window and its own display portals may receive physical controls. */
@@ -19,12 +19,20 @@ export function readPanelFocus(windows: readonly Window[]) {
   const activeElement = document?.activeElement ?? null
   // A dialog on an unfocused display still owns the console. Keypad input is
   // allowed inside the active dialog, never in a field behind it.
-  const modals = documents.flatMap(doc => Array.from(doc.querySelectorAll(modalSelector)))
-    .filter(modal => !modal.closest('[hidden], [aria-hidden="true"], [inert]'))
+  const modals = documents.flatMap(doc => Array.from(doc.querySelectorAll(panelOverlaySelector)))
+    .filter(modal => !modal.closest('[hidden], [aria-hidden="true"], [inert], [data-state="closed"]'))
+  const localModal = modals.filter(modal => modal.ownerDocument === document).at(-1)
+  const ownsEscape = modals.every(modal => modal.ownerDocument === document) &&
+    !localModal?.hasAttribute('data-panel-escape-disabled')
   return {
     document,
     activeElement,
     hasModal: modals.length > 0,
+    pendingCommands: modals.map(modal => modal.getAttribute('data-panel-pending-command')).filter(Boolean),
+    onlySettingsOpen: modals.length > 0 && modals.every(modal => modal.hasAttribute('data-system-settings')),
+    escapeTarget: ownsEscape
+      ? localModal && !localModal.contains(activeElement) ? localModal : activeElement
+      : null,
     editing: !!activeElement?.closest(editingSelector),
     canEditField: !!activeElement && !activeElement.closest('[hidden], [aria-hidden="true"], [inert]') &&
       modals.every(modal => modal.contains(activeElement)),
@@ -37,11 +45,13 @@ export function subscribePanelFocus(windows: readonly Window[], listener: () => 
     view.addEventListener('focus', listener)
     view.addEventListener('blur', listener)
     doc.addEventListener('focusin', listener)
+    doc.addEventListener('focusout', listener)
     doc.addEventListener('visibilitychange', listener)
     return () => {
       view.removeEventListener('focus', listener)
       view.removeEventListener('blur', listener)
       doc.removeEventListener('focusin', listener)
+      doc.removeEventListener('focusout', listener)
       doc.removeEventListener('visibilitychange', listener)
     }
   })

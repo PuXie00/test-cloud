@@ -1,21 +1,6 @@
-import { setInputValueAsUser } from "@/app/components/ui/field-edit";
+import { editNativeNumber, setInputValueAsUser } from "@/app/components/ui/field-edit";
 
 const toggleSign = (value: string) => value.startsWith("-") ? value.slice(1) : "-" + value;
-
-/** Chromium 的原生 number 编辑器持有实际选区和尚未完成的草稿（如 "1."、"-"），其 value 无法还原这些内容。 */
-const editNativeNumber = (field: HTMLInputElement, key: string, changeSign: boolean) => {
-  const doc = field.ownerDocument;
-  let insertion = key;
-  if (changeSign) {
-    field.select();
-    insertion = toggleSign(doc.getSelection()?.toString() || field.value);
-  }
-  if (key === "⌫" || insertion === "") {
-    doc.execCommand("delete");
-  } else {
-    doc.execCommand("insertText", false, insertion);
-  }
-};
 
 export function editNumberPadField(field: HTMLInputElement, key: string): void {
   if (field.ownerDocument.activeElement !== field || field.readOnly || field.matches(":disabled")) return;
@@ -26,7 +11,7 @@ export function editNumberPadField(field: HTMLInputElement, key: string): void {
   const changeSign = key === "±" || key === "−";
   if (!changeSign && key !== "⌫" && !/^[0-9.]$/.test(key)) return;
   if (field.type === "number") {
-    editNativeNumber(field, key, changeSign);
+    editNativeNumber(field, changeSign ? "toggleSign" : key === "⌫" ? "delete" : "insertText", key);
     return;
   }
 

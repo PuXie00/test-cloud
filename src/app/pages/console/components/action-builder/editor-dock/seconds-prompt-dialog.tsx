@@ -63,6 +63,7 @@ function SecondsForm({ prompt, onClose }: { prompt: SecondsPrompt; onClose: () =
           aria-invalid={!valid}
           type="text"
           inputMode="decimal"
+          min={prompt.min}
           value={draft}
           autoFocus
           onChange={(event) => {

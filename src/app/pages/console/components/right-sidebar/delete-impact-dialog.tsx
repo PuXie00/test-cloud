@@ -51,6 +51,7 @@ export const DeleteImpactDialog = ({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
         data-guide="console-deletion-dialog"
+        data-panel-pending-command="Delete"
         className="bg-card"
       >
         <AlertDialogHeader>

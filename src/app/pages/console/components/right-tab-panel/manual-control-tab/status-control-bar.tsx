@@ -34,6 +34,9 @@ type StatusControlBarProps = {
   notice?: string | null;
   allowed: (operation: ManualOperation) => boolean;
   coupleBusy?: boolean;
+  coupling?: boolean;
+  coupled?: boolean;
+  hasAlarm?: boolean;
   onCoupleChoice?: (coupleFlag: 0 | 1) => void;
   onEnableChoice?: (enableFlag: 0 | 1) => void;
   onReset?: () => void;
@@ -45,10 +48,11 @@ const MAIN_ACTIONS: {
   id: Extract<MainActionId, ManualOperation>;
   label: string;
   tone: "primary" | "show" | "warning" | "default";
+  panelCommand?: "Couple" | "Enable" | "Reset";
 }[] = [
-  { id: "couple", label: "耦合", tone: "primary" },
-  { id: "enable", label: "使能", tone: "primary" },
-  { id: "reset", label: "复位", tone: "warning" },
+  { id: "couple", label: "耦合", tone: "primary", panelCommand: "Couple" },
+  { id: "enable", label: "使能", tone: "primary", panelCommand: "Enable" },
+  { id: "reset", label: "复位", tone: "warning", panelCommand: "Reset" },
   { id: "stop", label: "停止", tone: "default" },
   { id: "home", label: "回原", tone: "default" },
 ];
@@ -114,6 +118,9 @@ export const StatusControlBar = ({
   notice = null,
   allowed,
   coupleBusy = false,
+  coupling = false,
+  coupled = false,
+  hasAlarm = false,
   onCoupleChoice,
   onEnableChoice,
   onReset,
@@ -123,6 +130,15 @@ export const StatusControlBar = ({
   const [pending, setPending] = useState<MainActionId | null>(null);
   const { can } = usePermissions();
   const visibleActions = MAIN_ACTIONS.filter((action) => can(ACTION_PERMISSION[action.id]));
+  if (pending && !visibleActions.some(action => action.id === pending && allowed(action.id))) {
+    setPending(null);
+  }
+  const panelState = (id: MainActionId) => {
+    if (id === pending || (id === "couple" && (coupling || coupleBusy))) return "pending";
+    if (id === "reset" && hasAlarm) return "warning";
+    if (id === "couple" && coupled) return "active";
+    return undefined;
+  };
 
   const handleOpenChange = (open: boolean) => {
     if (!open) setPending(null);
@@ -192,6 +208,8 @@ export const StatusControlBar = ({
               <button
                 key={action.id}
                 type="button"
+                data-panel-command={action.panelCommand}
+                data-panel-state={action.panelCommand && panelState(action.id)}
                 data-guide={
                   action.id === "enable"
                     ? "console-controlled-object-enable"
@@ -225,6 +243,7 @@ export const StatusControlBar = ({
         <AlertDialogContent
           className="bg-card"
           data-guide="console-controlled-object-action-dialog"
+          data-panel-pending-command={visibleActions.find((action) => action.id === pending)?.panelCommand}
         >
           <AlertDialogHeader>
             <AlertDialogTitle>

@@ -16,6 +16,7 @@ const context = vi.hoisted(() => ({
 const events = new EventTarget()
 vi.mock('../src/app/panel/panel-events', () => ({panel:{
   getStatus:()=>context.status, subscribeStatus:()=>()=>{}, setLights:vi.fn(), setSelectInputFocused:vi.fn(),
+  isKeyLocked:()=>!!context.status.keyLocked, isDiagnostic:()=>false,
   addEventListener:(type:string,fn:EventListener)=>events.addEventListener(type,fn),
   removeEventListener:(type:string,fn:EventListener)=>events.removeEventListener(type,fn),
 }}))
@@ -35,6 +36,9 @@ vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePhysicalPlcSes
 vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({switchUserOpen:context.switchUser})}))
 
 const key = (control:string) => act(()=>{ events.dispatchEvent(new CustomEvent('keydown',{ detail:{control, type:'keydown',value:1,session:1,consoleId:'desk'} })) })
+const release = (control: string) => act(() => { events.dispatchEvent(new CustomEvent('keyup', { detail: { control } })) })
+const lamp = (control: string) => vi.mocked(panel.setLights).mock.calls.flatMap(([lights]) => lights)
+  .filter(light => light.control === control).at(-1)?.rgb
 const props = {
   onStop:vi.fn(),onUndo:vi.fn(),onRedo:vi.fn(),onShow:vi.fn(),onSave:vi.fn(),
   onOpenCalibration:vi.fn(),calibrationOpen:false,canUndo:true,canRedo:true,canSave:true,
@@ -102,6 +106,101 @@ it('lights the lock indicator while the physical key switch blocks ordinary cont
   ]))
 })
 
+it('follows the available action, held edge, telemetry and confirmation dialog with the same physical lamp', async () => {
+  const run = vi.fn()
+  const view = render(<>
+    <ConsolePanelControls {...props} />
+    <div role="listbox" aria-label="动作序列库列表" />
+    <button data-panel-command="Couple" onClick={run}>耦合</button>
+  </>)
+  const button = screen.getByRole('button', { name: '耦合' })
+  expect(lamp('Couple')).toEqual([35,105,125])
+  key('Couple')
+  expect(run).toHaveBeenCalledOnce()
+  expect(lamp('Couple')).toEqual([205,245,255])
+  release('Couple')
+  await act(async () => { button.dataset.panelState = 'active' })
+  expect(lamp('Couple')).toEqual([76,214,251])
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'alertdialog')
+  dialog.dataset.panelPendingCommand = 'Couple'
+  await act(async () => { document.body.append(dialog) })
+  expect(lamp('Couple')).toEqual([255,160,35])
+  expect(lamp('NextPage')).toEqual([0,0,0])
+  expect(lamp('Escape')).toEqual([35,105,125])
+  await act(async () => { dialog.dataset.panelEscapeDisabled = '' })
+  expect(lamp('Escape')).toEqual([0,0,0])
+  key('Couple')
+  key('Go')
+  expect(run).toHaveBeenCalledOnce()
+  expect(context.go).not.toHaveBeenCalled()
+  await act(async () => { dialog.remove(); button.setAttribute('disabled', '') })
+  expect(lamp('Couple')).toEqual([0,0,0])
+  key('Couple')
+  expect(run).toHaveBeenCalledOnce()
+  view.unmount()
+})
+
+it('blocks drive commands while waiting for a total stop and keeps the editing keys available', () => {
+  const enable = vi.fn()
+  context.status.stopBlocked = true
+  render(<><ConsolePanelControls {...props} saving />
+    <button data-panel-command="Enable" onClick={enable}>使能</button></>)
+  key('Enable'); key('Save'); key('Undo')
+  expect(enable).not.toHaveBeenCalled()
+  expect(props.onSave).not.toHaveBeenCalled()
+  expect(props.onUndo).toHaveBeenCalledOnce()
+  expect(lamp('Enable')).toEqual([0,0,0])
+  expect(lamp('Save')).toEqual([255,160,35])
+  expect(lamp('StopAll')).toEqual([255,160,35])
+})
+
+it('resolves identical drive buttons by the focused display and never guesses between remote selections', () => {
+  const displays = [0, 1].map(() => document.body.appendChild(document.createElement('iframe')).contentWindow!)
+  const [workspace, lower] = displays
+  context.views = { workspace: { view: workspace }, panel: { view: lower } }
+  let focused: Window = window
+  for (const view of [window, ...displays]) vi.spyOn(view.document, 'hasFocus').mockImplementation(() => view === focused)
+  const buttons = displays.map(view => {
+    const button = view.document.body.appendChild(view.document.createElement('button'))
+    button.dataset.panelCommand = 'Enable'
+    button.onclick = vi.fn()
+    return button
+  })
+  render(<ConsolePanelControls {...props} />)
+  key('Enable')
+  expect(lamp('Enable')).toEqual([0,0,0])
+  buttons[1].hidden = true
+  key('Enable')
+  expect(buttons[0].onclick).not.toHaveBeenCalled()
+  buttons[1].hidden = false
+  focused = lower
+  buttons[1].disabled = true
+  key('Enable')
+  expect(buttons[0].onclick).not.toHaveBeenCalled()
+  expect(buttons[1].onclick).not.toHaveBeenCalled()
+  buttons[1].disabled = false
+  key('Enable')
+  expect(buttons[1].onclick).toHaveBeenCalledOnce()
+})
+
+it('keeps Return inside the overlay and reserves P/R/Y and Talk for calibration', () => {
+  const cancel = vi.fn()
+  const background = vi.fn()
+  render(<><ConsolePanelControls {...props} />
+    <input aria-label="后台字段" onKeyDown={background} />
+    <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') cancel() }} /></>)
+  screen.getByRole('textbox').focus()
+  key('Escape')
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(background).not.toHaveBeenCalled()
+  for (const control of ['V1Enable','V2Enable','V3Enable','V1Stop','V2Home','V2Stop','V3Home','V3Stop','Talk']) {
+    key(control)
+    expect(lamp(control)).toBeUndefined()
+  }
+  expect(context.go).not.toHaveBeenCalled()
+})
+
 it('routes manual GO only with a visible target and never alongside a selected programme slot', async () => {
   render(<ConsolePanelControls {...props} />)
   expect(screen.getByText(/执行目标/)).toBeTruthy()
@@ -119,9 +218,9 @@ it('restores the prepared manual GO lamp when the settings dialog closes without
   settings.setAttribute('role', 'dialog')
   document.body.append(settings)
   render(<ConsolePanelControls {...props} />)
-  expect(panel.setLights).toHaveBeenLastCalledWith([{control:'Go', rgb:[0,0,0]}])
+  expect(lamp('Go')).toEqual([0,0,0])
   await act(async () => { settings.remove() })
-  expect(panel.setLights).toHaveBeenLastCalledWith([{control:'Go', rgb:[205,245,255]}])
+  expect(lamp('Go')).toEqual([205,245,255])
 })
 
 it('respects operator permissions and a login overlay, while keeping StopAll available', () => {
@@ -180,6 +279,7 @@ it('routes the keypad and GO through the focused display and honors dialogs anyw
   expect(props.onOpenCalibration).toHaveBeenCalledOnce()
   const menu = document.body.appendChild(document.createElement('div'))
   menu.setAttribute('role', 'listbox')
+  menu.dataset.slot = 'select-content'
   key('Info')
   expect(props.onOpenCalibration).toHaveBeenCalledOnce()
   menu.remove()

@@ -88,3 +88,46 @@ describe("StatusControlBar 停止", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 });
+
+describe("受控物体实体功能键", () => {
+  it("耦合和使能保留方向选择，复位保留二次确认，灯态跟随当前选择", () => {
+    const onCoupleChoice = vi.fn();
+    const onEnableChoice = vi.fn();
+    const onReset = vi.fn();
+    const { container } = renderBar({ coupled: true, hasAlarm: true, onCoupleChoice, onEnableChoice, onReset });
+    const button = (command: string) => container.querySelector<HTMLButtonElement>(`[data-panel-command="${command}"]`)!;
+    expect(button("Couple").dataset.panelState).toBe("active");
+    expect(button("Reset").dataset.panelState).toBe("warning");
+    expect(button("Enable").dataset.panelState).toBeUndefined();
+
+    fireEvent.click(button("Couple"));
+    expect(onCoupleChoice).not.toHaveBeenCalled();
+    expect(button("Couple").dataset.panelState).toBe("pending");
+    expect(screen.getByRole("alertdialog").dataset.panelPendingCommand).toBe("Couple");
+    fireEvent.click(screen.getByRole("button", { name: "解耦" }));
+    expect(onCoupleChoice).toHaveBeenCalledWith(0);
+
+    fireEvent.click(button("Enable"));
+    expect(onEnableChoice).not.toHaveBeenCalled();
+    expect(button("Enable").dataset.panelState).toBe("pending");
+    fireEvent.click(screen.getByRole("button", { name: "断能" }));
+    expect(onEnableChoice).toHaveBeenCalledWith(0);
+
+    fireEvent.click(button("Reset"));
+    expect(onReset).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认复位" }));
+    expect(onReset).toHaveBeenCalledOnce();
+    expect(button("Reset").dataset.panelState).toBe("warning");
+  });
+
+  it("禁用时实体入口和屏幕按钮共享门禁", () => {
+    const { container } = renderBar({ allowed: () => false });
+    const commands = container.querySelectorAll<HTMLButtonElement>("[data-panel-command]");
+    expect(commands.length).toBe(3);
+    for (const button of commands) {
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+});

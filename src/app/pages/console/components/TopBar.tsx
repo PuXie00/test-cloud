@@ -412,7 +412,7 @@ export const TopBar = ({
             <SystemStatusPopover />
             {hardwareEnabled && <ConsolePanelControls onStop={onStop} onShow={isShow ? requestExitShow : requestEnterShow}
               calibrationOpen={settingsSection === "calibration"} onOpenCalibration={() => setSettingsNav("calibration")}
-              canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject && !isSaving}
+              canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject} saving={isSaving}
               onUndo={handleUndo} onRedo={handleRedo} onSave={() => void handleSaveProject()} />}
             {systemStatus.kind === "projectMismatch" && can("build.plc") ? (
               <button

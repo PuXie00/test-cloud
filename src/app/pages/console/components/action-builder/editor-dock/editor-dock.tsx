@@ -1,4 +1,5 @@
 import { useDisplayDocument } from "@/app/display/display-document";
+import { usePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import { targetWindow } from "@/app/display/target-window";
 import { usePermissions } from "@/app/auth/permissions";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
@@ -131,6 +132,7 @@ const SequenceEditor = () => {
     handleBlockCopy,
     handleBlockPaste,
     canPasteBlock,
+    selectedObjectIds,
     handleTimelinePxPerSecondChange,
     handleSave,
     draftSequenceIds,
@@ -192,6 +194,16 @@ const SequenceEditor = () => {
   // 右键「整体缩放…」
   const [scalePrompt, setScalePrompt] = useState<ScalePrompt | null>(null);
   const selectedBlockIds = selectionBlockIds(selection);
+  const hasDeletableSelection = selectedBlockIds.length > 0 || selectionMarkerIds(selection).length > 0;
+  const deleteTimelineSelection = useCallback(() => {
+    const markers = selectionMarkerIds(selection);
+    if (markers.length > 0) handleDeleteMarkers(markers);
+    else handleBlockDelete();
+  }, [selection, handleDeleteMarkers, handleBlockDelete]);
+  const editorOpen = !!sequence && !reportOpen;
+  usePanelEditorCommand(rootRef, "Copy", editorOpen && selectedBlockIds.length > 0, handleBlockCopy);
+  usePanelEditorCommand(rootRef, "Paste", editorOpen && canEdit && canPasteBlock && selectedObjectIds.length > 0, handleBlockPaste);
+  usePanelEditorCommand(rootRef, "Delete", editorOpen && canEdit && hasDeletableSelection, deleteTimelineSelection);
   const invalidTargets = useMemo(
     () => invalidTimelineTargets(sequenceIssues),
     [sequenceIssues],
@@ -287,6 +299,7 @@ const SequenceEditor = () => {
 
   // ＋位姿 / K：试调时写入参与试调的物体，否则写入选中的物体。
   const previewValues = posePreview?.values;
+  const canRecord = (previewValues?.size ?? multiSelectedIds.length) > 0 && (!liveMode || !!previewValues);
   const addPoseAtPlayhead = useCallback(
     () => handleCreatePose?.(previewValues ? [...previewValues.keys()] : [...multiSelectedIds]),
     [handleCreatePose, multiSelectedIds, previewValues],
@@ -358,14 +371,9 @@ const SequenceEditor = () => {
         return;
       }
       if (event.key !== "Delete" && event.key !== "Backspace") return;
-      if (markerIds.length > 0) {
-        event.preventDefault();
-        handleDeleteMarkers(markerIds);
-        return;
-      }
-      if (selectedBlockIds.length === 0) return;
+      if (!hasDeletableSelection) return;
       event.preventDefault();
-      handleBlockDelete();
+      deleteTimelineSelection();
     };
     view.addEventListener("keydown", onWindowKeyDown);
     return () => view.removeEventListener("keydown", onWindowKeyDown);
@@ -375,7 +383,7 @@ const SequenceEditor = () => {
     canEdit,
     canPlay,
     handleBlockCopy,
-    handleBlockDelete,
+    deleteTimelineSelection,
     handleBlockPaste,
     handlePlayToggle,
     isPlaying,
@@ -384,7 +392,7 @@ const SequenceEditor = () => {
     nextKeyframe,
     selection,
     handleAddMarker,
-    handleDeleteMarkers,
+    hasDeletableSelection,
     addPoseAtPlayhead,
   ]);
 
@@ -540,6 +548,8 @@ const SequenceEditor = () => {
   return (
     <div
       ref={rootRef}
+      data-panel-edit-scope
+      data-panel-command-scope
       tabIndex={0}
       className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
     >
@@ -548,6 +558,7 @@ const SequenceEditor = () => {
         onOpenMotionReport={() => setReportScope({
           sequence, ids: multiSelectedIds.length ? [...multiSelectedIds] : selectedId == null ? [] : [selectedId],
         })}
+        motionReportWarning={resolveError !== null}
         onExportVideo={() => exportVideo.current?.()}
         canExportVideo={canPlay}
         readOnly={!canEdit}
@@ -585,6 +596,7 @@ const SequenceEditor = () => {
         markers={markers}
         onAddMarker={canEdit ? addMarkerAtPlayhead : undefined}
         onAddPose={canEdit ? addPoseAtPlayhead : undefined}
+        panelRecord={canRecord ? previewValues ? "active" : "ready" : undefined}
         onJumpToMarker={jumpToMarker}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
