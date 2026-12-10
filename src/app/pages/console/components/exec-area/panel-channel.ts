@@ -4,8 +4,9 @@ import type { FaderSlotPhase } from "../../hooks/use-executor-slots";
 import type { ExecCard } from "../../hooks/use-exec-cards";
 import { FADER_MAX } from "./executors/vertical-fader-math";
 
-export const CHANNEL_CONTROLS = ["A", "C", "B", "D", "Fader"] as const;
-export type ChannelControl = typeof CHANNEL_CONTROLS[number];
+export const CHANNEL_BUTTONS = ["A", "C", "B", "D"] as const;
+type ChannelButton = typeof CHANNEL_BUTTONS[number];
+export type ChannelControl = ChannelButton | "Fader";
 type Rgb = PanelLamp["rgb"];
 const off: Rgb = [0, 0, 0];
 const dim: Rgb = [13, 42, 53];
@@ -27,14 +28,14 @@ type ChannelState = {
 
 export function channelFeedback(state: ChannelState, now: number) {
   const commands: Record<ChannelControl, boolean> = { A: false, C: false, B: false, D: false, Fader: false };
-  const lights: Record<ChannelControl, Rgb> = { A: off, C: off, B: off, D: off, Fader: off };
+  const lights: Record<ChannelButton, Rgb> = { A: off, C: off, B: off, D: off };
   const { task, phase, busy } = state;
   if (!state.hasSequence) return { commands, lights };
   if (task && (task.emergencyStopped || task.status === "error")) {
     if (state.mayStop && hasFreshMotionReport(task, now)) {
       commands.D = true;
       lights.D = white;
-      lights.Fader = amber;
+      lights.B = amber;
     }
     return { commands, lights };
   }
@@ -46,9 +47,9 @@ export function channelFeedback(state: ChannelState, now: number) {
   if (task) {
     const fresh = hasFreshMotionReport(task, now);
     if (task.status === "stopping" || task.status === "paused") {
-      lights.Fader = amber;
+      lights.B = amber;
     } else if (fresh && task.status === "running") {
-      lights.B = lights.Fader = green;
+      lights.B = green;
       commands.Fader = !state.blocked && !isExecCardInTransition(task);
     } else if (task.status === "running" && !task.run) {
       lights.B = dim;
@@ -68,7 +69,7 @@ export function channelFeedback(state: ChannelState, now: number) {
   } else if (phase === "ready") {
     commands.B = commands.C = true;
     commands.Fader = !state.forced;
-    lights.A = lights.Fader = cyan;
+    lights.A = cyan;
     lights.B = white;
     lights.C = dim;
   }

@@ -1,5 +1,5 @@
 import type { PanelApi, PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
-import { LAMP_COUNT } from '@shared/panel/mapping'
+import { lampIndex, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
 
 type Details = Record<PanelInput['type'], PanelInput> & {
   connectionchange: PanelStatus
@@ -136,6 +136,7 @@ export class PanelEvents {
     if (this.status.state !== 'online') return
     let changed = false
     for (const lamp of lamps) {
+      if (lampIndex(lamp.control) === undefined) continue
       const prev = this.lamps.get(lamp.control)
       if (lamp.rgb.every(value => value === 0)) {
         changed = this.lamps.delete(lamp.control) || changed
@@ -164,7 +165,7 @@ export class PanelEvents {
   }
 
   testLamp(index: number | null, rgb: PanelLamp['rgb'] = [80, 80, 80]) {
-    if (!this.diagnostic || (index !== null && (!Number.isInteger(index) || index < 0 || index >= LAMP_COUNT))) return
+    if (!this.diagnostic || (index !== null && !PANEL_LAMP_INDICES.includes(index))) return
     if (index === null) this.testLamps.clear()
     else if (rgb.every(value => value === 0)) this.testLamps.delete(index)
     else this.testLamps.set(index, { control: 'Light.' + index, rgb })
@@ -174,7 +175,7 @@ export class PanelEvents {
   testAllLamps(rgb: PanelLamp['rgb']) {
     if (!this.diagnostic) return
     this.testLamps.clear()
-    for (let index = 0; index < LAMP_COUNT; index++) {
+    for (const index of PANEL_LAMP_INDICES) {
       this.testLamps.set(index, { control: 'Light.' + index, rgb })
     }
     this.flush()

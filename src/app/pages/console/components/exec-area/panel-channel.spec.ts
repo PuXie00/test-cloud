@@ -10,25 +10,26 @@ describe("physical channel feedback", () => {
     expect(channelFeedback(base, 500).commands).toMatchObject({ A: true, B: false, C: false, D: false });
     const ready = channelFeedback({ ...base, phase: "ready" }, 500);
     expect(ready.commands).toMatchObject({ A: false, B: true, C: true, D: false });
-    expect(ready.lights.Fader).not.toEqual([0, 0, 0]);
+    expect(ready.commands.Fader).toBe(true);
+    expect(ready.lights).toEqual({ A: [76, 214, 251], B: [205, 245, 255], C: [13, 42, 53], D: [0, 0, 0] });
     expect(channelFeedback({ ...base, phase: "ready", allowed: false }, 500).commands.B).toBe(false);
   });
-  it("lights the running fader only for fresh confirmed motion", () => {
+  it("lights B green only for fresh confirmed motion", () => {
     const running = { ...base, phase: "running" as const, task: motion };
-    expect(channelFeedback(running, 500).lights.Fader).toEqual([74, 222, 128]);
+    expect(channelFeedback(running, 500).lights.B).toEqual([74, 222, 128]);
     for (const state of [
       { ...running, task: { ...motion, plcActive: false } },
       { ...running, task: { ...motion, status: "stopping" as const } },
-    ]) expect(channelFeedback(state, 500).lights.Fader).not.toEqual([74, 222, 128]);
-    expect(channelFeedback(running, 3200).lights.Fader).not.toEqual([74, 222, 128]);
+    ]) expect(channelFeedback(state, 500).lights.B).not.toEqual([74, 222, 128]);
+    expect(channelFeedback(running, 3200).lights.B).not.toEqual([74, 222, 128]);
   });
-  it("keeps the stop retry and an amber fader when a faulted task still reports motion", () => {
+  it("keeps the stop retry and shows amber on B when a faulted task still reports motion", () => {
     const state = { ...base, phase: "running" as const, allowed: false,
       task: { ...motion, status: "error" as const, emergencyStopped: true } };
     const row = channelFeedback(state, 500);
     expect(row.commands).toEqual({ A: false, C: false, B: false, D: true, Fader: false });
-    expect(row.lights.Fader).toEqual([255, 183, 125]);
-    expect(row.lights.D).not.toEqual([0, 0, 0]);
+    expect(row.lights.B).toEqual([255, 183, 125]);
+    expect(row.lights.D).toEqual([205, 245, 255]);
   });
   it("requires fresh pickup after changing cue, session or external setpoint", () => {
     const pickup = new Map();
