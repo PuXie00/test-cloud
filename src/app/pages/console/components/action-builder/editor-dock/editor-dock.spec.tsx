@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { editPanelField } from "@/app/panel/panel-keypad";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
@@ -946,6 +947,11 @@ describe("segment tools in the right-click menu", () => {
     fireEvent.contextMenu(screen.getByTestId("timeline-editor"));
     await screen.findByRole("menu");
   };
+  const pressPanelKeys = (...controls: string[]) => {
+    for (const control of controls) {
+      act(() => { expect(editPanelField(control)).toBe(true); });
+    }
+  };
 
   it("unifies the selected segments' duration with a typed value", async () => {
     const handlers = tools();
@@ -960,10 +966,16 @@ describe("segment tools in the right-click menu", () => {
     const input = (await screen.findByLabelText("每段时长")) as HTMLInputElement;
     // 不一样时先填最长的那段
     expect(input.value).toBe("4");
-    fireEvent.change(input, { target: { value: "3" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "确定" });
+    pressPanelKeys("Digit0");
+    expect(input.value).toBe("0");
+    expect(confirm.disabled).toBe(true);
+    pressPanelKeys("Decimal", "Digit1", "Enter");
+    expect(input.value).toBe("0.1");
+    expect(handlers.handleRetimeSegmentCurves).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
     const [writes] = handlers.handleRetimeSegmentCurves.mock.calls[0]! as unknown as [Array<{ durationMs: number }>];
-    expect(writes.map((write) => write.durationMs)).toEqual([3000, 3000]);
+    expect(writes.map((write) => write.durationMs)).toEqual([100, 100]);
   });
 
   it("scales the selection to a typed total or a quick factor", async () => {
@@ -1039,9 +1051,11 @@ describe("segment tools in the right-click menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "错峰…" }));
     const gap = (await screen.findByLabelText("每台比上一台晚")) as HTMLInputElement;
     expect(gap.value).toBe("1");
-    fireEvent.change(gap, { target: { value: "1.5" } });
+    pressPanelKeys("Digit2", "Decimal", "Digit5", "Enter");
+    expect(gap.value).toBe("2.5");
+    expect(handlers.handleStaggerSegments).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
-    expect(handlers.handleStaggerSegments).toHaveBeenCalledWith(keys, 1500);
+    expect(handlers.handleStaggerSegments).toHaveBeenCalledWith(keys, 2500);
 
     cleanup();
     await openMenu();
