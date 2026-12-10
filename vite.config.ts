@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react-swc'
 import electron from 'vite-plugin-electron/simple'
 import pkg from './package.json'
 import tailwindcss from '@tailwindcss/vite'
+import lucideBuildIcons from './scripts/vite-lucide-icons'
 
 export function buildMainDefaults(fileEnv: Record<string, string>) {
   // 控台编号和板卡授权参数由各台设备的运行环境提供。
@@ -50,6 +51,7 @@ export default defineConfig(({ command, mode }) => {
       __YZ_PROJECT_SCHEMA_VERSION__: projectSchemaVersion,
     },
     plugins: [
+      lucideBuildIcons(),
       react(),
       tailwindcss(),
       electron({

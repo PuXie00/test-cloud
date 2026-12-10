@@ -5,6 +5,7 @@
   "main": "dist-electron/main/index.js",
   "description": "岳中出品，必属精品",
   "author": "岳中 <yuezhong@yuezhong.com>",
+  "homepage": "https://csite.yzview.com",
   "private": true,
   "debug": {
     "env": {
@@ -21,6 +22,7 @@
     "build:single": "node scripts/build-console.mjs --screen single",
     "build:three": "node scripts/build-console.mjs --screen three",
     "build:staging": "node scripts/build-console.mjs --mode staging",
+    "build:linux:deb:single": "node scripts/build-console.mjs --screen single --linux",
     "build:linux:deb": "node scripts/build-console.mjs --linux",
     "update:keygen": "node scripts/update-package.mjs keygen",
     "update:pack": "node scripts/update-package.mjs pack",

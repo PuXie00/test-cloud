@@ -343,6 +343,7 @@ export class CsocketApiService {
       }
       if (optCmd === 'Info|act') {
         // 主备热备：另一台准备、启动的动作不当成本机的（C++ 推不推都不影响）
+        // console.log('Info|act', JSON.stringify(msg));
         let report: CppAckResult | undefined | null = msg
         try {
           report = this.haHooks?.filterActionReport ? this.haHooks.filterActionReport(msg) : msg
