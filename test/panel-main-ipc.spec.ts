@@ -79,11 +79,11 @@ it('仅由主控台页面收发事件，灯光输入须通过本机 IPC 类型/�
   expect(status.consoleId).toBe(hostname())
   expect(electron.fork.mock.calls[0][2].env.YZ_PANEL_SESSION).toBe(String(status.session))
   child.emit('message', { type: 'status', status: { ...status, state: 'online' } })
-  const valid = [{ control: 'Fader.1', rgb: [1, 2, 3] }]
+  const valid = [{ control: 'B1', rgb: [1, 2, 3] }]
   set(event, status.session, valid)
   expect(child.postMessage).toHaveBeenCalledWith({ type: 'lights', lamps: valid })
   child.postMessage.mockClear()
-  set(event, status.session, [{ control: 'Fader.1', rgb: [500, 0, 0] }])
+  set(event, status.session, [{ control: 'B1', rgb: [500, 0, 0] }])
   set(event, status.session - 1, valid)
   set({ ...event, senderFrame: {} }, status.session, valid)
   url = 'http://127.0.0.1:12345/'

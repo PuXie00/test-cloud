@@ -13,12 +13,12 @@ import { useExecCards } from "../../hooks/use-exec-cards";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
 import { faderToSpeedPercent, speedTopPercent } from "../../hooks/speed-cap";
 import { useBuildDebug } from "../build-debug/build-debug-context";
-import { channelFeedback, CHANNEL_CONTROLS, pickupFader, type ChannelControl, type PickupState } from "./panel-channel";
+import { channelFeedback, CHANNEL_BUTTONS, pickupFader, type ChannelControl, type PickupState } from "./panel-channel";
 
 const modalSelector = '[role="dialog"]:not([hidden]):not([data-state="closed"]),[role="alertdialog"]:not([hidden]):not([data-state="closed"]),[role="menu"]:not([data-state="closed"])';
 const editingSelector = 'input:not([type="range"]),textarea,select,[contenteditable="true"]';
 const dark: PanelLamp[] = Array.from({ length: 12 }, (_, index) =>
-  CHANNEL_CONTROLS.map((prefix): PanelLamp => ({ control: prefix + (index + 1), rgb: [0, 0, 0] })),
+  CHANNEL_BUTTONS.map((prefix): PanelLamp => ({ control: prefix + (index + 1), rgb: [0, 0, 0] })),
 ).flat();
 const foreground = () => document.hasFocus() && !document.hidden &&
   !document.activeElement?.closest(editingSelector) && !document.querySelector(modalSelector);
@@ -102,7 +102,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onCancel, poseValid
         const control = "Fader" + (row.slot.index + 1);
         const binding = row.slot.itemKey + "/" + (row.task?.id ?? "ready");
         if (!feedback.commands.Fader || pickup.get(control)?.binding !== binding) pickup.delete(control);
-        for (const key of CHANNEL_CONTROLS) {
+        for (const key of CHANNEL_BUTTONS) {
           lights.push({ control: key + (row.slot.index + 1), rgb: feedback.lights[key] });
         }
       }

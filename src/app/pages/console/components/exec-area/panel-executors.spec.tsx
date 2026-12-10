@@ -30,6 +30,7 @@ it("routes only the allowed physical command, suppressing held, stale, modal and
   let connection!: (state: PanelStatus) => void;
   const status = { state: "online" as const, session: 8, consoleId: "desk" };
   const lamps = vi.fn();
+  const channelLights = vi.spyOn(panel, "setLights");
   window.panelApi = {
     onStatus: (next) => { connection = next; return () => {}; },
     onInput: (next) => { receive = next; return () => {}; },
@@ -103,4 +104,8 @@ it("routes only the allowed physical command, suppressing held, stale, modal and
   expect(stop).toHaveBeenCalledTimes(1);
   unmount();
   expect(lamps).toHaveBeenLastCalledWith([]);
+  expect(channelLights).toHaveBeenLastCalledWith(expect.arrayContaining([{ control: "D12", rgb: [0, 0, 0] }]));
+  for (const [frame] of channelLights.mock.calls) {
+    expect(frame.some(({ control }) => control.startsWith("Fader"))).toBe(false);
+  }
 });

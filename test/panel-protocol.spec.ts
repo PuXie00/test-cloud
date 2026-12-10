@@ -24,12 +24,12 @@ describe('按键板协议', () => {
   it('按实物列和独立 RGB 编号编码，清除省略的灯，不接受错误颜色或未定键', () => {
     const frame = encodeLights([
       { control: 'A1', rgb: [2, 3, 4] }, { control: 'C1', rgb: [10, 20, 30] },
-      { control: 'Fader12', rgb: [50, 60, 70] }, { control: 'Light.115', rgb: [7, 8, 9] },
+      { control: 'Talk', rgb: [50, 60, 70] }, { control: 'Light.115', rgb: [7, 8, 9] },
     ])
     expect(frame.length).toBe(348)
     expect(Array.from(frame.slice(47 * 3, 48 * 3))).toEqual([2, 3, 4])
     expect(Array.from(frame.slice(46 * 3, 47 * 3))).toEqual([10, 20, 30])
-    expect(Array.from(frame.slice(79 * 3, 80 * 3))).toEqual([50, 60, 70])
+    expect(Array.from(frame.slice(91 * 3, 92 * 3))).toEqual([50, 60, 70])
     expect(Array.from(frame.slice(-3))).toEqual([7, 8, 9])
     expect([lampIndex('A12'), lampIndex('C12'), lampIndex('B1'), lampIndex('D1')]).toEqual([24, 25, 92, 104])
     expect(lampIndex('KeyboardLock')).toBe(57)
@@ -39,6 +39,21 @@ describe('按键板协议', () => {
       'YTopLeft', 'YTopRight', 'YBottomRight', 'YBottomLeft'].map(key => lampIndex(key)))
       .toEqual([71, 72, 73, 74, 75, 76, 77, 78])
     expect(encodeLights([{ control: 'Light.116', rgb: [1, 2, 3] }, { control: 'A1', rgb: [-1, 2, 3] }]).some(Boolean)).toBe(false)
+  })
+
+  it('12 路推子只上报位置，按名称或原始灯号设置时其 RGB 槽位都保持为零', () => {
+    const snapshots = new KeySnapshots()
+    const state = snapshot()
+    snapshots.accept(state)
+    for (let channel = 1; channel <= 12; channel++) {
+      const control = `Fader${channel}`
+      const rawLamp = `Light.${91 - channel}`
+      state[100 + channel] = channel * 20
+      expect(snapshots.accept(state)).toEqual([{ type: 'faderchange', control, value: channel * 20 }])
+      expect(lampIndex(control)).toBeUndefined()
+      expect(lampIndex(rawLamp)).toBeUndefined()
+      expect(encodeLights([{ control, rgb: [255,1,2] }, { control: rawLamp, rgb: [3,4,5] }]).some(Boolean)).toBe(false)
+    }
   })
 
   it('首帧同步锁和推子，已按键释放后才能再次触发；重复、非按键帧无边沿', () => {

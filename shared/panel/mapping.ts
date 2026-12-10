@@ -1,6 +1,9 @@
 import type { PanelInput, PanelLamp } from './types'
 
 export const LAMP_COUNT = 116
+// 协议保留完整 116 个 RGB 槽位。实体中间 12 路推子只上报位置，79～90 不驱动灯。
+export const PANEL_LAMP_INDICES: readonly number[] = Array.from({ length: LAMP_COUNT }, (_, index) => index)
+  .filter(index => index < 79 || index > 90)
 const FRAME_LENGTH = 256
 
 // 输入是状态表的字节偏移，灯号是另一张布线图，两者完全独立。
@@ -47,7 +50,6 @@ for (let column = 1; column <= 12; column += 1) {
   const odd = column % 2 === 1
   lampNumbers.set(`A${column}`, odd ? top : top - 1)
   lampNumbers.set(`C${column}`, odd ? top - 1 : top)
-  lampNumbers.set(`Fader${column}`, 91 - column)
   lampNumbers.set(`B${column}`, 91 + column)
   lampNumbers.set(`D${column}`, 103 + column)
 }
@@ -58,7 +60,7 @@ export function lampIndex(control: string): number | undefined {
   const raw = control.slice(6)
   if (!/^(0|[1-9]\d{0,2})$/.test(raw)) return undefined
   const index = Number(raw)
-  return index < LAMP_COUNT ? index : undefined
+  return PANEL_LAMP_INDICES.includes(index) ? index : undefined
 }
 
 /** 绑定到当前会话的完整 RGB 图。未提供的灯位默认为黑。 */

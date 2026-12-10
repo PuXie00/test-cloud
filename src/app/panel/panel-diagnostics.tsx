@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Delete, Lightbulb, Power, Trash2, Usb } from 'lucide-react'
-import { lampIndex, LAMP_COUNT } from '@shared/panel/mapping'
+import { lampIndex, LAMP_COUNT, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
 import { PanelProtocolDiagnostics, usePanelDiagnostics } from './panel-protocol-diagnostics'
@@ -59,6 +59,9 @@ function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagn
   }, [status.state, status.session, status.consoleId])
   const data = usePanelDiagnostics(status)
   const input = data?.input
+  const lampPosition = lamp === null ? -1 : PANEL_LAMP_INDICES.indexOf(lamp)
+  const previousLamp = PANEL_LAMP_INDICES[lamp === null ? 0 : lampPosition - 1]
+  const nextLamp = PANEL_LAMP_INDICES[lampPosition + 1]
   const choose = (index: number | null) => {
     setLamp(index)
     panel.testLamp(index, rgb)
@@ -134,13 +137,13 @@ function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagn
               {[first, first+1, first+2, first+3].map(column => {
                 if (prefix !== 'Fader') return keycap(prefix + column)
                 const value = input && !input.cached ? input.faders[column - 1] : undefined
-                return keycap(prefix + column, 'F' + column, <>
-                  <span className="relative mx-auto my-1 block h-14 w-1 rounded-full bg-input-background">
-                    {value !== undefined && <span aria-hidden className="absolute left-1/2 h-2 w-5 -translate-x-1/2 translate-y-1/2 rounded-sm bg-current"
+                return <div key={column} role="group" aria-label={`推子 F${column} 位置`} className="min-w-0 text-center text-xs">
+                  <span aria-hidden="true" className="relative mx-auto my-1 block h-14 w-1 rounded-full bg-input-background">
+                    {value !== undefined && <span className="absolute left-1/2 h-2 w-5 -translate-x-1/2 translate-y-1/2 rounded-sm bg-foreground"
                       style={{ bottom: `${value / 255 * 100}%` }} />}
                   </span>
                   F{column}<small className="block font-mono tabular-nums">{value ?? '—'}</small>
-                </>)
+                </div>
               })}
             </div>)}
           </div>)}
@@ -163,9 +166,9 @@ function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagn
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Lightbulb className="size-4 text-muted-foreground" aria-hidden /><span className="text-sm">试灯</span>
-        <button className={buttonClass} aria-label="上一个灯位" disabled={status.state !== 'online' || lamp === 0} onClick={() => choose(Math.max(0,(lamp ?? 1)-1))}><ChevronLeft className="size-4" /></button>
-        <output className="w-16 text-center font-mono">{lamp === null ? '—' : lamp + ' / 115'}</output>
-        <button className={buttonClass} aria-label="下一个灯位" disabled={status.state !== 'online' || lamp === LAMP_COUNT-1} onClick={() => choose(Math.min(LAMP_COUNT-1,(lamp ?? -1)+1))}><ChevronRight className="size-4" /></button>
+        <button className={buttonClass} aria-label="上一个灯位" disabled={status.state !== 'online' || previousLamp === undefined} onClick={() => choose(previousLamp)}><ChevronLeft className="size-4" /></button>
+        <output className="w-16 text-center font-mono">{lamp === null ? '—' : `${lamp} / ${LAMP_COUNT - 1}`}</output>
+        <button className={buttonClass} aria-label="下一个灯位" disabled={status.state !== 'online' || nextLamp === undefined} onClick={() => choose(nextLamp)}><ChevronRight className="size-4" /></button>
         <input type="color" aria-label="试灯颜色" title="试灯颜色" disabled={status.state !== 'online'} className="h-8 w-9 rounded-sm bg-accent"
           value={color} onChange={event => setColor(event.target.value)} />
         <button className={buttonClass} disabled={status.state !== 'online' || lamp === null} onClick={() => choose(lamp)}>点亮此灯</button>
