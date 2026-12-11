@@ -2,6 +2,7 @@ import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
+import { getObservedStopGeneration } from './panel-api'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
@@ -24,12 +25,12 @@ const onChannel = <T>(channel: string, cb: (payload: T) => void): (() => void) =
 const invokeSend =
   <Result = CppAckResult, Item = unknown>(channel: string) =>
   (items: Item[], opts?: CsocketSendOpts): Promise<Result> =>
-    ipcRenderer.invoke(channel, items, opts)
+    ipcRenderer.invoke(channel, items, opts, getObservedStopGeneration())
 
 const invokeOptionalSend =
   (channel: string) =>
   (items?: unknown[], opts?: CsocketSendOpts): Promise<CppAckResult> =>
-    ipcRenderer.invoke(channel, items, opts)
+    ipcRenderer.invoke(channel, items, opts, getObservedStopGeneration())
 
 /** preload 仅转发业务 IPC；WebSocket 连接生命周期由 main 管理 */
 export const createCsocketApi = () => ({

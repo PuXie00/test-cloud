@@ -17,6 +17,7 @@ import type {
 } from '../../../shared/csocket/types'
 import { getProjectDir } from '../project/paths'
 import { getCurrentProjectName } from '../project/service'
+import { rendererStopGeneration } from '../panel/motion-access'
 import type { CsocketApiService } from './api'
 import { exportProjectLog } from './operation-log-export'
 
@@ -63,15 +64,16 @@ type OptionalItemsHandler = (
 ) => Promise<CppAckResult>
 
 const handleItems = (channel: string, fn: ItemsHandler) => {
-  ipcMain.handle(channel, async (_e, items: unknown[], opts?: CsocketSendOpts) =>
-    fn(items, opts),
+  ipcMain.handle(channel, async (_e, items: unknown[], opts?: CsocketSendOpts, generation = 0) =>
+    rendererStopGeneration.run(generation, fn, items, opts),
   )
 }
 
 const handleOptionalItems = (channel: string, fn: OptionalItemsHandler) => {
   ipcMain.handle(
     channel,
-    async (_e, items?: unknown[], opts?: CsocketSendOpts) => fn(items, opts),
+    async (_e, items?: unknown[], opts?: CsocketSendOpts, generation = 0) =>
+      rendererStopGeneration.run(generation, fn, items, opts),
   )
 }
 
@@ -242,7 +244,7 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   )
   ipcMain.handle(CSOCKET_CHANNELS.allStopPlc, (event, items, opts) => {
     const send = () => api.allStopPlc(items, opts)
-    return observeStop && opts?.waitAck !== false ? observeStop(event, items, send) : send()
+    return observeStop ? observeStop(event, items, send) : send()
   })
   handleItems(CSOCKET_CHANNELS.busResetPlc, (items, opts) =>
     api.busResetPlc(items as Parameters<CsocketApiService['busResetPlc']>[0], opts),

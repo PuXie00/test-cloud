@@ -153,6 +153,10 @@ it('blocks drive commands while waiting for a total stop and keeps the editing k
   expect(lamp('Enable')).toEqual([0,0,0])
   expect(lamp('Save')).toEqual([255,160,35])
   expect(lamp('StopAll')).toEqual([255,160,35])
+  expect(screen.getByRole('button', { name: /正在总停止/ })).toBeTruthy()
+  key('StopAll')
+  expect(props.onStop).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
 it('resolves identical drive buttons by the focused display and never guesses between remote selections', () => {
@@ -342,4 +346,24 @@ it('consumes an already-issued total stop only once when a window mounts and rec
   expect(getStopResult).toHaveBeenCalledTimes(1)
   expect(props.onStop).toHaveBeenCalledTimes(1)
   await expect(props.onStop.mock.calls[0][0]).resolves.toBe(true)
+})
+
+it.each([undefined, { id: 'old-request', project: '旧工程' }])('recovers a completed physical stop on mount without resending it (cached request %j)', async cached => {
+  const stopRequest = { id: 'completed', project: '测试工程' }
+  context.status.stopBlocked = false
+  context.status.stopGeneration = 2
+  context.status.pendingStop = cached
+  const getStatus = vi.fn(async () => ({ ...context.status, pendingStop: stopRequest }))
+  const getStopResult = vi.fn(async () => true)
+  window.panelApi = { getStatus, getStopResult } as unknown as Window['panelApi']
+  await act(async () => { render(<ConsolePanelControls {...props} />) })
+  expect(getStopResult.mock.calls).toEqual([['completed']])
+  expect(props.onStop).toHaveBeenCalledOnce()
+  await expect(props.onStop.mock.calls[0][0]).resolves.toBe(true)
+  act(() => {
+    events.dispatchEvent(new CustomEvent('keydown', { detail: { control: 'StopAll', stopRequest } }))
+    events.dispatchEvent(new CustomEvent('keydown', { detail: { control: 'StopAll', stopRequest: { id: 'elsewhere', project: '其它工程' } } }))
+  })
+  expect(getStopResult).toHaveBeenCalledTimes(1)
+  expect(props.onStop).toHaveBeenCalledTimes(1)
 })

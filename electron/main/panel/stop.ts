@@ -8,10 +8,7 @@ import { getCurrentProjectName, readProjectDocument, type CurrentProjectInfo } f
 type StopRequest = NonNullable<PanelInput['stopRequest']>
 type PendingStop = {
   request: StopRequest
-  scope: PanelStopScope
-  direct: boolean
-  result?: Promise<boolean>
-  failed?: boolean
+  result: Promise<boolean>
   consumer?: number
 }
 
@@ -28,33 +25,39 @@ export class PanelStop {
   private targets: number[] = []
   private supplied = false
   private targetsKnown = false
-  private pending?: PendingStop
+  private latest?: PendingStop
+  private readonly receipts = new Map<string, PendingStop>()
+  private inFlight = 0
   private renderer = 0
   private generation = 0
 
   constructor(private readonly onFenceChange: () => void) {}
 
-  get fence() { return { blocked: !!this.pending, generation: this.generation } }
+  get fence() { return { blocked: this.inFlight > 0, generation: this.generation } }
   get knownTargets(): readonly number[] | undefined { return this.targetsKnown ? this.targets : undefined }
   get pendingStop(): StopRequest | undefined {
-    const pending = this.pending
-    // 无目标时原窗口仍需按正常总停流程发令。仅实际发送过且原窗口已销毁时才移交消费。
-    if (!pending?.result || (!pending.direct && pending.consumer === this.renderer)) return
-    return pending.request
+    return this.latest?.consumer === this.renderer ? undefined : this.latest?.request
   }
 
   resetRenderer(): void {
     this.diagnostic = false
     this.renderer++
+    this.receipts.clear()
+    if (this.latest) this.receipts.set(this.latest.request.id, this.latest)
   }
 
   changeProject(project: CurrentProjectInfo | null): void {
     this.renderer++
     const scope = { project: project?.name ?? '', generation: this.scope.generation + 1 }
     this.scope = scope
+    this.receipts.clear()
+    this.latest = undefined
+    this.inFlight = 0
+    this.generation++
     this.targets = []
     this.supplied = false
     this.targetsKnown = false
+    this.onFenceChange()
     if (!project) return
     void readProjectDocument(project.name).then(doc => {
       if (scope !== this.scope || this.supplied || doc.meta.id !== project.id || !Array.isArray(doc.setup.plcs)) return
@@ -79,56 +82,60 @@ export class PanelStop {
   request(): PanelInput['stopRequest'] {
     const scope = this.scope
     if (this.diagnostic || !scope.project || scope.project !== getCurrentProjectName()) return
+    this.latest = undefined
+    if (!this.targets.length) {
+      // 让窗口按自己的工程主控清单发令。没有实际在途请求也要作废较早的准备。
+      this.generation++
+      this.onFenceChange()
+      return
+    }
     const request = { id: randomUUID(), project: scope.project }
-    const pending: PendingStop = { scope, request, direct: !!this.targets.length }
-    this.pending = pending
-    this.generation++
-    this.onFenceChange()
-    if (!this.targets.length) return // 可信窗口仍可按活动名册发送 AllStop，收到真实结果后再解除屏障。
     const items = this.targets.map(deviceId => ({ deviceId }))
-    pending.result = this.send(items).then(ok => {
-      if (!ok) pending.failed = true
-      return ok
-    })
+    const result = this.send(() => getCsocketApiService().allStopPlc(items)).then(isCppAckOk, () => false)
+    this.latest = { request, result }
+    // 窗口可能连续收到几个按下边沿，按各自的请求号交接，离线期间只保留有限历史。
+    if (this.receipts.size >= 64) {
+      const oldest = this.receipts.keys().next().value
+      if (oldest) this.receipts.delete(oldest)
+    }
+    this.receipts.set(request.id, this.latest)
     return request
   }
 
-  private async send(items: { deviceId: number }[]): Promise<boolean> {
+  private async send(dispatch: () => Promise<CppAckResult>): Promise<CppAckResult> {
+    const scope = this.scope
+    this.generation++
+    this.inFlight++
+    this.onFenceChange()
     try {
-      return isCppAckOk(await getCsocketApiService().allStopPlc(items))
-    } catch {
-      return false
+      return await dispatch()
+    } finally {
+      if (this.scope === scope) {
+        this.inFlight--
+        this.onFenceChange()
+      }
     }
   }
 
   async result(id: string): Promise<boolean> {
-    const pending = this.pending
+    const pending = this.receipts.get(id)
     const renderer = this.renderer
-    if (!pending || pending.request.id !== id || !pending.result || pending.consumer === renderer) return false
+    if (!pending || pending.consumer === renderer) return false
     pending.consumer = renderer
-    return this.complete(pending, renderer, await pending.result)
-  }
-
-  private complete(pending: PendingStop, renderer: number, success: boolean): boolean {
-    if (!success || this.pending !== pending || this.renderer !== renderer) return false
-    this.pending = undefined
-    this.onFenceChange()
-    return true
-  }
-
-  async observeFallback(items: unknown, send: () => Promise<CppAckResult>): Promise<CppAckResult> {
-    const pending = this.pending
-    const renderer = this.renderer
-    const valid = Array.isArray(items) && !!plcIds(items.map(item => item?.deviceId))?.length
-    // 实体总停未得到确认时，屏幕总停成功同样解除屏障，不必等面板重按。
-    const fallback = !!pending && (!pending.result || !!pending.failed) && pending.scope === this.scope &&
-      pending.request.project === getCurrentProjectName() && valid
-    const ack = send()
-    if (fallback) {
-      pending.consumer = renderer
-      pending.result = ack.then(isCppAckOk, () => false)
-      this.complete(pending, renderer, await pending.result)
+    const success = await pending.result
+    if (this.renderer !== renderer) return false
+    this.receipts.delete(id)
+    if (this.latest === pending) {
+      this.latest = undefined
+      this.onFenceChange()
     }
-    return ack
+    return success
+  }
+
+  fromScreen(items: unknown, dispatch: () => Promise<CppAckResult>): Promise<CppAckResult> {
+    if (!this.scope.project || this.scope.project !== getCurrentProjectName() ||
+        !Array.isArray(items) || !plcIds(items.map(item => item?.deviceId))?.length) return dispatch()
+    this.latest = undefined
+    return this.send(dispatch)
   }
 }

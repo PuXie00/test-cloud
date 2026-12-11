@@ -137,7 +137,7 @@ describe('CsocketApiService 授权指令', () => {
     }
   })
 
-  it('主进程已处理总停后，队列里的 B/GO 不能发出，PLC 停止确认和窗口消费后才恢复', async () => {
+  it('主进程正在处理总停时不发 B/GO，总停请求结束后可重新执行', async () => {
     const { api, sent } = createApi(() => ack(3, true))
     let blocked = true
     api.setPanelStatusSource(() => 'online', () => ({ blocked, generation: 1 }))
@@ -148,6 +148,32 @@ describe('CsocketApiService 授权指令', () => {
     expect((await api.allStopPlc([{ deviceId: 4 }])).success).toBe(true)
     blocked = false
     expect((await go())[0].success).toBe(true)
+  })
+
+  it('总停已回包时丢弃较早排队的 GO，松键、解耦、取消和读取仍能下发', async () => {
+    const { ipcMain } = await import('electron')
+    const { registerCppSocketIpc } = await import('../electron/main/cSocket/ipc')
+    const { api, sent } = createApi(() => ack(3, true))
+    const stopGeneration = 4
+    api.setPanelStatusSource(() => 'online', () => ({ blocked: false, generation: 9 }), () => stopGeneration)
+    await api.authLocalStatus()
+    registerCppSocketIpc(api)
+    const invoke = (channel: string, items: unknown[], generation: number) => {
+      const handler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === channel)![1]
+      return handler({} as Electron.IpcMainInvokeEvent, items, undefined, generation)
+    }
+    const action = [{ trajectoryMode: false, actionId: 1, deviceId: [4], loopCount: 1 }]
+    const previous = stopGeneration - 1
+    expect((await invoke(CSOCKET_CHANNELS.actionGo, action, previous))[0]).toMatchObject({ success: false })
+    expect(sent.some(({ input }) => input.OptCmd === 'Opera|syncMovebegin')).toBe(false)
+    expect((await invoke(CSOCKET_CHANNELS.jogMotor, [{ deviceId: 4, direction: 0 }], previous)).success).toBe(true)
+    expect((await invoke(CSOCKET_CHANNELS.coupleModel, [{ deviceId: 4, coupleFlag: 0 }], previous)).success).toBe(true)
+    expect((await invoke(CSOCKET_CHANNELS.actionCancelPrepare, action, previous))[0].success).toBe(true)
+    expect((await invoke(CSOCKET_CHANNELS.readAxisStateMotor, [{ deviceId: 4 }], previous)).success).toBe(true)
+    expect((await invoke(CSOCKET_CHANNELS.actionGo, action, stopGeneration))[0].success).toBe(true)
+    expect(sent.at(-1)?.input).toMatchObject({ OptCmd: 'Opera|syncMovebegin' })
+    expect(sent.at(-1)?.input).not.toHaveProperty('stopGeneration')
+    expect(sent.at(-1)?.opts).not.toHaveProperty('stopGeneration')
   })
   it('查本地状态：发 Auth|localStatus，不带工程和用户；未激活不放行', async () => {
     const { api, sent } = createApi(() => ack(0, false, '未激活，请输入授权码激活。'))

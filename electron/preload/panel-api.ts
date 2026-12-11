@@ -1,6 +1,10 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import { PANEL_CHANNELS, type PanelApi, type PanelInput, type PanelStatus, type PanelStopScope } from '../../shared/panel/types'
 
+// Each preload instance records the stop most recently observed by its own window.
+let stopGeneration = 0
+export const getObservedStopGeneration = () => stopGeneration
+
 export function createPanelApi(): PanelApi {
   let latest: PanelStatus | null = null
   let scope: PanelStopScope | undefined
@@ -14,6 +18,7 @@ export function createPanelApi(): PanelApi {
   const subscribers = new Set<(status: PanelStatus) => void>()
   ipcRenderer.on(PANEL_CHANNELS.status, (_event: IpcRendererEvent, status: PanelStatus) => {
     latest = status
+    stopGeneration = status.stopGeneration ?? 0
     for (const listener of subscribers) listener(status)
   })
   return {
@@ -22,7 +27,8 @@ export function createPanelApi(): PanelApi {
       const status = await ipcRenderer.invoke(PANEL_CHANNELS.getStatus) as PanelStatus
       if (!latest || latest === before) {
         latest = status
-      } else if (status.pendingStop && latest.stopBlocked && latest.stopGeneration === status.stopGeneration &&
+        stopGeneration = status.stopGeneration ?? 0
+      } else if (status.pendingStop && latest.stopGeneration === status.stopGeneration &&
           latest.session === status.session && latest.consoleId === status.consoleId) {
         latest = { ...latest, pendingStop: status.pendingStop }
       }

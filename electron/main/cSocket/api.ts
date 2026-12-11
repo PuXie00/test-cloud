@@ -35,7 +35,7 @@ import {
   type LicenseActivateItem,
 } from '../../../shared/csocket/license'
 import type { CppSocketClient } from './client'
-import { motionAccessError } from '../panel/motion-access'
+import { motionAccessError, rendererStopGeneration } from '../panel/motion-access'
 import type { PanelStatus } from '../../../shared/panel/types'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
@@ -207,6 +207,7 @@ export class CsocketApiService {
   private panelStatus: () => PanelStatus['state'] = () =>
     process.env.IS_HARDWARE === 'true' ? 'offline' : 'disabled'
   private motionFence = () => ({ blocked: false, generation: 0 })
+  private stopGeneration = () => 0
 
 
   constructor(
@@ -238,9 +239,11 @@ export class CsocketApiService {
     this.haHooks = hooks
   }
 
-  setPanelStatusSource(getState: () => PanelStatus['state'], getFence?: () => { blocked: boolean; generation: number }): void {
+  setPanelStatusSource(getState: () => PanelStatus['state'], getFence?: () => { blocked: boolean; generation: number },
+    getStopGeneration?: () => number): void {
     this.panelStatus = getState
     if (getFence) this.motionFence = getFence
+    if (getStopGeneration) this.stopGeneration = getStopGeneration
   }
 
   setStatusSink(sink: CsocketStatusSink): void {
@@ -428,7 +431,10 @@ export class CsocketApiService {
     params: unknown[],
     opts?: CsocketSendOpts,
   ): Promise<SendData> {
-    const denied = motionAccessError(this.panelStatus(), this.license.snapshot(), id, params, opts?.paramHeard, this.motionFence().blocked)
+    const fence = this.motionFence()
+    const observed = rendererStopGeneration.getStore()
+    const stale = observed !== undefined && observed !== this.stopGeneration()
+    const denied = motionAccessError(this.panelStatus(), this.license.snapshot(), id, params, opts?.paramHeard, fence.blocked, stale)
     if (denied) return Promise.resolve({ success: false, code: 'MOTION_NOT_AUTHORIZED', message: denied })
     // 主备热备：备机的配置带「不写 PLC」标志；备机不能做的（整台 PLC、没核对完时的设备操作）直接拦下
     const gate = this.haGate(id, params)
@@ -644,7 +650,7 @@ export class CsocketApiService {
         const saved = await this.actionDataSavePlc(isTMaped, opts)
         if (!actionDataSaved(saved)) return [saved]
         if (generation !== this.motionFence().generation) {
-          return [saved, { success: false, code: 'MOTION_NOT_AUTHORIZED', message: '准备期间收到实体总停止' }]
+          return [saved, { success: false, code: 'MOTION_NOT_AUTHORIZED', message: '准备已中断，请重新准备' }]
         }
         const prepareItems = isTMaped.map(toReadyPrepareItem)
         const prepared = await this.sendBuilt(

@@ -93,7 +93,7 @@ it('仅由主控台页面收发事件，灯光输入须通过本机 IPC 类型/�
   manager.stop()
 })
 
-it('主窗口卡死或尚未创建也按活动工程总停，重按边沿/一次性结果/诊断和换工程均有隔离', async () => {
+async function setupStopPanel() {
   vi.useFakeTimers()
   vi.stubEnv('APP_ROOT', 'test')
   vi.stubEnv('IS_HARDWARE', 'true')
@@ -102,118 +102,282 @@ it('主窗口卡死或尚未创建也按活动工程总停，重按边沿/一次
   allStopPlc.mockResolvedValue({ success: true })
   const url = 'http://127.0.0.1:58923/'
   const contents = { mainFrame: {}, getURL: () => url, send: vi.fn(), isDestroyed: () => false }
-  let mounted = true
   const win = { webContents: contents, isDestroyed: () => false }
   const event = { sender: contents, senderFrame: contents.mainFrame }
-  const { registerPanelHandlers, resetPanelRenderer, panelMotionFence, observePanelFallbackStop } = await import('../electron/main/panel')
+  let mounted = true
+  const { registerPanelHandlers, resetPanelRenderer, panelMotionFence, observePanelStop } = await import('../electron/main/panel')
   const manager = registerPanelHandlers(() => mounted ? win as never : null, () => url, () => ({}))
-  const current = manager.status
-  const open = project.listen.mock.calls[0][0]
-  const channel = (key: keyof typeof PANEL_CHANNELS, handle = false) =>
-    (handle ? electron.handle : electron.on).mock.calls.find(([c]) => c === PANEL_CHANNELS[key])![1]
-  let read!: (doc: unknown) => void
-  project.read.mockReturnValueOnce(new Promise(resolve => { read = resolve }))
-  project.name.mockReturnValue('A')
-  open({ id: 'a', name: 'A' })
-  const scope = channel('getStopScope', true)(event)
-  channel('stopTargets')(event, scope, [8, 7, 8])
-  read({ meta: { id: 'a' }, setup: { plcs: [{ id: 1 }] } })
-  await Promise.resolve()
-  const status = (state: string) => child.emit('message', { type: 'status', status: { ...current, state } })
-  const stop = (down: boolean) => child.emit('message', { type: 'input', input: {
-    control: 'StopAll', type: down ? 'keydown' : 'keyup', value: down ? 1 : 0,
-    session: current.session, consoleId: current.consoleId,
+  const { session, consoleId } = manager.status
+  const channel = (key: keyof typeof PANEL_CHANNELS, sync = false) =>
+    (sync ? electron.on : electron.handle).mock.calls.find(([c]) => c === PANEL_CHANNELS[key])![1]
+  const setStatus = (state: string) => child.emit('message', { type: 'status', status: { session, consoleId, state } })
+  setStatus('online')
+  const key = (down: boolean) => child.emit('message', { type: 'input', input: {
+    control: 'StopAll', type: down ? 'keydown' : 'keyup', value: down ? 1 : 0, session, consoleId,
   } })
-  status('unverified')
-  stop(true)
-  expect(contents.send.mock.calls.at(-1)?.[1]).toMatchObject({ control: 'StopAll', diagnosticOnly: true })
-  stop(false)
+  const open = (name: string, id: string, plcIds: number[]) => {
+    project.name.mockReturnValue(name)
+    project.read.mockResolvedValue({ meta: { id }, setup: { plcs: plcIds.map(plcId => ({ id: plcId })) } })
+    project.listen.mock.calls[0][0]({ name, id })
+  }
+  return {
+    contents, event, channel, open, key, setStatus, panelMotionFence, resetPanelRenderer,
+    setMounted: (value: boolean) => { mounted = value },
+    snapshot: () => channel('getStatus')(event),
+    consume: (id: string): Promise<boolean> => channel('stopResult')(event, id),
+    sendFromScreen: (send: () => Promise<{ success: boolean }>, trusted = true) =>
+      observePanelStop((trusted ? event : { ...event, senderFrame: {} }) as never, [{ deviceId: 9 }], send),
+  }
+}
+
+const drainReplies = () => vi.advanceTimersByTimeAsync(0)
+
+function deferredAck() {
+  let resolve!: (ack: { success: boolean }) => void
+  const promise = new Promise<{ success: boolean }>(done => { resolve = done })
+  return { resolve, promise }
+}
+
+it('实体总停只接收已校验的按下边沿，校准模式只报告键位', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [7])
+  await drainReplies()
+  panel.setStatus('unverified')
+  panel.key(true)
+  expect(panel.contents.send.mock.calls.at(-1)?.[1]).toMatchObject({ control: 'StopAll', diagnosticOnly: true })
+  panel.key(false)
+  panel.setStatus('online')
+  panel.channel('diagnostic', true)(panel.event, true)
+  panel.key(true)
+  expect(panel.contents.send.mock.calls.at(-1)?.[1]).toMatchObject({ control: 'StopAll', diagnosticOnly: true })
+  panel.key(false)
   expect(allStopPlc).not.toHaveBeenCalled()
-  status('online')
-  channel('diagnostic')(event, true)
-  stop(true)
-  expect(contents.send.mock.calls.at(-1)?.[1]).toMatchObject({ control: 'StopAll', diagnosticOnly: true })
-  stop(false)
-  expect(allStopPlc).not.toHaveBeenCalled()
-  resetPanelRenderer()
-  stop(true)
-  stop(true)
+  panel.resetPanelRenderer()
+  panel.key(true)
+  panel.key(true)
   expect(allStopPlc).toHaveBeenCalledTimes(1)
-  expect(allStopPlc).toHaveBeenLastCalledWith([{ deviceId: 8 }, { deviceId: 7 }])
-  const [, input] = contents.send.mock.calls.at(-1)!
-  expect(input.stopRequest.project).toBe('A')
-  // 此时渲染进程可能正在处理早于 StopAll 排队的 B/GO。直至当前窗口消费成功前，写运动必须拦住。
-  expect(panelMotionFence().blocked).toBe(true)
-  expect(channel('getStatus', true)(event).pendingStop).toEqual(input.stopRequest)
-  expect(await channel('stopResult', true)(event, input.stopRequest.id)).toBe(true)
-  expect(panelMotionFence().blocked).toBe(false)
-  expect(await channel('stopResult', true)(event, input.stopRequest.id)).toBe(false)
-  mounted = false
-  stop(false)
-  stop(true)
+  expect(allStopPlc).toHaveBeenCalledWith([{ deviceId: 7 }])
+})
+
+it.each([true, false])('实体总停立即发送，主控结果为 %s 时自动结束在途状态并保留一次性结果', async success => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [1])
+  const scope = panel.channel('getStopScope')(panel.event)
+  panel.channel('stopTargets', true)(panel.event, scope, [8, 7, 8])
+  await drainReplies()
+  const ack = deferredAck()
+  allStopPlc.mockReturnValueOnce(ack.promise)
+  const before = panel.panelMotionFence().generation
+  panel.setMounted(false)
+  panel.key(true)
+  expect(allStopPlc).toHaveBeenCalledOnce()
+  expect(allStopPlc).toHaveBeenCalledWith([{ deviceId: 8 }, { deviceId: 7 }])
+  expect(panel.panelMotionFence()).toEqual({ blocked: true, generation: before + 1 })
+  ack.resolve({ success })
+  await drainReplies()
+  expect(panel.panelMotionFence()).toEqual({ blocked: false, generation: before + 1 })
+
+  panel.setMounted(true)
+  const snapshot = panel.snapshot()
+  expect(snapshot.stopBlocked).toBe(false)
+  expect(snapshot.pendingStop).toMatchObject({ project: 'A' })
+  expect(await panel.consume(snapshot.pendingStop.id)).toBe(success)
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+  expect(await panel.consume(snapshot.pendingStop.id)).toBe(false)
+  expect(allStopPlc).toHaveBeenCalledTimes(1)
+})
+
+it.each([true, false])('界面总停立即发送，主控结果为 %s 时自动结束在途状态', async success => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [9])
+  await drainReplies()
+  const ack = deferredAck()
+  const send = vi.fn(() => ack.promise)
+  const before = panel.panelMotionFence().generation
+  const result = panel.sendFromScreen(send)
+  expect(send).toHaveBeenCalledOnce()
+  expect(panel.panelMotionFence()).toEqual({ blocked: true, generation: before + 1 })
+  ack.resolve({ success })
+  expect(await result).toEqual({ success })
+  expect(panel.panelMotionFence()).toEqual({ blocked: false, generation: before + 1 })
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+  expect(allStopPlc).not.toHaveBeenCalled()
+})
+
+it('窗口在状态推送时销毁也能立即总停，新窗口可以领取结果', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [9])
+  await drainReplies()
+  panel.contents.send.mockImplementation(() => { throw new Error('Object has been destroyed') })
+  panel.key(true)
+  expect(allStopPlc.mock.calls).toEqual([[[{ deviceId: 9 }]]])
+  await drainReplies()
+  panel.resetPanelRenderer()
+  expect(panel.snapshot().stopBlocked).toBe(false)
+  expect(await panel.consume(panel.snapshot().pendingStop.id)).toBe(true)
+})
+
+it.each(['实体先回', '界面先回'])('同工程内实体与界面各发一次，在最后一个请求结束时恢复：%s', async order => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [9])
+  await drainReplies()
+  const physical = deferredAck()
+  const screen = deferredAck()
+  allStopPlc.mockReturnValueOnce(physical.promise)
+  const before = panel.panelMotionFence().generation
+  panel.key(true)
+  const send = vi.fn(() => screen.promise)
+  const result = panel.sendFromScreen(send)
+  expect(allStopPlc).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledOnce()
+  const inFlight = { blocked: true, generation: before + 2 }
+  expect(panel.panelMotionFence()).toEqual(inFlight)
+  const [first, last] = order === '实体先回' ? [physical, screen] : [screen, physical]
+  first.resolve({ success: false })
+  await drainReplies()
+  expect(panel.panelMotionFence()).toEqual(inFlight)
+  last.resolve({ success: true })
+  await result
+  await drainReplies()
+  expect(panel.panelMotionFence()).toEqual({ ...inFlight, blocked: false })
+})
+
+it('总停传输报错时保留失败结果并结束在途状态', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [9])
+  await drainReplies()
+  allStopPlc.mockRejectedValueOnce(new Error('连接中断'))
+  panel.key(true)
+  const physical = panel.snapshot().pendingStop
+  await drainReplies()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  expect(await panel.consume(physical.id)).toBe(false)
+
+  const send = vi.fn().mockRejectedValue(new Error('连接中断'))
+  await expect(panel.sendFromScreen(send)).rejects.toThrow('连接中断')
+  expect(send).toHaveBeenCalledOnce()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+})
+
+it('主进程没有工程主控清单时，实体键交给界面总停且不留下等待状态', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [])
+  await drainReplies()
+  panel.key(true)
+  expect(panel.contents.send.mock.calls.at(-1)?.[1]).toMatchObject({ type: 'keydown', control: 'StopAll' })
+  expect(panel.contents.send.mock.calls.at(-1)?.[1].stopRequest).toBeUndefined()
+  expect(allStopPlc).not.toHaveBeenCalled()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+
+  const ack = deferredAck()
+  const send = vi.fn(() => ack.promise)
+  const before = panel.panelMotionFence()
+  const unrelated = panel.sendFromScreen(send, false)
+  expect(panel.panelMotionFence()).toEqual(before)
+  ack.resolve({ success: true })
+  await unrelated
+  expect(await panel.sendFromScreen(vi.fn().mockResolvedValue({ success: true }))).toEqual({ success: true })
+  expect(panel.panelMotionFence().blocked).toBe(false)
+})
+
+it('渲染窗口等待期间重载，新窗口可接管同一次实体总停结果', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [7])
+  await drainReplies()
+  const ack = deferredAck()
+  allStopPlc.mockReturnValueOnce(ack.promise)
+  panel.key(true)
+  const request = panel.snapshot().pendingStop
+  const stale = panel.consume(request.id)
+  panel.resetPanelRenderer()
+  ack.resolve({ success: true })
+  expect(await stale).toBe(false)
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  expect(panel.snapshot().pendingStop).toEqual(request)
+  expect(await panel.consume(request.id)).toBe(true)
+  expect(await panel.consume(request.id)).toBe(false)
+  expect(allStopPlc).toHaveBeenCalledTimes(1)
+})
+
+it('实体总停连续按两次，各自立即发令，窗口稍后按请求号领取各自的主控结果', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [7])
+  await drainReplies()
+  const first = deferredAck()
+  const second = deferredAck()
+  allStopPlc.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  panel.key(true)
+  panel.key(false)
+  panel.key(true)
+  const presses = panel.contents.send.mock.calls.filter(([channel, input]) =>
+    channel === PANEL_CHANNELS.input && input.control === 'StopAll' && input.type === 'keydown')
+  const [firstId, secondId] = presses.map(([, input]) => input.stopRequest.id)
+  expect(presses).toHaveLength(2)
+  expect(firstId).not.toBe(secondId)
   expect(allStopPlc).toHaveBeenCalledTimes(2)
-  stop(false)
-  project.read.mockResolvedValueOnce({ meta: { id: 'b' }, setup: { plcs: [{ id: 9 }] } })
-  project.name.mockReturnValue('B')
-  open({ id: 'b', name: 'B' })
-  await Promise.resolve()
-  mounted = true
-  channel('stopTargets')(event, scope, [7])
-  mounted = false
-  stop(true)
-  expect(allStopPlc).toHaveBeenCalledTimes(3)
-  expect(allStopPlc).toHaveBeenLastCalledWith([{ deviceId: 9 }])
-  const oldB = channel('getStopScope', true)
-  mounted = true
-  const oldScope = oldB(event)
-  stop(false)
-  project.read.mockResolvedValueOnce({ meta: { id: 'b2' }, setup: { plcs: [{ id: 65535 }] } })
-  open({ id: 'b2', name: 'B' })
-  await Promise.resolve()
-  channel('stopTargets')(event, oldScope, [9])
-  stop(true)
+  second.resolve({ success: false })
+  await drainReplies()
+  expect(panel.panelMotionFence().blocked).toBe(true)
+  first.resolve({ success: true })
+  await drainReplies()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  expect(panel.snapshot().pendingStop.id).toBe(secondId)
+  expect(await panel.consume(firstId)).toBe(true)
+  expect(await panel.consume(firstId)).toBe(false)
+  expect(panel.snapshot().pendingStop.id).toBe(secondId)
+  expect(await panel.consume(secondId)).toBe(false)
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+})
+
+it('重载仅恢复最近一次实体总停；后一次界面总停接替快照', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a', [9])
+  await drainReplies()
+  panel.key(true)
+  const old = panel.snapshot().pendingStop
+  panel.key(false)
+  panel.key(true)
+  const latest = panel.snapshot().pendingStop
+  await drainReplies()
+  panel.resetPanelRenderer()
+  expect(await panel.consume(old.id)).toBe(false)
+  expect(panel.snapshot().pendingStop).toEqual(latest)
+  await panel.sendFromScreen(vi.fn().mockResolvedValue({ success: true }))
+  panel.resetPanelRenderer()
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+  expect(await panel.consume(latest.id)).toBe(false)
+  expect(allStopPlc).toHaveBeenCalledTimes(2)
+})
+
+it('同名工程重新打开后，旧范围的名册与迟到的总停结果均不会污染新的总停', async () => {
+  const panel = await setupStopPanel()
+  panel.open('A', 'a1', [8])
+  await drainReplies()
+  const previousScope = panel.channel('getStopScope')(panel.event)
+  const first = deferredAck()
+  allStopPlc.mockReturnValueOnce(first.promise)
+  panel.key(true)
+  const previous = panel.snapshot().pendingStop
+  panel.key(false)
+  panel.open('A', 'a2', [65535])
+  await drainReplies()
+  expect(panel.snapshot().pendingStop).toBeUndefined()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  panel.channel('stopTargets', true)(panel.event, previousScope, [7])
+  const second = deferredAck()
+  allStopPlc.mockReturnValueOnce(second.promise)
+  panel.key(true)
+  const next = panel.snapshot().pendingStop
+  expect(next.id).not.toBe(previous.id)
   expect(allStopPlc).toHaveBeenLastCalledWith([{ deviceId: 65535 }])
-  const latest = channel('getStatus', true)(event).pendingStop
-  expect(panelMotionFence().blocked).toBe(true)
-  const staleConsumer = channel('stopResult', true)(event, latest.id)
-  resetPanelRenderer()
-  expect(await staleConsumer).toBe(false)
-  expect(panelMotionFence().blocked).toBe(true)
-  expect(await channel('stopResult', true)(event, latest.id)).toBe(true)
-  expect(panelMotionFence().blocked).toBe(false)
-  stop(false)
-  allStopPlc.mockResolvedValueOnce({ success: false })
-  stop(true)
-  const failed = channel('getStatus', true)(event).pendingStop
-  expect(await channel('stopResult', true)(event, failed.id)).toBe(false)
-  expect(panelMotionFence().blocked).toBe(true)
-  await observePanelFallbackStop(event as never, [{ deviceId: 65535 }], vi.fn().mockResolvedValue({ success: false }))
-  expect(panelMotionFence().blocked).toBe(true)
-  await observePanelFallbackStop(event as never, [{ deviceId: 65535 }], vi.fn().mockResolvedValue({ success: true }))
-  expect(panelMotionFence().blocked).toBe(false)
-  allStopPlc.mockResolvedValueOnce({ success: false })
-  stop(false)
-  stop(true)
-  expect(await channel('stopResult', true)(event, channel('getStatus', true)(event).pendingStop.id)).toBe(false)
-  expect(panelMotionFence().blocked).toBe(true)
-  stop(false)
-  stop(true)
-  const retried = channel('getStatus', true)(event).pendingStop
-  expect(retried.id).not.toBe(failed.id)
-  expect(await channel('stopResult', true)(event, retried.id)).toBe(true)
-  expect(panelMotionFence().blocked).toBe(false)
-  stop(false)
-  channel('stopTargets')(event, channel('getStopScope', true)(event), [])
-  const beforeFallback = allStopPlc.mock.calls.length
-  stop(true)
-  expect(allStopPlc).toHaveBeenCalledTimes(beforeFallback)
-  expect(contents.send.mock.calls.at(-1)?.[1].stopRequest).toBeUndefined()
-  expect(channel('getStatus', true)(event).pendingStop).toBeUndefined()
-  expect(panelMotionFence().blocked).toBe(true)
-  const send = vi.fn().mockResolvedValue({ success: true })
-  await observePanelFallbackStop({ ...event, senderFrame: {} } as never, [{ deviceId: 9 }], send)
-  expect(panelMotionFence().blocked).toBe(true)
-  await observePanelFallbackStop(event as never, [{ deviceId: 9 }], send)
-  expect(panelMotionFence().blocked).toBe(false)
-  manager.stop()
+  first.resolve({ success: true })
+  await drainReplies()
+  expect(await panel.consume(previous.id)).toBe(false)
+  expect(panel.snapshot().pendingStop).toEqual(next)
+  expect(panel.panelMotionFence().blocked).toBe(true)
+  second.resolve({ success: true })
+  await drainReplies()
+  expect(panel.panelMotionFence().blocked).toBe(false)
+  expect(await panel.consume(next.id)).toBe(true)
 })

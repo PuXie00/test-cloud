@@ -27,8 +27,10 @@ export const panelMotionFence = () => {
   return { blocked: fence.blocked || !!service?.firmwareMotionBlocked, generation: fence.generation + (service?.firmwareGeneration ?? 0) }
 }
 
-export function observePanelFallbackStop(event: IpcMainInvokeEvent, items: unknown, send: () => Promise<CppAckResult>) {
-  return stop && trustedStopSender?.(event) ? stop.observeFallback(items, send) : send()
+export const panelStopGeneration = () => stop?.fence.generation ?? 0
+
+export function observePanelStop(event: IpcMainInvokeEvent, items: unknown, send: () => Promise<CppAckResult>) {
+  return stop && trustedStopSender?.(event) ? stop.fromScreen(items, send) : send()
 }
 
 export function registerPanelHandlers(
@@ -52,6 +54,13 @@ export function registerPanelHandlers(
   const trustedSender = (event: IpcMainInvokeEvent | IpcMainEvent) =>
     event.sender === trustedContents() && event.senderFrame === event.sender.mainFrame
   trustedStopSender = trustedSender
+  const publish = (channel: string, payload: unknown) => {
+    try {
+      trustedContents()?.send(channel, payload)
+    } catch {
+      // 窗口重载期间继续下发实体总停，新窗口通过 getStatus 领取结果。
+    }
+  }
 
   const consoleId = process.env.YZ_PANEL_CONSOLE_ID?.trim() || hostname()
   const entry = path.join(process.env.APP_ROOT, 'dist-electron', 'main', 'hardware-service.js')
@@ -61,13 +70,9 @@ export function registerPanelHandlers(
   })
   function broadcastStatus(status: typeof manager.status) {
     const { blocked, generation } = stopControl.fence
-    trustedContents()?.send(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
+    publish(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
   }
   stop = stopControl
-  if (enabled) onCurrentProjectChange(info => {
-    stopControl.changeProject(info)
-    trustedContents()?.send(PANEL_CHANNELS.stopScope, stopControl.scope)
-  })
   const manager: PanelSupervisor = new PanelSupervisor(enabled, consoleId,
     session => utilityProcess.fork(entry, [], {
       serviceName: 'YZ Hardware Panel',
@@ -76,14 +81,18 @@ export function registerPanelHandlers(
     broadcastStatus,
     input => {
       if (manager.status.state !== 'online' || stopControl.diagnostic) {
-        trustedContents()?.send(PANEL_CHANNELS.input, { ...input, diagnosticOnly: true })
+        publish(PANEL_CHANNELS.input, { ...input, diagnosticOnly: true })
         return
       }
       const request = input.control === 'StopAll' && input.type === 'keydown'
         ? stopControl.request() : undefined
-      trustedContents()?.send(PANEL_CHANNELS.input, request ? { ...input, stopRequest: request } : input)
+      publish(PANEL_CHANNELS.input, request ? { ...input, stopRequest: request } : input)
     },
   )
+  if (enabled) onCurrentProjectChange(info => {
+    stopControl.changeProject(info)
+    publish(PANEL_CHANNELS.stopScope, stopControl.scope)
+  })
   ipcMain.handle(PANEL_CHANNELS.getStatus, event => {
     if (!trustedSender(event)) throw new Error('仅限控台主窗口')
     const status = manager.status
@@ -111,7 +120,7 @@ export function registerPanelHandlers(
     event.returnValue = accepted
   })
   const maintenanceBlock = (): string | undefined => {
-    if (stopControl.fence.blocked) return '等待总停确认'
+    if (stopControl.fence.blocked) return '正在总停止'
     const project = getCurrentProjectName()
     const ids = project ? stopControl.knownTargets : []
     if (!ids || (project && stopControl.scope.project !== project)) return '等待当前工程的主控清单'

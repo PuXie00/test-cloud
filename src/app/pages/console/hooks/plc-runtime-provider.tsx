@@ -312,10 +312,8 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
     if (plcs.length === 0) return false;
     try {
       const result = await send(plcs.map((plc) => ({ deviceId: plc.id })));
-      if (isCppAckFailed(result)) toast.error("总停止失败");
       return isCppAckOk(result);
     } catch {
-      toast.error("总停止失败");
       return false;
     }
   }, [plcs]);

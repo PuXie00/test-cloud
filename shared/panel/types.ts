@@ -5,7 +5,9 @@ export interface PanelStatus {
   detail?: string
   /** 在线会话的物理键盘锁电平。首次同步前视为锁定。 */
   keyLocked?: boolean
+  /** 当前工程的总停指令正在下发，调用结束后自动恢复。 */
   stopBlocked?: boolean
+  /** 总停或工程切换后，较早的运动请求作废。 */
   stopGeneration?: number
   /** 窗口重新装载时恢复消费最近一次实体总停。 */
   pendingStop?: { id: string; project: string }

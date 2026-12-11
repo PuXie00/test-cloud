@@ -61,34 +61,28 @@ function ActivePanelControls({
   const consumedStops = useRef(new Set<string>())
   const projectName = currentProject?.name
   const receiveStop = useCallback((request: NonNullable<PanelInput['stopRequest']>) => {
-    if (consumedStops.current.has(request.id)) return
+    if (request.project !== projectName || consumedStops.current.has(request.id)) return
     if (consumedStops.current.size >= 64) {
       const oldest = consumedStops.current.values().next().value
       if (oldest) consumedStops.current.delete(oldest)
     }
     consumedStops.current.add(request.id)
     const result = window.panelApi?.getStopResult(request.id) ?? Promise.resolve(false)
-    const confirmation = result.catch(() => false)
-    if (request.project === projectName) {
-      onStop(confirmation.then(confirmed => {
-        if (!confirmed) toast.error('总停止未得到主控确认')
-        return confirmed
-      }))
-    }
+    onStop(result)
   }, [onStop, projectName])
   useEffect(() => {
     if (!projectName) return
-    if (status.pendingStop) {
+    if (status.pendingStop?.project === projectName) {
       receiveStop(status.pendingStop)
       return
     }
-    if (!status.stopBlocked) return
+    // 窗口装载前主控就可能已应答，按停令代次恢复本次结果。
     let active = true
     void window.panelApi?.getStatus().then(snapshot => {
       if (active && snapshot.pendingStop) receiveStop(snapshot.pendingStop)
     }).catch(() => {})
     return () => { active = false }
-  }, [status.pendingStop, status.stopBlocked, status.session, projectName, receiveStop])
+  }, [status.pendingStop, status.stopGeneration, status.session, projectName, receiveStop])
   const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
     !plan.error && manualPending.length > 0 && status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
@@ -158,7 +152,7 @@ function ActivePanelControls({
     return () => panel.removeEventListener('keydown', keydown)
   })
 
-  const label = status.stopBlocked ? '总停待确认' :
+  const label = status.stopBlocked ? '正在总停止' :
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
   return <>
     {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { useAllStop } from "./use-all-stop";
 
 const { emergencyStopAll, clearAll, resetAllSlots, allStopAll } = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const { emergencyStopAll, clearAll, resetAllSlots, allStopAll } = vi.hoisted(() 
 vi.mock("./use-exec-cards", () => ({ useExecCardActions: () => ({ emergencyStopAll, clearAll }) }));
 vi.mock("./use-executor-slots", () => ({ useExecutorSlotActions: () => ({ resetAllSlots }) }));
 vi.mock("./plc-runtime-provider", () => ({ usePlcRuntime: () => ({ allStopAll }) }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 afterEach(() => vi.clearAllMocks());
 
@@ -36,6 +38,8 @@ describe("useAllStop", () => {
     await act(async () => acknowledge(ack));
     expect(clearAll).toHaveBeenCalledTimes(ack ? 1 : 0);
     expect(resetAllSlots).toHaveBeenCalledTimes(ack ? 1 : 0);
+    expect(toast.error).toHaveBeenCalledTimes(ack ? 0 : 1);
+    if (!ack) expect(toast.error).toHaveBeenCalledWith("总停止失败");
   });
 
   it("sends the normal stop when React passes a click event", async () => {
@@ -61,5 +65,7 @@ describe("useAllStop", () => {
     expect(emergencyStopAll).toHaveBeenCalledTimes(1);
     expect(clearAll).not.toHaveBeenCalled();
     expect(resetAllSlots).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledOnce();
+    expect(toast.error).toHaveBeenCalledWith("总停止失败");
   });
 });
