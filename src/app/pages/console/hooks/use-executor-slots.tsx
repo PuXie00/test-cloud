@@ -46,6 +46,8 @@ export type FaderSlotState = {
   channelNote: string;
   itemNote?: string;
   nextItemNote?: string;
+  /** 多条目时供推子槽直接选取，沿用相邻切换的队列和节目项身份。 */
+  queue?: readonly QueueItem[];
   queuePosition: number;
   queueLength: number;
   nextSequence: ActionSequence | null;
@@ -247,6 +249,7 @@ export const ExecutorSlotsProvider = ({
       itemIndex: entry?.itemIndex ?? -1,
       itemKey,
       sequence,
+      queue: queue.length > 1 ? queue : undefined,
       queueLength: queue.length,
       queuePosition: position,
       nextSequence: queue[position + 1]?.item.sequence ?? null,

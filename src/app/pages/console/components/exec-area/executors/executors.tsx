@@ -12,6 +12,7 @@ import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
+import type { ChannelDestination } from "./channel-controls";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 import { resolveChannelCardOwners } from "../channel-card-owners";
 
@@ -20,7 +21,7 @@ type ExecutorsProps = {
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
   /** 传节目项身份 FaderSlotState.itemKey */
   onCancelReady: (itemKey: string) => void;
-  onNavigateChannel: (slotIndex: number, direction: -1 | 1) => void;
+  onNavigateChannel: (slotIndex: number, destination: ChannelDestination) => void;
   onContinue: (cardId: string) => void;
   onReverseBack: (cardId: string) => void;
 };
@@ -112,7 +113,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
                   slot={slot}
                   task={task}
                   channelTasks={channelTasks}
-                  onNavigate={(direction) => onNavigateChannel(slot.index, direction)}
+                  onNavigate={(destination) => onNavigateChannel(slot.index, destination)}
                   onContinue={task ? () => onContinue(task.id) : undefined}
                   onReverse={task ? () => onReverseBack(task.id) : undefined}
                   onStop={stop}

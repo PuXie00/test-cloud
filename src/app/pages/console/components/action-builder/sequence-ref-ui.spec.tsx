@@ -62,6 +62,62 @@ afterEach(() => {
 });
 
 describe("a reference on the timeline", () => {
+  it("opens the segment editor for the clicked model between two references", () => {
+    const shared: ActionSequenceConfig = {
+      ...source,
+      blocks: [
+        ...source.blocks,
+        { id: "s2", kind: "pose", objectId: 8, atMs: 0, pose: { v1: 500 } },
+        { id: "s3", kind: "pose", objectId: 8, atMs: 2000, pose: { v1: 750 } },
+      ],
+    };
+    const pair: ActionSequenceConfig = {
+      ...parent,
+      blocks: [
+        buildSequenceRefBlock(shared, { id: "first", atMs: 0 }),
+        buildSequenceRefBlock({ ...shared, id: 3 }, { id: "second", atMs: 5000 }),
+      ],
+    };
+    const onSelectionChange = vi.fn();
+    const props = createTimelineProps(pair, onSelectionChange);
+    const handleRetimeSegmentCurves = vi.fn();
+    builderState.current = {
+      getTimelineObject: () => ({
+        enabledAxes: ["v1"],
+        defaultSpeedByAxis: { v1: 100 },
+        defaultAccelByAxis: { v1: 100 },
+      }),
+      handleRetimeSegmentCurves,
+      phaseInputMode: "time",
+      sequenceIssues: [],
+    };
+    const { rerender } = render(<TimelineEditor {...props} />);
+    const band = (objectId: number) => screen.getByRole("button", { name: `运动区间 ${objectId} 3000ms` });
+    fireEvent.click(band(8));
+    const selection = onSelectionChange.mock.calls[0]![0];
+    rerender(<TimelineEditor {...props} selection={selection} />);
+    expect(band(8).getAttribute("aria-pressed")).toBe("true");
+    expect(band(7).getAttribute("aria-pressed")).toBe("false");
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <SequencePropertiesPanel
+          sequence={pair}
+          resolved={props.resolved}
+          selection={selection}
+          onReplaceBlock={vi.fn()}
+          onUpdateSegment={vi.fn()}
+          onDeleteBlock={vi.fn()}
+        />
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.getByRole("heading", { name: "运动区间" })).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "加速结束" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "默认速度 3.5 s" }));
+    expect(handleRetimeSegmentCurves).toHaveBeenCalledWith([
+      expect.objectContaining({ objectId: 8, durationMs: 3500 }),
+    ]);
+  });
+
   it("shows a named bar as long as the referenced sequence that opens it on double-click", () => {
     const onOpenSequence = vi.fn();
     const onPresetMove = vi.fn();

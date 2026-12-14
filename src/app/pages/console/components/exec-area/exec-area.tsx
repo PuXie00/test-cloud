@@ -33,6 +33,7 @@ import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed-cap";
 import { useBuildDebug } from "../build-debug/build-debug-context";
 import { Executors } from "./executors/executors";
+import type { ChannelDestination } from "./executors/channel-controls";
 import { PreparedPoseDialog } from "./prepared-pose-dialog";
 import { panel } from "@/app/panel/panel-events";
 import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
@@ -201,13 +202,16 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return origin?.chapterId === slot.chapterId && origin.index === slot.index;
   });
 
-  const handleNavigateChannel = (index: number, direction: -1 | 1) => {
+  const handleNavigateChannel = (index: number, destination: ChannelDestination) => {
     const from = faderSlots[index];
     if (!canRun || !from || from.isBusy || pendingKeys.current.has(from.itemKey) || poseDialog || preparedPoseAlert) return;
     const attached = cardsInChannel(from);
     if (attached.some(blocksChannelNavigation) || (from.phase === "running" && !attached.length)) return;
-    const target = adjacentFaderSlot(from, direction);
-    if (!target?.entryId || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
+    const target = typeof destination === "number"
+      ? adjacentFaderSlot(from, destination)
+      : slotForItem(destination.itemKey);
+    if (!target?.entryId || target.chapterId !== from.chapterId || target.index !== from.index ||
+        target.itemKey === from.itemKey || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
     if (from.phase === "ready") invalidateSlotReady(from.itemKey);
     selectChannelEntry(from.chapterId, index, target.entryId);
   };

@@ -16,13 +16,13 @@ export type SelectionFocus = "segments";
  */
 export type ObjectFollow = "replace" | "add";
 
-/**
- * 时间轴选中的块。运动区间没有单独的选中：两端的块都选中就是选中了这个区间，
- * 点区间等于选中它两端的块。
- */
+/** 多行区间共用一对引用块。点区间时记住具体的行，直接选块时仍选中所有行。 */
+type ReferenceRow = { fromId: string; toId: string; objectId: number };
+
+/** 时间轴选中的块。点运动区间同时选中它两端的块。 */
 export type SequenceSelection =
   | { kind: "block"; blockId: string }
-  | { kind: "multi-block"; blockIds: string[]; focus?: SelectionFocus }
+  | { kind: "multi-block"; blockIds: string[]; focus?: SelectionFocus; referenceRows?: ReferenceRow[] }
   /** 时间轴标记；和动作块的选中互不混用 */
   | { kind: "markers"; markerIds: string[] }
   | null;
@@ -51,8 +51,12 @@ export const followedObjectIds = (
   currentObjectIds: readonly number[],
 ): number[] | null => {
   const ids = new Set(selectionBlockIds(selection));
+  const rows = selection?.kind === "multi-block" ? selection.referenceRows : undefined;
   const owners = [
-    ...new Set(sequence.blocks.filter((block) => ids.has(block.id)).flatMap(blockObjectIds)),
+    ...new Set(sequence.blocks.filter((block) => ids.has(block.id)).flatMap((block) => {
+      const picked = rows?.filter((row) => row.fromId === block.id || row.toId === block.id);
+      return picked?.length ? picked.map((row) => row.objectId) : blockObjectIds(block);
+    })),
   ];
   if (owners.length === 0 || owners.every((id) => currentObjectIds.includes(id))) return null;
   return follow === "add" ? [...new Set([...currentObjectIds, ...owners])] : owners;
@@ -120,6 +124,7 @@ export const toggleMarkerSelection = (
 export const selectionFromBlockIds = (
   blockIds: readonly string[],
   focus?: SelectionFocus,
+  referenceRows?: ReferenceRow[],
 ): SequenceSelection => {
   const unique = [...new Set(blockIds)];
   if (unique.length === 0) return null;
@@ -127,10 +132,16 @@ export const selectionFromBlockIds = (
     const blockId = unique[0];
     return blockId === undefined ? null : { kind: "block", blockId };
   }
-  return focus ? { kind: "multi-block", blockIds: unique, focus } : { kind: "multi-block", blockIds: unique };
+  const rows = referenceRows?.filter((row) => unique.includes(row.fromId) && unique.includes(row.toId));
+  return {
+    kind: "multi-block",
+    blockIds: unique,
+    ...(focus && { focus }),
+    ...(rows?.length && { referenceRows: rows }),
+  };
 };
 
-/** 运动区间两端所在的块：位姿块，或生成这个关键点的预设块 */
+/** 运动区间两端所在的块：位姿块，或生成这个关键点的预设、引用块 */
 export const segmentEndpointBlockIds = (
   resolved: Pick<ResolvedActionSequence, "poses">,
   segment: Pick<ResolvedMotionSegment, "fromRef" | "toRef">,
@@ -143,27 +154,43 @@ export const segmentEndpointBlockIds = (
   return from === to ? [from] : [from, to];
 };
 
-/** 两端的块都选中了的可配置运动区间 */
+/** 两端的块都选中了的可配置运动区间，引用之间按点选的行过滤。 */
 export const selectedSegmentsOf = (
   resolved: Pick<ResolvedActionSequence, "poses" | "segments">,
-  blockIds: readonly string[],
+  selection: SequenceSelection,
 ): ResolvedMotionSegment[] => {
-  if (blockIds.length < 2) return [];
-  const selected = new Set(blockIds);
+  if (selection?.kind !== "multi-block") return [];
+  const selected = new Set(selection.blockIds);
   const blockByRef = new Map(resolved.poses.map((point) => [point.sourceRef, point.sourceBlockId]));
   return resolved.segments.filter((segment) => {
     if (!segment.configurable) return false;
     const from = blockByRef.get(segment.fromRef);
     const to = blockByRef.get(segment.toRef);
-    return from != null && to != null && selected.has(from) && selected.has(to);
+    if (from == null || to == null || !selected.has(from) || !selected.has(to)) return false;
+    const rows = selection.referenceRows?.filter((row) => row.fromId === from && row.toId === to);
+    return !rows?.length || rows.some((row) => row.objectId === segment.objectId);
   });
+};
+
+const referenceRow = (
+  resolved: Pick<ResolvedActionSequence, "poses">,
+  segment: Pick<ResolvedMotionSegment, "fromRef" | "toRef">,
+): ReferenceRow | null => {
+  const from = resolved.poses.find((point) => point.sourceRef === segment.fromRef);
+  const to = resolved.poses.find((point) => point.sourceRef === segment.toRef);
+  if (from?.sourceKind !== "sequence-ref" || to?.sourceKind !== "sequence-ref" ||
+    !from.sourceBlockId || !to.sourceBlockId || from.sourceBlockId === to.sourceBlockId) return null;
+  return { fromId: from.sourceBlockId, toId: to.sourceBlockId, objectId: from.objectId };
 };
 
 /** 单击运动区间：只选中它两端的块 */
 export const segmentSelection = (
   resolved: Pick<ResolvedActionSequence, "poses">,
   segment: Pick<ResolvedMotionSegment, "fromRef" | "toRef">,
-): SequenceSelection => selectionFromBlockIds(segmentEndpointBlockIds(resolved, segment), "segments");
+): SequenceSelection => {
+  const row = referenceRow(resolved, segment);
+  return selectionFromBlockIds(segmentEndpointBlockIds(resolved, segment), "segments", row ? [row] : undefined);
+};
 
 /** Ctrl/⌘ 单击块：在选中里加上或去掉它 */
 export const toggleBlockSelection = (
@@ -173,6 +200,8 @@ export const toggleBlockSelection = (
   const ids = selectionBlockIds(selection);
   return selectionFromBlockIds(
     ids.includes(blockId) ? ids.filter((id) => id !== blockId) : [...ids, blockId],
+    undefined,
+    selection?.kind === "multi-block" ? selection.referenceRows : undefined,
   );
 };
 
@@ -188,17 +217,33 @@ export const toggleSegmentSelection = (
   const ids = selectionBlockIds(selection);
   const endpoints = segmentEndpointBlockIds(resolved, segment);
   if (endpoints.length === 0) return selection;
-  if (!endpoints.every((id) => ids.includes(id))) {
-    return selectionFromBlockIds([...ids, ...endpoints], "segments");
+  const rows = selection?.kind === "multi-block" ? selection.referenceRows ?? [] : [];
+  const row = referenceRow(resolved, segment);
+  const picked = selectedSegmentsOf(resolved, selection);
+  if (!picked.some((item) => item.key === segment.key)) {
+    return selectionFromBlockIds([...ids, ...endpoints], "segments", row ? [...rows, row] : rows);
+  }
+  // 同一对引用还有别的行选中：只取消本行，保留整对引用块。
+  if (row) {
+    const byRef = new Map(resolved.poses.map((point) => [point.sourceRef, point.sourceBlockId]));
+    const siblings = picked.filter((item) =>
+      item.key !== segment.key && byRef.get(item.fromRef) === row.fromId && byRef.get(item.toRef) === row.toId);
+    if (siblings.length) {
+      const others = rows.filter((item) => item.fromId !== row.fromId || item.toId !== row.toId);
+      return selectionFromBlockIds(ids, "segments", [
+        ...others,
+        ...siblings.map((item) => ({ ...row, objectId: item.objectId })),
+      ]);
+    }
   }
   const stillNeeded = new Set(
-    selectedSegmentsOf(resolved, ids)
+    picked
       .filter((other) => other.key !== segment.key)
       .flatMap((other) => segmentEndpointBlockIds(resolved, other)),
   );
   const releasable = endpoints.filter((id) => !stillNeeded.has(id));
   const removed = new Set(releasable.length > 0 ? releasable : endpoints);
-  return selectionFromBlockIds(ids.filter((id) => !removed.has(id)), "segments");
+  return selectionFromBlockIds(ids.filter((id) => !removed.has(id)), "segments", rows);
 };
 
 export const lookupSequenceSelection = (
@@ -222,10 +267,7 @@ export const lookupSequenceSelection = (
   if (blocks.length === 0) return null;
   let segments: ResolvedMotionSegment[] = [];
   try {
-    segments = selectedSegmentsOf(
-      resolved ?? resolveActionSequence(sequence),
-      blocks.map((block) => block.id),
-    );
+    segments = selectedSegmentsOf(resolved ?? resolveActionSequence(sequence), selection);
   } catch {
     segments = [];
   }
@@ -254,5 +296,5 @@ export const pruneSequenceSelection = (
   }
   const blockIds = selection.blockIds.filter((blockId) => sequenceHasBlock(sequences, blockId));
   if (blockIds.length === selection.blockIds.length) return selection;
-  return selectionFromBlockIds(blockIds, selection.focus);
+  return selectionFromBlockIds(blockIds, selection.focus, selection.referenceRows);
 };

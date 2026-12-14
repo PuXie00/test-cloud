@@ -2,6 +2,8 @@ import { blocksChannelNavigation, canRerunExecCard } from "../../../hooks/exec-c
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
 
+export type ChannelDestination = -1 | 1 | { itemKey: string };
+
 const isMoving = (task: ExecCard) =>
   task.status === "running" || task.status === "stopping" || task.plcActive === true;
 
@@ -26,5 +28,5 @@ export function channelControls(
     D: !!movingTask && !movingTask.emergencyStopped &&
       (movingTask.status === "running" || movingTask.status === "paused"),
   };
-  return { buttons, action, movingTask, isRunning, otherTaskBlocks };
+  return { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse: browse };
 }

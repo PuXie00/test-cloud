@@ -3,8 +3,9 @@ import { usePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import { targetWindow } from "@/app/display/target-window";
 import { usePermissions } from "@/app/auth/permissions";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { MousePointerClick } from "lucide-react";
+import { ArrowRight, Link2, MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
+import { Button } from "@/app/components/ui/button";
 import { cn } from "@/app/components/ui/utils";
 import type { ActionSequenceConfig, TimelineMarker } from "@/app/project/action-sequence/types";
 import {
@@ -135,6 +136,9 @@ const SequenceEditor = () => {
     selectedObjectIds,
     handleTimelinePxPerSecondChange,
     handleSave,
+    transitionDraft,
+    handleGenerateTransition,
+    handleCancelTransition,
     draftSequenceIds,
     canUndoEdit,
     canRedoEdit,
@@ -442,7 +446,7 @@ const SequenceEditor = () => {
   ];
 
   // 选中了两段以上运动区间（两端都选中）：右键里整体缩放、统一时长、错峰
-  const selectedSegments = resolved ? selectedSegmentsOf(resolved, selectedBlockIds) : [];
+  const selectedSegments = resolved ? selectedSegmentsOf(resolved, selection) : [];
   const selectionSpan = blocksSpanMs(sequence, selectedBlockIds);
   const segmentKeys = selectedSegments.map((segment) => segment.key);
   const onePerObject =
@@ -570,13 +574,13 @@ const SequenceEditor = () => {
         onLoopChange={handleLoopChange}
         pxPerSecond={timelinePxPerSecond}
         onPxPerSecondChange={handleTimelinePxPerSecondChange}
-        canDelete
+        canDelete={!transitionDraft}
         canPlay={canPlay}
         isPlaying={isPlaying}
         atEnd={totalMs > 0 && cursorMs >= totalMs}
         onPlayToggle={handlePlayToggle}
         onSave={handleSave}
-        canSave={sequence !== null && draftSequenceIds.has(sequence.id)}
+        canSave={!transitionDraft && sequence !== null && draftSequenceIds.has(sequence.id)}
         onUndo={canEdit ? handleUndoEdit : undefined}
         onRedo={canEdit ? handleRedoEdit : undefined}
         canUndo={canUndoEdit}
@@ -680,6 +684,25 @@ const SequenceEditor = () => {
           />
         </div>
       </ClipboardContextMenu>
+      {transitionDraft && (
+        <div role="group" aria-label="过渡动作" className="flex shrink-0 items-center gap-2 bg-muted px-2 py-1">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-body-sm">
+            <Link2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate" title={transitionDraft.firstName}>{transitionDraft.firstName}</span>
+            <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden />
+            <span className="sr-only">到</span>
+            <span className="truncate" title={transitionDraft.secondName}>{transitionDraft.secondName}</span>
+          </div>
+          <Button type="button" size="sm" variant="ghost" className="text-body-sm pointer-coarse:h-10" onClick={handleCancelTransition}>
+            取消
+          </Button>
+          {canEdit && (
+            <Button type="button" size="sm" className="text-body-sm pointer-coarse:h-10" onClick={handleGenerateTransition}>
+              生成过渡动作
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

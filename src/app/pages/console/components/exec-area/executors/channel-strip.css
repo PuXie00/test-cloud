@@ -58,7 +58,7 @@
   color: var(--foreground);
 }
 button.channel-strip-heading:hover, button.channel-strip-heading[data-state="open"] { background: var(--accent); }
-.channel-strip-heading:focus-visible, .channel-current-cue:focus-visible, .channel-main-key:focus-visible {
+.channel-strip-heading:focus-visible, .channel-current-cue:focus-visible, .channel-queue-trigger:focus-visible, .channel-main-key:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
@@ -155,6 +155,29 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   background: var(--accent);
 }
 .channel-progress-track > div { height: 100%; background: var(--phase-color); }
+.channel-queue-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 50cqi;
+  height: 18px;
+  padding: 0 2px;
+}
+/* 无任务时让序号键跨动作名和时长两行。有任务时让出整行显示进度和总时长。 */
+.channel-queue-cues {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 20px 20px 2px 16px;
+  column-gap: 2px;
+}
+.channel-queue-cues :is(.channel-current-row, .channel-cue-time) { display: contents; }
+.channel-queue-cues .channel-queue-trigger { grid-area: 1 / 2 / 3 / 3; min-width: 40px; height: 40px; }
+.channel-queue-cues .channel-cue-clock { align-self: center; overflow: hidden; text-overflow: ellipsis; }
+.channel-queue-cues .channel-progress-track, .channel-queue-cues .channel-next-cue {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.channel-queue-cues .channel-progress-track { height: 2px; }
 .channel-strip-instrument {
   display: grid;
   grid-template-columns: minmax(36px, 2fr) minmax(0, 3fr);
@@ -247,6 +270,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 @container (max-width: 122px) {
   .channel-main-key { font-size: 12px; }
   .channel-main-key > svg { display: none; }
+  .channel-queue-cues .channel-queue-trigger { flex-direction: column; padding: 0; }
+  .channel-queue-cues .channel-queue-trigger > span { max-width: 100%; }
+  .channel-queue-cues .channel-cue-clock span { display: none; }
 }
 @container (max-width: 112px) {
   .channel-strip-heading { gap: 3px; }

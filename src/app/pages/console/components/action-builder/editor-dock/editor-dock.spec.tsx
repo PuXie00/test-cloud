@@ -336,6 +336,41 @@ describe("editor dock sequence editor", () => {
     expect(handleSave).toHaveBeenCalledTimes(1);
   });
 
+  it("offers generation and cancellation below the timeline only while editing a temporary transition", () => {
+    const handleGenerateTransition = vi.fn(() => false);
+    const handleCancelTransition = vi.fn();
+    const handleSave = vi.fn();
+    mockBuilder({
+      transitionDraft: { firstName: "动作 3", secondName: "动作 1" },
+      draftSequenceIds: new Set([sequence.id]),
+      handleGenerateTransition,
+      handleCancelTransition,
+      handleSave,
+    });
+    const { rerender } = render(<EditorDock />);
+    const bar = screen.getByRole("group", { name: "过渡动作" });
+    expect(screen.getByTestId("timeline-editor").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bar.textContent).toContain("动作 3到动作 1");
+    for (const name of ["保存", "删除序列"]) {
+      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(handleSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "生成过渡动作" }));
+    expect(handleGenerateTransition).toHaveBeenCalledTimes(1);
+    expect(handleCancelTransition).not.toHaveBeenCalled();
+    fireEvent.click(within(bar).getByRole("button", { name: "取消" }));
+    expect(handleCancelTransition).toHaveBeenCalledTimes(1);
+
+    mockBuilder({ transitionDraft: null, draftSequenceIds: new Set([sequence.id]) });
+    rerender(<EditorDock />);
+    expect(screen.queryByRole("group", { name: "过渡动作" })).toBeNull();
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "删除序列" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("puts 撤销 / 重做 in the 视图 menu, enabled only when the editor history has steps", () => {
     const handleUndoEdit = vi.fn(() => true);
     const handleRedoEdit = vi.fn(() => true);

@@ -3,8 +3,9 @@ import { targetWindow } from "@/app/display/target-window";
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
+import { ChannelQueuePicker } from "./channel-queue-picker";
 import { ChannelTaskMenu } from "./channel-task";
-import { channelControls } from "./channel-controls";
+import { channelControls, type ChannelDestination } from "./channel-controls";
 import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -39,7 +40,7 @@ type FaderSlotProps = {
   onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
   task?: ExecCard;
   channelTasks?: readonly ExecCard[];
-  onNavigate?: (direction: -1 | 1) => void;
+  onNavigate?: (destination: ChannelDestination) => void;
   onContinue?: () => void;
   onStop?: (cardId: string) => void;
   onReverse?: () => void;
@@ -82,7 +83,7 @@ export const FaderSlot = ({
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
   const tasks = channelTasks ?? (task ? [task] : []);
-  const { buttons, action, movingTask, isRunning, otherTaskBlocks } = channelControls(slot, task, tasks, canRun);
+  const { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse } = channelControls(slot, task, tasks, canRun);
   const otherTaskMoving = movingTask !== undefined && movingTask !== task;
   const isReady = slot.phase === "ready";
   const busy = slot.isBusy;
@@ -255,12 +256,13 @@ export const FaderSlot = ({
         onCancelReady={canRun ? onCancelReady : undefined}
         onSpeedChange={canRun ? onTaskSpeedChange : undefined}
       />
-      <div className="channel-strip-cues">
+      <div className={cn("channel-strip-cues", slot.queue && !task && "channel-queue-cues")}>
         <div className="channel-cue-meta channel-current-row">
           <button type="button" {...previewHandlers} aria-pressed={isPreviewing} aria-label={`预览 ${currentName}${isForced ? "，强制轨迹" : ""}`}
             disabled={Boolean(repairMessage)} title={[currentName, slot.itemNote].filter(Boolean).join(" · ")}
             className={cn("channel-current-cue", isPreviewing && "text-primary")}>{currentName}</button>
-          <span aria-label={`当前第 ${slot.queuePosition + 1} 条，共 ${slot.queueLength} 条`}>{slot.queuePosition + 1}/{slot.queueLength}</span>
+          <ChannelQueuePicker key={slot.itemKey} slot={slot} disabled={!canBrowse || !onNavigate}
+            onSelect={(itemKey) => onNavigate?.({ itemKey })} />
         </div>
         {notice && <span id={reasonId} className="sr-only">{notice}</span>}
         <ChannelCueTime task={task} durationMs={slot.sequence!.durationMs} />

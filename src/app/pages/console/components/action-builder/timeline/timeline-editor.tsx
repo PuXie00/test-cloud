@@ -524,7 +524,7 @@ export const TimelineEditor = ({
   );
 
   const selectedSegmentKeys = useMemo(() => {
-    const segments = selectedSegmentsOf(resolved, selectionBlockIds(selection));
+    const segments = selectedSegmentsOf(resolved, selection);
     return new Set(segments.map((segment) => segment.key));
   }, [resolved, selection]);
 
@@ -1100,8 +1100,8 @@ export const TimelineEditor = ({
       const endpoints = segmentEndpointBlockIds(resolved, segment);
       if (endpoints.length === 0) return;
       const ids = selectionBlockIds(selection);
-      const selected = endpoints.every((id) => ids.includes(id));
-      if (!selected) onSelectionChange(selectionFromBlockIds(endpoints, "segments"), "replace");
+      const selected = selectedSegmentKeys.has(segment.key);
+      if (!selected) onSelectionChange(segmentSelection(resolved, segment), "replace");
       drag = { blockIds: selected ? ids : endpoints, originStartMs: segment.startMs };
       segmentDragRef.current = drag;
     }

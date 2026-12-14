@@ -824,14 +824,27 @@ export const retimeSegmentCurves = (
     return { ok: false, reason: "invalid-preset" };
   }
   const deltasByObject = new Map<number, Array<{ atMs: number; deltaMs: number }>>();
+  const refDeltas = new Map<string, number>();
   for (const write of writes) {
     const points = resolved.posesByObject.get(write.objectId) ?? [];
-    const startMs = points.find((point) => point.sourceRef === write.fromRef)?.atMs;
-    const endMs = points.find((point) => point.sourceRef === write.toRef)?.atMs;
-    if (startMs === undefined || endMs === undefined) return { ok: false, reason: "missing-block" };
+    const from = points.find((point) => point.sourceRef === write.fromRef);
+    const to = points.find((point) => point.sourceRef === write.toRef);
+    if (!from || !to) return { ok: false, reason: "missing-block" };
+    const startMs = from.atMs;
+    const endMs = to.atMs;
     const durationMs = snapTimeMs(write.durationMs);
     if (!(durationMs > 0)) return { ok: false, reason: "invalid-time-range" };
     const deltaMs = durationMs - (endMs - startMs);
+    let shiftAtMs = endMs;
+    // 同一条引用整体移动，不可能让其中几个模型按不同的时长接入。
+    if (from.sourceKind === "sequence-ref" && to.sourceKind === "sequence-ref" && to.sourceBlockId) {
+      const prior = refDeltas.get(to.sourceBlockId);
+      if (prior !== undefined && prior !== deltaMs) return { ok: false, reason: "invalid-time-range" };
+      refDeltas.set(to.sourceBlockId, deltaMs);
+      // 老工程里区间可能直接接到引用中较晚的第一帧，也要挪动整个引用。
+      const target = sequence.blocks.find((block) => block.id === to.sourceBlockId);
+      if (target?.kind === "sequence-ref") shiftAtMs = target.atMs;
+    }
     if (deltaMs === 0) continue;
     // 轴在中间位姿经过时，新终点不能早于（或落在）中间那些位姿上
     const crossesInner = points.some(
@@ -840,12 +853,12 @@ export const retimeSegmentCurves = (
     if (crossesInner) return { ok: false, reason: "invalid-time-range" };
     const list = deltasByObject.get(write.objectId) ?? [];
     // 同一段的几个轴一起改时长：终点只挪一次，时长对不上就不改
-    const sameEnd = list.find((item) => item.atMs === endMs);
+    const sameEnd = list.find((item) => item.atMs === shiftAtMs);
     if (sameEnd) {
       if (sameEnd.deltaMs !== deltaMs) return { ok: false, reason: "invalid-time-range" };
       continue;
     }
-    list.push({ atMs: endMs, deltaMs });
+    list.push({ atMs: shiftAtMs, deltaMs });
     deltasByObject.set(write.objectId, list);
   }
   const shiftOf = (objectId: number, atMs: number): number =>
@@ -1568,21 +1581,15 @@ export const explodeSequenceRefs = (
   options?: SequenceEditOptions,
 ): EditResult => {
   const ids = new Set(blockIds);
-  const refs = sequence.blocks.filter((block) => ids.has(block.id) && block.kind === "sequence-ref");
-  if (refs.length === 0) return { ok: false, reason: "missing-block" };
-  const next = cloneSequence(sequence);
-  next.blocks = next.blocks.filter((block) => !refs.some((ref) => ref.id === block.id));
-  for (const ref of refs) {
-    let expanded: ActionSequenceConfig;
-    try {
-      expanded = expandSequenceRefs({ ...sequence, blocks: [ref], segments: [] }).sequence;
-    } catch {
-      return { ok: false, reason: "invalid-preset" };
-    }
-    next.blocks.push(...expanded.blocks);
-    next.segments.push(...expanded.segments);
+  if (!sequence.blocks.some((block) => ids.has(block.id) && block.kind === "sequence-ref")) {
+    return { ok: false, reason: "missing-block" };
   }
-  return commitBlocks(sequence, next, options);
+  try {
+    const expanded = expandSequenceRefs(sequence, resolveActionSequence, ids);
+    return commitBlocks(sequence, expanded.sequence, options);
+  } catch {
+    return { ok: false, reason: "invalid-preset" };
+  }
 };
 
 export type SequenceRefInsertRefusal =
@@ -1658,8 +1665,13 @@ export const insertSequenceRef = (
   }
   const plan = planShapeTransition({ from, to: contentStart, objectOf: request.objectOf, timing: "sync" });
   const moving = plan.objects.filter((object) => object.durationMs > 0);
+  // 接在完整引用后面时，由引用在展开时补齐各模型的等待，保持整条引用可移动。
+  const previousRefs = new Set(sequence.blocks
+    .filter((block) => block.kind === "sequence-ref" && blockEndMs(block) === atMs)
+    .map((block) => block.id));
   const pointAt = (objectId: number) =>
-    resolved.posesByObject.get(objectId)?.some((point) => point.atMs === atMs) ?? false;
+    resolved.posesByObject.get(objectId)?.some((point) =>
+      point.atMs === atMs || (point.sourceBlockId !== null && previousRefs.has(point.sourceBlockId))) ?? false;
   // 不用动、但 atMs 那一刻已有关键点的物体：引用往后挪一档，免得同一时刻两个关键点
   const transitionMs =
     moving.length > 0 ? plan.totalMs : ref.orderedObjectIds.some(pointAt) ? TIME_STEP_MS : 0;

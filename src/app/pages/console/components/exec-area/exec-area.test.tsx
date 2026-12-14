@@ -578,7 +578,7 @@ afterEach(() => {
   execCardsRef.current = [];
   realSlotsRef.current = false;
   closeMock.mockClear();
-  selectChannelEntryMock.mockClear();
+  selectChannelEntryMock.mockReset();
   stopCardMock.mockClear();
   nextSlotRef.current = null;
   originSlotRef.current = null;
@@ -1724,6 +1724,93 @@ describe("ExecArea launch guard", () => {
 
   const nav = (direction: "上一条" | "下一条") => fireEvent.click(screen.getByRole("button", { name: "F1 " + direction }));
   const prepare = () => fireEvent.click(screen.getByRole("button", { name: "F1 准备" }));
+  const renderQueue = (entryId = "first", canRun = true) => {
+    realSlotsRef.current = true;
+    const sequences: ChapterItem[] = [
+      { ...okSequenceItem, channelIndex: 0, entryId: "first", note: "开场" },
+      { ...okSequenceItem, channelIndex: 1, entryId: "other", note: "另一通道" },
+      { ...emptySequenceItem, channelIndex: 0, entryId: "second" },
+      { ...okSequenceItem, channelIndex: 0, entryId: "third", note: "返场", runOptions: { safeGroup: true } },
+      { ...okSequenceItem, channelIndex: 0, entryId: "fourth", note: "谢幕" },
+    ];
+    return <TestPermissionsProvider permissions={canRun ? ["control.run"] : []}>
+      {withMode(<ExecutorSlotsProvider
+        pageItems={{ chapterId: "ch-1", startIndex: 0, sequences, selectedEntries: { 0: entryId } }}
+        sequenceFingerprints={{ 14: "fp-14", 15: "fp-15" }}>
+        <ExecArea />
+      </ExecutorSlotsProvider>)}
+    </TestPermissionsProvider>;
+  };
+  const queueButton = () => screen.getByRole<HTMLButtonElement>("button", { name: /F1 切换序列/ });
+  const openQueue = () => {
+    fireEvent.click(queueButton());
+    return within(screen.getByRole("dialog", { name: "F1 动作队列" }));
+  };
+
+  it("按节目项直达同通道第三条，保留队列顺序，按目标条目设置准备后才可 GO", async () => {
+    const view = render(renderQueue());
+    const menu = openQueue();
+    expect(menu.getAllByRole("button")).toHaveLength(4);
+    expect(menu.queryByText("另一通道")).toBeNull();
+    expect(menu.getByRole("button", { current: true }).textContent).toContain("开场");
+    fireEvent.click(menu.getByRole("button", { name: /03.*返场/ }));
+    expect(selectChannelEntryMock.mock.calls).toEqual([["ch-1", 0, "third"]]);
+    expect(screen.queryByRole("dialog", { name: "F1 动作队列" })).toBeNull();
+    view.rerender(renderQueue("third"));
+    expect(queueButton().textContent).toBe("3/4");
+    expect(screen.getByTitle("正常序列 · 返场")).toBeTruthy();
+    expect(screen.getByTitle("下一条 · 正常序列 · 谢幕")).toBeTruthy();
+    for (const call of [togglePreviewMock, startPreviewMock, releaseSequenceMock, cancelPreparedSequenceMock, readySequenceMock, goSequenceMock]) {
+      expect(call).not.toHaveBeenCalled();
+    }
+    prepare();
+    const go = await screen.findByRole("button", { name: "F1 GO" });
+    expect(readySequenceMock).toHaveBeenCalledWith(expect.objectContaining({ sequenceId: 15, safeGroup: 1 }));
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    fireEvent.click(go);
+    await waitFor(() => expect(goSequenceMock).toHaveBeenCalledOnce());
+  });
+
+  it("选中当前条保留 GO，跳到第三条再返回必须重备，浏览不撤销设备准备", async () => {
+    const view = render(renderQueue());
+    prepare();
+    await screen.findByRole("button", { name: "F1 GO" });
+    fireEvent.click(openQueue().getByRole("button", { current: true }));
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "F1 GO" })).toBeTruthy();
+    fireEvent.click(openQueue().getByRole("button", { name: /返场/ }));
+    view.rerender(renderQueue("third"));
+    fireEvent.click(openQueue().getByRole("button", { name: /开场/ }));
+    view.rerender(renderQueue("first"));
+    expect(screen.getByRole("button", { name: "F1 准备" })).toBeTruthy();
+    expect(readySequenceMock).toHaveBeenCalledOnce();
+    expect(cancelPreparedSequenceMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("无运行权限、通道运行或尚未停稳时禁止直选", () => {
+    const view = render(renderQueue("first", false));
+    expect(queueButton().disabled).toBe(true);
+    view.rerender(renderQueue());
+    openQueue();
+    const card: ExecCard = {
+      id: "card-1", name: "正常序列", kind: "sequence", sequenceId: 15,
+      source: { kind: "fader", slotIndex: 0, itemKey: programItemKey("ch-1", "first", 15) },
+      durationMs: null, elapsedMs: 700, speedPercent: 80, status: "running", startedAt: 0, emergencyStopped: false,
+    };
+    for (const status of ["running", "stopping", "paused"] as const) {
+      execCardsRef.current = [{ ...card, status }];
+      view.rerender(renderQueue());
+      expect(screen.queryByRole("dialog", { name: "F1 动作队列" })).toBeNull();
+      expect(queueButton().disabled).toBe(true);
+    }
+    execCardsRef.current = [{ ...card, status: "stopped" }];
+    view.rerender(renderQueue());
+    expect(queueButton().disabled).toBe(false);
+    expect(screen.queryByRole("dialog", { name: "F1 动作队列" })).toBeNull();
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+  });
+
   const browseToSecond = () => {
     const view = render(withMode(<ExecArea />));
     nav("下一条");

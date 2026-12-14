@@ -1,7 +1,7 @@
 import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
-function cueClock(ms: number | undefined, tenths: boolean): string {
+export function cueClock(ms: number | undefined, tenths: boolean): string {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
   const ticks = tenths ? Math.round(ms / 100) : Math.floor(ms / 1000) * 10;
   const seconds = Math.floor(ticks / 10);

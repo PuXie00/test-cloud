@@ -52,7 +52,7 @@ import {
   sequenceValidationContextFromSetup,
 } from "@/app/project/project-motion-readiness";
 import { allocateSequenceIdsInProject } from "@/app/project/action-sequence/sequence-id";
-import { sequenceShape } from "@/app/project/action-sequence/sequence-shape";
+import { TRANSITION_EDIT_ID, useTransitionDraft } from "./use-transition-draft";
 import {
   refreshSequenceRefs,
   sequencesReferencing,
@@ -129,7 +129,6 @@ import {
   type SegmentAlignEdge,
   type SegmentProfileWrite,
   type SegmentRetimeWrite,
-  finalizeSequenceSegments,
   scaleTimelineBlocks,
   type ScaleBlocksRefusal,
   type ScaleBlocksRequest,
@@ -187,7 +186,6 @@ import { CollisionMenuProvider } from "./editor-dock/collision-menu-context";
 import { LivePoseBridge, type LivePoseLookup } from "./live-pose-bridge";
 import type { PhaseInputMode } from "./motion-profile/phase-rates";
 import { staggerSegments } from "./right-panel/segment-rhythm";
-import { buildTransitionSequence, planShapeTransition, type TransitionTiming } from "./shape-transition";
 import type { CurveGraph, TimelineViewMode } from "./timeline/curve-data";
 import type { ActionRightTab } from "./right-panel/action-right-panel";
 
@@ -329,7 +327,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
    * 重命名、新建、删除、加入节目不走草稿，立即生效。
    */
   const [drafts, setDrafts] = useState<SequenceDrafts>(NO_DRAFTS);
-  const [selectedSequenceId, setSelectedSequenceId] = useState<number | null>(null);
+  const [librarySequenceId, setSelectedSequenceId] = useState<number | null>(null);
+  const {
+    transition, current: transitionRef, replace: replaceTransition,
+    edit: editTransition, stepHistory: stepTransitionHistory,
+  } = useTransitionDraft(EDITOR_HISTORY_LIMIT);
+  const selectedSequenceId = transition?.sequence.id ?? librarySequenceId;
   const [selection, setSelection] = useState<SequenceSelection>(null);
   const [selectedObjectIds, setSelectedObjectIds] = useState<number[]>([]);
   const [cursorMs, setCursorMs] = useState(0);
@@ -592,6 +595,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         setAppliedSequences([]);
         setSavedBatch(null);
         replaceDrafts(NO_DRAFTS);
+        replaceTransition(null);
         clearEditorHistory();
         setPrograms([]);
         setTimelineObjects([]);
@@ -653,6 +657,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     if (projectChanged) {
       setSavedBatch(null);
       replaceDrafts(NO_DRAFTS);
+      replaceTransition(null);
     } else if (draftsRef.current.size > 0) {
       const ids = new Set(bundle.sequences.map((item) => item.id));
       const kept = [...draftsRef.current].filter(([id]) => ids.has(id));
@@ -671,12 +676,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const next = prev.filter((id) => objectIds.has(id));
       return next.length === prev.length ? prev : next;
     });
-    setSelection((prev) => pruneSequenceSelection(bundle.sequences, prev));
+    const active = transitionRef.current;
+    setSelection((prev) => pruneSequenceSelection(active ? [active.sequence] : bundle.sequences, prev));
     if (projectChanged) setCursorMs(0);
     hydratedProjectIdRef.current = currentProject.id;
     hydratedMotionRef.current = document.motion;
     hydratingRef.current = false;
-  }, [currentProject?.id, currentProject?.document, documentRevision, replaceDrafts, clearEditorHistory]);
+  }, [currentProject?.id, currentProject?.document, documentRevision, replaceDrafts, replaceTransition, transitionRef, clearEditorHistory]);
 
   useEffect(() => {
     const projectId = currentProject?.id;
@@ -779,8 +785,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const sequence = useMemo(
-    () => sequences.find((item) => item.id === selectedSequenceId) ?? null,
-    [sequences, selectedSequenceId],
+    () => transition?.sequence ?? sequences.find((item) => item.id === librarySequenceId) ?? null,
+    [sequences, librarySequenceId, transition],
   );
 
   useEffect(() => {
@@ -819,22 +825,25 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const updateSelectedSequence = useCallback(
     (updater: (current: ActionSequenceConfig) => ActionSequenceConfig | null): boolean => {
       if (selectedSequenceId === null || !canEditRef.current) return false;
-      const applied = motionRef.current.sequences.find((item) => item.id === selectedSequenceId);
+      const applied = selectedSequenceId === TRANSITION_EDIT_ID
+        ? transitionRef.current?.sequence
+        : motionRef.current.sequences.find((item) => item.id === selectedSequenceId);
       if (!applied) return false;
       const current = draftsRef.current.get(selectedSequenceId) ?? applied;
       const next = updater(current);
       if (next === null || next === current) return false;
       const reconciled = reconcileSequenceLoop(next);
       if (reconciled.cleared) toast.warning(SEQUENCE_LOOP_CLEARED_TOAST);
-      recordEditorStep(() =>
-        setDraft(
-          selectedSequenceId,
-          sameSequence(reconciled.sequence, applied) ? null : reconciled.sequence,
-        ),
-      );
+      recordEditorStep(() => {
+        if (selectedSequenceId === TRANSITION_EDIT_ID) {
+          editTransition(reconciled.sequence, pendingStepRef.current);
+        } else {
+          setDraft(selectedSequenceId, sameSequence(reconciled.sequence, applied) ? null : reconciled.sequence);
+        }
+      });
       return true;
     },
-    [selectedSequenceId, setDraft, recordEditorStep],
+    [selectedSequenceId, setDraft, recordEditorStep, transitionRef, editTransition],
   );
 
   const applySequenceEdit = useCallback(
@@ -857,11 +866,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleSequenceSelect = useCallback((sequenceId: number | null) => {
+    replaceTransition(null);
     setSelectedSequenceId(sequenceId);
     setSelection(null);
     setSequenceMissingHint(false);
     setCursorMs(0);
-  }, []);
+  }, [replaceTransition]);
 
   const handleSelectionChange = useCallback((next: SequenceSelection) => {
     setSelection(next);
@@ -1534,7 +1544,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       if (selectedSequenceId === null) return false;
       const library = new Map(motionRef.current.sequences.map((item) => [item.id, item]));
       const source = library.get(sourceId);
-      const current = draftsRef.current.get(selectedSequenceId) ?? library.get(selectedSequenceId);
+      const current = selectedSequenceId === TRANSITION_EDIT_ID
+        ? transitionRef.current?.sequence
+        : draftsRef.current.get(selectedSequenceId) ?? library.get(selectedSequenceId);
       if (!source || !current) return false;
       if (wouldCreateRefCycle(selectedSequenceId, source, library)) {
         toast.warning(
@@ -1571,7 +1583,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       toast.success(`已引用「${source.name}」${parts.length > 0 ? `：${parts.join("，")}` : ""}`);
       return true;
     },
-    [cursorMs, selectedSequenceId, updateSelectedSequence, getTimelineObject, sequenceEditOptions, handleSelectionChange],
+    [cursorMs, selectedSequenceId, transitionRef, updateSelectedSequence, getTimelineObject, sequenceEditOptions, handleSelectionChange],
   );
 
   /** 逐个物体在播放头位置新建或更新动作块，一次提交 */
@@ -1761,9 +1773,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const handlePoseHandleDragStart = useCallback(
     (targets: readonly PoseHandleDragTarget[]): boolean => {
       if (selectedSequenceId === null || !canEditRef.current) return false;
-      const applied = motionRef.current.sequences.find((item) => item.id === selectedSequenceId);
-      if (!applied) return false;
-      const origin = draftsRef.current.get(selectedSequenceId) ?? applied;
+      const origin = selectedSequenceId === TRANSITION_EDIT_ID
+        ? transitionRef.current?.sequence
+        : draftsRef.current.get(selectedSequenceId) ?? motionRef.current.sequences.find((item) => item.id === selectedSequenceId);
+      if (!origin) return false;
       let base = origin;
       const blockIds = new Map<number, string>();
       const refused: string[] = [];
@@ -1801,6 +1814,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     },
     [
       selectedSequenceId,
+      transitionRef,
       defaultPosesAtCursor,
       sequenceEditOptions,
       getTimelineObject,
@@ -1862,27 +1876,124 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [selectedSequenceId, sequence, cursorMs],
   );
 
+  const allocateEmptySequence = useCallback((): ActionSequenceConfig | null => {
+    const existing = motionRef.current.sequences;
+    try {
+      const [id] = allocateSequenceIdsInProject(existing, 1);
+      return createEmptySequence(id, nextNewSequenceName(existing.map((item) => item.name)));
+    } catch (error) {
+      setLastPersistError(error instanceof Error ? error.message : "动作序列 id 已满（1~65535）");
+      return null;
+    }
+  }, []);
+
   const handleCreateSequence = useCallback(
     (_objectIds: number[]) => {
-      let id: number;
-      try {
-        [id] = allocateSequenceIdsInProject(motionRef.current.sequences, 1);
-      } catch (error) {
-        setLastPersistError(error instanceof Error ? error.message : "动作序列 id 已满（1~65535）");
-        return;
-      }
-      const next = createEmptySequence(
-        id,
-        nextNewSequenceName(motionRef.current.sequences.map((sequence) => sequence.name)),
-      );
+      const next = allocateEmptySequence();
+      if (!next) return;
       const nextSequences = [...motionRef.current.sequences, next];
       if (!recordEditorStep(() => commitMotionProjection({ ...motionRef.current, sequences: nextSequences }))) {
         return;
       }
       handleSequenceSelect(next.id);
     },
-    [commitMotionProjection, handleSequenceSelect, recordEditorStep],
+    [allocateEmptySequence, commitMotionProjection, handleSequenceSelect, recordEditorStep],
   );
+
+  // 双选只在时间轴中打开两条引用。不分配工程 ID，不写入已有空序列，也不触发草稿存档。
+  const handleReferencePair = useCallback(
+    (firstId: number, secondId: number): boolean => {
+      if (!canEditRef.current || firstId === secondId) return false;
+      const library = motionRef.current.sequences;
+      const first = library.find((item) => item.id === firstId);
+      const second = library.find((item) => item.id === secondId);
+      if (!first || !second) {
+        toast.warning("要引用的序列已不存在");
+        return false;
+      }
+      let draft = createEmptySequence(TRANSITION_EDIT_ID, "过渡动作");
+      let joinMs = 0;
+      for (const source of [first, second]) {
+        if (source.blocks.length === 0) {
+          toast.warning(`「${source.name}」没有已保存的动作，无法引用`);
+          return false;
+        }
+        const result = insertSequenceRef(draft, { source, atMs: joinMs, objectOf: getTimelineObject }, sequenceEditOptions);
+        if (!result.ok) {
+          toast.warning(`无法引用「${source.name}」，请检查序列内容`);
+          return false;
+        }
+        draft = result.sequence;
+        if (source === first) {
+          const ref = draft.blocks[0];
+          if (ref?.kind !== "sequence-ref") return false;
+          joinMs = ref.durationMs;
+        }
+      }
+      replaceTransition({
+        firstName: first.name, secondName: second.name, sequence: draft,
+        returnCursorMs: transitionRef.current?.returnCursorMs ?? cursorMs,
+        past: [], future: [],
+      });
+      setSelection(null);
+      setSequenceMissingHint(false);
+      handleCursorChange(joinMs, { reveal: true });
+      if (draftsRef.current.has(firstId) || draftsRef.current.has(secondId)) {
+        toast.info("来源有未保存的修改，引用的是已保存的版本");
+      }
+      return true;
+    },
+    [getTimelineObject, sequenceEditOptions, replaceTransition, transitionRef, cursorMs, handleCursorChange],
+  );
+
+  const handleCancelTransition = useCallback(() => {
+    const active = transitionRef.current;
+    if (!active) return;
+    replaceTransition(null);
+    setSelection(null);
+    handleCursorChange(active.returnCursorMs, { reveal: true });
+  }, [replaceTransition, transitionRef, handleCursorChange]);
+
+  const handleGenerateTransition = useCallback((): boolean => {
+    const active = transitionRef.current;
+    const document = currentProject?.document;
+    if (!active || !document || !canEditRef.current) return false;
+    const existing = motionRef.current.sequences;
+    const library = new Map(existing.map((item) => [item.id, item]));
+    const draft = active.sequence;
+    const refs = draft.blocks.filter((block) => block.kind === "sequence-ref");
+    if (refs.length < 2 || refs.some((ref) => !library.has(ref.sequenceId))) {
+      toast.warning("过渡动作需要两条有效的序列引用，请检查时间轴");
+      return false;
+    }
+    // 编辑期间来源可能由另一台控制台更新。先展示最新内容，避免生成与预览不符的动作。
+    const [refreshed] = refreshSequenceRefs([draft], library);
+    if (refreshed !== draft) {
+      replaceTransition({ ...active, sequence: refreshed, past: [], future: [] });
+      setSelection(null);
+      toast.warning("引用的序列已更新，请检查运动区间后再生成");
+      return false;
+    }
+    const base = allocateEmptySequence();
+    if (!base) return false;
+    if (wouldCreateRefCycle(base.id, draft, library)) {
+      toast.warning("存在循环引用，无法生成过渡动作");
+      return false;
+    }
+    const created = { ...draft, id: base.id, name: nextTransitionName(existing.map((item) => item.name)) };
+    if (getSequenceContentRepairIssue(document, created)) {
+      toast.warning("过渡动作有待修复的问题，请修复后再生成");
+      return false;
+    }
+    if (!recordEditorStep(() => commitSequences([...existing, created]))) {
+      toast.error("生成过渡动作失败");
+      return false;
+    }
+    setSavedBatch({ projectKey: currentProject.id, sequences: [created] });
+    handleSequenceSelect(created.id);
+    toast.success(`已生成「${created.name}」`);
+    return true;
+  }, [transitionRef, currentProject, replaceTransition, allocateEmptySequence, recordEditorStep, commitSequences, handleSequenceSelect]);
 
   /** 保存当前位姿：有选中序列则在播放头加位姿；否则新建序列（不加入节目）并选中 */
   const handleSaveCurrentPose = useCallback(
@@ -1999,55 +2110,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       return Object.keys(next).length > 0 ? next : null;
     });
   }, [sequence, cursorMs, selectedObjectIds, addShapeSequence]);
-
-  /**
-   * 两个造型之间生成过渡：起点取 fromId 结束时的样子，终点取 toId 开始时的样子（按编辑器里看到的，有草稿用草稿），
-   * 新建「过渡 N」并打开
-   */
-  const handleCreateTransition = useCallback(
-    (fromId: number, toId: number, timing: TransitionTiming): boolean => {
-      const shown = (id: number) =>
-        draftsRef.current.get(id) ?? motionRef.current.sequences.find((item) => item.id === id);
-      const fromSequence = shown(fromId);
-      const toSequence = shown(toId);
-      if (!fromSequence || !toSequence) return false;
-      let plan: ReturnType<typeof planShapeTransition>;
-      try {
-        plan = planShapeTransition({
-          from: sequenceShape(resolveActionSequence(fromSequence), "end"),
-          to: sequenceShape(resolveActionSequence(toSequence), "start"),
-          objectOf: getTimelineObject,
-          timing,
-        });
-      } catch {
-        toast.warning("有序列待修复，算不了过渡");
-        return false;
-      }
-      if (plan.objects.length === 0) {
-        toast.warning(`「${fromSequence.name}」和「${toSequence.name}」没有共同的物体，没有可过渡的`);
-        return false;
-      }
-      let id: number;
-      try {
-        [id] = allocateSequenceIdsInProject(motionRef.current.sequences, 1);
-      } catch (error) {
-        setLastPersistError(error instanceof Error ? error.message : "动作序列 id 已满（1~65535）");
-        return false;
-      }
-      const name = nextTransitionName(motionRef.current.sequences.map((item) => item.name));
-      const created = buildTransitionSequence(plan, { id, name });
-      if (!created) return false;
-      const finalized = finalizeSequenceSegments(created, sequenceEditOptions);
-      const nextSequences = [...motionRef.current.sequences, finalized];
-      if (!recordEditorStep(() => commitMotionProjection({ ...motionRef.current, sequences: nextSequences }))) {
-        return false;
-      }
-      handleSequenceSelect(finalized.id);
-      toast.success(`已生成「${name}」：${formatTime(plan.totalMs)} s`);
-      return true;
-    },
-    [getTimelineObject, sequenceEditOptions, recordEditorStep, commitMotionProjection, handleSequenceSelect],
-  );
 
   /** 错峰：选中的区间（每台一段）到达不动，起点按先后依次晚 gapMs 出发 */
   const handleStaggerSegments = useCallback(
@@ -2615,6 +2677,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   /** 把选中序列的草稿写进工程，节目列表、执行才用新内容；待修复时不保存（不是保存工程文件） */
   const handleSave = useCallback(() => {
+    if (selectedSequenceId === TRANSITION_EDIT_ID) return;
     const id = selectedSequenceId;
     const document = currentProject?.document;
     if (id === null || !document) return;
@@ -2732,6 +2795,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       // 拖动没收到松手（如指针被系统取消）时先把它记完，免得一直撤销不了
       finishOpenStep();
       if (pendingStepRef.current) return false;
+      if (transitionRef.current) {
+        const target = stepTransitionHistory(direction);
+        if (!target) return false;
+        setSelection((prev) => pruneSequenceSelection([target], prev));
+        return true;
+      }
       const { past, future } = editorHistoryRef.current;
       const target = direction === "undo" ? past.at(-1) : future.at(-1);
       if (!target) return false;
@@ -2745,7 +2814,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       focusRestoredSequence(current, target);
       return true;
     },
-    [captureEditor, restoreEditorSnapshot, replaceEditorHistory, focusRestoredSequence, finishOpenStep],
+    [captureEditor, restoreEditorSnapshot, replaceEditorHistory, focusRestoredSequence, finishOpenStep, transitionRef, stepTransitionHistory],
   );
 
   const handleUndoEdit = useCallback(() => stepEditorHistory("undo"), [stepEditorHistory]);
@@ -2756,7 +2825,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       sequences,
       draftSequenceIds,
       sequence,
-      selectedSequenceId,
+      selectedSequenceId: transition ? null : selectedSequenceId,
+      transitionDraft: transition ? { firstName: transition.firstName, secondName: transition.secondName } : null,
       selection,
       selectedBlockId,
       selectedObjectIds,
@@ -2858,7 +2928,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleSaveCurrentPose,
       handleSaveShape,
       handleSaveShapeAtCursor,
-      handleCreateTransition,
+      handleReferencePair,
+      handleGenerateTransition,
+      handleCancelTransition,
       handleStaggerSegments,
       getLivePose,
       handleRenameSequence,
@@ -2875,8 +2947,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleProgramItemMove,
       handleSave,
       handleSaveAll,
-      canUndoEdit: editorHistory.past.length > 0,
-      canRedoEdit: editorHistory.future.length > 0,
+      canUndoEdit: (transition ?? editorHistory).past.length > 0,
+      canRedoEdit: (transition ?? editorHistory).future.length > 0,
       handleUndoEdit,
       handleRedoEdit,
       lastPersistError,
@@ -2886,6 +2958,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       sequences,
       draftSequenceIds,
       sequence,
+      transition,
       selectedSequenceId,
       selection,
       selectedBlockId,
@@ -2979,7 +3052,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleSaveCurrentPose,
       handleSaveShape,
       handleSaveShapeAtCursor,
-      handleCreateTransition,
+      handleReferencePair,
+      handleGenerateTransition,
+      handleCancelTransition,
       handleStaggerSegments,
       getLivePose,
       handleRenameSequence,
