@@ -14,12 +14,13 @@ type ChannelState = {
   task?: ExecCard;
   controls: ReturnType<typeof channelControls>;
   motionAllowed: boolean;
+  transitionAllowed?: boolean;
   mayStop: boolean;
 };
 
 export function channelFeedback(state: ChannelState, now: number, stopBlocked = false) {
   const { slot, task, controls, motionAllowed, mayStop } = state;
-  const { buttons, action, movingTask } = controls;
+  const { buttons, action, movingTask, transitionNext, transitionPhase } = controls;
   const current = movingTask ?? task;
   const fault = current?.emergencyStopped || current?.status === "error";
   const fresh = !!movingTask && hasFreshMotionReport(movingTask, now);
@@ -27,7 +28,7 @@ export function channelFeedback(state: ChannelState, now: number, stopBlocked = 
   const launch = motionAllowed && !stopBlocked;
   const commands: Record<ChannelControl, boolean> = {
     A: buttons.A && !stopBlocked,
-    C: buttons.C && !stopBlocked,
+    C: buttons.C && !stopBlocked && (!transitionNext || (state.transitionAllowed ?? motionAllowed)),
     B: buttons.B && launch,
     // 故障后 PLC 仍确认本路在动时保留停止重试。
     D: mayStop && (buttons.D || (!!fault && fresh)),
@@ -39,10 +40,11 @@ export function channelFeedback(state: ChannelState, now: number, stopBlocked = 
   const go = commands.B && slot.phase === "ready" && action === "go";
   const lights: Record<ChannelButton, PanelLampState> = {
     A: commands.A ? "available" : "unavailable",
-    C: commands.C ? "available" : "unavailable",
+    C: commands.C ? (transitionNext ? "active" : "available") : "unavailable",
     B: "unavailable",
-    D: commands.D ? "available" : movingTask?.status === "stopping" ? "pending" : "unavailable",
+    D: transitionPhase === "stopping" || movingTask?.status === "stopping" ? "pending" : commands.D ? "available" : "unavailable",
   };
+  if (transitionPhase) lights.C = transitionPhase === "stopping" ? "pending" : "running";
   if (fault) lights.B = "warning";
   else if (running) lights.B = "running";
   else if (slot.isBusy || (movingTask?.status === "running" && !movingTask.run)) lights.B = "pending";

@@ -57,6 +57,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
       }>,
       handleProgramItemNoteChange: vi.fn(() => true),
       handleChannelNoteChange: vi.fn(() => true),
+      handleEditChannelTransitions: vi.fn(),
       handleChapterAdd: vi.fn(),
       handleChapterRename: vi.fn(() => true),
       handleProgramItemInsert: vi.fn(),
@@ -158,6 +159,7 @@ afterEach(() => {
   cleanup();
   programActions.setProgramItemNote.mockClear();
   actionBuilderState.current.handleProgramItemNoteChange.mockClear();
+  actionBuilderState.current.handleEditChannelTransitions.mockClear();
   programActions.setCurrentChapter.mockClear();
   programActions.renameChapter.mockClear();
   actionBuilderState.current.handleChapterRename.mockClear();
@@ -611,6 +613,25 @@ describe("ProgramPanel chapter loading", () => {
     expect(programActions.renameChapter).toHaveBeenCalledWith("ch-2", "谢幕");
     expect(programActions.setCurrentChapter).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "章节 2", expanded: false })).toBeTruthy();
+  });
+
+  it("通道备注旁只允许编辑至少有两个条目的通道，重复序列分别计数", () => {
+    actionBuilderState.current.programs = [{
+      id: "program-a", name: "晚会", type: "program", children: [{
+        id: "c1", name: "开场", type: "chapter",
+        children: [1, 0, 1].map((channelIndex, index) => ({
+          type: "sequence", id: "15", name: "正常序列", channelIndex, entryId: `row-${index}`,
+        })),
+      }],
+    }];
+    render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+    const first = screen.getByRole("button", { name: "编辑通道内过渡 开场 · F1" }) as HTMLButtonElement;
+    expect(first.disabled).toBe(true);
+    fireEvent.click(first);
+    expect(actionBuilderState.current.handleEditChannelTransitions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "F2" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑通道内过渡 开场 · F2" }));
+    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("program-a", "c1", 1);
   });
 
   it("同一 F 编号在不同章节显示各自的备注，清空只保存到所选章节", () => {

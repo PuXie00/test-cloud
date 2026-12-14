@@ -5,7 +5,7 @@ import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
 import { ChannelQueuePicker } from "./channel-queue-picker";
 import { ChannelTaskMenu } from "./channel-task";
-import { channelControls, type ChannelDestination } from "./channel-controls";
+import { channelControls, type ChannelDestination, type ChannelTransfer } from "./channel-controls";
 import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -25,6 +25,7 @@ const LONG_PRESS_MOVE_PX = 8;
 
 type FaderSlotProps = {
   hardwareOnline?: boolean;
+  transfer?: ChannelTransfer;
   slot: FaderSlotState;
   repairMessage?: string | null;
   /** 动作页里有没保存的修改；提示优先于待修复，不拦 Ready / GO（运行上次保存的版本） */
@@ -51,6 +52,7 @@ type FaderSlotProps = {
 
 export const FaderSlot = ({
   hardwareOnline,
+  transfer,
   slot,
   repairMessage,
   unsaved = false,
@@ -83,21 +85,22 @@ export const FaderSlot = ({
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
   const tasks = channelTasks ?? (task ? [task] : []);
-  const { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse } = channelControls(slot, task, tasks, canRun);
+  const { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse, transitionNext, transitionPhase } =
+    channelControls(slot, task, tasks, canRun, transfer);
   const otherTaskMoving = movingTask !== undefined && movingTask !== task;
   const isReady = slot.phase === "ready";
-  const busy = slot.isBusy;
+  const busy = slot.isBusy || !!transitionPhase;
   const resume = action === "continue";
   const canSetRunOptions = canRun && slot.phase === "idle" && !busy && !task && !otherTaskBlocks;
   const actionLabel = action === "go" ? "GO" : resume ? "继续" : "准备";
   const isBlocked = !buttons.B || Boolean(repairMessage) || (resume && !onContinue);
-  const stopping = movingTask?.status === "stopping";
-  const canStop = buttons.D && !!onStop;
+  const stopping = transitionPhase === "stopping" || movingTask?.status === "stopping";
+  const canStop = buttons.D && (!!transitionPhase || !!onStop);
   const isRehearsal = mode === "rehearsal";
-  const canDropSequence = isRehearsal && canAssign;
+  const canDropSequence = isRehearsal && canAssign && !busy;
   const reasonId = `fader-slot-repair-${slot.index}`;
   const notice = unsaved ? "未保存" : repairMessage;
-  const speedDisabled = !canRun || (!isReady && !isRunning && !task) || otherTaskMoving ||
+  const speedDisabled = !canRun || busy || (!isReady && !isRunning && !task) || otherTaskMoving ||
     Boolean(task && (task.emergencyStopped || task.status === "error" || task.status === "stopping" || isExecCardInTransition(task)));
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -230,8 +233,10 @@ export const FaderSlot = ({
   const taskState = task?.emergencyStopped ? "总停" : task && {
     running: "运行中", stopped: "已停止", stopping: "停止中", completed: "已结束", paused: "已暂停", error: "异常",
   }[task.status];
-  const phase = otherTaskMoving ? movingTask.status : task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
-  const status = otherTaskMoving ? "通道运行中" : taskState ?? (slot.isBusy ? "处理中" : isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
+  const phase = transitionPhase ? (stopping ? "stopping" : "running") :
+    otherTaskMoving ? movingTask.status : task?.emergencyStopped ? "error" : (task?.status ?? slot.phase);
+  const status = transitionPhase ? (stopping ? "停止中" : "过渡中") :
+    otherTaskMoving ? "通道运行中" : busy ? "处理中" : taskState ?? (isReady ? "待 GO" : isRunning ? "运行中" : "待准备");
   const currentName = task?.name ?? slot.sequence!.name;
   const speed = task?.speedPercent ?? slot.speedPercent;
   const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
@@ -277,9 +282,12 @@ export const FaderSlot = ({
           title={keyTitle("A", "选中上一条动作")} disabled={!buttons.A || !onNavigate} onClick={() => onNavigate?.(-1)}>
           <ChevronLeft size={14} aria-hidden />上一条
         </button>
-        <button type="button" className="channel-main-key channel-browse-key" aria-label={`${slot.label} 下一条`}
-          title={keyTitle("C", "选中下一条动作")} disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
-          下一条<ChevronRight size={14} aria-hidden />
+        <button type="button" className={cn("channel-main-key", transitionNext ?
+          "bg-primary text-primary-foreground enabled:hover:bg-primary/90" : "channel-browse-key")}
+          aria-label={`${slot.label} ${transitionNext ? "过渡到下一条" : "下一条"}`}
+          title={keyTitle("C", transitionNext ? `过渡到「${nextName}」起点，准备后等待 GO` : "选中下一条动作")}
+          disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
+          {transitionNext ? <span className="leading-tight">过渡到<br />下一条</span> : <>下一条<ChevronRight size={14} aria-hidden /></>}
         </button>
       </div>
       <div className="channel-strip-instrument">
@@ -311,7 +319,8 @@ export const FaderSlot = ({
         </button>
         <button type="button" className={cn("channel-main-key", canStop || stopping ? "bg-primary/15 text-primary enabled:hover:bg-primary/25" : "bg-accent text-muted-foreground")}
           aria-label={`${slot.label} ${stopping ? "停止中" : "停止"}`}
-          title={keyTitle("D", movingTask ? `停止 ${movingTask.name}` : "停止本通道动作")} disabled={!canStop} onClick={() => movingTask && onStop?.(movingTask.id)}>
+          title={keyTitle("D", transitionPhase ? "停止通道过渡" : movingTask ? `停止 ${movingTask.name}` : "停止本通道动作")}
+          disabled={!canStop} onClick={() => transitionPhase ? transfer?.stop() : movingTask && onStop?.(movingTask.id)}>
           <Square size={14} aria-hidden />{stopping ? "停止中" : "停止"}
         </button>
       </div>

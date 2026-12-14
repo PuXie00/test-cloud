@@ -296,6 +296,26 @@ describe("analyzeObjectDeletion / applyObjectDeletion", () => {
     expect(validateProjectDocument(next).ok).toBe(true);
   });
 
+  it("cleans channel transitions when objects or entire program entries disappear", () => {
+    const document = cascadeDocument();
+    const chapter = document.motion.programs[0]!.chapters[0]!;
+    chapter.items.push({ kind: "sequence", refId: 13, channelIndex: 0, entryId: "reprise" });
+    const idle = { v1: { kind: "idle" }, v2: { kind: "idle" }, v3: { kind: "idle" } } as const;
+    chapter.channelTransitions = [
+      { channelIndex: 0, fromEntryId: "ref-12", toEntryId: "ref-13", durationMs: 0,
+        profilesByObject: { [OBJECT_A]: idle } },
+      { channelIndex: 0, fromEntryId: "ref-13", toEntryId: "reprise", durationMs: 0,
+        profilesByObject: { [OBJECT_A]: idle, [OBJECT_B]: idle } },
+    ];
+    expect(validateProjectDocument(document).ok).toBe(true);
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    expect(next.motion.programs[0]!.chapters[0]!.channelTransitions).toEqual([
+      { ...chapter.channelTransitions[1], profilesByObject: { [OBJECT_B]: idle } },
+    ]);
+    expect(chapter.channelTransitions[1]!.profilesByObject[OBJECT_A]).toEqual(idle);
+    expect(validateProjectDocument(next).ok).toBe(true);
+  });
+
   it("dedupes ids and ignores missing ids for names and counts", () => {
     const document = cascadeDocument();
     const impact = analyzeObjectDeletion(

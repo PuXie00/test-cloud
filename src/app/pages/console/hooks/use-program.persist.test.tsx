@@ -74,6 +74,35 @@ describe("ProgramProvider document persist", () => {
     expect(result.current.program).not.toHaveProperty("addCue");
   });
 
+  it("exposes channel transitions, keeps them on reversal and clears them after moving an endpoint", async () => {
+    const { result } = renderHook(() => ({ program: useProgram(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+    const chapterId = result.current.program.program.chapters[0]!.id;
+    act(() => result.current.program.addSequence(chapterId));
+    act(() => result.current.program.addSequence(chapterId));
+    const [from, to] = result.current.program.pageItems.sequences;
+    const transition = {
+      channelIndex: 0, fromEntryId: from!.entryId, toEntryId: to!.entryId,
+      durationMs: 0, profilesByObject: {},
+    };
+    act(() => {
+      const saved = result.current.project.updateCurrentDocument((document) => {
+        const motion = structuredClone(document.motion);
+        motion.programs[0]!.chapters[0]!.channelTransitions = [transition];
+        return { ...document, motion };
+      }, "motion");
+      expect(saved.ok).toBe(true);
+    });
+    expect(result.current.program.pageItems.channelTransitions).toEqual([transition]);
+    act(() => result.current.program.setItemRunOptions(chapterId, 1, { reverse: true }, to!.entryId));
+    expect(result.current.program.pageItems.channelTransitions).toEqual([transition]);
+    act(() => result.current.program.moveItemToChannel(chapterId, 1, chapterId, 2, to!.entryId));
+    expect(result.current.program.pageItems.channelTransitions).toBeUndefined();
+    expect(result.current.project.currentProject!.document!.motion.programs[0]!.chapters[0])
+      .not.toHaveProperty("channelTransitions");
+  });
+
   it("moving an annotated item across chapters and changing its run options preserves its note", async () => {
     const { result } = renderHook(() => ({ program: useProgram(), project: useProject() }), { wrapper });
     await waitFor(() => expect(result.current.project.loading).toBe(false));

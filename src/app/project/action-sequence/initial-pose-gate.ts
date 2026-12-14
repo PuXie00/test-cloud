@@ -11,7 +11,7 @@ import { resolveActionSequence, type ResolvedActionSequence } from "./resolve-se
 
 export type { HpyPose } from "./nearest-start-motion";
 
-const AXIS_EPSILON: Record<VirtualAxisId, number> = {
+export const AXIS_EPSILON: Record<VirtualAxisId, number> = {
   v1: 1,
   v2: 0.1,
   v3: 0.1,

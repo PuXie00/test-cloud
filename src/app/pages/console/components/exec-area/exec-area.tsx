@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
 import { cn } from "@/app/components/ui/utils";
+import { buildBusyEntries } from "@/app/hot-standby/ha-busy";
+import { useHaProjectSync } from "@/app/hot-standby/ha-project-sync-provider";
+import { hasOtherManualHold, setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import {
   capturePreparedPoses,
   evaluateStartGate,
@@ -19,8 +22,10 @@ import { useProject } from "@/app/project/use-project";
 import { sequenceTotalMs } from "../../hooks/action-card-seed";
 import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
+import { useChannelTransition } from "../../hooks/use-channel-transition";
+import { useOptionalGoReady } from "../../hooks/go-ready-provider";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
-import { useExecCards } from "../../hooks/use-exec-cards";
+import { useExecCards, type ExecCard } from "../../hooks/use-exec-cards";
 import { useProgram } from "../../hooks/use-program";
 import {
   cancelPreparedSequence,
@@ -33,7 +38,8 @@ import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed-cap";
 import { useBuildDebug } from "../build-debug/build-debug-context";
 import { Executors } from "./executors/executors";
-import type { ChannelDestination } from "./executors/channel-controls";
+import { canTransitionToNext, type ChannelDestination } from "./executors/channel-controls";
+import { useChannelReplanDialog } from "./channel-replan-dialog";
 import { PreparedPoseDialog } from "./prepared-pose-dialog";
 import { panel } from "@/app/panel/panel-events";
 import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
@@ -115,6 +121,17 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const { snapshots } = useControlledObjects();
   const { stopPreview } = useSequencePreview();
   const physicalSession = usePhysicalPlcSession();
+  const transition = useChannelTransition({ physicalSession });
+  const replan = useChannelReplanDialog();
+  // 点击到准备回执之间一直持有，包含确认弹窗、旧任务释放及到位后的 Ready。
+  const transferSequences = useRef<ReadonlySet<number> | null>(null);
+  const [transferPending, setTransferPending] = useState(false);
+  const holdKey = "channel-transition-" + useId();
+  const manualGo = useOptionalGoReady()?.state;
+  const { snapshot: ha } = useHaProjectSync();
+  const peerBusy = useMemo(() => new Set(
+    buildBusyEntries(ha.peerHolders, currentProject?.document?.setup ?? null).map((entry) => entry.id),
+  ), [ha.peerHolders, currentProject?.document?.setup]);
   const panelStatus = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
   const physicalRef = useRef(physicalSession);
   useLayoutEffect(() => {
@@ -125,8 +142,16 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     !!physicalSession && physicalRef.current === physicalSession && !panel.getStatus().stopBlocked;
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
-  const liveControl = useRef({ projectId: currentProject?.id, canRun, faderSlots, cards });
-  liveControl.current = { projectId: currentProject?.id, canRun, faderSlots, cards };
+  const controls = {
+    projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards,
+    coupledObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
+  };
+  const liveControl = useRef(controls);
+  liveControl.current = controls;
+  useLayoutEffect(() => () => {
+    transferSequences.current = null;
+    setManualHold(holdKey, null);
+  }, [holdKey]);
   const poseConfirmLockRef = useRef(false);
   const releasedForPreparation = useRef(new Set<string>());
   const pendingKeys = useRef(new Set<string>());
@@ -193,6 +218,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
 
   const slotForItem = slotForProgramItem;
   const sequenceClaimed = (sequenceId: number, itemKey: string, ownCardId?: string, replacingPreparedKey?: string) =>
+    transferSequences.current?.has(sequenceId) ||
     occupiedSlotForSequence(sequenceId, itemKey, replacingPreparedKey) ||
     cards.some((card) => card.id !== ownCardId && execCardActionId(card) === sequenceId);
 
@@ -212,6 +238,11 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       : slotForItem(destination.itemKey);
     if (!target?.entryId || target.chapterId !== from.chapterId || target.index !== from.index ||
         target.itemKey === from.itemKey || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
+    // 仅 C 可触发运动。按队列项直选（包括紧邻的下一项）始终只浏览。
+    if (destination === 1 && attached.length === 1 && canTransitionToNext(from, attached[0])) {
+      void transitionToNext(from, target, attached[0]);
+      return;
+    }
     if (from.phase === "ready") invalidateSlotReady(from.itemKey);
     selectChannelEntry(from.chapterId, index, target.entryId);
   };
@@ -266,6 +297,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     startPlan: NearestStartPlan | null,
     options: ReadySlotOptions,
     plannedFrom = telemetryRef.current,
+    isCurrent?: () => boolean,
   ): Promise<SlotReadied | false> => {
     const document = currentProject?.document;
     const generation = executionGeneration();
@@ -316,6 +348,11 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
       clearSlotReady(itemKey);
       toast.warning("主控状态已变化，请重新准备");
+      return false;
+    }
+    if (isCurrent && !isCurrent()) {
+      clearSlotReady(itemKey);
+      toast.warning("通道状态已变化，请重新准备");
       return false;
     }
     if (movedWhilePreparing || !poseStillValid(telemetryRef.current)) {
@@ -399,6 +436,137 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return true;
   };
 
+  // 释放会停掉同一批物体，必须在准备或过渡运动前做。失败重试不重复释放。
+  const releaseForPreparation = async (
+    held: FaderSlotState | undefined, previous: ExecCard | undefined, valid: () => boolean,
+  ) => {
+    const document = currentProject?.document;
+    if (!document || !valid()) return false;
+    if (held?.sequence) {
+      const authored = document.motion.actionSequences.find(entry => entry.id === held.sequence?.id);
+      if (!authored) return false;
+      const result = await cancelPreparedSequence({
+        actionId: authored.id, trajectoryMode: authored.trajectoryMode === true, deviceId: [...sequenceObjectIds(authored)],
+      });
+      if (!result.ok) { reportSequenceResult(result); return false; }
+      clearSlotReady(held.itemKey);
+    }
+    if (!valid()) return false;
+    if (previous?.sequenceHandle && !releasedForPreparation.current.has(previous.id)) {
+      const released = await releaseSequence({
+        actionId: previous.sequenceHandle.actionId,
+        trajectoryMode: previous.trajectoryMode === true,
+        deviceId: previous.sequenceHandle.deviceId ?? [],
+      });
+      if (!released.ok) { reportSequenceResult(released); return false; }
+      releasedForPreparation.current.add(previous.id);
+    }
+    return valid();
+  };
+
+  const transitionToNext = async (from: FaderSlotState, to: FaderSlotState, previous: ExecCard) => {
+    const document = currentProject?.document;
+    const generation = executionGeneration();
+    if (transferSequences.current || generation === null || !document || !to.sequence || !to.entryId ||
+        to.queuePosition !== from.queuePosition + 1 || to.sequence.id !== from.nextSequence?.id) return;
+    if (panel.isHardwareEnabled() && !isCurrentPhysicalSession()) {
+      toast.warning("通道过渡需要主控全部在线");
+      return;
+    }
+    const id = to.sequence.id;
+    const issue = resolveMotionLaunchBlock(document, "sequence", id);
+    if (issue) { toast.warning(issue.message); return; }
+    const sequences = document.motion.actionSequences;
+    const target = sequences.find((entry) => entry.id === id);
+    if (!target) return;
+    if (hasUncoupledSequenceMember(target, coupledObjectIds)) { toast.warning("未耦合"); return; }
+
+    // 过渡及解除旧占用都可能影响物体。锁定涉及的序列，其它物体仍可正常执行。
+    const held = preparedSlotForChannel(from);
+    const keys = new Set([from.itemKey, to.itemKey]);
+    if (held) keys.add(held.itemKey);
+    const members = sequenceObjectIds(target);
+    for (const member of previous.sequenceHandle?.deviceId ?? []) members.add(member);
+    const prepared = held && sequences.find((entry) => entry.id === held.sequence?.id);
+    if (prepared) for (const member of sequenceObjectIds(prepared)) members.add(member);
+    const affected = new Set([id]);
+    for (const sequence of sequences) {
+      if ([...sequenceObjectIds(sequence)].some((member) => members.has(member))) affected.add(sequence.id);
+    }
+    const devices = new Set(members);
+    for (const motor of document.setup.motors) {
+      if (motor.controlledObjectId !== null && members.has(motor.controlledObjectId)) devices.add(motor.id);
+    }
+    const conflicts = () => {
+      const live = liveControl.current;
+      return hasOtherManualHold(holdKey, devices) || [...members].some((member) => live.peerBusy.has(member)) ||
+        live.manualGo?.entries.some((entry) => members.has(Number(entry.objectId))) ||
+        live.cards.some((card) => {
+          const actionId = execCardActionId(card);
+          return card.id !== previous.id && ((actionId !== undefined && affected.has(actionId)) ||
+            card.sequenceHandle?.deviceId?.some((member) => devices.has(member)));
+        }) ||
+        [...affected].some((sequenceId) => live.occupiedSlotForSequence(sequenceId, to.itemKey, held?.itemKey, keys));
+    };
+    if (conflicts()) { toast.warning("过渡涉及的模型已由其他任务或通道占用"); return; }
+    if (!acquireSlots(...keys)) return;
+    transferSequences.current = affected;
+    setTransferPending(true);
+    let ending = false;
+    const isCurrent = () => {
+      const live = liveControl.current;
+      const slot = live.faderSlots[from.index];
+      const task = live.cards.find((card) => card.id === previous.id);
+      return !ending && transferSequences.current === affected && generation === executionGeneration() &&
+        (!panel.isHardwareEnabled() || isCurrentPhysicalSession()) && live.canRun &&
+        live.projectId === currentProject.id && live.document?.motion === document.motion &&
+        live.document.setup === document.setup && slot?.itemKey === from.itemKey &&
+        live.adjacentFaderSlot(slot, 1)?.itemKey === to.itemKey &&
+        canTransitionToNext(slot, task) && task.run === previous.run && task.reverse === previous.reverse &&
+        !hasUncoupledSequenceMember(target, live.coupledObjectIds) && !conflicts();
+    };
+    let release: Promise<boolean> | undefined;
+    try {
+      const arrived = await transition.run({
+        from, to, previous, isCurrent,
+        confirmReplan: () => replan.confirm(target.name, isCurrent),
+        beforeMove: async () => {
+          if (!isCurrent()) return false;
+          setManualHold(holdKey, [...members]);
+          release ??= releaseForPreparation(held, previous, isCurrent);
+          return release;
+        },
+      });
+      if (!arrived || !isCurrent()) return;
+      // 过渡已经把设备带到下一条的运行起点，禁止就近接入中间帧。
+      const telemetry = telemetryRef.current;
+      const gate = evaluateStartGate({
+        sequence: target, objects: document.setup.controlledObjects, motors: document.setup.motors,
+        telemetryByObjectId: telemetry, nearest: false, reverse: to.runOptions.reverse,
+      });
+      if (gate.status !== "at-start" || gate.midCurve) {
+        toast.warning(gate.status === "error" ? gate.message : "设备不在下一条起点，未准备");
+        return;
+      }
+      const ready = await readySlot(to.itemKey, id, gate.plan, slotReadyOptions(to), telemetry, isCurrent);
+      if (!ready || !isCurrent()) return;
+      close(previous.id, { release: false });
+      releasedForPreparation.current.delete(previous.id);
+      selectChannelEntry(from.chapterId, from.index, to.entryId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "通道过渡失败");
+    } finally {
+      ending = true;
+      replan.cancel();
+      // D 或总停可能先于旧任务的解除应答返回。等应答完成后才允许重试。
+      await release?.catch(() => false);
+      setManualHold(holdKey, null);
+      transferSequences.current = null;
+      setTransferPending(false);
+      releaseSlots(...keys);
+    }
+  };
+
   // 停点仍属于旧任务，浏览不动它。只有显式准备成功，才将本路交给新条目。
   const beginReady = async (slot: FaderSlotState, sequenceId: number, startPlan: NearestStartPlan | null, cardId?: string | null) => {
     const document = currentProject?.document;
@@ -421,27 +589,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (previous?.source.kind === "fader") keys.add(previous.source.itemKey);
     if (!acquireSlots(...keys)) return;
     try {
-      if (held?.sequence) {
-        const heldId = held.sequence.id;
-        const authored = document.motion.actionSequences.find(entry => entry.id === heldId);
-        if (!authored) return;
-        const result = await cancelPreparedSequence({
-          actionId: authored.id, trajectoryMode: authored.trajectoryMode === true, deviceId: [...sequenceObjectIds(authored)],
-        });
-        if (!result.ok) { reportSequenceResult(result); return; }
-        clearSlotReady(held.itemKey);
-      }
-      // 释放会停掉同一批物体，所以必须在准备前做。失败重试不重复释放，用户仍可回到停点继续。
-      if (!validSession()) return;
-      if (previous?.sequenceHandle && !releasedForPreparation.current.has(previous.id)) {
-        const released = await releaseSequence({
-          actionId: previous.sequenceHandle.actionId,
-          trajectoryMode: previous.trajectoryMode === true,
-          deviceId: previous.sequenceHandle.deviceId ?? [],
-        });
-        if (!released.ok) { reportSequenceResult(released); return; }
-        releasedForPreparation.current.add(previous.id);
-      }
+      if ((held || previous) && !await releaseForPreparation(held, previous, validSession)) return;
       // 操作员可能在等待解除旧占用时切换工程、章节，或执行总停止。
       const live = liveControl.current;
       if (!validSession() || !live.canRun || live.projectId !== currentProject?.id || live.faderSlots[slot.index]?.itemKey !== slot.itemKey) return;
@@ -701,7 +849,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   /** 主动取消准备：先通知 PLC，成功后再清掉该节目项的已准备 */
   const handleCancelReady = (itemKey: string) => {
     const slot = slotForItem(itemKey);
-    if (!canRun || !slot || slot.isBusy) return;
+    if (!canRun || !slot || slot.isBusy || (slot.sequence && transferSequences.current?.has(slot.sequence.id))) return;
     if (slot.phase !== "ready" && !slot.hasHeldPreparation && preparedPoseAlert?.itemKey !== itemKey) return;
     if (!acquireSlots(itemKey)) return;
     const sequenceId = slot.sequence?.id;
@@ -746,11 +894,17 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     (slotIndex: number, sequenceId: number) => triggerSequenceRef.current(slotIndex, sequenceId),
     [],
   );
+  const transfer = {
+    active: transition.active,
+    pending: transferPending,
+    stop: () => { replan.cancel(); transition.stop(); },
+  };
 
   return (
     <section className={cn("flex min-h-0 overflow-hidden rounded-lg bg-card", className)}>
       {panelStatus.state === "online" ? (
         <PanelExecutors physicalSession={physicalSession} onTrigger={handleStableTriggerSequence}
+          transfer={transfer}
           onNavigate={handleNavigateChannel} onContinue={handleContinue}
           poseValid={(slot) => !!slot.preparedPoses && !!currentProject?.document && matchesCurrentPosition(
             slot.preparedPoses, currentProject.document.setup.controlledObjects, telemetryByObjectId,
@@ -758,6 +912,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       ) : null}
       <div data-guide="console-action-faders" className="min-w-0 flex-1">
         <Executors
+          transfer={transfer}
           hardwareOnline={panelStatus.state === "online"}
           onTriggerSequence={handleStableTriggerSequence}
           onCancelReady={handleCancelReady}
@@ -766,6 +921,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
           onReverseBack={(cardId) => handleRerun(cardId, "reverse-back")}
         />
       </div>
+      {replan.dialog}
       <StartEntryDialog
         request={entryRequest}
         onCancel={() => setPoseDialog(null)}

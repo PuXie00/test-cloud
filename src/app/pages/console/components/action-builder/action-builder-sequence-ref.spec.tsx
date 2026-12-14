@@ -100,6 +100,79 @@ describe("referencing another sequence", () => {
     Reflect.deleteProperty(window, "csocketApi");
   });
 
+  it("通道按相邻条目独立编辑，保存和恢复默认只写节目，不写源序列", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const first = createSaved(result, [[0, 100], [4000, 110]]);
+    const second = createSaved(result, [[0, 120]]);
+    const programId = result.current.builder.programs[0]!.id;
+    const chapterId = result.current.builder.programs[0]!.children![0]!.id;
+    const edit = () => result.current.builder.handleEditChannelTransitions(programId, chapterId, 10);
+    const draft = () => result.current.builder.channelTransitionDraft!;
+    const motion = () => result.current.project.currentProject!.document.motion;
+    const saved = () => motion().programs[0]!.chapters[0]!.channelTransitions;
+    for (const refId of [first, second, second]) {
+      act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId, channelIndex: 10 }));
+    }
+    const before = motion();
+    act(() => { expect(edit()).toBe(true); });
+    expect(draft().intervals).toHaveLength(2);
+    expect(draft().intervals[1]).toMatchObject({ durationMs: 0, objects: [{ objectId: 7 }] });
+    const { builder } = result.current;
+    const interval = resolveActionSequence(builder.sequence!).segments[0]!;
+    expect(interval).toMatchObject({ objectId: 7, fromPose: { v1: 110 }, toPose: { v1: 120 } });
+    const nextMs = interval.durationMs + 2000;
+    act(() => {
+      expect(builder.handleInsertTimelineBlock({ kind: "pose", id: "extra", objectId: 7, atMs: nextMs, pose: { v1: 130 } })).toBe(false);
+      expect(builder.handleGenerateTransition()).toBe(false);
+      expect(builder.handleRetimeSegmentCurves(segmentDurationWrites(interval, builder.getTimelineObject(7), nextMs))).toBe(true);
+    });
+    expect(draft().intervals[0]!.durationMs).toBe(nextMs);
+    act(() => result.current.builder.handleSelectChannelTransition(1, 7));
+    expect(draft().index).toBe(1);
+    expect(result.current.builder.sequence!.blocks).toHaveLength(1);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(true); });
+    expect(draft().intervals[0]!.config).toBeUndefined();
+    act(() => { expect(result.current.builder.handleRedoEdit()).toBe(true); });
+    expect(draft().index).toBe(0);
+    expect(draft().intervals[0]!.config?.durationMs).toBe(nextMs);
+    expect(motion()).toBe(before);
+    const [a, b] = draft().entries;
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(true); });
+    expect(saved()).toMatchObject([{
+      channelIndex: 10, fromEntryId: a!.entryId, toEntryId: b!.entryId, durationMs: nextMs,
+      profilesByObject: { 7: { v1: { kind: "trapezoid" }, v2: { kind: "idle" }, v3: { kind: "idle" } } },
+    }]);
+    expect(result.current.builder.channelTransitionDraft).toBeNull();
+    expect(result.current.builder.activeRightTab).toBe("program");
+    expect(motion().actionSequences).toEqual(before.actionSequences);
+    act(() => { expect(edit()).toBe(true); });
+    expect(draft().intervals[0]!.durationMs).toBe(nextMs);
+    act(() => result.current.builder.handleResetChannelTransition());
+    expect(draft().intervals[0]!.durationMs).toBe(interval.durationMs);
+    act(() => result.current.builder.handleCancelTransition());
+    expect(saved()).toHaveLength(1);
+    act(() => { expect(edit()).toBe(true); });
+    act(() => result.current.builder.handleResetChannelTransition());
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(true); });
+    expect(saved()).toBeUndefined();
+  });
+
+  it("编辑期间通道条目被删除时拦住旧过渡", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const source = createSaved(result, [[0, 100]]);
+    const program = result.current.builder.programs[0]!;
+    const chapter = program.children![0]!;
+    for (let i = 0; i < 2; i++) {
+      act(() => result.current.builder.handleProgramItemInsert(chapter.id, { kind: "sequence", refId: source, channelIndex: 10 }, 0));
+    }
+    act(() => { expect(result.current.builder.handleEditChannelTransitions(program.id, chapter.id, 10)).toBe(true); });
+    act(() => result.current.builder.handleProgramItemRemove(chapter.id, 0, program.id));
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(false); });
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("重新编辑"));
+  });
+
   it("inserts a reference at the playhead and follows the source when it is saved", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);

@@ -16,6 +16,7 @@ import type { ContextSelection } from "./context-bar/selection-context-bar";
 import type { PhaseInputMode } from "./motion-profile/phase-rates";
 import type { CurveGraph, TimelineViewMode } from "./timeline/curve-data";
 import type { ActionRightTab } from "./right-panel/action-right-panel";
+import type { ChannelTransitionDraft } from "./channel-transition-draft";
 import type {
   PoseAxisWrite,
   ScaleBlocksRequest,
@@ -226,6 +227,11 @@ export type ActionBuilderContextValue = {
   handleReferencePair: (firstId: number, secondId: number) => boolean;
   handleGenerateTransition: () => boolean;
   handleCancelTransition: () => void;
+  channelTransitionDraft: ChannelTransitionDraft | null;
+  handleEditChannelTransitions: (programId: string, chapterId: string, channelIndex: number) => boolean;
+  handleSelectChannelTransition: (index: number, objectId?: number) => void;
+  handleResetChannelTransition: () => void;
+  handleSaveChannelTransitions: () => boolean;
   /** 在游标处（或给定时刻）给这些物体加位姿 */
   handleCreatePose: (objectIds: number[], atMs?: number) => void;
   handleCreateSetEnabled: (objectIds: number[], enabled: boolean) => void;

@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import { PROGRAM_CHANNEL_COUNT, type ChannelTransitionConfig } from "@/app/project/program-channels";
 import type { ChapterItem } from "../components/program-panel/program-data";
 import type { PageItems } from "./program-context";
 import type { PreparedPoses } from "@/app/project/action-sequence/initial-pose-gate";
@@ -51,6 +51,8 @@ export type FaderSlotState = {
   queuePosition: number;
   queueLength: number;
   nextSequence: ActionSequence | null;
+  /** 只匹配当前条目及本通道紧邻的后一条，未配置时由执行侧取默认值。 */
+  nextTransition?: ChannelTransitionConfig;
   sequence: ActionSequence | null;
   /** 推子位置 0–200 */
   faderValue: number;
@@ -93,7 +95,7 @@ type ExecutorSlotsValue = {
   preparedSlotForChannel: (slot: FaderSlotState) => FaderSlotState | undefined;
   invalidateSlotReady: (itemKey: string) => void;
   slotForProgramItem: (itemKey: string) => FaderSlotState | undefined;
-  occupiedSlotForSequence: (sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string) => boolean;
+  occupiedSlotForSequence: (sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string, ownBusyKeys?: ReadonlySet<string>) => boolean;
   setFaderValue: (itemKey: string, value: number) => void;
   setSlotRunning: (itemKey: string, running: boolean) => void;
   /** 按任务卡整体同步哪些节目项在运行（含不在当前页的），不在集合里的都不算运行 */
@@ -222,6 +224,7 @@ export const ExecutorSlotsProvider = ({
   const makeSlot = useCallback((index: number, position: number): FaderSlotState => {
     const queue = queues[index]!;
     const entry = queue[position];
+    const next = queue[position + 1];
     const sequence = entry?.item.sequence ?? null;
     const itemKey = entry?.key ?? programItemKey(chapterId, index, null);
     const fingerprint = sequence ? sequenceFingerprints[sequence.id] ?? null : null;
@@ -244,7 +247,7 @@ export const ExecutorSlotsProvider = ({
       chapterId,
       channelNote: pageItems.channelNotes?.[index] ?? "",
       itemNote: entry?.item.note,
-      nextItemNote: queue[position + 1]?.item.note,
+      nextItemNote: next?.item.note,
       entryId: entry?.entryId,
       itemIndex: entry?.itemIndex ?? -1,
       itemKey,
@@ -252,7 +255,10 @@ export const ExecutorSlotsProvider = ({
       queue: queue.length > 1 ? queue : undefined,
       queueLength: queue.length,
       queuePosition: position,
-      nextSequence: queue[position + 1]?.item.sequence ?? null,
+      nextSequence: next?.item.sequence ?? null,
+      nextTransition: entry && next ? pageItems.channelTransitions?.find((transition) =>
+        transition.channelIndex === index && transition.fromEntryId === entry.entryId && transition.toEntryId === next.entryId,
+      ) : undefined,
       faderValue,
       speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
       phase,
@@ -265,7 +271,7 @@ export const ExecutorSlotsProvider = ({
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
       readyPhysicalSession: ready?.physicalSession,
     };
-  }, [queues, chapterId, pageItems.channelNotes, sequenceFingerprints, entrySettings, faderValues, runningSlots,
+  }, [queues, chapterId, pageItems.channelNotes, pageItems.channelTransitions, sequenceFingerprints, entrySettings, faderValues, runningSlots,
     busySlots, readyBySlot, speedCapBySlot]);
 
   const faderSlots = useMemo(() => queues.map((queue, index) => {
@@ -307,8 +313,8 @@ export const ExecutorSlotsProvider = ({
     });
   }, []);
 
-  const occupiedSlotForSequence = useCallback((sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string) => {
-    const busy = [...busySlotsRef.current].some(key => key !== exceptItemKey && key.endsWith(`#${sequenceId}`));
+  const occupiedSlotForSequence = useCallback((sequenceId: number, exceptItemKey: string, replacingPreparedKey?: string, ownBusyKeys?: ReadonlySet<string>) => {
+    const busy = [...busySlotsRef.current].some(key => key !== exceptItemKey && !ownBusyKeys?.has(key) && key.endsWith(`#${sequenceId}`));
     return busy || Object.entries(readyBySlot).some(([key, ready]) => key !== exceptItemKey && key !== replacingPreparedKey &&
       ready.sequenceId === sequenceId && ready.fingerprint === sequenceFingerprints[sequenceId] &&
       (!entrySettings || (entrySettings.has(key) && entrySettings.get(key) === ready.settings)));

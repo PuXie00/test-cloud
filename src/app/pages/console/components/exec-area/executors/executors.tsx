@@ -12,11 +12,12 @@ import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
 import { ExecutorPaginationBar } from "./executor-pagination-bar";
 import { FaderSlot } from "./fader-slot";
-import type { ChannelDestination } from "./channel-controls";
+import type { ChannelDestination, ChannelTransfer } from "./channel-controls";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 import { resolveChannelCardOwners } from "../channel-card-owners";
 
 type ExecutorsProps = {
+  transfer?: ChannelTransfer;
   hardwareOnline?: boolean;
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
   /** 传节目项身份 FaderSlotState.itemKey */
@@ -27,7 +28,7 @@ type ExecutorsProps = {
 };
 
 /** ExecArea 跟着任务卡每帧重渲染；推子槽只随自己的数据变化 */
-export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack, hardwareOnline }: ExecutorsProps) => {
+export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack, hardwareOnline, transfer }: ExecutorsProps) => {
   const { faderSlots, setFaderValue, setSlotRunOptions, slotForProgramItem } = useExecutorSlots();
   const { currentChapterId, moveItemToChannel } = useProgram();
   const { cards, setSpeed, stop, close } = useExecCards();
@@ -75,6 +76,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
   return (
     <section className="flex h-full min-w-0 gap-1 bg-muted px-2 py-1">
       <ExecutorPaginationBar
+        transitioning={transfer?.pending}
         scrollControls={(scrollEdges.left || scrollEdges.right) && (
           <div className="executor-channel-scroll" role="group" aria-label="浏览通道">
             <button type="button" aria-label="向左查看通道" title="向左查看通道" disabled={!scrollEdges.left}
@@ -110,6 +112,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
                 <FaderSlot
                   key={`${slot.chapterId}:${slot.index}`}
                   hardwareOnline={hardwareOnline}
+                  transfer={transfer}
                   slot={slot}
                   task={task}
                   channelTasks={channelTasks}

@@ -120,6 +120,8 @@ describe("ExecCardsProvider PLC action run status", () => {
       stopSequenceMock.mockRejectedValueOnce(new Error("PLC 超时"));
       await act(async () => api.stop(api.cards[0]!.id));
       expect(api.cards[0]?.status).toBe("running");
+      act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
+      expect(api.cards[0]?.status).toBe("stopped");
     } finally {
       hardware.mockRestore();
     }

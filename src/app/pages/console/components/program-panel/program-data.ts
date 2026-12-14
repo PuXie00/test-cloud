@@ -1,6 +1,6 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
 import type { ProgramItemRunOptions } from "@/app/project/project-document-types";
-import type { ProgramEntryPlacement } from "@/app/project/program-channels";
+import type { ChannelTransitionConfig, ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export type ActionSequence = {
   id: number;
@@ -27,6 +27,7 @@ export type Chapter = {
   name: string;
   note?: string;
   channelNotes?: string[];
+  channelTransitions?: ChannelTransitionConfig[];
   items: ChapterItem[];
 };
 

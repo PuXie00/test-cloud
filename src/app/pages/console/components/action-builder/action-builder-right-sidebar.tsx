@@ -14,6 +14,7 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
     liveMode,
     dockMode,
     sequence,
+    channelTransitionDraft,
     selection,
     selectedObjectIds,
     sequenceMissingHint,
@@ -88,6 +89,7 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
       onTabChange={handleTabChange}
       dockMode={dockMode}
       sequence={sequence}
+      channel={channelTransitionDraft}
       resolved={resolved}
       selection={selection}
       selectedObjectIds={selectedObjectIds}

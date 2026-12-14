@@ -13,7 +13,7 @@ import {
   type ControlTypeCode,
 } from "./control-type-code";
 import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from "./project-document-types";
-import { checkProgramChannelFields } from "./program-channels";
+import { channelTransitionMatcher, checkProgramChannelFields, isProgramChannelIndex } from "./program-channels";
 import { VIEW_PRESETS } from "../viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
@@ -778,6 +778,41 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
   }
 };
 
+/** 工程导入和节目编辑共用。序列内容和运行方向的变化单独做运动校验。 */
+export const assertChannelTransitions = (
+  value: unknown,
+  items: readonly unknown[],
+  path: string,
+  objects?: ReadonlyMap<number, unknown>,
+): void => {
+  if (value === undefined) return;
+  const a = new StructuralAssertions();
+  const matches = channelTransitionMatcher(items);
+  const seen = new Set<string>();
+  a.array(value, path).forEach((raw, index) => {
+    const itemPath = indexedPath(path, index);
+    const transition = a.record(raw, itemPath);
+    const channel = a.nonNegativeInteger(transition.channelIndex, `${itemPath}.channelIndex`);
+    const from = a.string(transition.fromEntryId, `${itemPath}.fromEntryId`);
+    const to = a.string(transition.toEntryId, `${itemPath}.toEntryId`);
+    if (!isProgramChannelIndex(channel) || !matches(channel, from, to)) {
+      a.fail(itemPath, "expected consecutive entries in the same channel");
+    }
+    if (seen.has(from)) a.fail(itemPath, "duplicate channel transition");
+    seen.add(from);
+    a.nonNegativeFinite(transition.durationMs, `${itemPath}.durationMs`);
+    const profilesPath = `${itemPath}.profilesByObject`;
+    const profiles = a.record(transition.profilesByObject, profilesPath);
+    for (const [key, axes] of Object.entries(profiles)) {
+      const objectPath = keyedPath(profilesPath, key);
+      const id = validateSetupEntityId(Number(key), objectPath, a);
+      if (String(id) !== key) a.fail(objectPath, "expected a numeric object id");
+      if (objects && !objects.has(id)) a.fail(objectPath, `unknown object ${id}`);
+      validateAxisMotionProfiles(axes, objectPath, a);
+    }
+  });
+};
+
 const validateProgram = (value: unknown, path: string, a: StructuralAssertions): void => {
   const program = a.record(value, path);
   a.string(program.id, `${path}.id`);
@@ -793,6 +828,7 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
     checkProgramChannelFields(chapter.channelNotes, items, (field, message) =>
       a.fail(`${chapterPath}.${field}`, message),
     );
+    assertChannelTransitions(chapter.channelTransitions, items, `${chapterPath}.channelTransitions`);
     items.forEach((chapterItem, itemIndex) => {
       const itemPath = indexedPath(`${chapterPath}.items`, itemIndex);
       const reference = a.record(chapterItem, itemPath);

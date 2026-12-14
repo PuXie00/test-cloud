@@ -114,7 +114,7 @@ const livePositionsOf = (runtime: readonly RuntimeModelState[]): Map<number, Hpy
   new Map(runtime.map((state) => [state.model_id, state.position_HPY]));
 
 /** 周期上离 from 最近的像（算法的 _rotation_delta：正好半周期时取正向） */
-const nearestImage = (from: number, value: number, period: number): number => {
+export const nearestImage = (from: number, value: number, period: number): number => {
   let delta = pythonMod(value - from, period);
   if (delta > period / 2) delta -= period;
   return from + delta;

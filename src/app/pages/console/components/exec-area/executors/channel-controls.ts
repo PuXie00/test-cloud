@@ -1,8 +1,19 @@
-import { blocksChannelNavigation, canRerunExecCard } from "../../../hooks/exec-card-run-status";
+import { ACTION_RUN_STATE, blocksChannelNavigation, canRerunExecCard } from "../../../hooks/exec-card-run-status";
+import type { useChannelTransition } from "../../../hooks/use-channel-transition";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
 
 export type ChannelDestination = -1 | 1 | { itemKey: string };
+export type ChannelTransfer = Pick<ReturnType<typeof useChannelTransition>, "active" | "stop"> & { pending: boolean };
+
+/** 静默只表示 PLC 不再上报。只有本条最后一轮正常结束才让 C 发起过渡，实位由过渡执行时再校验。 */
+export const canTransitionToNext = (slot: FaderSlotState, task: ExecCard | undefined): task is ExecCard =>
+  !!slot.sequence && !!slot.nextSequence && task?.status === "completed" &&
+  task.source.kind === "fader" && task.source.itemKey === slot.itemKey &&
+  task.sequenceId === slot.sequence.id && task.sequenceHandle?.actionId === slot.sequence.id &&
+  !blocksChannelNavigation(task) && !task.dismissWhenSettled && task.stopRequestedAt === undefined &&
+  task.run?.state === ACTION_RUN_STATE.running && task.run.loopCountSet > 0 &&
+  task.run.loopCount === task.run.loopCountSet;
 
 const isMoving = (task: ExecCard) =>
   task.status === "running" || task.status === "stopping" || task.plcActive === true;
@@ -10,7 +21,10 @@ const isMoving = (task: ExecCard) =>
 /** 屏幕和实体共用四键。B 始终针对当前条目，D 针对这一路实际在动的任务。 */
 export function channelControls(
   slot: FaderSlotState, task: ExecCard | undefined, tasks: readonly ExecCard[], canRun: boolean,
+  transfer?: ChannelTransfer,
 ) {
+  const transitionNext = tasks.length === 1 && canTransitionToNext(slot, task);
+  const transitionPhase = transfer?.active && transfer.active.itemKey === slot.itemKey ? transfer.active.phase : undefined;
   const movingTask = task && isMoving(task) ? task : tasks.find(isMoving);
   const isRunning = !!movingTask || (!task && slot.phase === "running");
   const isReady = slot.phase === "ready";
@@ -18,15 +32,15 @@ export function channelControls(
     !isRunning && !isReady && !task.emergencyStopped;
   const action = isRunning || isReady ? "go" : resume ? "continue" : "prepare";
   const otherTaskBlocks = tasks.some(card => card !== task && blocksChannelNavigation(card));
-  const idle = !!slot.sequence && canRun && !slot.isBusy && !isRunning && !otherTaskBlocks;
+  const idle = !!slot.sequence && canRun && !slot.isBusy && !transitionPhase && !isRunning && !otherTaskBlocks;
   const browse = idle && (!task || !blocksChannelNavigation(task));
   const buttons = {
     A: browse && slot.queuePosition > 0,
-    C: browse && slot.queuePosition + 1 < slot.queueLength,
+    C: browse && slot.queuePosition + 1 < slot.queueLength && !(transitionNext && transfer?.pending),
     B: idle && tasks.length <= 1 && !task?.emergencyStopped && task?.status !== "error" &&
       (!resume || canRerunExecCard(task)),
-    D: !!movingTask && !movingTask.emergencyStopped &&
-      (movingTask.status === "running" || movingTask.status === "paused"),
+    D: !!transitionPhase || (!!movingTask && !movingTask.emergencyStopped &&
+      (movingTask.status === "running" || movingTask.status === "paused")),
   };
-  return { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse: browse };
+  return { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse: browse, transitionNext, transitionPhase };
 }

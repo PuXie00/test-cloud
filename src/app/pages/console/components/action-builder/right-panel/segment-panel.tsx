@@ -115,12 +115,14 @@ export const SegmentPanel = ({
   segment,
   onReplaceBlock,
   onUpdateSegment,
+  fixedEndpoints = false,
 }: {
   sequence: ActionSequenceConfig;
   resolved: ResolvedActionSequence;
   segment: ResolvedMotionSegment;
   onReplaceBlock: (block: TimelineBlock) => void;
   onUpdateSegment: (fromRef: string, toRef: string, settings: MotionSegmentSettings) => void;
+  fixedEndpoints?: boolean;
 }) => {
   const {
     getTimelineObject,
@@ -134,7 +136,9 @@ export const SegmentPanel = ({
   const display = useSessionDisplayLengthUnit();
   const object = getTimelineObject(segment.objectId);
   const { motions, profiles, axisContext } = segmentEditContext(segment, object);
-  const enabledAxes = resolveEnabledAxes(axisContext.enabledAxes);
+  const uncontrolled = uncontrolledAxesOf(resolved, segment.objectId);
+  const enabledAxes = resolveEnabledAxes(axisContext.enabledAxes).filter((axis) =>
+    !fixedEndpoints || !uncontrolled.includes(axis));
   const readOnly = !segment.configurable;
   const [selectedAxis, setSelectedAxis] = useState<VirtualAxisId>(() =>
     pickDefaultAxis(enabledAxes, axisContext.travel),
@@ -152,7 +156,6 @@ export const SegmentPanel = ({
   };
   ends.start.block = blockOf(ends.start.point);
   ends.end.block = blockOf(ends.end.point);
-  const uncontrolled = uncontrolledAxesOf(resolved, segment.objectId);
 
   // 这段自己的、在动的轴：参考时长和改时长都只管它们
   const rampAxes = segmentRampAxes(segment, object);
@@ -311,7 +314,7 @@ export const SegmentPanel = ({
     const { block, point } = ends[end];
     const label = `${axisName(axis)} ${END_LABEL[end]}`;
     const axisUnit = getVirtualAxisCanonicalUnit(axis, axisContext.controlType);
-    if (block?.kind !== "pose") {
+    if (fixedEndpoints || block?.kind !== "pose") {
       const value = point?.pose[axis];
       return (
         <span
@@ -385,19 +388,20 @@ export const SegmentPanel = ({
           <div role="group" aria-label="参考时长" className="mt-2 flex gap-2">
             {plans.map(({ kind, label, plan }) => {
               const pressed = plan.durationMs === segment.durationMs;
+              const referenceLabel = fixedEndpoints && kind === "default" ? "搭建默认" : label;
               return (
                 <button
                   key={kind}
                   type="button"
                   aria-pressed={pressed}
-                  aria-label={`${label} ${formatDurationSeconds(plan.durationMs)}`}
+                  aria-label={`${referenceLabel} ${formatDurationSeconds(plan.durationMs)}`}
                   disabled={readOnly}
                   onClick={() => applyReference(plan)}
                   className={`h-8 min-w-0 flex-1 truncate rounded-md px-2 text-body-sm disabled:opacity-50 ${touchHeight} ${
                     pressed ? "bg-accent text-primary" : "bg-input-background text-foreground hover:bg-accent"
                   }`}
                 >
-                  {label} <span className="font-mono tabular-nums">{formatDurationSeconds(plan.durationMs)}</span>
+                  {referenceLabel} <span className="font-mono tabular-nums">{formatDurationSeconds(plan.durationMs)}</span>
                 </button>
               );
             })}
@@ -501,7 +505,7 @@ export const SegmentPanel = ({
               rateContext={{ distance: travelDistance, boundary: currentBoundary, unit }}
               onRetime={(profile, nextDurationMs) => retimeAxis(currentAxis, profile, nextDurationMs)}
               flatEnds={flatEnds}
-              onFlatEndChange={readOnly || displayProfile.kind === "idle" ? undefined : handleFlatEndChange}
+              onFlatEndChange={readOnly || fixedEndpoints || displayProfile.kind === "idle" ? undefined : handleFlatEndChange}
             />
           ) : (
             <p className="text-body-sm text-muted-foreground">未知曲线</p>

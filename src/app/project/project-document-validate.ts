@@ -1,5 +1,6 @@
 import { mountAncestorIds } from "./object-mount";
 import { checkProgramChannelFields } from "./program-channels";
+import { assertChannelTransitions } from "./project-document-assert";
 import type { ProjectDocument } from "./project-document-types";
 
 export type ValidationResult = { ok: boolean; errors: string[] };
@@ -81,6 +82,14 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
       checkProgramChannelFields(chapter.channelNotes, chapter.items, (field, message) =>
         errors.push(`program ${program.id} chapter ${chapter.id} ${field}: ${message}`),
       );
+      try {
+        assertChannelTransitions(
+          chapter.channelTransitions, chapter.items,
+          `program ${program.id} chapter ${chapter.id} channelTransitions`, objectById,
+        );
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
       for (const item of chapter.items) {
         if (!item || item.kind !== "sequence") {
           errors.push(`program ${program.id}: item kind must be sequence`);

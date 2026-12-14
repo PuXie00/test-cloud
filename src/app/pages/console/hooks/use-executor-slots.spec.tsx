@@ -388,8 +388,14 @@ describe("ExecutorSlotsProvider", () => {
 
   it("advances each channel by reference, including a second use of the same sequence", () => {
     const original = pageItemsFor([15, 16, 15, 17]);
+    const transition = { channelIndex: 0, fromEntryId: "first", toEntryId: "repeat", durationMs: 1500, profilesByObject: {} };
     let bank: PageItems = {
       ...original, channelNotes: ["换景口令", "候场"],
+      channelTransitions: [
+        { ...transition, channelIndex: 1 },
+        { ...transition, toEntryId: "exit" },
+        transition,
+      ],
       sequences: original.sequences.map((item, i) => ({
         ...item, entryId: ["first", "turn", "repeat", "exit"][i]!, channelIndex: i === 1 ? 1 : 0,
       })),
@@ -400,6 +406,8 @@ describe("ExecutorSlotsProvider", () => {
     const first = result.current.faderSlots[0]!;
     expect(first).toMatchObject({ entryId: "first", queueLength: 3, channelNote: "换景口令" });
     const repeat = result.current.nextFaderSlot(first)!;
+    expect(first.nextTransition).toBe(transition);
+    expect(repeat.nextTransition).toBeUndefined();
     expect(repeat).toMatchObject({ index: 0, entryId: "repeat", sequence: { id: 15 }, queuePosition: 1 });
     expect(repeat.itemKey).not.toBe(first.itemKey);
     expect(result.current.adjacentFaderSlot(first, -1)).toBeNull();
@@ -407,8 +415,13 @@ describe("ExecutorSlotsProvider", () => {
     const last = result.current.adjacentFaderSlot(repeat, 1)!;
     expect(last.entryId).toBe("exit");
     expect(result.current.adjacentFaderSlot(last, 1)).toBeNull();
+    act(() => result.current.setSlotBusy(repeat.itemKey, true));
+    expect(result.current.occupiedSlotForSequence(15, first.itemKey)).toBe(true);
+    expect(result.current.occupiedSlotForSequence(15, first.itemKey, undefined, new Set([repeat.itemKey]))).toBe(false);
+    act(() => result.current.setSlotBusy(repeat.itemKey, false));
     act(() => result.current.markSlotReady(repeat.itemKey, 15, "fp", null, {}));
     expect(result.current.occupiedSlotForSequence(15, first.itemKey)).toBe(true);
+    expect(result.current.occupiedSlotForSequence(15, first.itemKey, undefined, new Set([repeat.itemKey]))).toBe(true);
     bank = { ...bank, selectedEntries: { 0: "repeat" } };
     rerender();
     expect(result.current.faderSlots[0]).toMatchObject({ entryId: "repeat", phase: "ready", nextSequence: { id: 17 } });

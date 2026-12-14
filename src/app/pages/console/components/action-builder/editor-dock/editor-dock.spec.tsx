@@ -8,6 +8,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
 import type { TimelineEditorProps } from "../timeline/timeline-editor";
+import { createChannelTransitionDraft } from "../channel-transition-draft";
 import { EditorDock } from "./editor-dock";
 import { ActionWorkspace } from "../../triple-display/action-workspace";
 
@@ -334,6 +335,43 @@ describe("editor dock sequence editor", () => {
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(handleSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("通道时间轴显示只读来源、反向和零速区间，选择模型行后可预览和保存", () => {
+    const action = (id: number, v1: number): ActionSequenceConfig => ({
+      ...sequence, id, name: `动作 ${id}`,
+      blocks: [{ id: `p${id}`, kind: "pose", objectId: 7, atMs: 0, pose: { v1 } }],
+    });
+    const entries = [action(1, 10), action(2, 20), action(3, 20)].map((source, index) => ({
+      source, reverse: index === 1, entryId: `entry-${index}`,
+    }));
+    const channel = createChannelTransitionDraft(
+      { programId: "show", chapterId: "ch", channelIndex: 2 },
+      { entries, chapter: { id: "ch", name: "序章", type: "chapter" }, saved: [] },
+      () => ({
+        ...timelineObjects[0]!, enabledAxes: ["v1"], maxSpeedByAxis: { v1: 200 },
+        minAccelTimeByAxis: { v1: 1 }, defaultSpeedByAxis: { v1: 10 }, defaultAccelByAxis: { v1: 10 },
+      }),
+    );
+    const handleSelectChannelTransition = vi.fn();
+    const handleSaveChannelTransitions = vi.fn();
+    const handlePlaybackCursorChange = vi.fn();
+    mockBuilder({
+      channelTransitionDraft: channel, handleSelectChannelTransition, handleTimelinePlayingChange: vi.fn(),
+      handlePlaybackCursorChange, handleSaveChannelTransitions,
+    });
+    render(<EditorDock />);
+    expect(screen.getByText("序章 · F3")).toBeTruthy();
+    expect(screen.getByText("反向")).toBeTruthy();
+    expect(screen.queryByTestId("timeline-editor")).toBeNull();
+    expect(screen.queryByText("生成过渡动作")).toBeNull();
+    expect(screen.getByRole("button", { name: "模型 7 · 过渡 2" }).textContent).toContain("速度 0");
+    fireEvent.click(screen.getByRole("button", { name: "模型 7 · 过渡 2" }));
+    expect(handleSelectChannelTransition).toHaveBeenCalledWith(1, 7);
+    fireEvent.change(screen.getByRole("slider", { name: "过渡预览进度" }), { target: { value: "100" } });
+    expect(handlePlaybackCursorChange).toHaveBeenCalledWith(100);
+    fireEvent.click(screen.getByRole("button", { name: "保存通道过渡" }));
+    expect(handleSaveChannelTransitions).toHaveBeenCalledOnce();
   });
 
   it("offers generation and cancellation below the timeline only while editing a temporary transition", () => {

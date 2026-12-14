@@ -80,6 +80,7 @@ export const motionProgramToProgram = (
     name: chapter.name,
     note: chapter.note,
     ...(chapter.channelNotes ? { channelNotes: [...chapter.channelNotes] } : {}),
+    ...(chapter.channelTransitions ? { channelTransitions: structuredClone(chapter.channelTransitions) } : {}),
     items: resolvedToChapterItems(resolveProgramChapterItems(motion, chapter.items)),
   }));
 

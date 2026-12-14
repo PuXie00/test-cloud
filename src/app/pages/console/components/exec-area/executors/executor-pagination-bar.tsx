@@ -4,9 +4,11 @@ import { GoToSequencesButton } from "../../program-panel/go-to-sequences-button"
 import { useProgram } from "../../../hooks/use-program";
 import { usePermissions } from "@/app/auth/permissions";
 
-export const ExecutorPaginationBar = ({ children, scrollControls }: { children?: ReactNode; scrollControls?: ReactNode }) => {
+export const ExecutorPaginationBar = ({ children, scrollControls, transitioning }: {
+  children?: ReactNode; scrollControls?: ReactNode; transitioning?: boolean;
+}) => {
   const { program, currentChapterId, setCurrentChapter, isProgramEmpty } = useProgram();
-  const canRun = usePermissions().can("control.run");
+  const canRun = usePermissions().can("control.run") && !transitioning;
   const chapters = program.chapters;
   const index = Math.max(0, chapters.findIndex((chapter) => chapter.id === currentChapterId));
   const current = chapters[index];

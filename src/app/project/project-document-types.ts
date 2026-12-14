@@ -11,7 +11,7 @@ import type { ControlTypeCode } from "./control-type-code";
 import type { MotionSpeedControl } from "./motion-speed";
 import type { MultiLevelConfig } from "./multi-level-hoist";
 import type { SavedView } from "./saved-view";
-import { isProgramChannelIndex, isProgramEntryId, type ProgramEntryPlacement } from "./program-channels";
+import { isProgramChannelIndex, isProgramEntryId, type ChannelTransitionConfig, type ProgramEntryPlacement } from "./program-channels";
 
 export type { SavedView } from "./saved-view";
 export type { ControlTypeCode } from "./control-type-code";
@@ -273,6 +273,7 @@ export type ProgramChapterConfig = {
   note?: string;
   /** 通道备注，数组下标 0–11 对应 F1–F12。 */
   channelNotes?: string[];
+  channelTransitions?: ChannelTransitionConfig[];
   items: ProgramItemRef[];
 };
 

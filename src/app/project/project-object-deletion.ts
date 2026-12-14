@@ -7,6 +7,7 @@ import {
 } from "./action-sequence/resolve-sequence";
 import { refContentAsSequence } from "./action-sequence/sequence-ref";
 import { remountPose } from "./object-mount";
+import { reconcileChannelTransitions } from "./program-channels";
 import type {
   ActionSequenceConfig,
   ControlledObjectConfig,
@@ -247,20 +248,27 @@ const stripSequenceObjects = (
   return reconcileStrippedSequence({ ...sequence, blocks });
 };
 
-const stripDroppedSequenceProgramRefs = (
+const stripDeletedProgramReferences = (
   programs: ProgramConfig[],
   droppedSequenceIds: Set<number>,
+  deletedIds: Set<number>,
 ): ProgramConfig[] => {
-  if (droppedSequenceIds.size === 0) return programs;
   let changed = false;
   const nextPrograms = programs.map((program) => {
     let programChanged = false;
     const chapters = program.chapters.map((chapter) => {
-      if (!chapter.items.some((item) => droppedSequenceIds.has(item.refId))) return chapter;
-      const items = chapter.items.filter((item) => !droppedSequenceIds.has(item.refId));
+      const items = droppedSequenceIds.size
+        ? chapter.items.filter((item) => !droppedSequenceIds.has(item.refId))
+        : chapter.items;
+      const next = reconcileChannelTransitions(
+        items.length === chapter.items.length ? chapter : { ...chapter, items },
+        items,
+        deletedIds,
+      );
+      if (next === chapter) return chapter;
       programChanged = true;
       changed = true;
-      return { ...chapter, items };
+      return next;
     });
     return programChanged ? { ...program, chapters } : program;
   });
@@ -351,9 +359,10 @@ export const applyObjectDeletion = (
     actionSequences.push(next);
   }
 
-  const programs = stripDroppedSequenceProgramRefs(
+  const programs = stripDeletedProgramReferences(
     document.motion.programs,
     droppedSequenceIds,
+    deletedIds,
   );
   const programsChanged = programs !== document.motion.programs;
 

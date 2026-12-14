@@ -15,6 +15,7 @@ import {
 import { sequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
 import { invalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { useActionBuilder } from "../use-action-builder";
+import { ChannelTransitionEditor } from "./channel-transition-editor";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
 import { useRunningActionIds } from "../../../hooks/action-run";
@@ -714,7 +715,7 @@ const ignoreEdit = () => {};
  * 编辑坞：随动作序列库选中项变形 — 动作 → 时间轴。
  */
 export const EditorDock = ({ className }: { className?: string }) => {
-  const { dockMode } = useActionBuilder();
+  const { dockMode, channelTransitionDraft } = useActionBuilder();
 
   return (
     <div
@@ -724,7 +725,7 @@ export const EditorDock = ({ className }: { className?: string }) => {
         className,
       )}
     >
-      {dockMode === "sequence" && <SequenceEditor />}
+      {channelTransitionDraft ? <ChannelTransitionEditor channel={channelTransitionDraft} /> : dockMode === "sequence" && <SequenceEditor />}
       {dockMode === "empty" && (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body-sm text-muted-foreground">
           <MousePointerClick className="h-4 w-4" aria-hidden />

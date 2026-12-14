@@ -199,7 +199,8 @@ export const hasFreshMotionReport = (card: ExecCard, now: number): boolean =>
  * 回迹中、无限循环不会自己结束，是在别处被停下的。
  */
 const silentRunStatus = (card: ExecCard): "completed" | "stopped" =>
-  card.run?.state === ACTION_RUN_STATE.running && card.run.loopCountSet !== 0 ? "completed" : "stopped";
+  card.stopRequestedAt === undefined && card.run?.state === ACTION_RUN_STATE.running && card.run.loopCountSet !== 0
+    ? "completed" : "stopped";
 
 /**
  * PLC 不再上报的任务卡停下来，留给用户自己关闭：

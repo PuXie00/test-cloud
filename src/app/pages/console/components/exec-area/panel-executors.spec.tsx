@@ -6,6 +6,7 @@ import { panel } from "@/app/panel/panel-events";
 import { panelLampColor } from "@/app/panel/panel-lights";
 import * as focus from "@/app/panel/panel-focus";
 import { PanelExecutors } from "./panel-executors";
+import type { ChannelTransfer } from "./executors/channel-controls";
 import { ConsoleModeProvider } from "../../hooks/use-console-mode";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
 import type { FaderSlotState } from "../../hooks/use-executor-slots";
@@ -56,10 +57,12 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   const trigger = vi.fn();
   const navigate = vi.fn();
   const resume = vi.fn();
+  const transfer: ChannelTransfer = { active: null, pending: false, stop: vi.fn() };
   const lamp = (control: string) => channelLights.mock.lastCall?.[0].find(lamp => lamp.control === control)?.rgb;
   const view = (allowed: boolean, physical: symbol | null = session) => (
     <ConsoleModeProvider><TestPermissionsProvider permissions={allowed ? ["control.run"] : []}>
-      <PanelExecutors physicalSession={physical} onTrigger={trigger} onNavigate={navigate} onContinue={resume} poseValid={() => true} />
+      <PanelExecutors physicalSession={physical} onTrigger={trigger} onNavigate={navigate} onContinue={resume}
+        poseValid={() => true} transfer={transfer} />
     </TestPermissionsProvider></ConsoleModeProvider>
   );
   const { rerender, unmount } = render(view(true));
@@ -163,6 +166,31 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   send("keydown", "B1"); send("keyup", "B1");
   expect(resume.mock.calls).toEqual([["current-task"]]);
   expect(trigger).toHaveBeenCalledTimes(3);
+  cards[0] = { ...cards[0]!, status: "completed",
+    run: { state: 3, reportedAt: 10, loopCount: 1, loopCountSet: 1, runTimeMs: 1000 } };
+  slot.nextSequence = currentSlot.sequence;
+  rerender(view(true, null));
+  send("keydown", "C1"); send("keyup", "C1");
+  expect(navigate).toHaveBeenCalledTimes(3);
+  rerender(view(true));
+  expect(lamp("C1")).toEqual(panelLampColor("active"));
+  send("keydown", "C1"); send("keyup", "C1");
+  expect(navigate).toHaveBeenCalledTimes(4);
+  expect(navigate).toHaveBeenLastCalledWith(0, 1);
+  transfer.pending = true;
+  transfer.active = { phase: "moving", itemKey: slot.itemKey, toItemKey: currentSlot.itemKey };
+  rerender(view(true));
+  expect(lamp("C1")).toEqual(panelLampColor("running"));
+  send("keydown", "C1"); send("keyup", "C1");
+  send("keydown", "D1"); send("keyup", "D1");
+  expect(navigate).toHaveBeenCalledTimes(4);
+  expect(transfer.stop).toHaveBeenCalledOnce();
+  transfer.active.phase = "stopping";
+  rerender(view(true, null));
+  send("keydown", "D1"); send("keyup", "D1");
+  expect(transfer.stop).toHaveBeenCalledTimes(2);
+  transfer.active = null;
+  transfer.pending = false;
   Object.assign(slot, currentSlot);
   queue.clear();
   slot.chapterId = "other";
