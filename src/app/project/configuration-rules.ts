@@ -9,7 +9,6 @@ import type {
 import type { ProjectSetup, VirtualAxisId } from "./project-document-types";
 import { decodeControlType } from "./control-type-code";
 import { normalizeMotionAxisParams } from "./motion-acceleration";
-import { SWING_STROKE_MAX_DEG } from "./stroke-limits";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
   DEFAULT_SWING_AXIS_MAX_VELOCITY,
@@ -174,8 +173,8 @@ export const MOTION_DEFAULTS = {
     abnormalDeceleration: 0,
   }, UNBOUND_V1_MAX_VELOCITY),
   swingX: normalizeMotionAxisParams({
-    minAngle: -SWING_STROKE_MAX_DEG,
-    maxAngle: SWING_STROKE_MAX_DEG,
+    minAngle: -20,
+    maxAngle: 20,
     speed: 2,
     accelTime: 3,
     minAccelTime: 1,
@@ -188,8 +187,8 @@ export const MOTION_DEFAULTS = {
     defaultMaxVelocity: DEFAULT_SWING_AXIS_MAX_VELOCITY,
   }, DEFAULT_SWING_AXIS_MAX_VELOCITY),
   swingY: normalizeMotionAxisParams({
-    minAngle: -SWING_STROKE_MAX_DEG,
-    maxAngle: SWING_STROKE_MAX_DEG,
+    minAngle: -20,
+    maxAngle: 20,
     speed: 2,
     accelTime: 3,
     minAccelTime: 1,

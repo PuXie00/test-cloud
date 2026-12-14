@@ -58,28 +58,30 @@ export const startKinematicsRuntime = ():
   }
 
   try {
+    if (process.platform !== 'win32') fs.accessSync(exePath, fs.constants.X_OK)
     freeForeignPortListeners(KINEMATICS_PORT)
     const cwd = ensureKinematicsCwd()
-    child = spawn(exePath, [], {
+    const proc = spawn(exePath, [], {
       cwd,
       windowsHide: true,
       stdio: 'ignore',
       detached: false,
     })
-    const pid = child.pid
-    if (!pid) {
-      child = null
-      return { ok: false, code: 'SPAWN_FAILED', message: 'spawn returned no pid' }
-    }
-    child.on('error', (err) => {
+    // spawn can emit an asynchronous error even when it returns without a PID.
+    proc.on('error', (err) => {
       console.error(`[kinematics] error: ${err.message}`)
-      child = null
+      if (child === proc) child = null
     })
-    child.on('exit', (code, signal) => {
+    const pid = proc.pid
+    if (!pid) {
+      return { ok: false, code: 'SPAWN_FAILED', message: `Failed to start ${exePath}: no pid` }
+    }
+    child = proc
+    proc.on('exit', (code, signal) => {
       if (!stopping) {
         console.warn(`[kinematics] exited code=${code} signal=${signal}`)
       }
-      child = null
+      if (child === proc) child = null
     })
     console.info(`[kinematics] started pid=${pid} path=${exePath} cwd=${cwd}`)
     return { ok: true, path: exePath, pid, cwd }

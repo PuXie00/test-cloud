@@ -3,8 +3,8 @@ import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
 import { hydrateSetupFromDocument } from "@/app/project/setup-hydrate";
 import { persistSetupFromWizard, type WizardSetupState } from "@/app/project/setup-persist";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
-import { assertProjectDocumentStructure } from "@/app/project/project-document-assert";
-import type { ControlledObject } from "../components/right-sidebar/config-wizard/config-wizard-types";
+import { assertProjectDocumentStructure, readStoredProjectDocument } from "@/app/project/project-document-assert";
+import type { ControlledObject, MountLayout } from "../components/right-sidebar/config-wizard/config-wizard-types";
 import { distributeMounts } from "../components/right-sidebar/config-wizard/multi-point-axes/multi-point-axes-distribute";
 import { applyMultiPointAxesConfiguration, changeObjectControlType } from "./setup-operations";
 import { analyzeControlTypeChangeImpact, applyControlTypeChange } from "./control-type-change";
@@ -165,11 +165,11 @@ describe("changeObjectControlType hoists", () => {
       document.setup.motors.map((motor) => ({ ...motor, axisType: rewrites ? 1 : 0 })),
     );
     if (type === "dualTiltFourPointSwing") {
-      expect(next.setup.controlledObjects[0]!.motionParams?.y).toMatchObject({ minAngle: -90, maxAngle: 90 });
+      expect(next.setup.controlledObjects[0]!.motionParams?.y).toMatchObject({ minAngle: -20, maxAngle: 20 });
       const { objects, motors } = hydrateSetupFromDocument(next.setup);
       expect(buildModelParamPayload(objects[0]!, motors)?.paramCount).toMatchObject({
-        yMinStroke: -90,
-        yMaxStroke: 90,
+        yMinStroke: -20,
+        yMaxStroke: 20,
       });
     }
   });
@@ -205,6 +205,40 @@ describe("changeObjectControlType hoists", () => {
     expect(next.axes.slice(0, 2)).toEqual(axes);
     expect(next.axes.map(axis => axis.key)).toEqual(["4", "1", "0", "2"]);
   });
+});
+
+describe("continuous rotation hoist configuration", () => {
+  it.each([
+    { layout: { kind: "custom" }, mounts: [{ x: 75, z: -20 }] },
+    { layout: { kind: "line", spacings: [120] }, mounts: [{ x: -60, z: 0 }, { x: 60, z: 0 }] },
+    {
+      layout: { kind: "circle", radius: 50, chordLengths: [60, 80, 60, 80] },
+      mounts: [{ x: -40, z: -30 }, { x: -40, z: 30 }, { x: 40, z: 30 }, { x: 40, z: -30 }],
+    },
+  ] satisfies { layout: MountLayout; mounts: { x: number; z: number }[] }[])(
+    "saves and reopens a $layout.kind layout with its motor binding", ({ layout, mounts }) => {
+      const object = changed(objectOf({}), "continuousRotation");
+      const state = stateOf(object);
+      state.plcs = [{ id: 10, masterTypeId: "AC810_1", ip: "192.168.0.1", status: "offline" }];
+      state.motors = [{
+        id: 20, plcId: 10, productModel: "hoist", busNo: 0, axisType: 1, nodeAddress: null,
+        selected: true, controlledObjectId: null, axisKey: null, params: {},
+      }];
+      const axes = mounts.map((mount, i) => ({ key: String(i), custom: false, mount }));
+      const result = applyMultiPointAxesConfiguration(state, object.id, {
+        axes, mountLayout: layout, safetyRadius: 0, initialTiltDirection: 0,
+        unbindAxisKeys: [], bindAxisMotors: [{ axisKey: "0", motorId: 20 }],
+      });
+      expect(result.applied).toBe(true);
+      const document = createEmptyDocument({ id: "rotation", name: "rotation", author: "" });
+      document.setup = persistSetupFromWizard(result.state);
+      assertProjectDocumentStructure(document);
+      const reopened = readStoredProjectDocument(JSON.parse(JSON.stringify(document)));
+      const restored = hydrateSetupFromDocument(reopened.setup);
+      expect(restored.objects[0]).toMatchObject({ controlType: "continuousRotation", axes, mountLayout: layout });
+      expect(restored.motors[0]).toMatchObject({ controlledObjectId: object.id, axisKey: "0", axisType: 1 });
+    },
+  );
 });
 
 describe("multi-point swing params", () => {

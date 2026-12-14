@@ -168,4 +168,25 @@ describe("buildSolverCallItem", () => {
     expect(item.limit_rim).toEqual([1500]);
     expect(item.betainit).toBe(90);
   });
+
+  it("sends continuous rotation as type 4 with the H angle range", () => {
+    const item = buildSolverCallItem({
+      object: {
+        ...base,
+        id: 45,
+        name: "Turn",
+        controlType: "continuousRotation",
+        motionParams: { h: axisParams({ minAngle: 0, maxAngle: 360 }) },
+        axes: [{ key: "0", custom: false, mount: { x: 0, z: 0 } }],
+      },
+      motors: [motor(8, 45, "0")],
+      motorPositions: new Map([[8, 90]]),
+      hpy: [90, 0, 0],
+      index: 1,
+    });
+    expect(item.type).toBe(4);
+    expect(item.motor_H).toEqual([90]);
+    expect(item.limit_data[0]).toEqual([0, 360]);
+    expect(item.HPY).toEqual([90, 0, 0]);
+  });
 });

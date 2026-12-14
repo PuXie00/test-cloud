@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""单点模型(type=2)、多级升降(type=3)、多点摆(type=7)、XY多点摆(type=9)。
+"""单点模型(type=2)、多级升降(type=3)、无极旋转(type=4)、多点摆(type=7)、XY多点摆(type=9)。
 
-单点模型和多级升降共用一个反解函数，两种多点摆各自提供正解、反解、超坐标保护三个函数。
+单点、多级升降、无极旋转共用一个反解函数，两种多点摆各自提供正解、反解、超坐标保护三个函数。
 HPY中多点摆为[高度,倾角,方向角]，XY多点摆为[高度,X角,Y角]，长度mm，角度°。
 """
 import os
@@ -16,8 +16,8 @@ FORWARD_TOLERANCE_MM = 150.0
 
 
 def _model_type(model_type):
-    if model_type not in (2, 3, 7, 9):
-        raise ValueError("仅支持单点模型2、多级升降3、多点摆7和XY多点摆9")
+    if model_type not in (2, 3, 4, 7, 9):
+        raise ValueError("仅支持单点模型2、多级升降3、无极旋转4、多点摆7和XY多点摆9")
     return model_type
 
 
@@ -125,7 +125,7 @@ def _solve_inverse(forward, lower, upper, targets, points_array, seeds, return_d
     return (result, diagnostics) if return_diagnostics else result
 
 
-# 单点模型和多级升降共用反解
+# 单点、多级升降、无极旋转共用反解：实轴跟随 H
 def dandian_inverse_model(height, motor_H, limit_min, limit_max):
     """按旧逻辑对实轴位置求平均，再限制到高度上下限，保留height参数供旧调用使用。"""
     positions = np.asarray(motor_H, dtype=float)
@@ -371,7 +371,7 @@ def xy_duodian_coordinate_protection(pose, limit_data, limit_rim):
 
 def test_case(args):
     model_type = _model_type(args['type'])
-    if model_type in (2, 3):
+    if model_type in (2, 3, 4):
         height = dandian_inverse_model(args['HPY'][0], args['motor_H'],args['limit_data'][0][0], args['limit_data'][0][1])
         return {'index': args['index'], 'HPY': [round(height, 2), 0, 0],
                 'Motor_H': [round(height, 0)] * len(args['motor_H'])}

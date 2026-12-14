@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOTION_DEFAULTS } from "./configuration-rules";
+import { defaultMotionParamsForControlType, MOTION_DEFAULTS } from "./configuration-rules";
 import { clampStroke, STROKE_LIMITS, strokeLimitsFor } from "./stroke-limits";
 
 describe("stroke limits by object type", () => {
@@ -36,19 +36,21 @@ describe("stroke limits by object type", () => {
   });
 
   it.each([
-    ["multiPointSwing", "p", "swingX"],
-    ["dualTiltFourPointSwing", "p", "swingX"],
-    ["dualTiltFourPointSwing", "y", "swingY"],
-  ] as const)("defaults and clamps %s %s to the swing range", (controlType, axis, kind) => {
-    const defaults = MOTION_DEFAULTS[kind];
+    ["multiPointSwing", "p"],
+    ["dualTiltFourPointSwing", "p"],
+    ["dualTiltFourPointSwing", "y"],
+  ] as const)("%s %s defaults to ±20° and allows up to ±90°", (controlType, axis) => {
+    const defaults = defaultMotionParamsForControlType(controlType)[axis]!;
     const limits = STROKE_LIMITS[controlType][axis];
     expect(limits).toEqual({
       minStroke: { min: -90, max: 0 },
       maxStroke: { min: 0, max: 90 },
     });
-    expect(defaults).toMatchObject({ minAngle: -90, maxAngle: 90 });
+    expect(defaults).toMatchObject({ minAngle: -20, maxAngle: 20 });
     expect(clampStroke(defaults, limits)).toBe(defaults);
-    expect(clampStroke({ ...defaults, minAngle: -100, maxAngle: 360 }, limits)).toEqual(defaults);
+    const atLimits = { ...defaults, minAngle: -90, maxAngle: 90 };
+    expect(clampStroke(atLimits, limits)).toBe(atLimits);
+    expect(clampStroke({ ...defaults, minAngle: -100, maxAngle: 360 }, limits)).toEqual(atLimits);
   });
 
   it.each([

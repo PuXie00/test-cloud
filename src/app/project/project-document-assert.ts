@@ -478,12 +478,11 @@ const validateCurrentObject = (value: unknown, path: string, a: StructuralAssert
     if (initialTiltDirection < 0 || initialTiltDirection > 360) {
       a.fail(`${path}.initialTiltDirection`, "expected a number in [0, 360]");
     }
-    validateMountLayout(object.mountLayout, `${path}.mountLayout`, driveAxes.length, a);
-  } else {
-    if (object.mountLayout !== undefined) {
-      a.fail(`${path}.mountLayout`, "expected mountLayout only for multi-point swing and dual tilt");
-    }
   }
+  if (maximumDriveAxes === 0 && object.mountLayout !== undefined) {
+    a.fail(`${path}.mountLayout`, "expected no mount layout for a control type without drive axes");
+  }
+  validateMountLayout(object.mountLayout, `${path}.mountLayout`, driveAxes.length, a);
   validateMultiLevel(object.multiLevel, controlType, `${path}.multiLevel`, a);
   validateVector(object.rotation, `${path}.rotation`, a);
   const rotation = a.record(object.rotation, `${path}.rotation`);

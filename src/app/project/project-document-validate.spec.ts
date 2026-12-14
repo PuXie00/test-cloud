@@ -265,6 +265,14 @@ describe("pose blocks with axes left unset", () => {
 });
 
 describe("zero-hoist control types", () => {
+  it.each([0, 5] as const)("rejects a hoist layout for control type %i", (controlType) => {
+    const document = documentOf();
+    document.setup.controlledObjects[0] = makeObject(OBJECT_A, "A", {
+      controlType, enabledVirtualAxes: [], motionParams: {}, driveAxes: [], mountLayout: { kind: "custom" },
+    });
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/mountLayout/);
+  });
+
   it.each([0, 5] as const)("clears legacy points and bindings on load for control type %i", (controlType) => {
     const document = structuredClone(GZ_2025_DOCUMENT);
     for (const setup of [document.setup, document.snapshots[0]!.payload.setup]) {
