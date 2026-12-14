@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 import { BuildDebugContext, type BuildDebugContextValue } from "./build-debug-context";
@@ -72,10 +72,26 @@ const renderOverlay = () =>
   );
 
 describe("3D 吊点徽章", () => {
+  it("三屏从吊点查看属性时不更改实轴勾选", () => {
+    const inspect = vi.fn();
+    const debug = debugValue();
+    const { getByRole } = render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <BuildDebugContext.Provider value={debug}>
+          <MotorTelemetryOverlay inspection={{ focus: null, inspect }} />
+        </BuildDebugContext.Provider>
+      </DisplayLengthUnitProvider>,
+    );
+    fireEvent.click(getByRole("button", { name: "查看M12属性" }));
+    expect(inspect).toHaveBeenCalledWith({ kind: "motor", id: 12 });
+    expect([...debug.selectedMotorIds]).toEqual([11]);
+  });
+
   it("在线电机：名称旁只显示位置数值，不带前缀、不显示速度", () => {
     const { container } = renderOverlay();
     const badge = container.querySelector<HTMLElement>('[data-motor-badge="11"]')!;
     expect(badge).not.toBeNull();
+    expect(badge.querySelector("button")).toBeNull();
     expect(badge.querySelectorAll("[data-readout]")).toHaveLength(0);
     expect(badge.textContent).toContain("M11");
     expect(badge.textContent).toContain("1234.5");

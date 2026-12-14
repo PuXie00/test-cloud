@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { DisplayAttribute } from "@shared/config";
 import { cn } from "@/app/components/ui/utils";
 import type { Motor } from "@/app/pages/console/components/right-sidebar/config-wizard/config-wizard-types";
+import type { ProjectSelection } from "../right-sidebar/project-data";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 import {
@@ -12,8 +13,10 @@ import { idsInRange, resolveSelectionMode } from "@/app/pages/console/hooks/sele
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { BuildDebugBar } from "./build-debug-bar";
+import { debugPositionDisplayUnit, debugSpeedDisplayUnit } from "./build-debug-display";
 import { evaluateMotorAlarms, telemetryStateValue, type MotorAlarmFlags } from "./build-debug-logic";
 import { useBuildDebug } from "./build-debug-context";
+import type { BuildDebugInspection } from "./use-build-inspection";
 import {
   formatStateAttrDisplay,
   resolveStateAttrRawValue,
@@ -58,6 +61,18 @@ const FIXED_VALUE_COLS = 4;
 
 const readoutCell = "text-left";
 
+// 三屏给每组相同的列宽，型号特有读数在行程和状态之间换行。
+const workspaceGrid = (extras: boolean): CSSProperties => ({
+  gridTemplateColumns: `1.25rem minmax(7rem,1fr) 5.5rem 5rem 3rem 3rem 5.5rem ${extras ? "minmax(5rem,1fr)" : ""} 4.5rem`,
+});
+
+const workingStroke = (motor: Motor, unit: ReturnType<typeof useSessionDisplayLengthUnit>) => {
+  const value = motor.params.workingStroke ??
+    getCachedMotorModelConfig(motor.productModel)?.configAttributes?.find(attr => attr.id === "workingStroke")?.DefaultValue;
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return motor.axisType === 1 ? `${value}°` : `${formatDebugPositionReadout(value, unit)} ${debugPositionDisplayUnit(unit)}`;
+};
+
 const variableAttrsForModel = (productModel: string): DisplayAttribute[] =>
   variablevariableStateAttri(
     getCachedMotorModelConfig(productModel)?.variableStateAttri ?? [],
@@ -76,12 +91,13 @@ type MotorListRow = {
 type MotorListGroup = {
   id: string;
   title: string;
+  focus: NonNullable<ProjectSelection>;
   /** 受控物体 id；未绑定组为 null */
   objectId: number | null;
   rows: MotorListRow[];
 };
 
-export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: number) => void } = {}) => {
+export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugInspection } = {}) => {
   const displayUnit = useSessionDisplayLengthUnit();
   const { motors, objects, plcs, getObjectMotors, getPlcUnassignedMotors } = useProjectStore();
   const {
@@ -160,6 +176,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
         return {
           id: `unbound-${plc.id}`,
           title,
+          focus: { kind: "master" as const, id: plc.id },
           objectId: null,
           rows: buildRows(getPlcUnassignedMotors(plc.id), emptyImbalance, title),
         };
@@ -170,6 +187,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
       .map((object) => ({
         id: String(object.id),
         title: object.name,
+        focus: { kind: "controlled-object" as const, id: object.id },
         objectId: object.id,
         rows: buildRows(
           getObjectMotors(object.id),
@@ -196,6 +214,9 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
     catalogTick,
   ]);
 
+  // 混用不同型号时也要对齐各组的位置、速度和状态列。
+  const extras = !!inspection && groups.some(group => group.rows.some(row => row.variableAttrs.length > 0));
+  const grid = inspection ? workspaceGrid(extras) : undefined;
   const selectableIds = useMemo(
     () => groups.flatMap((group) => group.rows.filter((row) => row.selectable).map((row) => row.motor.id)),
     [groups],
@@ -206,8 +227,12 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
     selectable: boolean,
     mode: "replace" | "toggle" | "range",
   ) => {
+    // 三屏点行只切换属性，勾选和组合选择才改变下屏的命令目标。
+    if (inspection && mode === "replace") {
+      inspection.inspect({ kind: "motor", id: motorId });
+      return;
+    }
     if (!selectable) return;
-    onInspectMotor?.(motorId);
     if (mode === "toggle") {
       toggleMotor(motorId, true);
       return;
@@ -258,8 +283,6 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
 
   return (
     <div data-guide="console-real-axis-debug-list" className="flex min-h-0 flex-1 flex-col bg-background">
-      {/* <PanelHeader title="调试 · 电机列表" /> */}
-
       <div className="flex shrink-0 items-center gap-2 bg-muted px-2 pt-1.5">
         <input
           type="search"
@@ -272,6 +295,11 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
         <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
           已选 {selectedMotorIds.size} 台
         </span>
+        {inspection && primaryMotorId != null && (
+          <span className="max-w-[30%] truncate text-body-sm text-primary">
+            主选 {formatMotorDisplayName(motors, primaryMotorId)}
+          </span>
+        )}
         <button
           type="button"
           className={toolbarBtn}
@@ -291,12 +319,23 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
         </button>
       </div>
 
-      <div className="custom-scrollbar min-h-0 flex-1 space-y-1 overflow-y-auto bg-muted p-2">
+      {/* 三屏表头和所有分组共用一列和一个滚动区，横向滚动也保持对齐。 */}
+      <div className={cn("custom-scrollbar min-h-0 flex-1 bg-muted",
+        inspection ? "grid auto-rows-max content-start gap-1 overflow-auto px-2 pb-2" : "space-y-1 overflow-y-auto p-2",
+      )}>
+        {inspection && (
+          <div className="sticky top-0 z-10 grid items-center gap-x-2 border-l-2 border-transparent bg-muted px-3 py-2 text-body-sm text-muted-foreground"
+            style={grid}>
+            <span /><span>实轴</span><span>位置 ({debugPositionDisplayUnit(displayUnit)})</span>
+            <span>速度 ({debugSpeedDisplayUnit(displayUnit)})</span><span>温度</span><span>力矩</span>
+            <span>工作行程</span>{extras && <span>扩展状态</span>}<span>状态</span>
+          </div>
+        )}
         {groups.length === 0 && (
           <p className="px-3 py-6 text-center text-body-sm text-muted-foreground">无匹配电机</p>
         )}
 
-        {groups.map(({ id, title, objectId, rows }) => {
+        {groups.map(({ id, title, focus, objectId, rows }) => {
           const decoupled = objectId ? isObjectDecoupled(objectId) : true;
           const groupSelectable = rows.some((row) => row.selectable);
 
@@ -304,7 +343,10 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
             <section key={id} className="overflow-hidden rounded-md bg-background">
               <div className="flex h-9 items-center justify-between gap-2 bg-card px-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate text-body-sm font-medium text-foreground">{title}</span>
+                  {inspection ? (
+                    <button type="button" className="truncate text-body-sm font-medium text-foreground hover:text-primary"
+                      aria-label={`查看${title}属性`} onClick={() => inspection.inspect(focus)}>{title}</button>
+                  ) : <span className="truncate text-body-sm font-medium text-foreground">{title}</span>}
                   <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
                     {rows.length}
                   </span>
@@ -339,16 +381,31 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                 {rows.map((row) => {
                   const selected = selectedMotorIds.has(row.motor.id);
                   const primary = primaryMotorId === row.motor.id;
+                  const inspected = inspection?.focus?.kind === "motor" && inspection.focus.id === row.motor.id;
                   const { selectable, online } = row;
                   const blockedByCouple = online && !selectable;
 
+                  const extraValues = online && row.variableAttrs.map((attr) => {
+                    const pos = row.telemetry.values[MOCK_STATE_IDS.actualPosition];
+                    const originOffset = typeof pos === "number" ? pos - row.displayP : 0;
+                    const raw = resolveStateAttrRawValue(attr.id, row.telemetry, originOffset);
+                    return (
+                      <DebugReadout
+                        key={attr.id}
+                        meta={debugReadoutMeta(attr)}
+                        value={formatStateAttrDisplay(attr, raw, displayUnit)}
+                        valueClassName={stateAttrToneClass(attr.id, row.alarms)}
+                        className={readoutCell}
+                      />
+                    );
+                  });
                   return (
                     <li key={row.motor.id}>
                       <div
                         role="button"
-                        tabIndex={selectable ? 0 : -1}
-                        aria-pressed={selected}
-                        aria-disabled={!selectable}
+                        tabIndex={inspection || selectable ? 0 : -1}
+                        aria-pressed={inspection ? inspected : selected}
+                        aria-disabled={!inspection && !selectable}
                         aria-label={`${formatMotorDisplayName(motors, row.motor)}${
                           !online ? " 未连接" : blockedByCouple ? " 耦合中不可选" : ""
                         }`}
@@ -360,6 +417,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                           );
                         }}
                         onKeyDown={(event) => {
+                          if (inspection && event.target !== event.currentTarget) return;
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             handleSelectMotor(
@@ -372,7 +430,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                         className={cn(
                           "grid items-center gap-x-2",
                           "min-h-7 rounded-sm border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                          selectable ? "cursor-pointer" : "cursor-not-allowed opacity-50",
+                          inspection || selectable ? "cursor-pointer" : "cursor-not-allowed opacity-50",
                           primary
                             ? "border-l-primary bg-accent"
                             : selected
@@ -380,19 +438,22 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                               : row.alarms.any && selectable
                                 ? "border-l-warning bg-warning/15"
                                 : "border-l-transparent bg-background",
+                          inspection && "min-h-10 hover:bg-accent/60",
+                          inspection && !selectable && "opacity-60",
+                          inspection && (inspected ? "border-l-primary bg-primary/10" : "border-l-transparent"),
                         )}
-                        style={rowGridStyle(row.variableAttrs.length)}
+                        style={grid ?? rowGridStyle(row.variableAttrs.length)}
                       >
-                        {/* 复选框追加 / 移出选中；点整行仍为单选 */}
+                        {/* 复选框始终追加或移出调试目标。 */}
                         <input
                           type="checkbox"
                           checked={selected}
                           disabled={!selectable}
-                          tabIndex={-1}
+                          tabIndex={inspection ? 0 : -1}
                           aria-label={`${selected ? "移出" : "追加"}选中 ${formatMotorDisplayName(motors, row.motor)}`}
                           onClick={(event) => event.stopPropagation()}
                           onChange={() => handleSelectMotor(row.motor.id, selectable, "toggle")}
-                          className={cn("accent-primary", selectable && "cursor-pointer")}
+                          className={cn("accent-primary", inspection && "size-5", selectable && "cursor-pointer")}
                         />
                         <span className="truncate font-mono text-body-sm tabular-nums text-foreground">
                           {formatMotorDisplayName(motors, row.motor)}
@@ -402,18 +463,21 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                           <>
                             <DebugReadout
                               meta={POSITION_READOUT}
+                              valueOnly={!!inspection}
                               value={formatDebugPositionReadout(row.displayP, displayUnit)}
                               valueClassName="text-foreground"
                               className={readoutCell}
                             />
                             <DebugReadout
                               meta={SPEED_READOUT}
+                              valueOnly={!!inspection}
                               value={formatDebugSpeedReadout(row.telemetry, displayUnit)}
                               valueClassName="text-foreground"
                               className={readoutCell}
                             />
                             <DebugReadout
                               meta={TEMPERATURE_READOUT}
+                              valueOnly={!!inspection}
                               value={`${(
                                 telemetryStateValue(
                                   row.telemetry,
@@ -427,6 +491,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                             />
                             <DebugReadout
                               meta={TORQUE_READOUT}
+                              valueOnly={!!inspection}
                               value={`${(
                                 telemetryStateValue(
                                   row.telemetry,
@@ -440,25 +505,10 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                               }
                               className={readoutCell}
                             />
-                            {row.variableAttrs.map((attr) => {
-                              const pos = row.telemetry.values[MOCK_STATE_IDS.actualPosition];
-                              const originOffset =
-                                typeof pos === "number" ? pos - row.displayP : 0;
-                              const raw = resolveStateAttrRawValue(
-                                attr.id,
-                                row.telemetry,
-                                originOffset,
-                              );
-                              return (
-                                <DebugReadout
-                                  key={attr.id}
-                                  meta={debugReadoutMeta(attr)}
-                                  value={formatStateAttrDisplay(attr, raw, displayUnit)}
-                                  valueClassName={stateAttrToneClass(attr.id, row.alarms)}
-                                  className={readoutCell}
-                                />
-                              );
-                            })}
+                            {inspection && (
+                              <span className="font-mono text-mono-sm tabular-nums">{workingStroke(row.motor, displayUnit)}</span>
+                            )}
+                            {extras ? <span className="flex flex-wrap gap-x-2">{extraValues}</span> : extraValues}
                             <MotorStatusBadge
                               kind={resolveMotorStatusBadge({
                                 online,
@@ -473,7 +523,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
                             <span
                               className="font-mono text-mono-sm tabular-nums text-muted-foreground"
                               style={{
-                                gridColumn: `span ${FIXED_VALUE_COLS + row.variableAttrs.length}`,
+                                gridColumn: inspection ? "3 / -2" : `span ${FIXED_VALUE_COLS + row.variableAttrs.length}`,
                               }}
                             />
                             <MotorStatusBadge
@@ -492,7 +542,7 @@ export const BuildDebugMotorList = ({ onInspectMotor }: { onInspectMotor?: (id: 
         })}
       </div>
 
-      <BuildDebugBar className="rounded-none bg-card" />
+      {!inspection && <BuildDebugBar className="rounded-none bg-card" />}
     </div>
   );
 };

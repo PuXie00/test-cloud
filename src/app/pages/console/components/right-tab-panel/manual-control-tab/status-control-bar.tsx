@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Layers } from "lucide-react";
 import {
   AlertDialog,
@@ -23,6 +23,7 @@ type ImmediateActionId = "stop";
 type MainActionId = ChoiceActionId | DialogActionId | ImmediateActionId;
 
 type StatusControlBarProps = {
+  mainActions?: ReactNode;
   /** null：未选物体，头部显示「请先选择受控物体」 */
   objectLabel: string | null;
   objectSummary: string;
@@ -110,6 +111,7 @@ const actionButtonClassName =
   "h-10 rounded-sm text-body-sm font-semibold";
 
 export const StatusControlBar = ({
+  mainActions,
   objectLabel,
   objectSummary,
   batchNames = [],
@@ -197,8 +199,8 @@ export const StatusControlBar = ({
       </div>
       {notice ? <p className="text-body-sm text-warning">{notice}</p> : null}
 
-      {visibleActions.length > 0 && (
-      <div className=" rounded-md overflow-hidden">
+      {(visibleActions.length > 0 || mainActions) && (
+      <div role="group" aria-label="主操作" className="rounded-md overflow-hidden">
         <div className="px-3 h-9 flex items-center bg-muted">
           主操作
         </div>
@@ -235,6 +237,7 @@ export const StatusControlBar = ({
               </button>
             ))}
           </div>
+          {mainActions}
         </div>
       </div>
       )}

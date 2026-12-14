@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ManualControlPanel } from "./manual-control-panel";
 
@@ -85,6 +85,14 @@ beforeEach(() => {
 });
 
 afterEach(() => cleanup());
+
+it("附加编辑按钮与设备按钮同在主操作区，未选物体仍可编辑", () => {
+  hookState.selectedIds = [];
+  render(<ManualControlPanel mainActions={<button type="button">撤销</button>} />);
+  const main = within(screen.getByRole("group", { name: "主操作" }));
+  expect(main.getByRole<HTMLButtonElement>("button", { name: "停止" }).disabled).toBe(true);
+  expect(main.getByRole<HTMLButtonElement>("button", { name: "撤销" }).disabled).toBe(false);
+});
 
 describe("手动控制实体按键灯", () => {
   it("使能待确认时更换目标或丢失遥测，会关闭旧确认框", () => {

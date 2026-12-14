@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DisplayAttribute } from "@shared/config";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
@@ -18,12 +18,12 @@ const motor = (id: number, controlledObjectId: number | null) => ({
   selected: false,
   controlledObjectId,
   axisKey: null,
-  params: {},
+  params: { workingStroke: 6000 },
 });
 
 const store = {
-  motors: [motor(11, 5), motor(12, 5)],
-  objects: [{ id: 5, name: "吊杆一" }],
+  motors: [motor(11, 5), motor(12, 6)],
+  objects: [{ id: 5, name: "吊杆一" }, { id: 6, name: "吊杆二" }],
   plcs: [{ id: 1 }],
   getObjectMotors: (objectId: number) => store.motors.filter((m) => m.controlledObjectId === objectId),
   getPlcUnassignedMotors: () => [],
@@ -53,7 +53,7 @@ vi.mock("@/app/pages/console/hooks/motor-config", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("./build-debug-bar", () => ({ BuildDebugBar: () => null }));
+vi.mock("./build-debug-bar", () => ({ BuildDebugBar: () => <div>单屏调试工具栏</div> }));
 
 const telemetry: Record<number, BuildMotorTelemetry> = {
   11: {
@@ -103,6 +103,77 @@ const readouts = (row: HTMLElement) =>
   [...row.querySelectorAll<HTMLElement>("[data-readout]")].map((el) => el.textContent);
 
 afterEach(() => cleanup());
+
+describe("三屏调试列表", () => {
+  it("多个分组共用列表顶部的一行表头，筛选后表头保留", () => {
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <BuildDebugContext.Provider value={debugValue()}>
+          <BuildDebugMotorList inspection={{ focus: null, inspect: vi.fn() }} />
+        </BuildDebugContext.Provider>
+      </DisplayLengthUnitProvider>,
+    );
+    const header = screen.getByText("实轴").parentElement!;
+    expect(header.closest("section")).toBeNull();
+    expect(header.classList.contains("sticky")).toBe(true);
+    expect(Array.from(header.children, cell => cell.textContent)).toEqual([
+      "", "实轴", "位置 (mm)", "速度 (mm/s)", "温度", "力矩", "工作行程", "扩展状态", "状态",
+    ]);
+    for (const name of ["M11", "M12 未连接"]) {
+      const row = screen.getByRole("button", { name });
+      expect(row.closest("section")?.parentElement).toBe(header.parentElement);
+      expect(row.style.gridTemplateColumns).toBe(header.style.gridTemplateColumns);
+    }
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "吊杆二" } });
+    expect(screen.queryByText("吊杆一")).toBeNull();
+    expect(screen.getByText("吊杆二")).toBeTruthy();
+    expect(screen.getByText("实轴").parentElement).toBe(header);
+  });
+
+  it("行和分组标题只查看属性，勾选与选择范围只操作调试目标", () => {
+    const debug = debugValue();
+    const inspect = vi.fn();
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <BuildDebugContext.Provider value={debug}>
+          <BuildDebugMotorList inspection={{ focus: { kind: "motor", id: 11 }, inspect }} />
+        </BuildDebugContext.Provider>
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.queryByText("单屏调试工具栏")).toBeNull();
+    expect(screen.getByText("工作行程")).toBeTruthy();
+    const row = screen.getByRole("button", { name: "M11", pressed: true });
+    expect(within(row).getByText("6000 mm")).toBeTruthy();
+    expect(readouts(row)).toEqual(["1234.5", "12.3", "36°", "40%", "w: 88"]);
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("button", { name: "M12 未连接" }));
+    fireEvent.click(screen.getByRole("button", { name: "查看吊杆一属性" }));
+    expect(inspect.mock.calls).toEqual([
+      [{ kind: "motor", id: 11 }], [{ kind: "motor", id: 12 }], [{ kind: "controlled-object", id: 5 }],
+    ]);
+    expect(debug.selectMotors).not.toHaveBeenCalled();
+    expect(debug.toggleMotor).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("button", { name: "M12 未连接" })).getByRole<HTMLInputElement>("checkbox").disabled).toBe(true);
+    fireEvent.click(within(row).getByRole("checkbox"));
+    expect(debug.toggleMotor).toHaveBeenCalledWith(11, true);
+    fireEvent.click(row, { shiftKey: true });
+    expect(debug.selectMotors).toHaveBeenCalledWith([11], 11);
+    expect(inspect).toHaveBeenCalledTimes(3);
+  });
+
+  it("单屏仍显示原工具栏且点击整行选择调试目标", () => {
+    const debug = debugValue();
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <BuildDebugContext.Provider value={debug}><BuildDebugMotorList /></BuildDebugContext.Provider>
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.getByText("单屏调试工具栏")).toBeTruthy();
+    expect(screen.queryByText("工作行程")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "M11" }));
+    expect(debug.selectMotors).toHaveBeenCalledWith([11], 11);
+  });
+});
 
 describe("调试页电机列表 · 短前缀", () => {
   it("在线电机：p: 位置 / s: 速度 / t: 温度 / m: 力矩 / w: 称重", () => {

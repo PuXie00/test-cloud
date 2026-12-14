@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { ObjectDeletionImpact } from "@/app/project/project-object-deletion";
 import { useObjectDeletion } from "../hooks/use-object-deletion";
 import { useProjectStore } from "../hooks/use-project-store";
@@ -6,6 +6,7 @@ import { useSelection } from "../hooks/use-selection";
 import {
   hasObjectClipboard,
   setObjectClipboard,
+  subscribeObjectClipboard,
   type Vec3Mm,
 } from "./object-clipboard";
 import {
@@ -32,20 +33,14 @@ type UseSceneObjectEditActionsOptions = {
   getPasteAnchorXZ: () => Pick<Vec3Mm, "x" | "z"> | null;
 };
 
-export const useSceneObjectEditActions = ({
-  getPasteAnchorXZ,
-}: UseSceneObjectEditActionsOptions): SceneObjectEditActions => {
-  const { objects, cloneObjectsAt, findObject } = useProjectStore();
-  const { multiSelectedIds, replaceSelection, clearSelection, setTreeFocus } = useSelection();
-  const objectDeletion = useObjectDeletion();
-  const [clipEpoch, setClipEpoch] = useState(0);
+export const useSceneObjectClipboard = (getPasteAnchorXZ: UseSceneObjectEditActionsOptions["getPasteAnchorXZ"] = () => null) => {
+  const { objects, cloneObjectsAt } = useProjectStore();
+  const { multiSelectedIds, replaceSelection } = useSelection();
   const getPasteAnchorXZRef = useRef(getPasteAnchorXZ);
   getPasteAnchorXZRef.current = getPasteAnchorXZ;
 
   const canCopy = multiSelectedIds.length > 0;
-  const canDelete = multiSelectedIds.length > 0;
-  void clipEpoch;
-  const canPaste = hasObjectClipboard();
+  const canPaste = useSyncExternalStore(subscribeObjectClipboard, hasObjectClipboard);
 
   const copySelection = useCallback(() => {
     const ids = multiSelectedIds;
@@ -53,7 +48,6 @@ export const useSceneObjectEditActions = ({
     const selectedObjects = buildObjectClipboardSnapshots(objects, ids);
     if (selectedObjects.length === 0) return;
     setObjectClipboard(selectedObjects);
-    setClipEpoch((epoch) => epoch + 1);
   }, [multiSelectedIds, objects]);
 
   const pasteClipboard = useCallback(
@@ -63,10 +57,20 @@ export const useSceneObjectEditActions = ({
       const created = cloneObjectsAt(resolved.snapshots, resolved.positions);
       if (created.length === 0) return;
       replaceSelection(created.map((object) => object.id));
-      if (resolved.bumped) setClipEpoch((epoch) => epoch + 1);
     },
     [cloneObjectsAt, replaceSelection],
   );
+
+  return { copySelection, pasteClipboard, canCopy, canPaste };
+};
+
+export const useSceneObjectEditActions = ({
+  getPasteAnchorXZ,
+}: UseSceneObjectEditActionsOptions): SceneObjectEditActions => {
+  const clipboard = useSceneObjectClipboard(getPasteAnchorXZ);
+  const { findObject } = useProjectStore();
+  const { multiSelectedIds, replaceSelection, clearSelection, setTreeFocus } = useSelection();
+  const objectDeletion = useObjectDeletion();
 
   const pruneObjectSelection = useCallback(
     (removedIds: readonly number[]) => {
@@ -113,12 +117,9 @@ export const useSceneObjectEditActions = ({
   );
 
   return {
-    copySelection,
-    pasteClipboard,
+    ...clipboard,
     requestDeleteSelection,
-    canCopy,
-    canPaste,
-    canDelete,
+    canDelete: multiSelectedIds.length > 0,
     deleteImpact: objectDeletion.impact,
     deleteOpen: objectDeletion.open,
     setDeleteOpen: handleSetDeleteOpen,

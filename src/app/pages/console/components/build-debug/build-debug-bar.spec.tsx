@@ -7,26 +7,28 @@ import { BuildDebugBar } from "./build-debug-bar";
 import { panel } from "@/app/panel/panel-events";
 
 const runtime = vi.hoisted(() => ({
-  permission: true, projectId: "A", session: Symbol() as symbol | null, selection: [11, 12, 13], online: [11, 12],
+  permission: true, calibrate: false, projectId: "A", session: Symbol() as symbol | null, selection: [11, 12, 13], online: [11, 12],
 }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { id: runtime.projectId } }) }));
 vi.mock("@/app/auth/permissions", () => ({
-  usePermissions: () => ({ can: (permission: string) => permission === "build.debug" && runtime.permission }),
+  usePermissions: () => ({ can: (permission: string) =>
+    (permission === "build.debug" && runtime.permission) || (permission === "build.calibrate" && runtime.calibrate) }),
 }));
 vi.mock("../../hooks/plc-runtime-provider", () => ({
   usePhysicalPlcSession: () => runtime.session,
 }));
 
-vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
-  useProjectStore: () => ({ motors: [], findMotor: () => undefined }),
-}));
+vi.mock("@/app/pages/console/hooks/use-project-store", () => {
+  const motors = [11, 12, 13].map(id => ({ id, plcId: 1, productModel: "提升轴", busNo: 0 }));
+  return { useProjectStore: () => ({ motors, findMotor: (id: number) => motors.find(motor => motor.id === id) }) };
+});
 
 vi.mock("./build-debug-context", () => ({
   useBuildDebug: () => ({
     primaryMotorId: 11,
     selectedMotorIds: new Set(runtime.selection),
     isMotorOnline: (id: number) => runtime.online.includes(id),
-    telemetryOf: (id: number) => ({ status: id === 11 ? "error" : "idle", values: {} }),
+    telemetryOf: (id: number) => ({ status: id === 11 ? "error" : "idle", values: { actualPosition: 1200.3, actualSpeed: 20, actualTorque: 38 } }),
     displayPositionOf: (id: number) => id === 11 ? 1200.3 : 300.1,
     stop: vi.fn(),
   }),
@@ -46,7 +48,7 @@ const openRelativeMove = (unit: DisplayLengthUnit) => {
 };
 
 beforeEach(() => {
-  Object.assign(runtime, { permission: true, projectId: "A", session: Symbol(), selection: [11, 12, 13], online: [11, 12] });
+  Object.assign(runtime, { permission: true, calibrate: false, projectId: "A", session: Symbol(), selection: [11, 12, 13], online: [11, 12] });
   moveAbsMotor.mockClear();
   vi.stubGlobal("csocketApi", { moveAbsMotor });
 });
@@ -189,5 +191,180 @@ describe("搭建调试相对移动", () => {
       { deviceId: 11, rangeProtectEnable: 0, positionSign: 1, position: 1200.5 },
       { deviceId: 12, rangeProtectEnable: 0, positionSign: 1, position: 300.3 },
     ]);
+  });
+});
+
+describe("三屏下屏实轴调试", () => {
+  const pane = () => <DisplayLengthUnitProvider initialUnit="mm"><BuildDebugBar layout="panel" /></DisplayLengthUnitProvider>;
+  const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+  it("三屏的主操作承接外部编辑按钮，点动与位置移动仍各自成组", () => {
+    const edit = vi.fn();
+    const editButtons = <button type="button" onClick={edit}>编辑测试操作</button>;
+    const renderBar = (layout: "bar" | "panel") => (
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <BuildDebugBar layout={layout} mainActions={editButtons} />
+      </DisplayLengthUnitProvider>
+    );
+    const view = render(renderBar("panel"));
+    const primary = within(screen.getByRole("group", { name: "主操作" }));
+    expect(primary.getByRole("button", { name: "复位" })).toBeTruthy();
+    fireEvent.click(primary.getByRole("button", { name: "编辑测试操作" }));
+    expect(edit).toHaveBeenCalledOnce();
+    expect(primary.getByRole("button", { name: "停止" }).classList.contains("col-span-2")).toBe(true);
+    const jog = within(screen.getByRole("group", { name: "点动控制" }));
+    expect(jog.queryByRole("button", { name: "停止" })).toBeNull();
+    const left = jog.getByRole("button", { name: "点动反向" });
+    const right = jog.getByRole("button", { name: "点动正向" });
+    expect(left.textContent).toBe("");
+    expect(right.textContent).toBe("");
+    expect(left.querySelector("svg.lucide-chevron-left")).toBeTruthy();
+    expect(right.querySelector("svg.lucide-chevron-right")).toBeTruthy();
+    fireEvent.click(jog.getByRole("checkbox", { name: "限制范围" }));
+    expect(jog.getByRole("button", { name: "限位点动反向" }).textContent).toBe("");
+    expect(jog.getByRole("button", { name: "限位点动正向" }).textContent).toBe("");
+    expect(within(screen.getByRole("group", { name: "位置移动" })).getByRole("button", { name: "执行" })).toBeTruthy();
+    view.rerender(renderBar("bar"));
+    expect(screen.queryByRole("button", { name: "编辑测试操作" })).toBeNull();
+  });
+
+  it("下屏只显示已选台数，通讯检测和复位作用于勾选的在线轴", async () => {
+    const commTestMotor = vi.fn(async () => ({ success: true }));
+    const resetAlarmMotor = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal("csocketApi", { commTestMotor, resetAlarmMotor });
+    render(pane());
+    expect(screen.getByText("已选 3 台")).toBeTruthy();
+    expect(screen.queryByLabelText("当前位置")).toBeNull();
+    expect(screen.queryByRole("list", { name: "已选实轴" })).toBeNull();
+    expect(screen.getByRole("region", { name: "实轴调试操作" }).textContent)
+      .not.toMatch(/主选|在线|提升轴-C-|力矩|速度|1200\.3|正向|反向/);
+    expect(screen.queryByRole("button", { name: "展开更多操作" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "设原点" })).toBeNull();
+    expect(button("复位").dataset.panelState).toBe("warning");
+    await act(async () => fireEvent.click(button("通讯检测")));
+    expect(commTestMotor).toHaveBeenCalledWith([{ deviceId: 11 }, { deviceId: 12 }]);
+    fireEvent.click(button("复位"));
+    expect(resetAlarmMotor).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(button("确定")));
+    expect(resetAlarmMotor).toHaveBeenCalledWith([{ deviceId: 11 }, { deviceId: 12 }]);
+    expect(screen.getByRole("status").textContent).toContain("2 台 · 复位已应答");
+  });
+
+  it("主操作的停止只发给勾选的在线轴，清空选择后不回退到上次主选", async () => {
+    const stopMotor = vi.fn(async () => ({ success: true }));
+    const commTestMotor = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal("csocketApi", { stopMotor, commTestMotor });
+    const view = render(pane());
+    await act(async () => fireEvent.click(button("停止")));
+    expect(stopMotor).toHaveBeenCalledWith([{ deviceId: 11 }, { deviceId: 12 }]);
+    runtime.selection = [12];
+    view.rerender(pane());
+    expect(screen.getByText("已选 1 台")).toBeTruthy();
+    expect(screen.queryByText(/提升轴-C-/)).toBeNull();
+    await act(async () => fireEvent.click(button("停止")));
+    expect(stopMotor).toHaveBeenLastCalledWith([{ deviceId: 12 }]);
+    await act(async () => fireEvent.click(button("通讯检测")));
+    expect(commTestMotor).toHaveBeenCalledWith([{ deviceId: 12 }]);
+    expect(screen.getByRole("status").textContent).toBe("1 台 · 通讯检测已应答");
+    runtime.selection = [];
+    view.rerender(pane());
+    expect(screen.getByText("已选 0 台")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("");
+    for (const label of ["停止", "点动反向", "点动正向", "执行", "通讯检测", "设置调试参数"]) {
+      expect(button(label).disabled).toBe(true);
+    }
+  });
+
+  it("相对微调经过执行才移动各自的轴，限位与当前值一并采用", async () => {
+    render(pane());
+    fireEvent.click(screen.getByRole("checkbox", { name: "限制范围" }));
+    fireEvent.click(screen.getByRole("radio", { name: "相对" }));
+    fireEvent.click(button("相对位移 +10 mm"));
+    expect(moveAbsMotor).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(button("执行")));
+    expect(moveAbsMotor).toHaveBeenCalledWith([
+      { deviceId: 11, rangeProtectEnable: 1, positionSign: 1, position: 1210.3 },
+      { deviceId: 12, rangeProtectEnable: 1, positionSign: 1, position: 310.1 },
+    ]);
+    expect((screen.getByRole("spinbutton", { name: "待执行位移 mm" }) as HTMLInputElement).value).toBe("0");
+  });
+
+  it("按住反向点动后切换页签，卸载会停止最初按下的轴", async () => {
+    const jogMotor = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal("csocketApi", { jogMotor });
+    const view = render(pane());
+    await act(async () => fireEvent.pointerDown(button("点动反向"), { button: 0 }));
+    expect(jogMotor).toHaveBeenCalledWith([
+      { deviceId: 11, rangeProtectEnable: 0, direction: 2 },
+      { deviceId: 12, rangeProtectEnable: 0, direction: 2 },
+    ]);
+    view.unmount();
+    expect(jogMotor).toHaveBeenLastCalledWith([
+      { deviceId: 11, rangeProtectEnable: 0, direction: 0 },
+      { deviceId: 12, rangeProtectEnable: 0, direction: 0 },
+    ]);
+  });
+
+  it("移动失败时同屏显示原因，并保留相对目标供核对", async () => {
+    moveAbsMotor.mockRejectedValueOnce(new Error("主控拒绝"));
+    render(pane());
+    fireEvent.click(screen.getByRole("radio", { name: "相对" }));
+    fireEvent.click(button("相对位移 +10 mm"));
+    await act(async () => fireEvent.click(button("执行")));
+    expect(screen.getByRole("status").textContent).toContain("位置移动失败：主控拒绝");
+    expect((screen.getByRole("spinbutton", { name: "待执行位移 mm" }) as HTMLInputElement).value).toBe("10");
+  });
+
+  it("有标定权的操作员须确认设原点，普通位置移动不改坐标基准", async () => {
+    runtime.calibrate = true;
+    const setPositionMotor = vi.fn(async () => ({ success: true }));
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    vi.stubGlobal("toolAPI", { confirm });
+    vi.stubGlobal("csocketApi", { setPositionMotor });
+    render(pane());
+    expect(button("设定位移（需参数）")).toBeTruthy();
+    await act(async () => fireEvent.click(button("设原点")));
+    expect(setPositionMotor).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(button("设原点")));
+    expect(setPositionMotor).toHaveBeenCalledWith([
+      { deviceId: 11, positionSign: 0, position: 0 },
+      { deviceId: 12, positionSign: 0, position: 0 },
+    ]);
+    expect(moveAbsMotor).not.toHaveBeenCalled();
+  });
+
+  it("多选修改共有调试参数时保留各轴不同的原值", async () => {
+    const records = [11, 12].map((deviceId) => ({
+      deviceId, defaultVelocity: deviceId * 10, defaultAcceleration: 40, defaultDeceleration: 30, maximumStroke: 1500,
+    }));
+    const readAxisRunParamMotor = vi.fn(async () => ({ success: true, data: records }));
+    const configureAxisRunParamMotor = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal("csocketApi", { readAxisRunParamMotor, configureAxisRunParamMotor });
+    render(pane());
+    await act(async () => fireEvent.click(button("设置调试参数")));
+    const form = within(screen.getByRole("region", { name: "调试参数" }));
+    expect((form.getByRole("spinbutton", { name: "默认运行速度 mm/s" }) as HTMLInputElement).placeholder).toBe("--");
+    const acceleration = form.getByRole("spinbutton", { name: "默认加速度 mm/s²" });
+    fireEvent.change(acceleration, { target: { value: "55" } });
+    await act(async () => fireEvent.click(form.getByRole("button", { name: "应用参数" })));
+    expect(configureAxisRunParamMotor).toHaveBeenCalledWith(records.map((row) => ({
+      paramCount: { ...row, defaultAcceleration: 55 },
+    })));
+  });
+
+  it("换实轴会清空前一组的移动草稿和反馈，离线后禁止下发", async () => {
+    const view = render(pane());
+    const target = () => screen.getByRole("spinbutton", { name: "目标位置 mm" }) as HTMLInputElement;
+    fireEvent.change(target(), { target: { value: "854" } });
+    runtime.selection = [12];
+    view.rerender(pane());
+    expect(target().value).toBe("0");
+    runtime.online = [];
+    view.rerender(pane());
+    expect(target().disabled).toBe(true);
+    expect(button("执行").disabled).toBe(true);
+    expect(button("点动正向").disabled).toBe(true);
+    expect(button("停止").disabled).toBe(true);
+    expect(moveAbsMotor).not.toHaveBeenCalled();
   });
 });

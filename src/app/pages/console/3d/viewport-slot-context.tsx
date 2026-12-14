@@ -48,6 +48,8 @@ import { SceneBuildContextMenuContent } from "./overlays/SceneBuildContextMenu";
 import { ModelArrayDialog } from "./overlays/ModelArrayDialog";
 import { SequenceContextMenu } from "./overlays/SequenceContextMenu";
 import { MotorTelemetryOverlay } from "../components/build-debug/motor-telemetry-overlay";
+import { useBuildInspection } from "../components/build-debug/use-build-inspection";
+import { useConsoleDisplays } from "@/app/display/console-displays";
 import { ViewportOverlay } from "./overlays/ViewportOverlay";
 import { GoReadyOverlay } from "./overlays/GoReadyOverlay";
 import { useSceneObjectEditActions } from "./use-scene-object-edit-actions";
@@ -128,6 +130,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const { confirmBindMotorsFromAxis, confirmDialog: axisTypeConfirmDialog } =
     useConfirmedBinding();
   const { replaceSelection, setTreeFocus, clearSelection } = useSelection();
+  const { isTriple } = useConsoleDisplays();
+  const inspection = useBuildInspection();
   const buildMode = activeNav === "devices";
   const controlNav = activeNav === "control";
   // 动作页：双击物体跳到它最近的位姿
@@ -869,7 +873,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         />
       ) : null}
       <BoxSelectOverlay rect={boxRect} />
-      <MotorTelemetryOverlay />
+      <MotorTelemetryOverlay inspection={isTriple && buildMode ? inspection : undefined} />
       <ViewportOverlay />
       <GoReadyOverlay />
     </div>

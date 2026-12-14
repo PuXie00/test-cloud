@@ -7,6 +7,7 @@ import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-p
 import { evaluateMotorAlarms } from "./build-debug-logic";
 import { useBuildDebugOptional } from "@/app/pages/console/components/build-debug/build-debug-context";
 import { motorStatusDotClass } from "./motor-status-badge";
+import type { BuildDebugInspection } from "./use-build-inspection";
 import { POSITION_READOUT, formatDebugPositionReadout } from "./debug-readout";
 
 type ScreenAnchor = {
@@ -34,8 +35,8 @@ const shouldAggregateObject = (anchors: ScreenAnchor[], cameraDist: number | nul
   return false;
 };
 
-/** 武装后视口：吊点徽章，只显示不响应鼠标（选电机在 3D 吊点或右侧列表） */
-export const MotorTelemetryOverlay = () => {
+/** 单屏徽章只展示读数；三屏可从徽章查看轴属性，不改变调试目标。 */
+export const MotorTelemetryOverlay = ({ inspection }: { inspection?: BuildDebugInspection } = {}) => {
   const engine = useViz3DContext();
   const buildDebug = useBuildDebugOptional();
   const displayUnit = useSessionDisplayLengthUnit();
@@ -140,6 +141,8 @@ export const MotorTelemetryOverlay = () => {
         const primary = primaryMotorId === motorId;
         const selected = selectedMotorIds.has(motorId);
         const online = isMotorOnline(motorId);
+        const inspected = inspection?.focus?.kind === "motor" && inspection.focus.id === motorId;
+        const name = motor ? formatMotorDisplayName(motors, motor) : "?";
 
         return (
           <div
@@ -148,6 +151,7 @@ export const MotorTelemetryOverlay = () => {
             className={cn(
               "absolute flex w-max -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-md bg-card/95 px-1.5 py-0.5 font-mono text-mono-sm tabular-nums shadow-sm",
               online ? "" : "opacity-50",
+              inspected && "bg-primary text-primary-foreground",
               primary
                 ? "ring-1 ring-primary"
                 : selected
@@ -166,16 +170,21 @@ export const MotorTelemetryOverlay = () => {
                 )}
                 aria-hidden
               />
-              <span className="text-foreground">
-                {motor ? formatMotorDisplayName(motors, motor) : "?"}
+              <span className={inspected ? "text-primary-foreground" : "text-foreground"}>
+                {name}
               </span>
             </span>
             {online ? (
-              <span className="text-foreground" title={POSITION_READOUT.label}>
+              <span className={inspected ? "text-primary-foreground" : "text-foreground"} title={POSITION_READOUT.label}>
                 {formatDebugPositionReadout(displayPositionOf(motorId), displayUnit)}
               </span>
             ) : (
-              <span className="text-muted-foreground">离线</span>
+              <span className={inspected ? "text-primary-foreground" : "text-muted-foreground"}>离线</span>
+            )}
+            {inspection && motor && (
+              <button type="button" aria-label={`查看${name}属性`} aria-pressed={inspected}
+                className="pointer-events-auto absolute inset-0 rounded-md hover:ring-1 hover:ring-primary focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => inspection.inspect({ kind: "motor", id: motorId })} />
             )}
           </div>
         );

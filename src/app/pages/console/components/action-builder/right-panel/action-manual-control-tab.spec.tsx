@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
-import { ActionManualControlTab } from "./action-manual-control-tab";
+import { ActionEditActions, ActionManualControlTab } from "./action-manual-control-tab";
 import { LivePoseGoBinding } from "./live-edit";
 
 /** 联机时右侧面板挂着绑定（不管在哪个页签）和手动控制页 */
@@ -14,6 +15,7 @@ const LiveManualTab = () => (
 );
 
 type PanelProps = {
+  mainActions?: ReactNode;
   objectIds?: readonly number[];
   liveLabel?: string | null;
   liveHint?: string | null;
@@ -27,6 +29,7 @@ type PanelProps = {
 const { state } = vi.hoisted(() => ({
   state: {
     builder: {} as Record<string, unknown>,
+    canEdit: true,
     snapshots: new Map<number, unknown>(),
     goEntries: [] as unknown[],
     bind: vi.fn(),
@@ -35,6 +38,9 @@ const { state } = vi.hoisted(() => ({
 }));
 
 vi.mock("../use-action-builder", () => ({ useActionBuilder: () => state.builder }));
+vi.mock("@/app/auth/permissions", () => ({
+  usePermissions: () => ({ can: (permission: string) => permission === "action.edit" && state.canEdit }),
+}));
 vi.mock("../../../hooks/use-controlled-objects", () => ({
   useControlledObjects: () => ({ getById: (id: number) => state.snapshots.get(id) }),
 }));
@@ -45,7 +51,7 @@ vi.mock("../../../hooks/go-ready-provider", () => ({
 vi.mock("../../right-tab-panel/manual-control-tab/manual-control-panel", () => ({
   ManualControlPanel: (props: PanelProps) => {
     state.panel = props;
-    return null;
+    return props.mainActions ?? null;
   },
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
@@ -99,6 +105,7 @@ const lastTargets = () => {
 };
 
 beforeEach(() => {
+  state.canEdit = true;
   state.snapshots = new Map<number, unknown>([
     [7, snapshot(7, { h: 403.5 })],
     [8, snapshot(8, { h: 498, p: 2 })],
@@ -112,6 +119,80 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+describe("三屏手控的动作编辑按钮", () => {
+  const commands = {
+    handleUndoEdit: vi.fn(),
+    handleRedoEdit: vi.fn(),
+    handleBlockCopy: vi.fn(),
+    handleBlockPaste: vi.fn(),
+    handleSave: vi.fn(),
+  };
+  const actions = () => within(screen.getByRole("group", { name: "动作编辑" }));
+  const button = (name: string) => actions().getByRole<HTMLButtonElement>("button", { name });
+  const manualTab = () => <ActionManualControlTab mainActions={<ActionEditActions />} />;
+
+  beforeEach(() => {
+    Object.values(commands).forEach((command) => command.mockClear());
+    setBuilder({ kind: "block", blockId: "a" }, {
+      selectedSequenceId: sequence.id,
+      selectedObjectIds: [7],
+      canUndoEdit: true,
+      canRedoEdit: true,
+      canPasteBlock: true,
+      draftSequenceIds: new Set([sequence.id]),
+      ...commands,
+    });
+  });
+
+  it("在手控面板内调用对应的动作命令，保存当前序列", () => {
+    render(manualTab());
+    const bindings = [
+      ["撤销", commands.handleUndoEdit], ["重做", commands.handleRedoEdit],
+      ["复制", commands.handleBlockCopy], ["粘贴", commands.handleBlockPaste],
+      ["保存", commands.handleSave],
+    ] as const;
+    expect(actions().getAllByRole("button")).toHaveLength(bindings.length);
+    for (const [name, command] of bindings) {
+      fireEvent.click(button(name));
+      expect(command).toHaveBeenCalledTimes(1);
+    }
+    expect(handleSaveCurrentPose).not.toHaveBeenCalled();
+  });
+
+  it("无编辑历史、无选中动作块和目标物体、只有其他序列有草稿时禁用相应操作", () => {
+    Object.assign(state.builder, {
+      selection: null, selectedObjectIds: [],
+      canUndoEdit: false, canRedoEdit: false,
+      draftSequenceIds: new Set([sequence.id + 1]),
+    });
+    render(manualTab());
+    for (const name of ["撤销", "重做", "复制", "粘贴", "保存"]) {
+      expect(button(name).disabled).toBe(true);
+      fireEvent.click(button(name));
+    }
+    for (const command of Object.values(commands)) expect(command).not.toHaveBeenCalled();
+  });
+
+  it("已选目标物体时，粘贴仍需要剪贴板中有动作块且当前打开了序列", () => {
+    state.builder.canPasteBlock = false;
+    const { rerender } = render(manualTab());
+    expect(button("粘贴").disabled).toBe(true);
+
+    Object.assign(state.builder, { canPasteBlock: true, selectedSequenceId: null, sequence: null, selection: null });
+    rerender(manualTab());
+    expect(button("粘贴").disabled).toBe(true);
+  });
+
+  it("只读用户可以复制所选动作块，其余编辑按钮隐藏", () => {
+    state.canEdit = false;
+    render(manualTab());
+    expect(actions().getAllByRole("button")).toEqual([button("复制")]);
+    expect(button("复制").disabled).toBe(false);
+    fireEvent.click(button("复制"));
+    expect(commands.handleBlockCopy).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("ActionManualControlTab live pose editing", () => {
   it("binds the selected poses as GO targets and writes the live position back on 取当前", () => {

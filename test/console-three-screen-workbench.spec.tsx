@@ -4,17 +4,30 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createPortal } from "react-dom";
 import { useState, type ReactNode } from "react";
 import type { LogRecord } from "@shared/csocket/operation-log";
+import type { PermissionId } from "@shared/auth/permissions";
+import { TestPermissionsProvider } from "@/app/auth/permissions";
 import { DisplayDocumentContext } from "@/app/display/display-document";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
+import { clearObjectClipboard } from "@/app/pages/console/3d/object-clipboard";
+import { useSceneObjectClipboard } from "@/app/pages/console/3d/use-scene-object-edit-actions";
 import { SelectionProvider } from "@/app/pages/console/hooks/selection-provider";
 import { ControlLayoutProvider, useControlLayout } from "@/app/pages/console/hooks/use-control-layout";
 import { LogStreamProvider } from "@/app/pages/console/hooks/use-log-stream";
 import { useSelection } from "@/app/pages/console/hooks/use-selection";
+import type { BuildDebugInspection } from "@/app/pages/console/components/build-debug/use-build-inspection";
+import type { RightPanelTab } from "@/app/pages/console/components/RightSidebar";
 import { TripleConsoleContent } from "@/app/pages/console/components/triple-display/triple-console-content";
 
 const roots = new Map<string, HTMLElement>();
 let mode = "rehearsal";
 let locked = false;
+let motionLock: string | null = null;
+const edit = vi.hoisted(() => ({
+  undo: vi.fn(() => ({ ok: true })),
+  redo: vi.fn(() => ({ ok: true })),
+  save: vi.fn(),
+  clone: vi.fn(() => [{ id: 3 }]),
+}));
 vi.mock("@/app/display/console-displays", () => ({
   ConsoleDisplayPortal: ({ role, children }: { role: string; children: ReactNode }) => {
     const root = roots.get(role)!;
@@ -45,7 +58,7 @@ vi.mock("@/app/pages/console/components/program-panel/authoring-program-panel", 
 vi.mock("@/app/pages/console/components/action-builder/use-action-builder", () => ({
   useActionBuilder: () => {
     const [liveMode, setLiveMode] = useState(false);
-    return { liveMode, setLiveMode };
+    return { liveMode, setLiveMode, sequence: null, selection: null, selectedObjectIds: [] };
   },
 }));
 vi.mock("@/app/pages/console/components/action-builder/editor-dock/editor-dock", () => ({ EditorDock: () => <div>时间轴</div> }));
@@ -55,20 +68,51 @@ vi.mock("@/app/pages/console/components/action-builder/action-builder-right-side
     <div>{propertiesOnly ? "常驻动作属性" : "可切换的动作侧栏"}</div>,
 }));
 vi.mock("@/app/pages/console/components/right-tab-panel/manual-control-tab/manual-control-tab", () => ({ ManualControlTab: () => <div>手动操作区</div> }));
-vi.mock("@/app/pages/console/components/action-builder/right-panel/action-manual-control-tab", () => ({ ActionManualControlTab: () => <div>动作手控区</div> }));
+vi.mock("@/app/pages/console/components/action-builder/right-panel/live-edit", () => ({
+  useLiveCapture: () => ({ live: { kind: "none" } }),
+}));
 vi.mock("@/app/pages/console/components/right-sidebar/project-structure-panel", () => ({ ProjectStructurePanel: () => <div>工程树</div> }));
-vi.mock("@/app/pages/console/components/right-sidebar/property-panel", () => ({ PropertySection: () => <div>搭建属性</div> }));
-vi.mock("@/app/pages/console/components/RightSidebar", () => ({ RightSidebar: () => <div>设备调试</div> }));
-vi.mock("@/app/pages/console/components/right-tab-panel/manual-control-tab/manual-control-panel", () => ({ ManualControlPanel: () => <div>手动控制面板</div> }));
+vi.mock("@/app/pages/console/components/right-sidebar/property-panel", () => ({
+  PropertySection: () => {
+    const { treeFocus } = useSelection();
+    return <section aria-label="属性">搭建属性 {treeFocus?.id}</section>;
+  },
+}));
+vi.mock("@/app/pages/console/hooks/use-save-project", () => ({ useSaveProject: () => edit.save }));
+vi.mock("@/app/pages/console/hooks/axis-motion", () => ({
+  useAxisMotionLocks: () => ({ setup: motionLock }),
+  useSetupEditState: () => ({ readOnly: false }),
+}));
+vi.mock("@/app/pages/console/components/right-sidebar/config-wizard/config-wizard-panel", () => ({
+  ConfigWizardPanel: () => <div>向导步骤</div>,
+}));
+vi.mock("@/app/pages/console/components/right-sidebar/rules-panel", () => ({ RulesPanel: () => <div>规则列表</div> }));
+vi.mock("@/app/pages/console/components/build-debug/build-debug-motor-list", () => ({
+  BuildDebugMotorList: ({ inspection }: { inspection?: BuildDebugInspection }) => (
+    <button onClick={() => inspection?.inspect({ kind: "motor", id: 12 })}>设备调试</button>
+  ),
+}));
+vi.mock("@/app/pages/console/components/build-debug/build-debug-bar", () => ({
+  BuildDebugBar: ({ layout, mainActions }: { layout?: string; mainActions?: ReactNode }) =>
+    <div>{layout === "panel" ? "实轴操作区" : "单屏调试栏"}{mainActions}</div>,
+}));
+vi.mock("@/app/pages/console/components/right-tab-panel/manual-control-tab/manual-control-panel", () => ({
+  ManualControlPanel: ({ mainActions }: { mainActions?: ReactNode }) => <div>手动控制面板{mainActions}</div>,
+}));
 vi.mock("@/app/pages/console/hooks/use-rules", () => ({ RulesProvider: ({ children }: { children: ReactNode }) => children }));
 vi.mock("@/app/project/use-project", () => ({
-  useProject: () => ({ currentProject: { id: 1, document: { setup: {
+  useProject: () => ({
+    canUndo: true, canRedo: true, undoProjectConfiguration: edit.undo, redoProjectConfiguration: edit.redo,
+    currentProject: { id: 1, document: { setup: {
     controlledObjects: [{ id: 1 }, { id: 2 }],
     scene: { groups: [{ id: "opening", name: "开场组", objectIds: [2] }] },
   } } } }),
 }));
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
-  useProjectStore: () => ({ objects: [], motors: [{ id: 12, productModel: "M1", plcId: 1, busNo: 0 }] }),
+  useProjectStore: () => ({
+    objects: [{ id: 1, name: "升降台", axes: [], position: { x: 10, y: 20, z: 30 } }], cloneObjectsAt: edit.clone,
+    motors: [{ id: 12, productModel: "M1", plcId: 1, busNo: 0 }],
+  }),
 }));
 vi.mock("@/app/pages/console/hooks/use-controlled-objects", () => ({
   useControlledObjects: () => ({ getById: (id: number) => ({ descriptor: { name: modelNames[id - 1], dimensions: [] } }) }),
@@ -84,6 +128,9 @@ afterEach(() => {
   roots.clear();
   vi.unstubAllGlobals();
   locked = false;
+  motionLock = null;
+  clearObjectClipboard();
+  vi.clearAllMocks();
   mode = "rehearsal";
 });
 
@@ -96,25 +143,102 @@ const expectAuxiliaryScreensWithoutChrome = () => {
   }
 };
 
-it("keeps the log on the left, routes each workflow to its auxiliary screens and blocks them while locked", () => {
+const mountScreens = () => {
   for (const role of ["workspace", "panel"]) {
     const frame = document.body.appendChild(document.createElement("iframe"));
     roots.set(role, frame.contentDocument!.body);
   }
+  return { right: within(roots.get("workspace")!), lower: within(roots.get("panel")!) };
+};
+
+it("搭建只在有调试权限时展示实轴操作，有手控权限也不会显示物体手控", () => {
+  const { right, lower } = mountScreens();
+  const view = (...permissions: PermissionId[]) => (
+    <TestPermissionsProvider permissions={["build.view", ...permissions]}>
+      <SelectionProvider>
+        <TripleConsoleContent activeNav="devices" isShow={false} devicesTab="structure" onDevicesTabChange={vi.fn()} />
+      </SelectionProvider>
+    </TestPermissionsProvider>
+  );
+  const rendered = render(view());
+  const inspector = right.getByRole("region", { name: "属性" });
+  expect(right.getByText("规则列表")).toBeTruthy();
+  expect(lower.queryByRole("tab")).toBeNull();
+  rendered.rerender(view("build.edit", "control.manual"));
+  expect(right.getByRole("tab", { name: "配置向导", selected: true })).toBeTruthy();
+  expect(lower.queryByText("实轴操作区")).toBeNull();
+  expect(lower.queryByText("手动控制面板")).toBeNull();
+  expect(lower.queryByRole("button", { name: "保存" })).toBeNull();
+  expect(lower.getByRole("button", { name: "撤销" })).toBeTruthy();
+  rendered.rerender(view("build.debug"));
+  expect(right.getByRole("region", { name: "属性" })).toBe(inspector);
+  expect(right.getByText("设备调试")).toBeTruthy();
+  expect(lower.getByText("实轴操作区")).toBeTruthy();
+  expect(lower.queryByRole("tab")).toBeNull();
+  expect(lower.queryByRole("button", { name: "撤销" })).toBeNull();
+  expect(lower.queryByRole("button", { name: "粘贴" })).toBeNull();
+});
+
+it("下屏使用工程历史和保存，和左屏共用场景物体剪贴板，遵守轴运动锁", () => {
+  const { right, lower } = mountScreens();
+  const Scene = () => {
+    const { select, multiSelectedIds } = useSelection();
+    const { copySelection, canPaste } = useSceneObjectClipboard();
+    return <>
+      <button onClick={() => select(1)}>选升降台</button>
+      <button onClick={copySelection}>画布复制</button>
+      <output>{multiSelectedIds.join(",")}{canPaste && " 可粘贴"}</output>
+    </>;
+  };
+  const view = () => (
+    <SelectionProvider>
+      <Scene />
+      <TripleConsoleContent activeNav="devices" isShow={false} devicesTab="debug" onDevicesTabChange={vi.fn()} />
+    </SelectionProvider>
+  );
+  const rendered = render(view());
+  const left = within(rendered.container);
+  const button = (name: string) => lower.getByRole<HTMLButtonElement>("button", { name });
+  expect(button("复制").disabled).toBe(true);
+  expect(button("粘贴").disabled).toBe(true);
+  fireEvent.click(left.getByText("选升降台"));
+  fireEvent.click(button("复制"));
+  expect(left.getByText("1 可粘贴")).toBeTruthy();
+  act(() => clearObjectClipboard());
+  expect(button("粘贴").disabled).toBe(true);
+  fireEvent.click(left.getByText("画布复制"));
+  fireEvent.click(right.getByText("设备调试"));
+  expect(button("复制").disabled).toBe(true);
+  fireEvent.click(button("粘贴"));
+  expect(edit.clone).toHaveBeenCalledWith([expect.objectContaining({ id: 1 })], [{ x: 1010, y: 20, z: 30 }]);
+  expect(left.getByText("3 可粘贴")).toBeTruthy();
+  fireEvent.click(button("撤销"));
+  fireEvent.click(button("重做"));
+  fireEvent.click(button("保存"));
+  expect(edit.undo).toHaveBeenCalledOnce();
+  expect(edit.redo).toHaveBeenCalledOnce();
+  expect(edit.save).toHaveBeenCalledOnce();
+  motionLock = "轴运动中";
+  rendered.rerender(view());
+  for (const label of ["撤销", "重做", "粘贴"]) expect(button(label).disabled).toBe(true);
+});
+
+it("keeps the log on the left, routes each workflow to its auxiliary screens and blocks them while locked", () => {
+  const { right, lower } = mountScreens();
   let push!: (event: { success: boolean; data: LogRecord[] }) => void;
   vi.stubGlobal("csocketApi", { onLog: (listener: typeof push) => { push = listener; return () => {}; } });
-  const view = (activeNav: "control" | "sequences" | "devices") => (
-    <LogStreamProvider><TripleConsoleContent activeNav={activeNav} isShow={mode === "show"}
-      devicesTab="structure" onDevicesTabChange={() => {}} /></LogStreamProvider>
-  );
+  const Console = ({ activeNav }: { activeNav: "control" | "sequences" | "devices" }) => {
+    const [devicesTab, setTab] = useState<RightPanelTab>("structure");
+    return <LogStreamProvider><TripleConsoleContent activeNav={activeNav} isShow={mode === "show"}
+      devicesTab={devicesTab} onDevicesTabChange={setTab} /></LogStreamProvider>;
+  };
+  const view = (activeNav: "control" | "sequences" | "devices") => <Console activeNav={activeNav} />;
   const rendered = render(view("control"), {
     wrapper: ({ children }) => (
       <ControlLayoutProvider><SelectionProvider><DisplayLengthUnitProvider>{children}</DisplayLengthUnitProvider></SelectionProvider></ControlLayoutProvider>
     ),
   });
   const left = within(rendered.container);
-  const right = within(roots.get("workspace")!);
-  const lower = within(roots.get("panel")!);
   const leftLog = left.getByRole("region", { name: "运行日志" });
   expect(left.queryByRole("tab", { name: /^(位置|速度|负载|告警|详情)$/ })).toBeNull();
   expect(leftLog.previousElementSibling).toBe(left.getByRole("region", { name: "监控表" }));
@@ -134,6 +258,7 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   fireEvent.click(right.getByRole("tab", { name: "快捷分组" }));
   expect(right.getByText("执行器")).toBe(faders);
   expect(lower.getByText("手动操作区")).toBeTruthy();
+  expect(lower.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expect(lower.queryByRole("tab", { name: "参数表" })).toBeNull();
   fireEvent.click(lower.getByRole("tab", { name: "详情" }));
   expect(lower.getByText("请在监控网格或 3D 中选择物体或电机")).toBeTruthy();
@@ -173,19 +298,44 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   expect(right.getByText("动作序列库")).toBeTruthy();
   expect(right.getByText("时间轴")).toBeTruthy();
   expect(right.getByText("常驻动作属性")).toBeTruthy();
-  expect(right.queryByText("动作手控区")).toBeNull();
+  expect(right.queryByText("手动控制面板")).toBeNull();
+  expect(lower.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expect(lower.getByRole("tab", { name: "详情", selected: true })).toBeTruthy();
   expect(lower.getByText(/显示 升降台 /)).toBeTruthy();
   fireEvent.click(left.getByRole("button", { name: "转台" }));
   expect(lower.getByText(/显示 转台 /)).toBeTruthy();
   expect(lower.queryByText(/显示 升降台 /)).toBeNull();
   fireEvent.click(lower.getByRole("tab", { name: "手控" }));
-  expect(lower.getByText("动作手控区")).toBeTruthy();
+  const editing = lower.getByRole("group", { name: "动作编辑" });
+  expect(within(editing).getAllByRole("button").map(button => button.textContent))
+    .toEqual(["撤销", "重做", "复制", "粘贴", "保存"]);
+  expect(right.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expectAuxiliaryScreensWithoutChrome();
   rendered.rerender(view("devices"));
-  expect(left.getByText("工程树")).toBeTruthy();
-  expect(right.getByText("设备调试")).toBeTruthy();
-  expect(lower.getByText("搭建属性")).toBeTruthy();
+  expect(left.getByText("工程树").parentElement?.classList.contains("order-last")).toBe(true);
+  const inspector = right.getByRole("region", { name: "属性" });
+  expect(inspector.nextElementSibling).toBe(right.getByText("设备调试").closest("aside"));
+  expect(right.queryByText("手动控制面板")).toBeNull();
+  expect(right.queryByText("实轴操作区")).toBeNull();
+  expect(lower.queryByRole("region", { name: "属性" })).toBeNull();
+  expect(lower.queryByRole("tab")).toBeNull();
+  const mainActions = within(lower.getByText("实轴操作区")).getByRole("group", { name: "搭建编辑" });
+  expect(within(mainActions).getAllByRole("button").map(button => button.textContent))
+    .toEqual(["撤销", "重做", "复制", "粘贴", "保存"]);
+  fireEvent.click(right.getByText("设备调试"));
+  expect(inspector.textContent).toContain("12");
+  expect(lower.queryByText("手动控制面板")).toBeNull();
+  expect(lower.getByText("实轴操作区")).toBeTruthy();
+  for (const name of ["配置向导", "规则"]) {
+    fireEvent.click(right.getByRole("tab", { name }));
+    expect(right.getByRole("region", { name: "属性" })).toBe(inspector);
+    expect(lower.getByRole("group", { name: "搭建编辑" })).toBeTruthy();
+    expect(lower.queryByText("实轴操作区")).toBeNull();
+  }
+  fireEvent.click(lower.getByRole("button", { name: "打开右屏调试列表" }));
+  expect(right.getByRole("tab", { name: "调试", selected: true })).toBeTruthy();
+  expect(lower.getByText("实轴操作区")).toBeTruthy();
+  expect(lower.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expectAuxiliaryScreensWithoutChrome();
   locked = true;
   rendered.rerender(view("devices"));

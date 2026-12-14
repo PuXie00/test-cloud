@@ -163,7 +163,7 @@ export type Viz3DEventMap = {
   selectionChange: string[];
   motorSelectionChange: string[];
   objectClick: { id: string | null; mode: SelectionMode };
-  pickClick: { target: PickTarget | null; mode: SelectionMode };
+  pickClick: { target: PickTarget | null; mode: SelectionMode; clearOnMiss: boolean };
   viewChange: ViewPreset;
   gridSizeChange: GridSizeM;
   layoutChange: ViewportLayout;
@@ -1803,7 +1803,7 @@ export class Viz3DEngine implements Disposable {
       this.clearMotorSelection();
     }
 
-    this.events.emit("pickClick", { target: pickTarget, mode });
+    this.events.emit("pickClick", { target: pickTarget, mode, clearOnMiss });
     const hitId =
       pickTarget?.kind === "object"
         ? pickTarget.id
@@ -1846,7 +1846,7 @@ export class Viz3DEngine implements Disposable {
       this.clearMotorSelection();
     }
 
-    this.events.emit("pickClick", { target: pickTarget, mode });
+    this.events.emit("pickClick", { target: pickTarget, mode, clearOnMiss });
     return pickTarget;
   }
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link2 } from "lucide-react";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
 import {
@@ -36,6 +37,7 @@ import {
 
 type ManualControlPanelProps = {
   statusOnly?: boolean;
+  mainActions?: ReactNode;
   /** 页面条件不满足时禁用保存（未选物体时总是禁用） */
   saveDisabled?: boolean;
   /** 保存到哪里由页面决定 */
@@ -65,6 +67,7 @@ type ManualControlPanelProps = {
 /** 手动控制：状态条 / 点动 / 维度控制 / 快捷操作；控制页与动作页共用 */
 export const ManualControlPanel = ({
   statusOnly = false,
+  mainActions,
   saveDisabled = false,
   onSaveCurrentPose,
   objectIds,
@@ -199,6 +202,7 @@ export const ManualControlPanel = ({
         </div>
       ) : null}
       <StatusControlBar
+        mainActions={mainActions}
         key={`${currentProject?.id}/${selectedIds.join(",")}/${deviceIds.join(",")}`}
         objectLabel={objectLabel}
         objectSummary={objectSummary}
