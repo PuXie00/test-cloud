@@ -4,7 +4,7 @@ type Rgb = PanelLamp['rgb']
 
 // 所有业务键共用。未分配也保留低亮度的青白底光，纯黑留给清灯和校准。
 const colors = {
-  unavailable: [30, 40, 44],
+  unavailable: [4, 6, 7],
   available: [20, 102, 126],
   active: [76, 214, 251],
   pressed: [205, 245, 255],
