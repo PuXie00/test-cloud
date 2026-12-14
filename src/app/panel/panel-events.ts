@@ -1,5 +1,6 @@
 import type { PanelApi, PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
-import { lampIndex, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
+import { PANEL_LAMP_CONTROLS, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
+import { panelLampColor } from './panel-lights'
 
 type Details = Record<PanelInput['type'], PanelInput> & {
   connectionchange: PanelStatus
@@ -9,6 +10,7 @@ type Details = Record<PanelInput['type'], PanelInput> & {
 }
 type Listener<K extends keyof Details> = (event: CustomEvent<Details[K]>) => void
 const disabled: PanelStatus = { state: 'disabled', consoleId: '', session: 0 }
+const backlights = new Map(PANEL_LAMP_CONTROLS.map(control => [control, { control, rgb: panelLampColor('unavailable') }]))
 
 export class PanelEvents {
   private readonly target = new EventTarget()
@@ -132,14 +134,15 @@ export class PanelEvents {
     this.emit(input.type, input)
   }
 
-  /** 每个生产者只更新自己的灯位；桥接层始终收到完整画面。 */
+  /** 每个业务只更新自己的命名灯位。清除覆盖时回到底光，校准另走原始灯号。 */
   setLights(lamps: readonly PanelLamp[]) {
     if (this.status.state !== 'online') return
     let changed = false
     for (const lamp of lamps) {
-      if (lampIndex(lamp.control) === undefined) continue
+      const base = backlights.get(lamp.control)
+      if (!base) continue
       const prev = this.lamps.get(lamp.control)
-      if (lamp.rgb.every(value => value === 0)) {
+      if (lamp.rgb.every(value => value === 0) || lamp.rgb.every((value, i) => value === base.rgb[i])) {
         changed = this.lamps.delete(lamp.control) || changed
       } else if (!prev || prev.rgb.some((value, i) => value !== lamp.rgb[i])) {
         this.lamps.set(lamp.control, lamp)
@@ -184,8 +187,9 @@ export class PanelEvents {
 
   private flush() {
     if (this.status.state !== 'online') return
-    const lights = this.diagnostic ? this.testLamps : this.lamps
-    this.api?.setLights([...lights.values()])
+    this.api?.setLights(this.diagnostic
+      ? [...this.testLamps.values()]
+      : PANEL_LAMP_CONTROLS.map(control => this.lamps.get(control) ?? backlights.get(control)!))
   }
 }
 

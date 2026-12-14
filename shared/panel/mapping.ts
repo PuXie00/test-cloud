@@ -54,6 +54,9 @@ for (let column = 1; column <= 12; column += 1) {
   lampNumbers.set(`D${column}`, 103 + column)
 }
 
+/** 只为有实体名称的灯铺业务底光，保留位仅供协议校准。 */
+export const PANEL_LAMP_CONTROLS: readonly string[] = [...lampNumbers.keys()]
+
 export function lampIndex(control: string): number | undefined {
   if (typeof control !== 'string') return undefined
   if (!control.startsWith('Light.')) return lampNumbers.get(control)

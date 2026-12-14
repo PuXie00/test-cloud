@@ -734,6 +734,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     readyFromSlot(slot, alert.sequenceId);
   };
 
+  const handleContinue = (cardId: string) => handleRerun(cardId, "continue");
   const triggerSequenceRef = useRef(handleTriggerSequence);
   triggerSequenceRef.current = handleTriggerSequence;
   const handleStableTriggerSequence = useCallback(
@@ -744,7 +745,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   return (
     <section className={cn("flex min-h-0 overflow-hidden rounded-lg bg-card", className)}>
       {panelStatus.state === "online" ? (
-        <PanelExecutors physicalSession={physicalSession} onTrigger={handleStableTriggerSequence} onCancel={handleCancelReady}
+        <PanelExecutors physicalSession={physicalSession} onTrigger={handleStableTriggerSequence}
+          onNavigate={handleNavigateChannel} onContinue={handleContinue}
           poseValid={(slot) => !!slot.preparedPoses && !!currentProject?.document && matchesCurrentPosition(
             slot.preparedPoses, currentProject.document.setup.controlledObjects, telemetryByObjectId,
           )} />
@@ -755,7 +757,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
           onTriggerSequence={handleStableTriggerSequence}
           onCancelReady={handleCancelReady}
           onNavigateChannel={handleNavigateChannel}
-          onContinue={(cardId) => handleRerun(cardId, "continue")}
+          onContinue={handleContinue}
           onReverseBack={(cardId) => handleRerun(cardId, "reverse-back")}
         />
       </div>

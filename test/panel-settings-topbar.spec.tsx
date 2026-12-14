@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import type { PanelApi, PanelInput, PanelStatus } from '@shared/panel/types'
 import { TopBar } from '@/app/pages/console/components/TopBar'
 import { panel } from '@/app/panel/panel-events'
+import { panelLampColor } from '@/app/panel/panel-lights'
 
 const operator = vi.hoisted(() => ({ authenticated: true, locked: false }))
 vi.mock('@/app/auth/use-auth', () => ({ useAuth: () => ({ isAuthenticated: operator.authenticated }) }))
@@ -73,6 +74,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 afterAll(() => { delete window.panelApi; vi.unstubAllGlobals() })
 
 it('keeps Show pending until the operator decides and lets Return cancel the actual dialog', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(0)
   status('online')
   render(<TopBar onStop={vi.fn()} />)
   const press = (control: string) => act(() => {
@@ -85,7 +87,7 @@ it('keeps Show pending until the operator decides and lets Return cancel the act
   expect(screen.getByRole('alertdialog', { name: '进入演出模式' })).toBeTruthy()
   await act(async () => {})
   const lights = vi.mocked(window.panelApi!.setLights).mock.lastCall?.[0]
-  expect(lights).toContainEqual({ control: 'Show', rgb: [255, 160, 35] })
+  expect(lights).toContainEqual({ control: 'Show', rgb: panelLampColor('pending') })
   press('Escape')
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })

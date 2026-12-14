@@ -44,9 +44,8 @@
   background: var(--card);
   border-radius: 4px;
 }
-.channel-strip[data-phase="ready"] { --phase-color: var(--secondary); }
+.channel-strip:is([data-phase="ready"], [data-phase="stopping"]) { --phase-color: var(--primary); }
 .channel-strip[data-phase="running"] { --phase-color: var(--show); }
-.channel-strip:is([data-phase="stopped"], [data-phase="stopping"], [data-phase="paused"]) { --phase-color: var(--warning); }
 .channel-strip[data-phase="error"] { --phase-color: var(--destructive); }
 .channel-strip[data-drop="true"] { outline: 2px solid var(--primary); outline-offset: -2px; }
 .channel-strip-heading {
@@ -234,8 +233,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   border-radius: 3px;
 }
 .channel-main-key { justify-content: center; gap: 3px; min-width: 0; white-space: nowrap; font-size: 13px; font-weight: 650; }
-.channel-browse-key { background: var(--accent); color: var(--foreground); font-weight: 500; }
-.channel-browse-key:enabled:hover { background: var(--muted); }
+.channel-browse-key { background: var(--accent); color: var(--muted-foreground); font-weight: 500; }
+.channel-browse-key:enabled { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
+.channel-browse-key:enabled:hover { background: color-mix(in srgb, var(--primary) 25%, transparent); }
 .channel-menu-row { width: 100%; justify-content: space-between; padding: 0 8px; font-size: 13px; }
 .channel-step-button { width: 40px; justify-content: center; }
 .channel-main-key:disabled, .channel-menu-row:disabled, .channel-step-button:disabled { opacity: .45; }

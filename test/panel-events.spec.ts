@@ -2,7 +2,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { PanelEvents } from '../src/app/panel/panel-events'
 import { trackPanelSelectFocus } from '../src/app/panel/panel-focus'
-import { KeySnapshots } from '../shared/panel/mapping'
+import { encodeLights, KeySnapshots } from '../shared/panel/mapping'
+import { panelLampColor } from '../src/app/panel/panel-lights'
 import type { PanelApi, PanelInput, PanelStatus } from '../shared/panel/types'
 
 const online: PanelStatus = { state: 'online', consoleId: 'desk', session: 1, keyLocked: false }
@@ -118,6 +119,30 @@ describe('console panel input and feedback', () => {
     status({...online, state:'offline'})
     expect(bus.hasConfiguredHardware()).toBe(true)
   })
+  it('backlights all named keys across reconnects without driving spare or fader slots', async () => {
+    const {bus,status,api} = setup()
+    status(online)
+    const initial = vi.mocked(api.setLights).mock.lastCall![0]
+    expect(initial).toHaveLength(102)
+    const base = panelLampColor('unavailable')
+    expect(base.every(value => value > 0)).toBe(true)
+    expect(initial.every(lamp => lamp.rgb.every((value, i) => value === base[i]))).toBe(true)
+    for (const control of ['A1', 'C12', 'B3', 'D9', 'Go', 'Talk', 'RTopLeft', 'V2Home', 'V3Stop']) {
+      expect(initial).toContainEqual({control, rgb:base})
+    }
+    const bytes = encodeLights(initial)
+    expect(bytes.slice(55 * 3, 57 * 3)).toEqual(new Uint8Array(6))
+    expect(bytes.slice(79 * 3, 91 * 3)).toEqual(new Uint8Array(36))
+    bus.setLights([{control:'Go',rgb:panelLampColor('active')}])
+    await Promise.resolve()
+    bus.setLights([{control:'Go',rgb:[0,0,0]}])
+    await Promise.resolve()
+    expect(api.setLights).toHaveBeenLastCalledWith(initial)
+    bus.setLights([{control:'B3',rgb:panelLampColor('running')}])
+    await Promise.resolve()
+    status({...online,session:2})
+    expect(api.setLights).toHaveBeenLastCalledWith(initial)
+  })
   it('composes simultaneous lamp changes into one whole-panel write', async () => {
     const {bus,status,api} = setup()
     status(online)
@@ -127,7 +152,9 @@ describe('console panel input and feedback', () => {
     bus.setLights([{control:'Fader1',rgb:[1,2,3]}, {control:'Light.79',rgb:[1,2,3]}])
     await Promise.resolve()
     expect(api.setLights).toHaveBeenCalledTimes(1)
-    expect(api.setLights).toHaveBeenCalledWith([{control:'A3',rgb:[4,5,6]}, {control:'B3',rgb:[7,8,9]}])
+    const frame = vi.mocked(api.setLights).mock.lastCall![0]
+    expect(frame).toHaveLength(102)
+    expect(frame).toEqual(expect.arrayContaining([{control:'A3',rgb:[4,5,6]}, {control:'B3',rgb:[7,8,9]}]))
   })
   it('loads the physical lock level on window reload and leaves stop available', async () => {
     const {bus,key,resolve,status} = setup()
@@ -175,7 +202,9 @@ describe('console panel input and feedback', () => {
     bus.setDiagnostic(false)
     key('StopAll',1,true)
     expect(action).not.toHaveBeenCalled()
-    expect(api.setLights).toHaveBeenLastCalledWith([{control:'A1',rgb:[4,5,6]}])
+    expect(api.setLights).toHaveBeenLastCalledWith(expect.arrayContaining([
+      {control:'A1',rgb:[4,5,6]}, {control:'Talk',rgb:panelLampColor('unavailable')},
+    ]))
   })
   it('edits individual lamps and skips the unpopulated fader slots in single and whole-panel tests', () => {
     const {api,bus,status} = setup()

@@ -13,7 +13,7 @@ import { goTargetSummary, pendingGoEntries } from '@/app/pages/console/hooks/go-
 import { usePhysicalPlcSession } from '@/app/pages/console/hooks/plc-runtime-provider'
 import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/console-login-context'
 import { panel } from './panel-events'
-import { readPanelFocus, subscribePanelFocus, trackPanelSelectFocus, usePanelWindows } from './panel-focus'
+import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { usePanelFunctionKeys } from './panel-function-keys'
 import { statusText } from './panel-diagnostics'
 
@@ -94,7 +94,18 @@ function ActivePanelControls({
   }
   const previous = chapterCommand(-1)
   const next = chapterCommand(1)
+  const sendManual = () => {
+    if (manualSending.current) return
+    manualSending.current = true
+    setSending(true)
+    void go().catch(() => toast.error('手动目标执行失败')).finally(() => {
+      manualSending.current = false
+      setSending(false)
+    })
+  }
   usePanelFunctionKeys(windows, { available, plcOnline: !!physicalSession, status, calibrationOpen, commands: {
+    // 有手动目标时独占 GO。目标不可执行时仍需保留灯位，防止误指向通道。
+    Go: manual.phase === 'idle' ? undefined : sending ? { state: 'pending' } : manualReady ? { state: 'active', run: sendManual } : {},
     Info: { run: onOpenCalibration },
     Save: saving ? { state: 'pending' } : canSave ? { run: onSave } : undefined,
     Undo: canUndo ? { run: onUndo } : undefined,
@@ -107,50 +118,14 @@ function ActivePanelControls({
   } })
 
   useEffect(() => {
-    if (manual.phase === 'idle') return
-    const draw = () => {
-      const focus = readPanelFocus(windows)
-      const focused = !!focus.document && !focus.hasModal &&
-        !focus.activeElement?.closest('input, textarea, select, [contenteditable=true], [data-panel-go-target]')
-      panel.setLights([{ control: 'Go', rgb: manualReady && focused && !manualSending.current ? [205,245,255] : [0,0,0] }])
-    }
-    draw()
-    const unsubscribe = subscribePanelFocus(windows, draw)
-    // 弹窗退场后焦点可能直接回到该屏的 body，不会触发 focusin。
-    const portals = new MutationObserver(draw)
-    for (const view of windows) {
-      if (!view.closed) portals.observe(view.document.body, { childList: true })
-    }
-    return () => {
-      portals.disconnect()
-      unsubscribe()
-      panel.setLights([{ control: 'Go', rgb: [0,0,0] }])
-    }
-  }, [manual.phase, manualReady, calibrationOpen, status.session, sending, windows])
-
-  useEffect(() => {
     const keydown = ({ detail }: CustomEvent<PanelInput>) => {
-      const key = detail.control
-      if (key === 'StopAll') {
-        const request = detail.stopRequest
-        if (!request) onStop()
-        else receiveStop(request)
-        return
-      }
-      if (key !== 'Go' || !manualReady || calibrationOpen || manualSending.current) return
-      const focus = readPanelFocus(windows)
-      if (!focus.document || focus.hasModal || focus.editing || focus.activeElement?.closest('input, [data-panel-go-target]')) return
-      manualSending.current = true
-      setSending(true)
-      panel.setLights([{ control: 'Go', rgb: [0, 0, 0] }])
-      void go().catch(() => toast.error('手动目标执行失败')).finally(() => {
-        manualSending.current = false
-        setSending(false)
-      })
+      if (detail.control !== 'StopAll') return
+      if (detail.stopRequest) receiveStop(detail.stopRequest)
+      else onStop()
     }
     panel.addEventListener('keydown', keydown)
     return () => panel.removeEventListener('keydown', keydown)
-  })
+  }, [onStop, receiveStop])
 
   const label = status.stopBlocked ? '正在总停止' :
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]

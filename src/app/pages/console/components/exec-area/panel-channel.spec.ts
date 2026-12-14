@@ -1,35 +1,75 @@
 import { describe, expect, it } from "vitest";
+import { panelLampColor } from "@/app/panel/panel-lights";
 import { channelFeedback, pickupFader } from "./panel-channel";
+import { channelControls } from "./executors/channel-controls";
+import type { FaderSlotState } from "../../hooks/use-executor-slots";
 import type { ExecCard } from "../../hooks/use-exec-cards";
 
-const base = { hasSequence: true, allowed: true, mayStop: true, phase: "idle" as const, busy: false, task: undefined };
 const motion = { status: "running", plcActive: true, run: { state: 3, reportedAt: 250 } } as ExecCard;
+function row(patch: Partial<FaderSlotState> = {}, task?: ExecCard, canRun = true) {
+  const slot = { sequence: { id: 1 }, phase: "idle", isBusy: false, queuePosition: 0, queueLength: 3,
+    ...patch } as FaderSlotState;
+  return { slot, task, controls: channelControls(slot, task, task ? [task] : [], canRun), motionAllowed: canRun, mayStop: true };
+}
 
 describe("physical channel feedback", () => {
-  it("only enables B after preparation, even when A is repeated", () => {
-    expect(channelFeedback(base, 500).commands).toMatchObject({ A: true, B: false, C: false, D: false });
-    const ready = channelFeedback({ ...base, phase: "ready" }, 500);
-    expect(ready.commands).toMatchObject({ A: false, B: true, C: true, D: false });
-    expect(ready.commands.Fader).toBe(true);
-    expect(ready.lights).toEqual({ A: [76, 214, 251], B: [205, 245, 255], C: [13, 42, 53], D: [0, 0, 0] });
-    expect(channelFeedback({ ...base, phase: "ready", allowed: false }, 500).commands.B).toBe(false);
+  it("A/C follow previous and next, B prepares then runs, independent GO needs ready", () => {
+    const first = channelFeedback(row(), 500);
+    expect(first.commands).toEqual({ A: false, C: true, B: true, D: false, Fader: false });
+    expect(first.go).toBe(false);
+    expect(first.lights).toEqual({ A: "unavailable", C: "available", B: "available", D: "unavailable" });
+    const ready = channelFeedback(row({ queuePosition: 1, phase: "ready" }), 500);
+    expect(ready.commands).toEqual({ A: true, C: true, B: true, D: false, Fader: true });
+    expect(ready.go).toBe(true);
+    expect(ready.lights.B).toBe("active");
+    const last = channelFeedback({ ...row({ queuePosition: 2, phase: "ready" }), motionAllowed: false }, 500);
+    expect(last.commands).toEqual({ A: true, C: false, B: false, D: false, Fader: false });
+    expect(last.go).toBe(false);
+    expect(last.lights.B).toBe("unavailable");
+    expect(channelFeedback(row({ sequence: null, queueLength: 0 }), 500).lights).toEqual({
+      A: "unavailable", C: "unavailable", B: "unavailable", D: "unavailable",
+    });
   });
-  it("lights B green only for fresh confirmed motion", () => {
-    const running = { ...base, phase: "running" as const, task: motion };
-    expect(channelFeedback(running, 500).lights.B).toEqual([74, 222, 128]);
-    for (const state of [
-      { ...running, task: { ...motion, plcActive: false } },
-      { ...running, task: { ...motion, status: "stopping" as const } },
-    ]) expect(channelFeedback(state, 500).lights.B).not.toEqual([74, 222, 128]);
-    expect(channelFeedback(running, 3200).lights.B).not.toEqual([74, 222, 128]);
+  it("uses the same cyan pulse for preparation and stopping, without enabling another command", () => {
+    const preparing = channelFeedback(row({ isBusy: true }), 500);
+    const stopping = channelFeedback(row({}, { ...motion, status: "stopping" }), 500);
+    expect(preparing.lights.B).toBe("pending");
+    expect(stopping.lights.D).toBe("pending");
+    for (const state of [preparing, stopping]) {
+      expect(Object.values(state.commands).some(Boolean)).toBe(false);
+      expect(Object.values(state.lights)).not.toContain("warning");
+    }
+    expect(panelLampColor("pending", 0)).not.toEqual(panelLampColor("pending", 1000));
+    expect(panelLampColor("pending", 1000)).toEqual([76, 214, 251]);
   });
-  it("keeps the stop retry and shows amber on B when a faulted task still reports motion", () => {
-    const state = { ...base, phase: "running" as const, allowed: false,
-      task: { ...motion, status: "error" as const, emergencyStopped: true } };
-    const row = channelFeedback(state, 500);
-    expect(row.commands).toEqual({ A: false, C: false, B: false, D: true, Fader: false });
-    expect(row.lights.B).toEqual([255, 183, 125]);
-    expect(row.lights.D).toEqual([205, 245, 255]);
+  it("B resumes stopped or paused tasks but prepares again after completion", () => {
+    for (const status of ["paused", "stopped", "completed"] as const) {
+      const state = row({ phase: "running" }, { ...motion, status, plcActive: false });
+      expect(state.controls.action).toBe(status === "completed" ? "prepare" : "continue");
+      const feedback = channelFeedback(state, 500);
+      expect(feedback.go).toBe(false);
+      expect(feedback.commands).toMatchObject({ B: true, C: status !== "paused", D: false });
+      expect(feedback.lights.B).toBe(status === "completed" ? "available" : "active");
+    }
+  });
+  it("lights B green only for fresh confirmed motion and keeps D available during a stop interlock", () => {
+    const running = row({ phase: "running" }, motion);
+    const feedback = channelFeedback(running, 500);
+    expect(feedback.lights.B).toBe("running");
+    expect(feedback.commands).toEqual({ A: false, C: false, B: false, D: true, Fader: true });
+    expect(channelFeedback(running, 500, true).commands).toEqual({ ...feedback.commands, Fader: false });
+    expect(channelFeedback(row({}, { ...motion, plcActive: false }), 500).lights.B).not.toBe("running");
+    expect(channelFeedback(running, 3200).lights.B).not.toBe("running");
+    expect(channelFeedback(running, 3200).commands.Fader).toBe(false);
+  });
+  it("keeps a verified stop retry and reserves amber for a fault", () => {
+    const state = row({}, { ...motion, status: "error", emergencyStopped: true }, false);
+    const feedback = channelFeedback(state, 500);
+    expect(feedback.commands).toEqual({ A: false, C: false, B: false, D: true, Fader: false });
+    expect(feedback.lights.B).toBe("warning");
+    expect(feedback.lights.D).toBe("available");
+    expect(channelFeedback(state, 3200).commands.D).toBe(false);
+    expect(channelFeedback({ ...state, mayStop: false }, 500).commands.D).toBe(false);
   });
   it("requires fresh pickup after changing cue, session or external setpoint", () => {
     const pickup = new Map();

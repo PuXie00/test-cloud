@@ -38,6 +38,21 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", {
 const key = (name: string) => button(`F1 ${name}`);
 
 describe("通道四键", () => {
+  it("硬件在线时按通道号提示对应的实体键，B 跟随当前动作变化", () => {
+    const props = { ...controls(), hardwareOnline: true };
+    const { rerender } = render(view(props));
+    expect(["上一条", "下一条", "准备", "停止"].map(name => key(name).title)).toEqual([
+      "A1 · 选中上一条动作", "C1 · 选中下一条动作", "B1 · 准备", "D1 · 停止本通道动作",
+    ]);
+    rerender(view({ ...props, slot: { ...slot, phase: "ready" } }));
+    expect(key("GO").title).toBe("B1 · GO");
+    rerender(view({ ...props, task }));
+    expect(key("继续").title).toBe("B1 · 继续");
+    rerender(view({ ...props, hardwareOnline: false }));
+    expect(key("准备").title).toBe("");
+    expect(key("上一条").title).toBe("选中上一条动作");
+  });
+
   it("上一条和下一条只浏览，在推子前；准备和停止在推子后", () => {
     const props = controls();
     const { rerender } = render(view(props));

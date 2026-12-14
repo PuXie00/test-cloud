@@ -3,7 +3,8 @@ import { targetWindow } from "@/app/display/target-window";
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
-import { ChannelTaskMenu, isChannelTaskMoving } from "./channel-task";
+import { ChannelTaskMenu } from "./channel-task";
+import { channelControls } from "./channel-controls";
 import "./channel-strip.css";
 import { cn } from "@/app/components/ui/utils";
 import { useConsoleMode } from "../../../hooks/use-console-mode";
@@ -15,7 +16,7 @@ import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajecto
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
-import { blocksChannelNavigation, canRerunExecCard, isExecCardInTransition } from "../../../hooks/exec-card-run-status";
+import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
 import { loopText } from "../exec-cards/exec-card";
 
 const LONG_PRESS_MS = 400;
@@ -81,23 +82,16 @@ export const FaderSlot = ({
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
   const tasks = channelTasks ?? (task ? [task] : []);
-  const movingTask = task && isChannelTaskMoving(task) ? task : tasks.find(isChannelTaskMoving);
+  const { buttons, action, movingTask, isRunning, otherTaskBlocks } = channelControls(slot, task, tasks, canRun);
   const otherTaskMoving = movingTask !== undefined && movingTask !== task;
-  const isRunning = Boolean(movingTask) || (!task && slot.phase === "running");
   const isReady = slot.phase === "ready";
   const busy = slot.isBusy;
-  const keepStop = task?.status === "stopped" || task?.status === "paused";
-  const resume = Boolean(keepStop && !isRunning && !isReady && !task?.emergencyStopped);
-  const fault = task?.emergencyStopped || task?.status === "error";
-  const otherTaskBlocks = tasks.some((card) => card !== task && blocksChannelNavigation(card));
+  const resume = action === "continue";
   const canSetRunOptions = canRun && slot.phase === "idle" && !busy && !task && !otherTaskBlocks;
-  const actionLabel = isRunning || isReady ? "GO" : resume ? "继续" : "准备";
-  const isBlocked = !canRun || Boolean(repairMessage) || busy || isRunning || fault || otherTaskBlocks || tasks.length > 1 ||
-    (resume && (!task || !canRerunExecCard(task) || !onContinue));
-  const canBrowse = canRun && !busy && !isRunning && !tasks.some(blocksChannelNavigation) && Boolean(onNavigate);
+  const actionLabel = action === "go" ? "GO" : resume ? "继续" : "准备";
+  const isBlocked = !buttons.B || Boolean(repairMessage) || (resume && !onContinue);
   const stopping = movingTask?.status === "stopping";
-  const canStop = Boolean(onStop && movingTask && !movingTask.emergencyStopped &&
-    (movingTask.status === "running" || movingTask.status === "paused"));
+  const canStop = buttons.D && !!onStop;
   const isRehearsal = mode === "rehearsal";
   const canDropSequence = isRehearsal && canAssign;
   const reasonId = `fader-slot-repair-${slot.index}`;
@@ -241,6 +235,9 @@ export const FaderSlot = ({
   const speed = task?.speedPercent ?? slot.speedPercent;
   const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
   const nextName = slot.nextSequence?.name;
+  const keyTitle = (key: keyof typeof buttons, label: string) => hardwareOnline
+    ? `${key}${slot.index + 1} · ${label}`
+    : label;
   return (
     <div {...groupProps} className="channel-strip" data-phase={phase} data-drop={dropOver || undefined}>
       <ChannelOptions
@@ -275,11 +272,11 @@ export const FaderSlot = ({
       </div>
       <div className="channel-strip-navigation">
         <button type="button" className="channel-main-key channel-browse-key" aria-label={`${slot.label} 上一条`}
-          title="选中上一条动作" disabled={!canBrowse || slot.queuePosition <= 0} onClick={() => onNavigate?.(-1)}>
+          title={keyTitle("A", "选中上一条动作")} disabled={!buttons.A || !onNavigate} onClick={() => onNavigate?.(-1)}>
           <ChevronLeft size={14} aria-hidden />上一条
         </button>
         <button type="button" className="channel-main-key channel-browse-key" aria-label={`${slot.label} 下一条`}
-          title="选中下一条动作" disabled={!canBrowse || slot.queuePosition + 1 >= slot.queueLength} onClick={() => onNavigate?.(1)}>
+          title={keyTitle("C", "选中下一条动作")} disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
           下一条<ChevronRight size={14} aria-hidden />
         </button>
       </div>
@@ -302,16 +299,17 @@ export const FaderSlot = ({
       </div>
       <div className="channel-strip-action">
         <button type="button" disabled={isBlocked} aria-busy={busy || undefined}
+          title={hardwareOnline ? keyTitle("B", actionLabel) : undefined}
           aria-label={`${slot.label} ${actionLabel}`} aria-describedby={notice ? reasonId : undefined}
           onClick={resume ? onContinue : onGo} className={cn("channel-main-key",
-            resume ? "bg-primary text-primary-foreground enabled:hover:bg-primary/90" :
-            isReady ? "bg-show text-background enabled:hover:bg-show/90" : "bg-primary/15 text-primary enabled:hover:bg-primary/25")}>
+            resume || isReady ? "bg-primary text-primary-foreground enabled:hover:bg-primary/90" :
+            "bg-primary/15 text-primary enabled:hover:bg-primary/25")}>
           {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : isReady || isRunning || resume ? <Play size={15} fill="currentColor" aria-hidden /> : <ArrowDownToLine size={16} aria-hidden />}
           {actionLabel}
         </button>
-        <button type="button" className={cn("channel-main-key", canStop || stopping ? "bg-warning text-warning-muted enabled:hover:bg-warning/90" : "bg-accent text-muted-foreground")}
+        <button type="button" className={cn("channel-main-key", canStop || stopping ? "bg-primary/15 text-primary enabled:hover:bg-primary/25" : "bg-accent text-muted-foreground")}
           aria-label={`${slot.label} ${stopping ? "停止中" : "停止"}`}
-          title={movingTask ? `停止 ${movingTask.name}` : "停止本通道动作"} disabled={!canStop} onClick={() => movingTask && onStop?.(movingTask.id)}>
+          title={keyTitle("D", movingTask ? `停止 ${movingTask.name}` : "停止本通道动作")} disabled={!canStop} onClick={() => movingTask && onStop?.(movingTask.id)}>
           <Square size={14} aria-hidden />{stopping ? "停止中" : "停止"}
         </button>
       </div>

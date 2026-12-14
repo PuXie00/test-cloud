@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
+import { panelLampColor, type PanelLampState } from './panel-lights'
 import { panelOverlaySelector, readPanelFocus, subscribePanelFocus } from './panel-focus'
 import { getPanelFieldCommand } from './panel-keypad'
 import { resolvePanelEditorCommand, subscribePanelEditorCommands } from './panel-editor-commands'
@@ -20,20 +21,15 @@ const fieldKeys = [...digits, 'Decimal', 'Backspace', 'Sign', 'Delete', 'Enter',
 const contextKeys = ['Couple', 'Reset', 'Enable', 'Focus', 'Copy', 'Paste', 'Delete', 'Escape', 'Check', 'Record']
 const functionKeys = [...new Set([...fieldKeys, ...contextKeys, 'Select', 'Info', 'Save',
   'PrevPage', 'NextPage', 'PrevChapter', 'NextChapter', 'Build', 'Program', 'Control', 'Show'])]
-const black: PanelLamp['rgb'] = [0, 0, 0]
-const ready: PanelLamp['rgb'] = [35, 105, 125]
-const selected: PanelLamp['rgb'] = [76, 214, 251]
-const pressed: PanelLamp['rgb'] = [205, 245, 255]
-const attention: PanelLamp['rgb'] = [255, 160, 35]
 const marker = 'button[data-panel-command]'
 const modalOrCommand = marker + ',' + panelOverlaySelector
 const hidden = '[hidden],[inert],[aria-hidden="true"],[role="tabpanel"][data-state="inactive"]'
 
-function lampColor(action: Command | undefined, held: boolean) {
-  if (action?.state === 'pending' || action?.state === 'warning') return attention
-  if (held && action?.run) return pressed
-  if (action?.state === 'active') return selected
-  return action?.run ? ready : black
+function lampState(action: Command | undefined, held: boolean): PanelLampState {
+  if (action?.state === 'pending' || action?.state === 'warning') return action.state
+  if (held && action?.run) return 'pressed'
+  if (action?.state === 'active') return 'active'
+  return action?.run ? 'available' : 'unavailable'
 }
 
 function visibleTargets(doc: Document | null) {
@@ -59,6 +55,11 @@ function buttonCommand(buttons: HTMLButtonElement[], doc: Document): Command | u
 export function usePanelFunctionKeys(windows: readonly Window[], context: Context) {
   const current = useRef(context)
   const refresh = useRef<() => void>(() => {})
+  const ownsGo = !!context.commands.Go
+  // 手动目标撤销时，先还原底色，再由通道的布局回调接管 GO。
+  useLayoutEffect(() => {
+    if (ownsGo) return () => panel.setLights([{ control: 'Go', rgb: panelLampColor('unavailable') }])
+  }, [ownsGo])
   useLayoutEffect(() => {
     current.current = context
     refresh.current()
@@ -67,6 +68,12 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
     const held = new Set<string>()
     let mounted = true
     let generation = 0
+    const pending = new Set<string>()
+    let pulse: ReturnType<typeof setInterval> | undefined
+    const drawPending = () => {
+      const rgb = panelLampColor('pending')
+      panel.setLights(Array.from(pending, control => ({ control, rgb })))
+    }
     const live = () => {
       const { available, calibrationOpen, status } = current.current
       const latest = panel.getStatus()
@@ -101,6 +108,7 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
         })
       }
       if (focus.hasModal && !(key === 'Info' && focus.onlySettingsOpen)) return
+      if (key === 'Go' && focus.activeElement?.closest('input, [data-panel-go-target]')) return
       // PanelEvents already owns the held modifier used by the selection tools.
       if (key === 'Select') return { run: () => {} }
       if (contextKeys.includes(key)) {
@@ -114,17 +122,37 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
       const focus = readPanelFocus(windows)
       if (!live() || !focus.document) held.clear()
       const targets = live() ? visibleTargets(focus.document) : []
-      const lamps = functionKeys.map((control): PanelLamp => {
-        const action = resolve(control, focus, targets)
-        return { control, rgb: lampColor(action, held.has(control)) }
-      })
+      const lamps: PanelLamp[] = []
+      const now = Date.now()
+      pending.clear()
+      const paint = (control: string, state: PanelLampState) => {
+        if (state === 'pending') pending.add(control)
+        lamps.push({ control, rgb: panelLampColor(state, now) })
+      }
+      const paintCommand = (control: string) => paint(control, lampState(resolve(control, focus, targets), held.has(control)))
+      functionKeys.forEach(paintCommand)
+      if (current.current.commands.Go) paintCommand('Go')
+      else held.delete('Go')
       const { status } = current.current
-      lamps.push({ control: 'KeyboardLock', rgb: status.state === 'online' && status.keyLocked ? attention : black },
-        { control: 'StopAll', rgb: status.state !== 'online' ? black : status.stopBlocked ? attention : ready })
+      const online = status.state === 'online'
+      paint('KeyboardLock', online && panel.isKeyLocked() ? 'active' : 'unavailable')
+      paint('StopAll', !online ? 'unavailable' : status.stopBlocked ? 'pending' : held.has('StopAll') ? 'pressed' : 'available')
       panel.setLights(lamps)
+      // 呼吸灯只刷新正在等待的键，避免定时遍历所有屏幕上的业务按钮。
+      if (pending.size && pulse === undefined) pulse = setInterval(drawPending, 100)
+      if (!pending.size && pulse !== undefined) {
+        clearInterval(pulse)
+        pulse = undefined
+      }
     }
     const keyDown = ({ detail }: CustomEvent<PanelInput>) => {
-      if (!functionKeys.includes(detail.control)) return
+      if (detail.control === 'StopAll') {
+        held.add(detail.control)
+        // 让总停止回调直接处理，不为按下反馈扫描各屏控件。
+        if (!panel.getStatus().stopBlocked) panel.setLights([{ control: 'StopAll', rgb: panelLampColor('pressed') }])
+        return
+      }
+      if (detail.control === 'Go' ? !current.current.commands.Go : !functionKeys.includes(detail.control)) return
       const focus = readPanelFocus(windows)
       const action = resolve(detail.control, focus, visibleTargets(focus.document))
       if (!action?.run || action.state === 'pending') return
@@ -172,6 +200,7 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
     draw()
     return () => {
       mounted = false
+      clearInterval(pulse)
       refresh.current = () => {}
       observer.disconnect()
       stopEditor()
@@ -183,7 +212,7 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
       panel.removeEventListener('keydown', keyDown)
       panel.removeEventListener('keyup', keyUp)
       panel.removeEventListener('contextchange', reset)
-      panel.setLights([...functionKeys, 'KeyboardLock', 'StopAll'].map(control => ({control, rgb: black})))
+      panel.setLights([...functionKeys, 'KeyboardLock', 'StopAll'].map(control => ({ control, rgb: panelLampColor('unavailable') })))
     }
   }, [windows])
 }

@@ -6,6 +6,7 @@ import { ConsolePanelControls } from '../src/app/panel/console-panel-controls'
 import type { PanelStatus } from '../shared/panel/types'
 import { KeySnapshots } from '../shared/panel/mapping'
 import { panel } from '../src/app/panel/panel-events'
+import { panelLampColor } from '../src/app/panel/panel-lights'
 
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
@@ -49,7 +50,7 @@ beforeEach(()=>{
   context.manual=true; context.permitted=true; context.switchUser=false; context.views=null; context.chapter='1'
   vi.spyOn(document,'hasFocus').mockReturnValue(true)
 })
-afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); document.body.replaceChildren()})
+afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren()})
 
 it('routes the hardware status button and Info key to calibration, including from another settings page', () => {
   context.permitted = false
@@ -97,16 +98,22 @@ it('lights the lock indicator while the physical key switch blocks ordinary cont
   context.status = { ...context.status, keyLocked: true }
   const view = render(<ConsolePanelControls {...props} />)
   expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
-    { control: 'KeyboardLock', rgb: [255, 160, 35] }, { control: 'Info', rgb: [0, 0, 0] },
+    { control: 'KeyboardLock', rgb: panelLampColor('active') }, { control: 'Info', rgb: panelLampColor('unavailable') },
   ]))
+  key('StopAll')
+  expect(props.onStop).toHaveBeenCalledOnce()
+  expect(lamp('StopAll')).toEqual(panelLampColor('pressed'))
+  release('StopAll')
+  expect(lamp('StopAll')).toEqual(panelLampColor('available'))
   context.status = { ...context.status, keyLocked: false }
   view.rerender(<ConsolePanelControls {...props} />)
   expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
-    { control: 'KeyboardLock', rgb: [0, 0, 0] }, { control: 'Info', rgb: [35, 105, 125] },
+    { control: 'KeyboardLock', rgb: panelLampColor('unavailable') }, { control: 'Info', rgb: panelLampColor('available') },
   ]))
 })
 
 it('follows the available action, held edge, telemetry and confirmation dialog with the same physical lamp', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(0)
   const run = vi.fn()
   const view = render(<>
     <ConsolePanelControls {...props} />
@@ -114,34 +121,37 @@ it('follows the available action, held edge, telemetry and confirmation dialog w
     <button data-panel-command="Couple" onClick={run}>耦合</button>
   </>)
   const button = screen.getByRole('button', { name: '耦合' })
-  expect(lamp('Couple')).toEqual([35,105,125])
+  expect(lamp('Couple')).toEqual(panelLampColor('available'))
   key('Couple')
   expect(run).toHaveBeenCalledOnce()
-  expect(lamp('Couple')).toEqual([205,245,255])
+  expect(lamp('Couple')).toEqual(panelLampColor('pressed'))
   release('Couple')
+  await act(async () => { button.dataset.panelState = 'warning' })
+  expect(lamp('Couple')).toEqual(panelLampColor('warning'))
   await act(async () => { button.dataset.panelState = 'active' })
-  expect(lamp('Couple')).toEqual([76,214,251])
+  expect(lamp('Couple')).toEqual(panelLampColor('active'))
   const dialog = document.createElement('div')
   dialog.setAttribute('role', 'alertdialog')
   dialog.dataset.panelPendingCommand = 'Couple'
   await act(async () => { document.body.append(dialog) })
-  expect(lamp('Couple')).toEqual([255,160,35])
-  expect(lamp('NextPage')).toEqual([0,0,0])
-  expect(lamp('Escape')).toEqual([35,105,125])
+  expect(lamp('Couple')).toEqual(panelLampColor('pending'))
+  expect(lamp('NextPage')).toEqual(panelLampColor('unavailable'))
+  expect(lamp('Escape')).toEqual(panelLampColor('available'))
   await act(async () => { dialog.dataset.panelEscapeDisabled = '' })
-  expect(lamp('Escape')).toEqual([0,0,0])
+  expect(lamp('Escape')).toEqual(panelLampColor('unavailable'))
   key('Couple')
   key('Go')
   expect(run).toHaveBeenCalledOnce()
   expect(context.go).not.toHaveBeenCalled()
   await act(async () => { dialog.remove(); button.setAttribute('disabled', '') })
-  expect(lamp('Couple')).toEqual([0,0,0])
+  expect(lamp('Couple')).toEqual(panelLampColor('unavailable'))
   key('Couple')
   expect(run).toHaveBeenCalledOnce()
   view.unmount()
 })
 
 it('blocks drive commands while waiting for a total stop and keeps the editing keys available', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(0)
   const enable = vi.fn()
   context.status.stopBlocked = true
   render(<><ConsolePanelControls {...props} saving />
@@ -150,9 +160,9 @@ it('blocks drive commands while waiting for a total stop and keeps the editing k
   expect(enable).not.toHaveBeenCalled()
   expect(props.onSave).not.toHaveBeenCalled()
   expect(props.onUndo).toHaveBeenCalledOnce()
-  expect(lamp('Enable')).toEqual([0,0,0])
-  expect(lamp('Save')).toEqual([255,160,35])
-  expect(lamp('StopAll')).toEqual([255,160,35])
+  expect(lamp('Enable')).toEqual(panelLampColor('unavailable'))
+  expect(lamp('Save')).toEqual(panelLampColor('pending'))
+  expect(lamp('StopAll')).toEqual(panelLampColor('pending'))
   expect(screen.getByRole('button', { name: /正在总停止/ })).toBeTruthy()
   key('StopAll')
   expect(props.onStop).toHaveBeenCalledOnce()
@@ -173,7 +183,7 @@ it('resolves identical drive buttons by the focused display and never guesses be
   })
   render(<ConsolePanelControls {...props} />)
   key('Enable')
-  expect(lamp('Enable')).toEqual([0,0,0])
+  expect(lamp('Enable')).toEqual(panelLampColor('unavailable'))
   buttons[1].hidden = true
   key('Enable')
   expect(buttons[0].onclick).not.toHaveBeenCalled()
@@ -217,14 +227,45 @@ it('routes manual GO only with a visible target and never alongside a selected p
   expect(context.go).toHaveBeenCalledTimes(1)
 })
 
+it('pulses only pending keys together and releases GO to the channel when manual control ends', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+  vi.setSystemTime(0)
+  let finish!: () => void
+  context.go.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  const view = render(<ConsolePanelControls {...props} saving />)
+  expect(lamp('Go')).toEqual(panelLampColor('active'))
+  key('Go')
+  release('Go')
+  expect(lamp('Go')).toEqual(panelLampColor('pending'))
+  expect(vi.getTimerCount()).toBe(1)
+  act(() => vi.advanceTimersByTime(400))
+  const pulse = panelLampColor('pending', 400)
+  expect(pulse).not.toEqual(panelLampColor('pending', 0))
+  expect(panel.setLights).toHaveBeenLastCalledWith([
+    { control: 'Save', rgb: pulse }, { control: 'Go', rgb: pulse },
+  ])
+  await act(async () => { finish() })
+  view.rerender(<ConsolePanelControls {...props} />)
+  expect(lamp('Go')).toEqual(panelLampColor('active'))
+  expect(vi.getTimerCount()).toBe(0)
+  context.manual = false
+  view.rerender(<ConsolePanelControls {...props} />)
+  expect(lamp('Go')).toEqual(panelLampColor('unavailable'))
+  vi.mocked(panel.setLights).mockClear()
+  key('Go')
+  key('Undo')
+  expect(lamp('Go')).toBeUndefined()
+  expect(context.go).toHaveBeenCalledOnce()
+})
+
 it('restores the prepared manual GO lamp when the settings dialog closes without a focus event', async () => {
   const settings = document.createElement('div')
   settings.setAttribute('role', 'dialog')
   document.body.append(settings)
   render(<ConsolePanelControls {...props} />)
-  expect(lamp('Go')).toEqual([0,0,0])
+  expect(lamp('Go')).toEqual(panelLampColor('unavailable'))
   await act(async () => { settings.remove() })
-  expect(lamp('Go')).toEqual([205,245,255])
+  expect(lamp('Go')).toEqual(panelLampColor('active'))
 })
 
 it('respects operator permissions and a login overlay, while keeping StopAll available', () => {
