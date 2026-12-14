@@ -2031,6 +2031,26 @@ describe("ExecArea start entry choices", () => {
     expect(preparedPlan()).toMatchObject({ targetFrameMs: 1000, nearest: true });
   });
 
+  it.each([
+    { nearest: true, choice: /^从头开始/ },
+    { nearest: true, choice: /^指定位置/ },
+    { nearest: false, choice: /^指定位置/ },
+    { nearest: false, choice: /^就近接入/ },
+  ])("弹窗改选 $choice 时沿用打开前的就近开关 $nearest 计算过渡", async ({ nearest, choice }) => {
+    forced();
+    documentRef.current!.motion.actionSequences[1]!.transitionDefaultsByObject = { 1: { speed: 4, acceleration: 8 } };
+    faderSlotsRef.current[1]!.runOptions.nearest = nearest;
+    at(0);
+    await openDialog();
+    fireEvent.click(screen.getByRole("radio", { name: choice }));
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
+    await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalledOnce());
+    const move = preparedPlan().members[0].axes[0];
+    if (nearest) expect(move).toMatchObject({ velocity: 4, acceleration: 8, deceleration: 8 });
+    else expect(move.velocity).toBeGreaterThan(4);
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
   it("starts from the beginning instead of the nearest frame when the operator picks it", async () => {
     at(50);
     await openDialog();
@@ -2309,6 +2329,7 @@ describe("ExecArea continue / reverse back", () => {
 
   it("asks before moving members that left the trajectory, then prepares from the runTime", async () => {
     forced();
+    documentRef.current!.motion.actionSequences[1]!.transitionDefaultsByObject = { 1: { speed: 4, acceleration: 8 } };
     armCard();
     snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
     render(withMode(<ExecArea />));
@@ -2321,7 +2342,10 @@ describe("ExecArea continue / reverse back", () => {
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
-    expect(readyArgs().startPlan).toMatchObject({ nearest: true, targetFrameMs: 2000, startMode: "nearest" });
+    expect(readyArgs().startPlan).toMatchObject({
+      nearest: true, targetFrameMs: 2000, startMode: "nearest",
+      members: [{ axes: [{ velocity: 4, acceleration: 8, deceleration: 8 }] }],
+    });
     expect(goSequenceMock.mock.calls[0]?.[0]).toMatchObject({ reverse: false, faderPercent: 80 });
   });
 

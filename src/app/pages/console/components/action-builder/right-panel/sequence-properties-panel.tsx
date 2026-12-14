@@ -35,6 +35,7 @@ import { PresetBlockFields, presetBlockTitle } from "./preset-block-panel";
 import { RepairBand } from "./repair-band";
 import { SegmentStatusBadge, segmentStatusOf } from "./segment-editor";
 import { SegmentPanel } from "./segment-panel";
+import { TransitionDefaultsFields } from "./transition-defaults-fields";
 import {
   lookupSequenceSelection,
   segmentEndpointBlockIds,
@@ -1039,12 +1040,14 @@ export const SequencePropertiesPanel = ({
   }
 
   const { block } = lookup;
+  const transitionDefaults = <TransitionDefaultsFields sequence={sequence} resolved={resolved} blockId={block.id} />;
 
   if (block.kind === "pose") {
     const poseBlock: PoseBlock = block;
     return (
       <PropertiesShell title="位姿" onDelete={() => onDeleteBlock(poseBlock.id)}>
         <PoseBlockFields block={poseBlock} resolved={resolved} onReplaceBlock={onReplaceBlock} />
+        {transitionDefaults}
       </PropertiesShell>
     );
   }
@@ -1095,6 +1098,7 @@ export const SequencePropertiesPanel = ({
         }
       >
         <SequenceRefFields block={block} onReplaceBlock={onReplaceBlock} />
+        {transitionDefaults}
       </PropertiesShell>
     );
   }
@@ -1116,6 +1120,7 @@ export const SequencePropertiesPanel = ({
           resolved={resolved}
           onReplaceBlock={onReplaceBlock}
         />
+        {transitionDefaults}
       </PropertiesShell>
     );
   }

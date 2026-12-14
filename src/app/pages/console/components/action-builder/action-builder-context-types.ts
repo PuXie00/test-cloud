@@ -5,7 +5,9 @@ import type {
   MotionSegmentSettings,
   PassSpeedMode,
   TimelineBlock,
+  TransitionDefaults,
 } from "@/app/project/action-sequence/types";
+import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { SequenceIssue } from "@/app/project/action-sequence/validate-sequence";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
@@ -170,6 +172,11 @@ export type ActionBuilderContextValue = {
   handlePreviewPoseAxisWrite: (write: PoseAxisWrite) => void;
   clearPosePreview: () => void;
   handleResizeDynamicPreset: (blockId: string, startMs: number, endMs: number) => boolean;
+  getTransitionDefaults: (
+    resolved: ResolvedActionSequence,
+    objectId: number,
+  ) => { defaults: TransitionDefaults; limits: TransitionDefaults } | null;
+  handleTransitionDefaultsChange: (objectId: number, value: TransitionDefaults | undefined) => boolean;
   handleUpdateSegmentSettings: (
     fromRef: string,
     toRef: string,

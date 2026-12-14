@@ -744,6 +744,22 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
   a.optionalString(sequence.note, `${path}.note`);
   a.boolean(sequence.trajectoryMode, `${path}.trajectoryMode`);
   a.optionalBoolean(sequence.loop, `${path}.loop`);
+  if (sequence.transitionDefaultsByObject !== undefined) {
+    const defaultsPath = `${path}.transitionDefaultsByObject`;
+    const defaults = a.record(sequence.transitionDefaultsByObject, defaultsPath);
+    for (const [key, value] of Object.entries(defaults)) {
+      const itemPath = keyedPath(defaultsPath, key);
+      const id = validateSetupEntityId(Number(key), itemPath, a);
+      if (String(id) !== key) a.fail(itemPath, "expected a numeric object id");
+      const settings = a.record(value, itemPath);
+      for (const field of ["speed", "acceleration"]) {
+        const fieldPath = `${itemPath}.${field}`;
+        if (a.finite(settings[field], fieldPath) <= 0) {
+          a.fail(fieldPath, "expected a positive finite number");
+        }
+      }
+    }
+  }
   if (sequence.initialPoses !== undefined) {
     a.fail(`${path}.initialPoses`, "legacy initialPoses are not accepted");
   }

@@ -12,7 +12,7 @@ import {
   type StartGateResult,
 } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
-import { defaultStartEntry, type StartEntryChoice } from "@/app/project/action-sequence/start-entry";
+import { defaultStartEntry } from "@/app/project/action-sequence/start-entry";
 import { hasUncoupledSequenceMember, sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { resolveMotionLaunchBlock } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
@@ -56,7 +56,7 @@ type EntryDialogState = {
   reverse: boolean;
   /** 继续 / 反向回：停下时的 runTime */
   referenceFrameMs?: number;
-  defaultChoice: StartEntryChoice;
+  nearest: boolean;
   /** 打开时冻结的设备位置，弹窗里的方案都按它算 */
   telemetryByObjectId: Map<number, HpyPose>;
   notice: string | null;
@@ -228,13 +228,14 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!authored) return null;
     return {
       intent: poseDialog.intent,
-      defaultChoice: poseDialog.defaultChoice,
+      defaultChoice: defaultStartEntry(poseDialog),
       notice: poseDialog.notice,
       input: {
         sequence: authored,
         objects: document.setup.controlledObjects,
         motors: document.setup.motors,
         telemetryByObjectId: poseDialog.telemetryByObjectId,
+        nearestEnabled: poseDialog.nearest,
         reverse: poseDialog.reverse,
         ...(poseDialog.referenceFrameMs !== undefined
           ? { referenceFrameMs: poseDialog.referenceFrameMs }
@@ -536,12 +537,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   };
 
   const openEntryDialog = (
-    state: Omit<EntryDialogState, "defaultChoice" | "telemetryByObjectId" | "notice">,
+    state: Omit<EntryDialogState, "nearest" | "telemetryByObjectId" | "notice">,
     options: StartGateOptions,
   ) =>
     setPoseDialog({
       ...state,
-      defaultChoice: defaultStartEntry(options),
+      nearest: options.nearest,
       telemetryByObjectId: new Map(telemetryByObjectId),
       notice: null,
     });

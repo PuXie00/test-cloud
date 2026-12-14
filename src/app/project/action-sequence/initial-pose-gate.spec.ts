@@ -160,6 +160,18 @@ describe("evaluateStartGate", () => {
     });
   });
 
+  it("就近已在正向或反向起点容差内时保留原有准备参数", () => {
+    const original = twoPoseSequence({ v1: 10, v2: 0, v3: 0 }, { v1: 400, v2: 0, v3: 0 }, true);
+    const configured = { ...original, transitionDefaultsByObject: { 1: { speed: 4, acceleration: 8 } } };
+    for (const reverse of [false, true]) {
+      const position = reverse ? 399.5 : 10.5;
+      const options = { nearest: true, reverse };
+      const before = gate(original, position, options);
+      expect(before.status).toBe("at-start");
+      expect(gate(configured, position, options)).toEqual(before);
+    }
+  });
+
   it("uses the last frame as the start when reversed", () => {
     expect(gate(sequence, 400, { reverse: true })).toMatchObject({
       status: "at-start",

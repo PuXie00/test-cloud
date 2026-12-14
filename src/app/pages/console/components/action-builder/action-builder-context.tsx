@@ -60,6 +60,11 @@ import {
 } from "@/app/project/action-sequence/sequence-ref";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import {
+  canSetTransitionDefaults,
+  transitionDefaultsFor,
+  withTransitionDefaults,
+} from "@/app/project/action-sequence/transition-defaults";
+import {
   nextNewSequenceName,
   nextShapeName,
   nextTransitionName,
@@ -73,6 +78,7 @@ import type {
   MotionSegmentSettings,
   PassSpeedMode,
   TimelineBlock,
+  TransitionDefaults,
 } from "@/app/project/action-sequence/types";
 import {
   actionSequencePathIsClosed,
@@ -1184,6 +1190,28 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       );
     },
     [applySequenceEdit, sequenceEditOptions, beginDragStep],
+  );
+
+  const getTransitionDefaults = useCallback(
+    (resolved: ResolvedActionSequence, objectId: number) => {
+      const object = setup?.controlledObjects.find((item) => item.id === objectId);
+      if (!setup || !object || !canSetTransitionDefaults(resolved, object)) return null;
+      return transitionDefaultsFor(object, setup.motors);
+    },
+    [setup],
+  );
+
+  const handleTransitionDefaultsChange = useCallback(
+    (objectId: number, value: TransitionDefaults | undefined) =>
+      updateSelectedSequence((current) => {
+        if (value) {
+          const rates = getTransitionDefaults(resolveActionSequence(current), objectId);
+          if (!rates || !(value.speed > 0 && value.speed <= rates.limits.speed &&
+            value.acceleration > 0 && value.acceleration <= rates.limits.acceleration)) return null;
+        }
+        return withTransitionDefaults(current, objectId, value);
+      }),
+    [getTransitionDefaults, updateSelectedSequence],
   );
 
   const handleUpdateSegmentSettings = useCallback(
@@ -2901,6 +2929,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handlePreviewPoseAxisWrite,
       clearPosePreview,
       handleResizeDynamicPreset,
+      getTransitionDefaults,
+      handleTransitionDefaultsChange,
       handleUpdateSegmentSettings,
       handleWriteSegmentProfiles,
       handleRetimeSegmentCurves,
@@ -3025,6 +3055,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handlePreviewPoseAxisWrite,
       clearPosePreview,
       handleResizeDynamicPreset,
+      getTransitionDefaults,
+      handleTransitionDefaultsChange,
       handleUpdateSegmentSettings,
       handleWriteSegmentProfiles,
       handleRetimeSegmentCurves,

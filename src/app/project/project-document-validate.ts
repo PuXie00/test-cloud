@@ -58,6 +58,9 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
   };
 
   for (const seq of doc.motion.actionSequences) {
+    for (const key of Object.keys(seq.transitionDefaultsByObject ?? {})) {
+      if (!objectById.has(Number(key))) pushUnknownSequenceObject(seq.id, key);
+    }
     for (const block of seq.blocks) {
       if (block.kind === "pose" || block.kind === "instruction") {
         if (!objectById.has(block.objectId)) {

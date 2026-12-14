@@ -276,6 +276,26 @@ describe("analyzeObjectDeletion / applyObjectDeletion", () => {
     expect(document.setup.controlledObjects.some((o) => o.id === OBJECT_A)).toBe(true);
   });
 
+  it("clears deleted object transition defaults even when its track was removed earlier", () => {
+    const document = cascadeDocument();
+    const defaultsA = { speed: 10, acceleration: 20 };
+    const defaultsB = { speed: 30, acceleration: 40 };
+    document.motion.actionSequences[0]!.transitionDefaultsByObject = { [OBJECT_A]: defaultsA };
+    document.motion.actionSequences[2]!.transitionDefaultsByObject = {
+      [OBJECT_A]: defaultsA,
+      [OBJECT_B]: defaultsB,
+    };
+    expect(analyzeObjectDeletion(document, [OBJECT_A], "state")).toMatchObject({
+      sequenceCount: 3, trackCount: 2, emptySequenceIds: [12],
+    });
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    const [onlyB, mixed] = next.motion.actionSequences;
+    expect(onlyB).not.toHaveProperty("transitionDefaultsByObject");
+    expect(mixed?.transitionDefaultsByObject).toEqual({ [OBJECT_B]: defaultsB });
+    expect(document.motion.actionSequences[0]!.transitionDefaultsByObject?.[OBJECT_A]).toEqual(defaultsA);
+    expect(validateProjectDocument(next).ok).toBe(true);
+  });
+
   it("dedupes ids and ignores missing ids for names and counts", () => {
     const document = cascadeDocument();
     const impact = analyzeObjectDeletion(
@@ -562,6 +582,14 @@ describe("validateProjectDocument reference consistency (deletion-related)", () 
     const result = validateProjectDocument(document);
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes("998"))).toBe(true);
+  });
+
+  it("reports unknown objects in sequence transition defaults", () => {
+    const document = cascadeDocument();
+    document.motion.actionSequences[0]!.transitionDefaultsByObject = {
+      998: { speed: 20, acceleration: 30 },
+    };
+    expect(validateProjectDocument(document).errors).toContain("sequence 11: unknown object 998");
   });
 
   it("reports unknown objects in authored sequence poses", () => {

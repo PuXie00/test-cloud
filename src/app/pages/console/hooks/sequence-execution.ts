@@ -529,6 +529,7 @@ export const sequenceReadyFingerprint = (sequence: ActionSequenceConfig): string
     trajectoryMode: sequence.trajectoryMode,
     blocks: sequence.blocks,
     segments: sequence.segments,
+    transitionDefaultsByObject: sequence.transitionDefaultsByObject,
   });
 
 export const sequenceExecutionContextFromDocument = (

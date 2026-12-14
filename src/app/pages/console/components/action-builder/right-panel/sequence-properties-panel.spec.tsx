@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 
 import type {
 
@@ -82,6 +83,8 @@ const { builderState } = vi.hoisted(() => ({
         | undefined,
 
       handleApplyPoseAxisWrite: vi.fn(),
+      getTransitionDefaults: vi.fn(),
+      handleTransitionDefaultsChange: vi.fn(),
       handleSelectionChange: vi.fn(),
       handleExplodePresets: vi.fn(),
       handleRelayoutPreset: vi.fn(),
@@ -190,7 +193,7 @@ const handlers = {
 
 
 
-const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}) => {
+const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}, unit: "mm" | "m" = "mm") => {
 
   const nextSequence = overrides.sequence ?? sequence;
 
@@ -210,7 +213,7 @@ const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}) => {
 
   return render(
 
-    <DisplayLengthUnitProvider initialUnit="mm">
+    <DisplayLengthUnitProvider initialUnit={unit}>
 
       <SequencePropertiesPanel {...props} />
 
@@ -256,6 +259,8 @@ afterEach(() => {
   builderState.current.getTimelineObject = () => undefined;
 
   builderState.current.handleApplyPoseAxisWrite.mockReset();
+  builderState.current.getTransitionDefaults.mockReset();
+  builderState.current.handleTransitionDefaultsChange.mockReset();
 
   builderState.current.sequenceIssues = [];
 
@@ -268,6 +273,73 @@ afterEach(() => {
 });
 
 
+
+describe("起始位姿的默认过渡", () => {
+  const rates = {
+    defaults: { speed: 50, acceleration: 25 },
+    limits: { speed: 100, acceleration: 80 },
+  };
+  const selection = { kind: "block", blockId: "pose" } as const;
+
+  it("延后开始的首个位姿显示搭建值，按显示单位换算，改速度保留加减速度", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue(rates);
+    renderPanel({ selection }, "m");
+    expect(screen.getByText("未设置")).toBeTruthy();
+    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("0.0500m/s");
+    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("0.0250m/s²");
+    expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "模型 7 应用搭建默认值" }));
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, rates.defaults);
+    stepUp("模型 7 默认过渡速度");
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, { speed: 50.1, acceleration: 25 });
+    expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
+  });
+
+  it("已经设置且搭建上限降低时显示有效值，重置只清本模型的自定义参数", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue(rates);
+    renderPanel({ selection, sequence: {
+      ...sequence, transitionDefaultsByObject: { 7: { speed: 300, acceleration: 90 } },
+    } });
+    expect(screen.getByText("已按上限")).toBeTruthy();
+    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("100.0mm/s");
+    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("80.0mm/s²");
+    stepUp("模型 7 默认过渡速度");
+    expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "模型 7 清除自定义过渡参数" }));
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, undefined);
+  });
+
+  it("不是首帧时不显示，默认值缺失时禁止写入", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue({ ...rates, defaults: { speed: 0, acceleration: 25 } });
+    const view = renderPanel({ selection: { kind: "block", blockId: "later" } });
+    expect(screen.queryByLabelText("默认过渡")).toBeNull();
+    view.unmount();
+    renderPanel({ selection });
+    const group = screen.getByRole("group", { name: "模型 7 默认过渡" });
+    expect(within(group).getByText("运动参数不完整")).toBeTruthy();
+    expect(within(group).queryByRole("button", { name: "增加" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "模型 7 应用搭建默认值" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each(["static", "dynamic", "ref"])("按模型分别编辑首帧源自 %s 的参数", (blockId) => {
+    const selected = blockId === "ref"
+      ? { ...sequence, id: 2, blocks: [buildSequenceRefBlock(sequence, { id: "ref", atMs: 500 })] }
+      : sequence;
+    const [a, b] = blockId === "dynamic" ? [10, 11] : [8, 9];
+    builderState.current.getTransitionDefaults.mockImplementation((_, id) => id === a || id === b ? rates : null);
+    renderPanel({
+      sequence: { ...selected, transitionDefaultsByObject: { [a]: { speed: 60, acceleration: 20 } } },
+      selection: { kind: "block", blockId },
+    });
+    expect(screen.getByText("自定义")).toBeTruthy();
+    expect(screen.getByText("未设置")).toBeTruthy();
+    expect(screen.queryByLabelText("模型 7 默认过渡速度")).toBeNull();
+    stepUp(`模型 ${a} 默认过渡加减速度`);
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(a, { speed: 60, acceleration: 20.1 });
+    stepUp(`模型 ${b} 默认过渡加减速度`);
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenLastCalledWith(b, { speed: 50, acceleration: 25.1 });
+  });
+});
 
 describe("SequencePropertiesPanel states", () => {
 

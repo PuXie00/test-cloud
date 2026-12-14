@@ -40,6 +40,10 @@ const objectKeyMatchesDeletedId = (key: string, deletedIds: Set<number>): boolea
   return Number.isInteger(numericKey) && deletedIds.has(numericKey);
 };
 
+const hasDeletedTransitionDefaults = (sequence: ActionSequenceConfig, deletedIds: Set<number>) =>
+  sequence.transitionDefaultsByObject !== undefined &&
+  Object.keys(sequence.transitionDefaultsByObject).some((key) => objectKeyMatchesDeletedId(key, deletedIds));
+
 const resolveDeletedIds = (
   document: ProjectDocument,
   objectIds: readonly number[],
@@ -100,7 +104,7 @@ export const analyzeObjectDeletion = (
   for (const sequence of document.motion.actionSequences) {
     const referenced = sequenceObjectIds(sequence);
     const removed = [...referenced].filter((objectId) => deletedIds.has(objectId));
-    if (removed.length === 0) continue;
+    if (removed.length === 0 && !hasDeletedTransitionDefaults(sequence, deletedIds)) continue;
     sequenceCount += 1;
     trackCount += removed.length;
     blockCount += sequence.blocks.filter((block) =>
@@ -331,11 +335,17 @@ export const applyObjectDeletion = (
   const droppedSequenceIds = new Set<number>();
   const actionSequences: ActionSequenceConfig[] = [];
   for (const sequence of document.motion.actionSequences) {
-    const next = stripSequenceObjects(sequence, deletedIds);
+    let next = stripSequenceObjects(sequence, deletedIds);
     if (sequenceIsEmpty(next) && next !== sequence) {
       droppedSequenceIds.add(sequence.id);
       sequencesChanged = true;
       continue;
+    }
+    if (hasDeletedTransitionDefaults(next, deletedIds)) {
+      const { transitionDefaultsByObject, ...rest } = next;
+      const remaining = { ...transitionDefaultsByObject };
+      for (const id of deletedIds) delete remaining[id];
+      next = Object.keys(remaining).length ? { ...rest, transitionDefaultsByObject: remaining } : rest;
     }
     if (next !== sequence) sequencesChanged = true;
     actionSequences.push(next);
