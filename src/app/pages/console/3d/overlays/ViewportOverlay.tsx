@@ -13,6 +13,7 @@ import {
 import { cn } from "@/app/components/ui/utils";
 import { useProject } from "@/app/project/use-project";
 import type { ToolMode, ViewportState } from "@/app/viz3d";
+import { isTransformToolMode } from "@/app/viz3d/tool-mode";
 import { useSetupEditState } from "../../hooks/axis-motion";
 import { pendingGoEntries } from "../../hooks/go-ready";
 import { useGoReady } from "../../hooks/go-ready-provider";
@@ -202,7 +203,7 @@ export const PreviewFrame = ({
   );
 };
 
-export const ViewportOverlay = () => {
+export const ViewportOverlay = ({ transformLockReason }: { transformLockReason: string | null }) => {
   const { currentProject } = useProject();
   const engine = useViz3DContext();
   const { activeNav } = useConsoleNav();
@@ -249,6 +250,8 @@ export const ViewportOverlay = () => {
                   type="button"
                   aria-label={label}
                   aria-pressed={mode === value}
+                  disabled={isTransformToolMode(value) && Boolean(transformLockReason)}
+                  title={isTransformToolMode(value) && transformLockReason ? transformLockReason : label}
                   onPointerDown={stopPointer}
                   onClick={() => handleMode(value)}
                   style={{
@@ -256,7 +259,7 @@ export const ViewportOverlay = () => {
                   }}
                   className={cn(
                     MODE_ICON_BTN,
-                    "text-foreground",
+                    "text-foreground disabled:opacity-40",
                   )}
                 >
                   <Icon aria-hidden />

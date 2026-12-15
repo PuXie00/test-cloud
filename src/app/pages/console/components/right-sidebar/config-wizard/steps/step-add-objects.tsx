@@ -2,6 +2,8 @@ import { Crosshair, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { cn } from "@/app/components/ui/utils";
+import { ReadOnlyScope, useReadOnlyScope } from "@/app/components/ics/read-only-scope";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { useViz3DContext } from "@/app/pages/console/3d/Viz3DProvider";
 import { DeleteImpactDialog } from "@/app/pages/console/components/right-sidebar/delete-impact-dialog";
 import { ProjectEditBoundary } from "@/app/pages/console/components/right-sidebar/project-edit-boundary";
@@ -36,6 +38,8 @@ type ObjectCardProps = {
 
 const ObjectCard = ({ object, selected, onSelect, onRemove }: ObjectCardProps) => {
   const engine = useViz3DContext();
+  const reason = useCoupledSetupLock().reasonFor([object.id]);
+  const readOnly = useReadOnlyScope() || !!reason;
 
   return (
     <div
@@ -67,20 +71,25 @@ const ObjectCard = ({ object, selected, onSelect, onRemove }: ObjectCardProps) =
         <button
           type="button"
           aria-label={`删除 ${object.name}`}
+          disabled={readOnly}
+          title={reason ?? undefined}
           onClick={onRemove}
-          className={cn(iconBtn, "hover:text-destructive")}
+          className={cn(iconBtn, "hover:text-destructive disabled:opacity-40")}
         >
           <X className="h-3.5 w-3.5" aria-hidden />
         </button>
       </div>
       {selected ? (
         <div className="rounded-b-md bg-muted p-3">
+          {reason && <p className="mb-2 text-body-sm text-muted-foreground">{reason}</p>}
           <ProjectEditBoundary
             key={object.id}
             ownerPrefix={`wizard:object:${object.id}`}
             label="修改受控物体"
           >
-            <WizardObjectFields object={object} />
+            <ReadOnlyScope readOnly={readOnly} keepMounted>
+              <WizardObjectFields object={object} />
+            </ReadOnlyScope>
           </ProjectEditBoundary>
         </div>
       ) : null}

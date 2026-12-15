@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { cn } from "@/app/components/ui/utils";
 import {
   axisIconStyle,
@@ -20,7 +21,8 @@ type SceneArrangeSectionProps = {
 /** 多选时的对齐和均布：图标画当前视图里的移动方向，文字写明含义，不靠悬停提示 */
 export const SceneArrangeSection = ({ selectedCount }: SceneArrangeSectionProps) => {
   const { alignSelection, distributeSelection } = useSceneBuildActions();
-  const canAlign = selectedCount >= 2;
+  const readOnly = useReadOnlyScope();
+  const canAlign = !readOnly && selectedCount >= 2;
   const canDistribute = selectedCount >= SCENE_DISTRIBUTE_MIN_COUNT;
   const directions = useAxisScreenDirections();
 
@@ -54,7 +56,7 @@ export const SceneArrangeSection = ({ selectedCount }: SceneArrangeSectionProps)
             </div>
             <button
               type="button"
-              disabled={!canDistribute}
+              disabled={readOnly || !canDistribute}
               aria-label={`沿 ${letter} ${name}均布`}
               className={btnClass}
               onClick={() => distributeSelection(axis)}

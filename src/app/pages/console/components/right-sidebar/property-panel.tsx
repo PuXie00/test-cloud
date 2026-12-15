@@ -2,6 +2,7 @@ import { Pencil, X } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
 import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { useSetupEditState } from "@/app/pages/console/hooks/axis-motion";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
@@ -119,10 +120,9 @@ const MotorEditor = ({ id }: { id: number }) => (
   <div data-guide="console-real-axis-properties"><MotorForm motorId={id} /></div>
 );
 
-const PropertyContent = () => {
+const PropertyContent = ({ readOnly }: { readOnly: boolean }) => {
   const { treeFocus, multiSelectedIds, multiSelectedMotorIds } = useSelection();
-  // 没有「编辑工程配置」或轴运动中属性只读；主控表单自己分范围（连接状态、PLC 复位不算编辑）
-  const { readOnly } = useSetupEditState();
+  // 主控表单自己分范围（连接状态、PLC 复位不算编辑）。
   const scoped = (node: React.ReactNode) => (
     <ReadOnlyScope readOnly={readOnly} keepMounted>
       {node}
@@ -179,7 +179,16 @@ export const PropertySection = ({ className }: PropertySectionProps) => {
     multiSelectedMotorIds,
   );
 
-  const { readOnly, reason: readOnlyReason } = useSetupEditState();
+  const setupEdit = useSetupEditState();
+  const { reasonFor } = useCoupledSetupLock();
+  // 按当前表单的选择优先级判断，批量编辑时任一成员耦合即锁住整批。
+  const coupledReason = multiSelectedMotorIds.length
+    ? reasonFor([], multiSelectedMotorIds)
+    : treeFocus?.kind === "master" ? null
+    : treeFocus?.kind === "motor" ? reasonFor([], [treeFocus.id])
+    : reasonFor(multiSelectedIds);
+  const readOnly = setupEdit.readOnly || coupledReason !== null;
+  const readOnlyReason = setupEdit.reason ?? coupledReason;
 
   const handleClose = () => {
     setTreeFocus(null);
@@ -222,10 +231,10 @@ export const PropertySection = ({ className }: PropertySectionProps) => {
             ownerPrefix={editBoundary.ownerPrefix}
             label={editBoundary.label}
           >
-            <PropertyContent />
+            <PropertyContent readOnly={readOnly} />
           </ProjectEditBoundary>
         ) : (
-          <PropertyContent />
+          <PropertyContent readOnly={readOnly} />
         )}
       </div>
     </section>

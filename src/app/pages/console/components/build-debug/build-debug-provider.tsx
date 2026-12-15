@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { toast } from "sonner";
 import { isCppAckFailed } from "@shared/csocket/ack";
 import { useControlledObjects } from "@/app/pages/console/hooks/use-controlled-objects";
+import { CoupledSetupLockProvider } from "../../hooks/coupled-setup-lock";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { isCoupledModelStatus, isIdleModelStatus } from "../monitor-grid/monitor-status";
 import { BuildDebugContext, type BuildDebugContextValue } from "./build-debug-context";
@@ -289,5 +290,11 @@ export const BuildDebugProvider = ({ children }: { children: ReactNode }) => {
     ],
   );
 
-  return <BuildDebugContext.Provider value={value}>{children}</BuildDebugContext.Provider>;
+  return (
+    <BuildDebugContext.Provider value={value}>
+      <CoupledSetupLockProvider objectIds={coupledObjectIds} motors={motors}>
+        {children}
+      </CoupledSetupLockProvider>
+    </BuildDebugContext.Provider>
+  );
 };

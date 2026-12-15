@@ -37,8 +37,8 @@ export function useViewportEditCommands({
   }, [canvasRef, copySelection, engine]);
   const deleteFromCanvas = useCallback(() => {
     if (engine.getMode() === "measure") engine.deleteSelectedMeasurement();
-    else requestDeleteSelection();
-  }, [engine, requestDeleteSelection]);
+    else if (canDelete && !readOnly) requestDeleteSelection();
+  }, [canDelete, engine, readOnly, requestDeleteSelection]);
   const [canFocus, setCanFocus] = useState(false);
   const [ruler, setRuler] = useState<"selected" | "none" | "inactive">("inactive");
   const [draggingRuler, setDraggingRuler] = useState(false);

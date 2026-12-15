@@ -9,6 +9,7 @@ import {
   planAutoBind,
 } from "@/app/pages/console/hooks/binding-utils";
 import { useConfirmedBinding } from "@/app/pages/console/hooks/use-confirmed-binding";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { useSelection } from "@/app/pages/console/hooks/use-selection";
 import { AxisMotorTreeSelect } from "../axis-motor-tree-select";
@@ -43,12 +44,14 @@ type StepBindAxesProps = {
 
 export const StepBindAxes = ({ onNavigate }: StepBindAxesProps) => {
   const { objects, plcs, motors } = useProjectStore();
+  const { objectIds, reasonFor } = useCoupledSetupLock();
   const { confirmBindAxis, confirmAutoBind, confirmDialog } = useConfirmedBinding();
   const { multiSelectedIds, select, setTreeFocus } = useSelection();
   const counts = getWizardCounts({ objects, plcs, motors });
   const bindable = objects.filter((object) => !controlTypeHasNoDriveAxes(object.controlType));
   const effectiveBindings = useMemo(() => listAxisBindingsFromMotors(motors), [motors]);
   const plan = useMemo(() => planAutoBind(objects, motors), [motors, objects]);
+  const blocked = reasonFor(plan.assignments.map(item => item.objectId));
   const unbound = counts.axes - counts.boundAxes;
 
   const handleAutoBind = async () => {
@@ -119,7 +122,8 @@ export const StepBindAxes = ({ onNavigate }: StepBindAxesProps) => {
             还有 {unbound} 个吊点未绑定，可以按顺序自动分配
             {plan.unplacedAxisCount > 0 ? `，其中 ${plan.unplacedAxisCount} 个暂无可用的驱动单元` : ""}
           </p>
-          <button type="button" className={wizardBtnPrimary} onClick={handleAutoBind}>
+          <button type="button" className={wizardBtnPrimary} onClick={handleAutoBind}
+            disabled={!!blocked} title={blocked ?? undefined}>
             自动绑定
           </button>
         </div>
@@ -151,6 +155,7 @@ export const StepBindAxes = ({ onNavigate }: StepBindAxesProps) => {
               )}
             >
               {object.name}
+              {objectIds.has(object.id) && <span className="ml-2 text-body-sm text-warning">已耦合 · 只读</span>}
               <span className="ml-2 font-normal text-muted-foreground">
                 {CONTROL_TYPE_DEFINITION_BY_ID[object.controlType].label} ·{" "}
                 {countBoundAxesOnObject(object, motors)}/{object.axes.length}

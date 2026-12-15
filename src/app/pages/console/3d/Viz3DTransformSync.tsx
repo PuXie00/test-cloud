@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { TransformEndPayload } from "@/app/viz3d";
 import { useProject } from "@/app/project/use-project";
+import { useCoupledSetupLock } from "../hooks/coupled-setup-lock";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useViz3DContext } from "./Viz3DProvider";
 import { persistTransformPayloads, persistTransformPayloadsBatch } from "./viz3d-transform-persist";
@@ -19,6 +20,9 @@ import {
 
 export const Viz3DTransformSync = () => {
   const engine = useViz3DContext();
+  const { objectIds } = useCoupledSetupLock();
+  const lockedIds = useRef(objectIds);
+  lockedIds.current = objectIds;
   const { updateObject, updateObjectsBatch, findObject } = useProjectStore();
   const {
     beginTrackedEdit,
@@ -52,7 +56,18 @@ export const Viz3DTransformSync = () => {
   }, [currentProject?.id, documentRevision.value, engine, cancelTrackedEdit]);
 
   useEffect(() => {
-    const handleTransformStart = () => {
+    const handleTransformCancel = () => {
+      if (sessionRef.current.status === "owned") {
+        cancelTrackedEdit(TRANSFORM_EDIT_OWNER);
+      }
+      sessionRef.current = onTransformDragSettled();
+    };
+    const isLocked = (id: string) => lockedIds.current.has(Number(id));
+    const handleTransformStart = ({ id }: { id: string }) => {
+      if (isLocked(id) || engine.getSelection().some(isLocked)) {
+        engine.abortTransformDrag();
+        return;
+      }
       const session = onTransformDragStart(
         beginTrackedEdit(TRANSFORM_EDIT_OWNER, TRANSFORM_EDIT_LABEL),
         epochRef.current,
@@ -64,6 +79,7 @@ export const Viz3DTransformSync = () => {
     };
 
     const handleTransformEnd = (payload: TransformEndPayload) => {
+      if (isLocked(payload.id)) return handleTransformCancel();
       const session = sessionRef.current;
       const canCommitHistory = shouldPersistTransformDragEnd(session, epochRef.current);
       persistTransformPayloads(updateObject, [payload], (id) => findObject(id)?.controlType);
@@ -76,19 +92,13 @@ export const Viz3DTransformSync = () => {
     };
 
     const handleTransformEndBatch = (payloads: TransformEndPayload[]) => {
+      if (payloads.some(({ id }) => isLocked(id))) return handleTransformCancel();
       const session = sessionRef.current;
       const canCommitHistory = shouldPersistTransformDragEnd(session, epochRef.current);
       persistTransformPayloadsBatch(updateObjectsBatch, payloads, (id) => findObject(id)?.controlType);
       if (canCommitHistory) {
         commitTrackedEdit(TRANSFORM_EDIT_OWNER);
       } else if (session.status === "owned") {
-        cancelTrackedEdit(TRANSFORM_EDIT_OWNER);
-      }
-      sessionRef.current = onTransformDragSettled();
-    };
-
-    const handleTransformCancel = () => {
-      if (sessionRef.current.status === "owned") {
         cancelTrackedEdit(TRANSFORM_EDIT_OWNER);
       }
       sessionRef.current = onTransformDragSettled();

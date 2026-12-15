@@ -1,5 +1,7 @@
 import { ChevronDown, ChevronRight, Link2, Link2Off } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import {
   Popover,
   PopoverContent,
@@ -44,6 +46,11 @@ export const AxisMotorTreeSelect = ({
   onChange,
 }: AxisMotorTreeSelectProps) => {
   const [open, setOpen] = useState(false);
+  const reason = useCoupledSetupLock().reasonFor([objectId], value == null ? [] : [value]);
+  const readOnly = useReadOnlyScope() || !!reason;
+  useEffect(() => {
+    if (readOnly) setOpen(false);
+  }, [readOnly]);
   const tree = useMemo(
     () =>
       buildAxisMotorTree({
@@ -89,17 +96,19 @@ export const AxisMotorTreeSelect = ({
   };
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover open={open && !readOnly} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
           aria-label={ariaLabel ?? "选择驱动电机"}
+          disabled={readOnly}
+          title={reason ?? undefined}
           className={cn(
             "inline-flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1.5 text-left",
             size === "md"
               ? "min-h-9 text-body-sm [@media(pointer:coarse)]:min-h-11"
               : "min-h-7 text-[10px]",
-            "hover:bg-accent",
+            "hover:bg-accent disabled:opacity-60",
           )}
         >
           {pendingUnbind ? (

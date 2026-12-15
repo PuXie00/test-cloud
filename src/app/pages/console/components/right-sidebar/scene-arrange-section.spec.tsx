@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SceneArrangeSection } from "./scene-arrange-section";
+import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 
 const align = vi.fn();
 const distribute = vi.fn();
@@ -51,6 +52,16 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("对齐与均布", () => {
+  it("批量属性只读时不触发引擎的对齐或均布", () => {
+    render(<ReadOnlyScope readOnly><SceneArrangeSection selectedCount={3} /></ReadOnlyScope>);
+    for (const button of screen.getAllByRole<HTMLButtonElement>("button")) {
+      expect(button.disabled).toBe(true);
+      fireEvent.click(button);
+    }
+    expect(align).not.toHaveBeenCalled();
+    expect(distribute).not.toHaveBeenCalled();
+  });
+
   it("每个方向都写明含义，X、Z 的边缘叫最小 / 最大，不叫会随视角变的向左向右", () => {
     render(<SceneArrangeSection selectedCount={3} />);
 

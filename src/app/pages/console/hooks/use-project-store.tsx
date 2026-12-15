@@ -454,7 +454,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
           }
           return {
             ...document,
-            setup: persistSetupFromWizard(next, document.setup),
+            setup: persistSetupFromWizard(next, document.setup, baseline),
           };
         },
         "setup",
@@ -540,7 +540,9 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     if (!isTrackedEditActive && wasTrackedEditActiveRef.current) {
       const start = motorsAtTrackedEditStartRef.current;
       motorsAtTrackedEditStartRef.current = null;
-      if (documentRevisionRef.current.origin !== "history" && start) {
+      const { origin } = documentRevisionRef.current;
+      const committed = origin !== "history" && origin !== "coupled-rollback";
+      if (committed && start) {
         const startById = new Map(start.map((motor) => [motor.id, motor]));
         const changed = setupRef.current.motors.filter((motor) => {
           const before = startById.get(motor.id);
@@ -556,7 +558,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       const modelStart = modelsAtTrackedEditStartRef.current;
       modelsAtTrackedEditStartRef.current = null;
-      if (modelStart && documentRevisionRef.current.origin !== "history") {
+      if (committed && modelStart) {
         syncModels(
           modelStart,
           {
@@ -741,13 +743,13 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
   const mountObjects = useCallback(
     (objectIds: readonly number[], parentId: number | null): boolean => {
       let changed = false;
-      patchSetup(parentId == null ? "解除挂载" : "挂载物体", (prev) => {
+      const result = patchSetup(parentId == null ? "解除挂载" : "挂载物体", (prev) => {
         const objects = applyObjectMount(prev.objects, objectIds, parentId);
         if (objects === prev.objects) return prev;
         changed = true;
         return { ...prev, objects: [...objects] };
       });
-      return changed;
+      return result.ok && changed;
     },
     [patchSetup],
   );

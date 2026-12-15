@@ -24,6 +24,7 @@ import { mToMm } from "@/app/project/length-units";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useConfirmedBinding } from "../hooks/use-confirmed-binding";
 import { useSetupEditState } from "../hooks/axis-motion";
+import { useCoupledSetupLock } from "../hooks/coupled-setup-lock";
 import { collectUsedSetupEntityIds, SETUP_ENTITY_ID_MAX, toSetupEntityIdSource } from "../hooks/setup-entity-id";
 import { useProjectStore } from "../hooks/use-project-store";
 import { hasAdditiveSelectionModifier } from "../hooks/selection-range";
@@ -129,7 +130,9 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const setupEditState = useSetupEditState();
   const { confirmBindMotorsFromAxis, confirmDialog: axisTypeConfirmDialog } =
     useConfirmedBinding();
-  const { replaceSelection, setTreeFocus, clearSelection } = useSelection();
+  const { replaceSelection, setTreeFocus, clearSelection, multiSelectedIds } = useSelection();
+  const { reasonFor } = useCoupledSetupLock();
+  const selectionLockReason = setupEditState.reason ?? reasonFor(multiSelectedIds);
   const { isTriple } = useConsoleDisplays();
   const inspection = useBuildInspection();
   const buildMode = activeNav === "devices";
@@ -154,7 +157,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     requestDeleteSelection,
     canCopy,
     canPaste,
-    canDelete,
+    canDelete: hasDeleteTarget,
     deleteImpact,
     deleteOpen,
     setDeleteOpen,
@@ -163,6 +166,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   } = useSceneObjectEditActions({
     getPasteAnchorXZ: () => lastContextMenuPickMmRef.current,
   });
+  const canDelete = hasDeleteTarget && !selectionLockReason;
+  const deleteLockReason = deleteImpact && (setupEditState.reason ?? reasonFor(deleteImpact.objectIds));
   const [boxRect, setBoxRect] = useState<ScreenRect | null>(null);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextMenuPoint, setContextMenuPoint] = useState({ x: 0, y: 0 });
@@ -670,6 +675,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
 
   const bindDroppedMotors = useCallback(
     async (objectId: number, axisKey: string, motorIds: readonly number[]) => {
+      const reason = reasonFor([objectId], motorIds);
+      if (reason) {
+        toast.warning(reason);
+        return;
+      }
       const outcome = await confirmBindMotorsFromAxis(objectId, axisKey, motorIds);
       if (outcome === "cancelled") return;
       if (outcome === "rejected") {
@@ -682,7 +692,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         setTreeFocus({ kind: "motor", id: focusMotorId });
       }
     },
-    [clearSelection, confirmBindMotorsFromAxis, setTreeFocus],
+    [clearSelection, confirmBindMotorsFromAxis, reasonFor, setTreeFocus],
   );
 
   const dropMotors = useCallback((offsetX: number, offsetY: number, motorIds: readonly number[]) => {
@@ -847,8 +857,9 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
               requestModelArray={requestArray}
               canArray={Boolean(currentProject?.document) && !setupEditState.readOnly}
               canCopy={canCopy}
-              canPaste={canPaste}
+              canPaste={canPaste && !setupEditState.readOnly}
               canDelete={canDelete}
+              selectionLockReason={selectionLockReason}
               contextObjectId={contextMenuObjectId}
             />
           </DropdownMenu>
@@ -856,8 +867,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
             objectImpact={deleteImpact}
             open={deleteOpen}
             onOpenChange={setDeleteOpen}
-            onConfirm={confirmDelete}
-            error={deleteError}
+            onConfirm={deleteLockReason ? () => false : confirmDelete}
+            error={deleteLockReason ?? deleteError}
           />
           <ModelArrayDialog prompt={activeArrayPrompt} onClose={closeArray} onGenerate={generateArray} />
         </>
@@ -874,7 +885,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       ) : null}
       <BoxSelectOverlay rect={boxRect} />
       <MotorTelemetryOverlay inspection={isTriple && buildMode ? inspection : undefined} />
-      <ViewportOverlay />
+      <ViewportOverlay transformLockReason={selectionLockReason} />
       <GoReadyOverlay />
     </div>
   );

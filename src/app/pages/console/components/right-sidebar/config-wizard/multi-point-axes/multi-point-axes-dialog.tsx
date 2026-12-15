@@ -2,6 +2,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Plus, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ReadOnlyScope, useReadOnlyScope } from "@/app/components/ics/read-only-scope";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -113,6 +115,8 @@ export const MultiPointAxesDialog = ({
   onOpenChange,
   onApply,
 }: MultiPointAxesDialogProps) => {
+  const reason = useCoupledSetupLock().reasonFor([object.id]);
+  const readOnly = useReadOnlyScope() || !!reason;
   const [initialDraft, setInitialDraft] = useState<MultiPointAxesDraft>(emptyDraft);
   const [draft, setDraft] = useState<MultiPointAxesDraft>(emptyDraft);
   const [selectedAxisKey, setSelectedAxisKey] = useState<string | null>(null);
@@ -227,7 +231,7 @@ export const MultiPointAxesDialog = ({
     }
     return keys;
   }, [draft.axes, object.id, motors]);
-  const canApply = issues.length === 0;
+  const canApply = !readOnly && issues.length === 0;
 
   const handleRequestClose = () => {
     if (dirty) {
@@ -412,7 +416,9 @@ export const MultiPointAxesDialog = ({
               配置吊点位置、布局与绑定
             </DialogDescription>
 
-            <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
+            {reason && <p className="px-4 py-1 text-body-sm text-muted-foreground">{reason}</p>}
+            <ReadOnlyScope readOnly={readOnly} keepMounted
+              className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
               <div className="min-h-0 bg-canvas p-3">
                 <MultiPointAxesCanvas
                   object={object}
@@ -422,7 +428,7 @@ export const MultiPointAxesDialog = ({
                   selectedAxisKey={selectedAxisKey}
                   boundAxisKeys={boundAxisKeys}
                   invalidAxisKeys={invalidAxisKeys}
-                  mountsEditable={isCustomLayout}
+                  mountsEditable={!readOnly && isCustomLayout}
                   layoutCircleRadiusMm={layoutCircleRadiusMm}
                   totalChordErrorMm={totalChordErrorMm}
                   backgroundImage={topViewBackground}
@@ -715,7 +721,7 @@ export const MultiPointAxesDialog = ({
                   </div>
                 </div>
               </div>
-            </div>
+            </ReadOnlyScope>
 
             <div className="flex h-12 shrink-0 flex-row-reverse items-center gap-2 bg-muted px-4">
               <Button
@@ -753,7 +759,7 @@ export const MultiPointAxesDialog = ({
       </AlertDialog>
 
       <AlertDialog
-        open={pendingBoundRemovalKey !== null}
+        open={!readOnly && pendingBoundRemovalKey !== null}
         onOpenChange={(next) => !next && setPendingBoundRemovalKey(null)}
       >
         <AlertDialogContent

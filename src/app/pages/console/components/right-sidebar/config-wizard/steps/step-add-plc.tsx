@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { cn } from "@/app/components/ui/utils";
 import type { PlcOnline } from "@/app/pages/console/hooks/plc-online";
 import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { useMasterScan } from "@/app/pages/console/hooks/use-master-scan";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
@@ -65,6 +66,9 @@ type StepAddPlcProps = {
 
 export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
   const { objects, plcs, motors, removePlc } = useProjectStore();
+  const { motorIds } = useCoupledSetupLock();
+  const protectsMotor = (id: number) =>
+    motors.some(motor => motor.plcId === id && motorIds.has(motor.id));
   const { getPlcOnline } = usePlcRuntime();
   const masterScan = useMasterScan();
   const { treeFocus, clearSelection, setTreeFocus } = useSelection();
@@ -81,6 +85,10 @@ export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
   };
 
   const removePlcNow = (id: number) => {
+    if (protectsMotor(id)) {
+      toast.warning("该主控下有已耦合物体的电机，请先解耦");
+      return;
+    }
     const label = formatPlcDisplayName(plcs, id);
     removePlc(id);
     toast.warning(`已删除: ${label}`);
@@ -132,6 +140,7 @@ export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
             {plcs.map((plc) => {
               const status = onlineStatus(getPlcOnline(plc.id));
               const plcMotors = motors.filter((motor) => motor.plcId === plc.id);
+                const protectedPlc = plcMotors.some(motor => motorIds.has(motor.id));
               const portCount = (busNo: 0 | 1) =>
                 plcMotors.filter((motor) => motor.busNo === busNo).length;
               const selected = selectedId === plc.id;
@@ -164,6 +173,8 @@ export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
                     <button
                       type="button"
                       aria-label={`删除 ${formatPlcDisplayName(plcs, plc)}`}
+                      disabled={protectedPlc}
+                      title={protectedPlc ? "该主控下有已耦合物体的电机，请先解耦" : undefined}
                       onClick={() => handleRemove(plc.id)}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-destructive [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
                     >

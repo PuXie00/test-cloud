@@ -19,14 +19,29 @@ function fixture() {
   };
   const actions = { copySelection: vi.fn(), pasteClipboard: vi.fn(), requestDeleteSelection: vi.fn(),
     canCopy: true, canPaste: true, canDelete: true };
-  const View = ({ readOnly = false }) => {
+  const View = ({ readOnly = false, canDelete = true }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const pointerRef = useRef({ x: 120, y: 30 });
-    useViewportEditCommands({ ...actions, engine, canvasRef, pointerRef, buildMode: true, readOnly });
-    return <canvas ref={canvasRef} data-panel-edit-scope tabIndex={0} />;
+    const { deleteFromCanvas } = useViewportEditCommands({
+      ...actions, engine, canvasRef, pointerRef, buildMode: true, readOnly, canDelete,
+    });
+    return <canvas ref={canvasRef} data-panel-edit-scope tabIndex={0} onKeyDown={deleteFromCanvas} />;
   };
   return { engine, actions, View };
 }
+
+it("锁定选区时拦截键盘和面板删除，切换选区后恢复", () => {
+  const { actions, View } = fixture();
+  const { container, rerender } = render(<View canDelete={false} />);
+  const canvas = container.querySelector("canvas")!;
+  canvas.focus();
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+  expect(resolvePanelEditorCommand("Delete", document)).toBeUndefined();
+  expect(actions.requestDeleteSelection).not.toHaveBeenCalled();
+  rerender(<View />);
+  canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+  expect(actions.requestDeleteSelection).toHaveBeenCalledOnce();
+});
 
 it("focuses the selected objects in the pointer's cell and confines model edits to the focused canvas", () => {
   const { engine, actions, View } = fixture();

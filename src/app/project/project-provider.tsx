@@ -25,6 +25,7 @@ import { AuthContext } from "@/app/auth/auth-provider";
 import { applyDocumentUpdate } from "./project-document-update";
 import type { ManualJogSettings, ProjectDocument } from "./project-document-types";
 import { normalizeManualJog } from "./manual-jog";
+import { changesCoupledSetup, COUPLED_SETUP_REASON } from "./coupled-setup-lock";
 import { runningSequenceEditBlock } from "./running-sequence-lock";
 import { validateProjectDocument } from "./project-document-validate";
 import {
@@ -61,6 +62,8 @@ export type DocumentMutationOrigin =
   | "program"
   | "project-command"
   | "history"
+  /** 预览期间物体进入耦合，恢复本地编辑前的值，不下发预览参数。 */
+  | "coupled-rollback"
   | "version-restore"
   /** 本地 AI 经 HTTP 写入（动作序列）；动作 / 节目编辑器按外部改动重新载入 */
   | "ai"
@@ -166,6 +169,8 @@ type ProjectContextValue = {
   markDocumentSaved: () => void;
   /** 轴运动中等暂时不许改搭建（跟踪修改、拖拽事务、撤销重做），null 表示不锁 */
   setSetupEditLock: (reason: string | null) => void;
+  /** 仅保护已耦合的物体及其所属电机，不锁其他搭建项。 */
+  setCoupledObjectIds: (ids: ReadonlySet<number>) => void;
   /** 正在运行的动作（Info|act，actionId 即序列 id）：动作编辑和 AI 不能改动或删掉这些序列 */
   setRunningSequenceIds: (ids: ReadonlySet<number>) => void;
   searchQuery: string;
@@ -270,6 +275,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     Extract<DocumentMutationOrigin, "setup" | "project-command">
   >("setup");
   const setupLockRef = useRef<string | null>(null);
+  const coupledObjectIdsRef = useRef<ReadonlySet<number>>(new Set());
+  const coupledRollbackOwnerRef = useRef<string | null>(null);
   const runningSequenceIdsRef = useRef<ReadonlySet<number>>(new Set());
   const diskRevisionRef = useRef<string | null>(null);
   const draftBridgeRef = useRef<DraftRecoveryBridge | null>(null);
@@ -409,6 +416,21 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     },
     [],
   );
+
+  const setCoupledObjectIds = useCallback((ids: ReadonlySet<number>) => {
+    coupledObjectIdsRef.current = ids;
+    const active = historyRef.current.activeTransaction;
+    const document = currentProjectRef.current?.document;
+    if (!active || !document || !changesCoupledSetup(active.before.snapshot.setup, document.setup, ids)) return;
+    // 控件变只读后可能不再触发提交事件，需要立即撤回本次预览，不能遗留活动事务。
+    coupledRollbackOwnerRef.current = active.owner;
+    historyRef.current = { ...historyRef.current, activeTransaction: null };
+    activeTransactionOriginRef.current = "setup";
+    setHistory(historyRef.current);
+    const restored = restoreProjectConfiguration(document, active.before.snapshot);
+    replaceCurrentDocument(restored, "coupled-rollback", active.before, false);
+    notifyEditLock(COUPLED_SETUP_REASON);
+  }, [replaceCurrentDocument]);
 
   const resetSessionHistory = useCallback(
     (document: ProjectDocument, saved: boolean) => {
@@ -1028,7 +1050,10 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       }
 
       const active = historyRef.current.activeTransaction;
-      const setupLock = setupLockRef.current;
+      const setupLock = setupLockRef.current ?? (
+        changesCoupledSetup(current.document.setup, nextDoc.setup, coupledObjectIdsRef.current)
+          ? COUPLED_SETUP_REASON : null
+      );
       if (active) {
         if (origin === "project-command") {
           return failUpdate("活动事务进行中，无法执行 project-command");
@@ -1092,6 +1117,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       notifyEditLock(setupLock);
       return false;
     }
+    coupledRollbackOwnerRef.current = null;
     activeTransactionOriginRef.current = "setup";
     const nextHistory: ProjectHistoryState = {
       ...historyRef.current,
@@ -1110,6 +1136,10 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     (owner: string): ProjectUpdateResult => {
       const active = historyRef.current.activeTransaction;
       if (!active) {
+        if (coupledRollbackOwnerRef.current === owner) {
+          coupledRollbackOwnerRef.current = null;
+          return failUpdate(COUPLED_SETUP_REASON);
+        }
         return failUpdate("没有活动的编辑事务");
       }
       if (active.owner !== owner) {
@@ -1141,7 +1171,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       }
 
       // 拖拽途中被锁（如轴开始运动）也按校验失败撤回这次修改
-      const setupLock = setupLockRef.current;
+      const coupled = changesCoupledSetup(active.before.snapshot.setup, presentSnapshot.setup, coupledObjectIdsRef.current);
+      const setupLock = setupLockRef.current ?? (coupled ? COUPLED_SETUP_REASON : null);
       const validation = validateProjectDocument(current.document);
       const rejection = setupLock
         ? notifyEditLock(setupLock)
@@ -1159,7 +1190,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         };
         activeTransactionOriginRef.current = "setup";
         setHistory(historyRef.current);
-        replaceCurrentDocument(restored, "history", active.before, false);
+        replaceCurrentDocument(restored, coupled ? "coupled-rollback" : "history", active.before, false);
         return failUpdate(rejection);
       }
 
@@ -1241,6 +1272,9 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     if (!transition) {
       return { ok: true, changed: false };
     }
+    if (changesCoupledSetup(current.document.setup, transition.current.snapshot.setup, coupledObjectIdsRef.current)) {
+      return failHistory(notifyEditLock(COUPLED_SETUP_REASON));
+    }
     const restored = restoreProjectConfiguration(
       current.document,
       transition.current.snapshot,
@@ -1273,6 +1307,9 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     );
     if (!transition) {
       return { ok: true, changed: false };
+    }
+    if (changesCoupledSetup(current.document.setup, transition.current.snapshot.setup, coupledObjectIdsRef.current)) {
+      return failHistory(notifyEditLock(COUPLED_SETUP_REASON));
     }
     const restored = restoreProjectConfiguration(
       current.document,
@@ -1312,6 +1349,9 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         // 主机按先后应用备机的修改：和本机操作一样受锁和校验约束，不行就退回（不在本机弹提示）
         if (nextDoc.setup !== current.document.setup && setupLockRef.current) {
           return failUpdate(setupLockRef.current);
+        }
+        if (changesCoupledSetup(current.document.setup, nextDoc.setup, coupledObjectIdsRef.current)) {
+          return failUpdate(COUPLED_SETUP_REASON);
         }
         const runningBlock = runningSequenceEditBlock(
           current.document.motion.actionSequences,
@@ -1526,6 +1566,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       getCurrentDocument,
       markDocumentSaved,
       setSetupEditLock,
+      setCoupledObjectIds,
       setRunningSequenceIds,
       searchQuery,
       setSearchQuery,
@@ -1580,6 +1621,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       getCurrentDocument,
       markDocumentSaved,
       setSetupEditLock,
+      setCoupledObjectIds,
       setRunningSequenceIds,
       searchQuery,
       filteredProjects,

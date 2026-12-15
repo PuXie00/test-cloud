@@ -11,6 +11,7 @@ import {
 } from "@/app/pages/console/hooks/plc-online";
 import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import type { Motor } from "../config-wizard/config-wizard-types";
 
 type MotorReconciliationPanelProps = {
@@ -29,6 +30,7 @@ export const MotorReconciliationPanel = ({
 }: MotorReconciliationPanelProps) => {
   const { findPlc, getPlcMotors, addMotorsFromScannedAxes, removeMotors } = useProjectStore();
   const { getPlcOnline } = usePlcRuntime();
+  const { motorIds: lockedMotors, reasonFor } = useCoupledSetupLock();
   const plc = findPlc(plcId);
   const online = getPlcOnline(plcId);
   const configuredMotors = getPlcMotors(plcId);
@@ -45,6 +47,7 @@ export const MotorReconciliationPanel = ({
   const offlineMotors = byStatus("offline");
   const discovered = online.discovered;
   const adoptAxes = discovered.filter((axis) => adoptKeys.has(axisKey(axis)));
+  const removeLock = reasonFor([], [...removeIds]);
 
   // 电机按口内顺序对实轴：勾一根就把同口前面的也勾上，取消一根就把同口后面的也取消
   const toggleAdopt = (axis: RealAxis) => {
@@ -70,6 +73,7 @@ export const MotorReconciliationPanel = ({
   };
 
   const handleApply = () => {
+    if (removeLock) return;
     if (adoptAxes.length > 0) addMotorsFromScannedAxes(plcId, toScannedAxes(adoptAxes));
     if (removeIds.size > 0) removeMotors([...removeIds]);
     setAdoptKeys(new Set());
@@ -130,10 +134,11 @@ export const MotorReconciliationPanel = ({
                   <label className="inline-flex items-center gap-2 text-muted-foreground pointer-coarse:min-h-11">
                     <Checkbox
                       checked={removeIds.has(motor.id)}
+                      disabled={lockedMotors.has(motor.id) && !removeIds.has(motor.id)}
                       onCheckedChange={(checked) => toggleRemove(motor.id, checked === true)}
                       aria-label={`从工程删除 ${motorName(motor)}`}
                     />
-                    删除
+                    {lockedMotors.has(motor.id) ? "已耦合" : "删除"}
                   </label>
                 </li>
               ))}
@@ -171,8 +176,10 @@ export const MotorReconciliationPanel = ({
             <p className="text-body-sm text-muted-foreground">
               待应用：加入 {adoptAxes.length} · 删除 {removeIds.size}
             </p>
+            {removeLock && <p role="alert" className="text-body-sm text-warning">{removeLock}</p>}
             <button
               type="button"
+              disabled={Boolean(removeLock)}
               onClick={handleApply}
               className="inline-flex h-9 w-full items-center justify-center rounded-md bg-primary text-body-sm font-semibold text-primary-foreground pointer-coarse:h-11"
             >

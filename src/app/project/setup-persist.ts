@@ -37,6 +37,7 @@ import type {
   VirtualAxisId,
 } from "./project-document-types";
 import { normalizeObjectRotationDeg } from "./object-rotation";
+import { areSemanticallyEqual } from "./project-configuration-history";
 import {
   roundProjectCoordinate,
   roundProjectMount,
@@ -208,6 +209,7 @@ export const wizardMotorToConfig = (motor: Motor): MotorConfig => ({
 export const persistSetupFromWizard = (
   state: WizardSetupState,
   existing?: ProjectSetup,
+  baseline?: WizardSetupState,
 ): ProjectSetup => {
   const existingPlcsById = new Map(existing?.plcs.map((plc) => [plc.id, plc]) ?? []);
   const objectIds = new Set(state.objects.map((object) => object.id));
@@ -230,5 +232,32 @@ export const persistSetupFromWizard = (
     ...(existing?.manualJog !== undefined ? { manualJog: existing.manualJog } : {}),
   };
   clearUnsupportedDriveAxes(setup);
+  // 搭建的单次编辑会序列化所有设备。未编辑的记录保留原值，避免补默认值、
+  // 坐标取整等规范化操作误改其他已耦合物体。电机变动时两侧物体都要重新推导参数。
+  if (existing && baseline) {
+    const previousMotors = new Map(existing.motors.map((motor) => [motor.id, motor]));
+    const affected = new Set<number>();
+    setup.motors = setup.motors.map((motor) => {
+      const previous = previousMotors.get(motor.id);
+      previousMotors.delete(motor.id);
+      if (previous && areSemanticallyEqual({ ...previous, discoveryId: previous.discoveryId ?? null }, motor)) {
+        return previous;
+      }
+      if (previous?.controlledObjectId != null) affected.add(previous.controlledObjectId);
+      if (motor.controlledObjectId != null) affected.add(motor.controlledObjectId);
+      return motor;
+    });
+    for (const removed of previousMotors.values()) {
+      if (removed.controlledObjectId != null) affected.add(removed.controlledObjectId);
+    }
+    const before = new Map(baseline.objects.map((object) => [object.id, object]));
+    const originals = new Map(existing.controlledObjects.map((object) => [object.id, object]));
+    setup.controlledObjects = setup.controlledObjects.map((object, index) => {
+      const original = originals.get(object.id);
+      return original && !affected.has(object.id) && areSemanticallyEqual(before.get(object.id), state.objects[index])
+        ? original
+        : object;
+    });
+  }
   return setup;
 };

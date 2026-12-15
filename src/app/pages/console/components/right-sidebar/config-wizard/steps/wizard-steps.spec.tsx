@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StepAddObjects } from "./step-add-objects";
 import { StepAddPlc } from "./step-add-plc";
 import { StepBindAxes } from "./step-bind-axes";
+import { CoupledSetupLockContext, coupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 
 const addObjectFromShape = vi.fn();
 const removePlc = vi.fn();
@@ -143,6 +144,35 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("受控物体", () => {
+  it("已耦合的卡片仍可选中，不能编辑、删除或修改吊点绑定，解耦后可继续编辑", () => {
+    const bound = motor(10, { controlledObjectId: 1, axisKey: "0" });
+    store = { objects: [object(1), object(2)], plcs: [plc], motors: [bound, motor(11)] };
+    selection.multiSelectedIds = [1];
+    const view = (coupled: boolean) => (
+      <CoupledSetupLockContext.Provider value={coupledSetupLock(new Set(coupled ? [1] : []), [{ id: 10, controlledObjectId: 1 }])}>
+        <StepAddObjects />
+        <StepBindAxes onNavigate={onNavigate} />
+        <StepAddPlc onNavigate={onNavigate} />
+      </CoupledSetupLockContext.Provider>
+    );
+    const { rerender } = render(view(true));
+    const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>("button", { name });
+    expect(button("删除 物体-1").disabled).toBe(true);
+    expect(button("删除 物体-2").disabled).toBe(false);
+    expect(screen.getByText("物体字段").closest("fieldset")?.disabled).toBe(true);
+    expect(button(/物体-1 .*绑定电机/).disabled).toBe(true);
+    expect(button(/物体-2 .*绑定电机/).disabled).toBe(false);
+    expect(button(/^删除 (?!物体)/).disabled).toBe(true);
+    const card = screen.getByText("物体字段").closest("[data-object-id]")!;
+    fireEvent.click(card.querySelector("button[aria-pressed]")!);
+    expect(select).toHaveBeenCalledWith(1);
+    rerender(view(false));
+    expect(button("删除 物体-1").disabled).toBe(false);
+    expect(screen.getByText("物体字段").closest("fieldset")?.disabled).toBe(false);
+    expect(button(/物体-1 .*绑定电机/).disabled).toBe(false);
+    expect(button(/^删除 (?!物体)/).disabled).toBe(false);
+  });
+
   it("没有物体时直接显示运动方式，选了就建出物体并选中", () => {
     addObjectFromShape.mockReturnValue(object(5));
     render(<StepAddObjects />);

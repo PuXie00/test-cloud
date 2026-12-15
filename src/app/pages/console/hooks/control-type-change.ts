@@ -270,7 +270,7 @@ export const applyControlTypeChange = (
     return rewritten.sequence;
   });
 
-  const setup = persistSetupFromWizard(next, document.setup);
+  const setup = persistSetupFromWizard(next, document.setup, hydrated);
   if (controlType === "staticProp") {
     const result = removeSafetyGroupMembers(setup.safetyGroup, new Set(targetIds));
     if (result) setup.safetyGroup = result.groups;
