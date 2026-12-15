@@ -1,5 +1,5 @@
 /**
- * 工程按项同步（方案 3.1、5.1）：一台 PLC、电机、物体（对齐记录跟着物体）、场景分组、点动参数、
+ * 工程按项同步（方案 3.1、5.1）：一台 PLC、电机、物体（对齐记录跟着物体）、一个安全组、场景分组、点动参数、
  * 一条序列、节目单、一条规则、工程信息各是一项。主机、备机都用这里的拆分、比对、合并，结果一致。
  * 模型文件、封面不在这里（按文件传）。
  */
@@ -14,11 +14,14 @@ const recordOf = (value: unknown): Json => (isRecord(value) ? value : {})
 
 const arrayOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 
+const SAFETY_GROUP_PREFIX = 'setup:safetyGroup:'
+
 /** 带 id 的数组项：key 前缀 → 所在部分、字段 */
 const LIST_KINDS = [
   { prefix: 'setup:plc:', part: 'setup', field: 'plcs' },
   { prefix: 'setup:motor:', part: 'setup', field: 'motors' },
   { prefix: 'setup:object:', part: 'setup', field: 'controlledObjects' },
+  { prefix: SAFETY_GROUP_PREFIX, part: 'setup', field: 'safetyGroup' },
   { prefix: 'motion:sequence:', part: 'motion', field: 'actionSequences' },
   { prefix: 'rules:rule:', part: 'rules', field: 'rules' },
 ] as const
@@ -51,8 +54,8 @@ const inScope = (key: string, scope: HaSyncScope): boolean => {
   return false
 }
 
-const idOf = (item: unknown): string | null => {
-  const id = recordOf(item).id
+const idOf = (item: unknown, prefix?: string): string | null => {
+  const id = recordOf(item)[prefix === SAFETY_GROUP_PREFIX ? 'groupId' : 'id']
   return typeof id === 'number' || (typeof id === 'string' && id.length > 0) ? String(id) : null
 }
 
@@ -78,6 +81,10 @@ export const extractSyncItems = (document: unknown, scope: HaSyncScope): HaSyncI
     if (!id) continue
     const value: HaObjectItem = { object, alignment: alignment[id] ?? null }
     items.set(`setup:object:${id}`, value)
+  }
+  for (const group of arrayOf(setup.safetyGroup)) {
+    const id = idOf(group, SAFETY_GROUP_PREFIX)
+    if (id) items.set(SAFETY_GROUP_PREFIX + id, group)
   }
   items.set(SCENE_KEY, setup.scene ?? null)
   items.set(MANUAL_JOG_KEY, setup.manualJog ?? null)
@@ -159,7 +166,7 @@ const replaceList = (list: unknown[], prefix: string, change: HaSyncChange): unk
   const next: unknown[] = []
   const seen = new Set<string>()
   for (const item of list) {
-    const id = idOf(item)
+    const id = idOf(item, prefix)
     if (id === null) {
       next.push(item)
       continue
@@ -190,7 +197,7 @@ export const applySyncChange = <T>(document: T, change: HaSyncChange): T => {
   if (touched('setup:')) {
     nextSetup = { ...setup }
     for (const kind of LIST_KINDS) {
-      if (kind.part !== 'setup') continue
+      if (kind.part !== 'setup' || !touched(kind.prefix)) continue
       nextSetup[kind.field] = replaceList(arrayOf(setup[kind.field]), kind.prefix, change)
     }
     if (touched('setup:object:')) {
@@ -273,7 +280,8 @@ const reorderLikeItems = <T>(document: T, items: HaSyncItems, scope: HaSyncScope
   const sortList = (list: unknown[], prefix: string): unknown[] => {
     const rank = new Map(order(prefix).map((id, index) => [id, index]))
     const last = Number.MAX_SAFE_INTEGER
-    return [...list].sort((a, b) => (rank.get(idOf(a) ?? '') ?? last) - (rank.get(idOf(b) ?? '') ?? last))
+    const index = (item: unknown) => rank.get(idOf(item, prefix) ?? '') ?? last
+    return [...list].sort((a, b) => index(a) - index(b))
   }
   const setup = recordOf(doc.setup)
   const nextSetup = {
@@ -281,6 +289,7 @@ const reorderLikeItems = <T>(document: T, items: HaSyncItems, scope: HaSyncScope
     plcs: sortList(arrayOf(setup.plcs), 'setup:plc:'),
     motors: sortList(arrayOf(setup.motors), 'setup:motor:'),
     controlledObjects: sortList(arrayOf(setup.controlledObjects), 'setup:object:'),
+    ...(Array.isArray(setup.safetyGroup) ? { safetyGroup: sortList(setup.safetyGroup, SAFETY_GROUP_PREFIX) } : {}),
   }
   const motion = recordOf(doc.motion)
   const rules = recordOf(doc.rules)
@@ -302,6 +311,7 @@ export const describeSyncKey = (key: string, value?: unknown): string => {
   })()
   if (key.startsWith('setup:plc:')) return `PLC ${key.slice('setup:plc:'.length)}`
   if (key.startsWith('setup:motor:')) return `电机 ${key.slice('setup:motor:'.length)}`
+  if (key.startsWith(SAFETY_GROUP_PREFIX)) return name ? `安全组「${name}」` : `安全组 ${key.slice(SAFETY_GROUP_PREFIX.length)}`
   if (key.startsWith('setup:object:')) return name ? `「${name}」` : `物体 ${key.slice('setup:object:'.length)}`
   if (key.startsWith('motion:sequence:')) return name ? `「${name}」` : `序列 ${key.slice('motion:sequence:'.length)}`
   if (key.startsWith('rules:rule:')) return name ? `规则「${name}」` : '规则'

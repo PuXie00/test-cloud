@@ -174,6 +174,20 @@ describe("changeObjectControlType hoists", () => {
     }
   });
 
+  it("previews and deletes a safety group only when its last device becomes a static prop", () => {
+    const { document, object } = boundSwing();
+    document.setup.safetyGroup = [{ groupId: 1, name: "舞台", enable: 1, modelList: [object.id] }];
+    const rail = applyControlTypeChange(document, [object.id], "railCar");
+    expect(rail.setup.safetyGroup).toEqual(document.setup.safetyGroup);
+    expect(analyzeControlTypeChangeImpact(rail, [object.id], "staticProp")).toMatchObject({
+      changed: true,
+      safetyGroups: { updated: [], deleted: ["舞台"] },
+    });
+    const next = applyControlTypeChange(rail, [object.id], "staticProp");
+    expect(next.setup.safetyGroup).toEqual([]);
+    expect(() => assertProjectDocumentStructure(next)).not.toThrow();
+  });
+
   it.each(["railCar", "staticProp"] as const)("clears hoists and releases bound motors for %s", (type) => {
     const { document, object } = boundSwing();
     expect(analyzeControlTypeChangeImpact(document, [object.id], type)).toMatchObject({

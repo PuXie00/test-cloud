@@ -79,6 +79,52 @@ const documentOf = (
   return document;
 };
 
+describe("setup.safetyGroup", () => {
+  const group = { groupId: 1, name: "舞台", enable: 1 as const, modelList: [OBJECT_A, OBJECT_B] };
+
+  it("preserves overlapping groups when changing the setup and reopening old and new documents", () => {
+    const document = documentOf();
+    expect(readStoredProjectDocument(document).setup.safetyGroup).toBeUndefined();
+    document.setup.safetyGroup = [group, { groupId: 3, name: "左侧", enable: 0, modelList: [OBJECT_A] }];
+    const wizard = hydrateSetupFromDocument(document.setup);
+    wizard.objects[0]!.name = "新名称";
+    const setup = persistSetupFromWizard(wizard, document.setup);
+    const reopened = readStoredProjectDocument(JSON.parse(JSON.stringify({ ...document, setup })));
+    expect(reopened.setup.safetyGroup).toEqual(document.setup.safetyGroup);
+    expect(validateProjectDocument(reopened).ok).toBe(true);
+  });
+
+  it.each([
+    { groupId: 0 }, { groupId: -1 }, { groupId: 1.5 }, { groupId: 1 },
+    { name: " " }, { name: " 舞台 " }, { enable: 2 },
+    { modelList: [] }, { modelList: [OBJECT_A, OBJECT_A] }, { modelList: [99] },
+  ])("rejects an invalid group on load and edit: %j", (invalid) => {
+    const document = documentOf();
+    document.setup.safetyGroup = [
+      group,
+      { ...group, groupId: 2, name: "左侧", ...invalid },
+    ] as typeof document.setup.safetyGroup;
+    expect(() => readStoredProjectDocument(document)).toThrow(/setup\.safetyGroup/);
+    expect(validateProjectDocument(document).ok).toBe(false);
+  });
+
+  it("does not accept static props as model devices", () => {
+    const document = documentOf();
+    document.setup.controlledObjects[0] = makeObject(OBJECT_A, "无控制", {
+      controlType: 0, enabledVirtualAxes: [], driveAxes: [], motionParams: {},
+    });
+    document.setup.safetyGroup = [group];
+    expect(() => readStoredProjectDocument(document)).toThrow(/modelList/);
+    expect(validateProjectDocument(document).ok).toBe(false);
+  });
+
+  it("checks the model references inside each snapshot", () => {
+    const document = structuredClone(GZ_2025_DOCUMENT);
+    document.snapshots[0]!.payload.setup.safetyGroup = [{ ...group, modelList: [65535] }];
+    expect(() => readStoredProjectDocument(document)).toThrow(/snapshots\[0\]\.payload\.setup\.safetyGroup/);
+  });
+});
+
 describe("validateProjectDocument sequence refs", () => {
   it("does not type motion with positionCues", () => {
     const document = createEmptyDocument({ id: "t", name: "t", author: "a" });

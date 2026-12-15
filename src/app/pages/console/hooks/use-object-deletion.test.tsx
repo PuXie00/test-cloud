@@ -369,6 +369,18 @@ describe("DeleteImpactDialog + useObjectDeletion integration", () => {
 });
 
 describe("formatObjectDeletionImpact", () => {
+  it("makes removing the last member an explicit group deletion confirmation", () => {
+    const view = formatObjectDeletionImpact({
+      stateId: "s1", objectIds: [1], objectNames: ["甲"], detachedChildNames: [],
+      motorBindingCount: 0, alignmentCount: 0, sceneGroupCount: 0, sceneGroupMemberCount: 0,
+      sequenceCount: 0, trackCount: 0, blockCount: 0, emptySequenceIds: [], affectedRuleIds: [],
+      safetyGroups: { updated: ["全场"], deleted: ["左侧"] },
+    });
+    expect(view.detailLines.join(" ")).toContain("安全组「全场」");
+    expect(view.warningLines.join(" ")).toContain("安全组「左侧」");
+    expect(view.confirmLabel).toBe("删除模型及空安全组");
+  });
+
   it("exposes names, counts, and empty-item warning copy", () => {
     const view = formatObjectDeletionImpact({
       stateId: "s1",

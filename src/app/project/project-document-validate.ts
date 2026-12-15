@@ -1,6 +1,6 @@
 import { mountAncestorIds } from "./object-mount";
 import { checkProgramChannelFields } from "./program-channels";
-import { assertChannelTransitions } from "./project-document-assert";
+import { assertChannelTransitions, assertSafetyGroups } from "./project-document-assert";
 import type { ProjectDocument } from "./project-document-types";
 
 export type ValidationResult = { ok: boolean; errors: string[] };
@@ -51,6 +51,15 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
       if (!objectById.has(objectId)) {
         errors.push(`scene group ${group.id}: unknown object ${objectId}`);
       }
+    }
+  }
+
+  if (doc.setup.safetyGroup !== undefined) {
+    const models = doc.setup.controlledObjects.filter((object) => object.controlType !== 0);
+    try {
+      assertSafetyGroups(doc.setup.safetyGroup, "setup.safetyGroup", new Set(models.map((object) => object.id)));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
     }
   }
 

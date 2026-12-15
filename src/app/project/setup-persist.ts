@@ -226,6 +226,7 @@ export const persistSetupFromWizard = (
     ),
     alignment,
     ...(existing?.scene !== undefined ? { scene: existing.scene } : {}),
+    ...(existing?.safetyGroup !== undefined ? { safetyGroup: existing.safetyGroup } : {}),
     ...(existing?.manualJog !== undefined ? { manualJog: existing.manualJog } : {}),
   };
   clearUnsupportedDriveAxes(setup);

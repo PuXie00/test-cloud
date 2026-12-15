@@ -9,6 +9,7 @@ import type {
   LogWriteParams,
 } from '../../../shared/csocket/operation-log'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
+import { isSafetyGroupWrite } from '../../../shared/csocket/safety-group'
 import type { LicenseActivateItem } from '../../../shared/csocket/license'
 import type {
   CppAckResult,
@@ -315,6 +316,12 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   handleItems(CSOCKET_CHANNELS.disconnectMotionConfigPlc, (items, opts) =>
     api.disconnectMotionConfigPlc(items as { motionFlag: number }[], opts),
   )
+  handleItems(CSOCKET_CHANNELS.writeSafetyGroupPlc, async (items, opts) => {
+    if (!isSafetyGroupWrite(items)) {
+      return { success: false, code: 'INVALID_SAFETY_GROUP', message: '安全组编号、启用状态或成员无效' }
+    }
+    return api.writeSafetyGroupPlc(items, opts)
+  })
 
   // PLC 读取 / 状态查询
   handleOptionalItems(CSOCKET_CHANNELS.projectVerifyPlc, (items, opts) =>

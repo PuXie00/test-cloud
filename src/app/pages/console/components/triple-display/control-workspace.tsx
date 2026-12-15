@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { QuickGroupList } from "../../3d/overlays/QuickGroupMenu";
+import { SafetyGroupList } from "../../3d/overlays/SafetyGroupMenu";
 import { useSetupEditState } from "../../hooks/axis-motion";
 import { ExecArea } from "../exec-area/exec-area";
 import { ProgramPanel } from "../program-panel/program-panel";
@@ -38,7 +39,9 @@ export const ControlWorkspace = () => {
               <QuickGroupList canEdit={!readOnly} />
             </div>
           ) : (
-            <div role="tabpanel" aria-label="安全组" className={`${placeholderClass} flex-1`}>安全组列表</div>
+            <div role="tabpanel" aria-label="安全组" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <SafetyGroupList canEdit={!readOnly} />
+            </div>
           )}
         </section>
 

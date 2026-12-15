@@ -8,6 +8,7 @@ import {
 import { refContentAsSequence } from "./action-sequence/sequence-ref";
 import { remountPose } from "./object-mount";
 import { reconcileChannelTransitions } from "./program-channels";
+import { removeSafetyGroupMembers, type SafetyGroupRemovalImpact } from "./safety-group-members";
 import type {
   ActionSequenceConfig,
   ControlledObjectConfig,
@@ -29,6 +30,7 @@ export type ObjectDeletionImpact = {
   alignmentCount: number;
   sceneGroupCount: number;
   sceneGroupMemberCount: number;
+  safetyGroups?: SafetyGroupRemovalImpact;
   sequenceCount: number;
   trackCount: number;
   blockCount: number;
@@ -126,6 +128,7 @@ export const analyzeObjectDeletion = (
     alignmentCount,
     sceneGroupCount,
     sceneGroupMemberCount,
+    safetyGroups: removeSafetyGroupMembers(document.setup.safetyGroup, deletedIds)?.impact,
     sequenceCount,
     trackCount,
     blockCount,
@@ -317,7 +320,8 @@ const applySetupDeletion = (
     }
   }
 
-  if (!objectsChanged && !motorsChanged && !alignmentChanged && !sceneChanged) {
+  const safetyGroups = removeSafetyGroupMembers(setup.safetyGroup, deletedIds);
+  if (!objectsChanged && !motorsChanged && !alignmentChanged && !sceneChanged && !safetyGroups) {
     return setup;
   }
 
@@ -327,6 +331,7 @@ const applySetupDeletion = (
     motors: motorsChanged ? motors : setup.motors,
     alignment: alignmentChanged ? alignment : setup.alignment,
     ...(sceneChanged ? { scene } : {}),
+    ...(safetyGroups ? { safetyGroup: safetyGroups.groups } : {}),
   };
 };
 

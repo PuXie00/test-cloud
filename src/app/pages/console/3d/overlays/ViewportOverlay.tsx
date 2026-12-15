@@ -26,6 +26,7 @@ import { SequencePreviewBar } from "./sequence-preview-bar";
 import { MeasureToolPanel } from "./MeasureToolPanel";
 import { ShapePresetPalette } from "./ShapePresetPalette";
 import { QuickGroupMenu } from "./QuickGroupMenu";
+import { SafetyGroupMenu } from "./SafetyGroupMenu";
 import { ViewportRecordingControls } from "./ViewportRecordingControls";
 import { ViewportCellsOverlay } from "./ViewportCellsOverlay";
 
@@ -282,6 +283,7 @@ export const ViewportOverlay = () => {
             onPointerGuard={stopPointer}
           />
           <QuickGroupMenu canEdit={canEdit} />
+          <SafetyGroupMenu key={currentProject?.id} canEdit={canEdit} />
         </div>
         {isControl ? (
           <div className="ml-auto flex items-center gap-2">

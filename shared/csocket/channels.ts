@@ -63,6 +63,7 @@ export const CSOCKET_CHANNELS = {
   downloadPlcInfoPlc: 'csocket:download-plc-info-plc',
   clearConfigPlc: 'csocket:clear-config-plc',
   disconnectMotionConfigPlc: 'csocket:disconnect-motion-config-plc',
+  writeSafetyGroupPlc: 'csocket:write-safety-group-plc',
 
   // PLC 读取 / 状态查询
   projectVerifyPlc: 'csocket:project-verify-plc',

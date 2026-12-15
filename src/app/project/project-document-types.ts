@@ -199,12 +199,21 @@ export type SceneConfig = {
   groups?: SceneGroupConfig[];
 };
 
+export type SafetyGroupConfig = {
+  groupId: number;
+  name: string;
+  enable: 0 | 1;
+  /** 受控物体的设备 ID。空列表只用于下发删除，不保存在工程中。 */
+  modelList: number[];
+};
+
 export type ProjectSetup = {
   plcs: PlcConfig[];
   motors: MotorConfig[];
   controlledObjects: ControlledObjectConfig[];
   alignment: Record<string, AlignmentRecord>;
   scene?: SceneConfig;
+  safetyGroup?: SafetyGroupConfig[];
   /** 手动点动参数（工程级按虚轴）；不属于受控物体配置 */
   manualJog?: ManualJogSettings;
 };

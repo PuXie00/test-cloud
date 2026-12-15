@@ -218,6 +218,25 @@ const cascadeDocument = (): ProjectDocument => {
 };
 
 describe("analyzeObjectDeletion / applyObjectDeletion", () => {
+  it("previews affected safety groups, removes shared members and drops only newly emptied groups", () => {
+    const document = cascadeDocument();
+    document.setup.safetyGroup = [
+      { groupId: 4, name: "全场", enable: 0, modelList: [OBJECT_A, OBJECT_B] },
+      { groupId: 1, name: "左侧", enable: 1, modelList: [OBJECT_A] },
+      { groupId: 2, name: "右侧", enable: 1, modelList: [OBJECT_B] },
+    ];
+    const impact = analyzeObjectDeletion(document, [OBJECT_A], "s1");
+    expect(impact.safetyGroups).toEqual({ updated: ["全场"], deleted: ["左侧"] });
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    expect(next.setup.safetyGroup).toEqual([
+      { groupId: 4, name: "全场", enable: 0, modelList: [OBJECT_B] },
+      document.setup.safetyGroup[2],
+    ]);
+    expect(document.setup.safetyGroup[0]!.modelList).toEqual([OBJECT_A, OBJECT_B]);
+    expect(validateProjectDocument(next).ok).toBe(true);
+    expect(applyObjectDeletion(document, [OBJECT_A, OBJECT_B]).setup.safetyGroup).toEqual([]);
+  });
+
   it("analyzes cascade impact and atomically deletes with structural sharing", () => {
     const document = cascadeDocument();
     const impact = analyzeObjectDeletion(document, [OBJECT_A], "state-7");

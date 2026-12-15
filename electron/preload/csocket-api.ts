@@ -1,6 +1,7 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
+import type { SafetyGroupWriteItem } from '../../shared/csocket/safety-group'
 import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
 import { getObservedStopGeneration } from './panel-api'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
@@ -98,6 +99,7 @@ export const createCsocketApi = () => ({
   actionGo: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionGo),
   actionSpeedScale: invokeSend<CppAckResult[]>(CSOCKET_CHANNELS.actionSpeedScale),
   disconnectMotionConfigPlc: invokeSend(CSOCKET_CHANNELS.disconnectMotionConfigPlc),
+  writeSafetyGroupPlc: invokeSend<CppAckResult, SafetyGroupWriteItem>(CSOCKET_CHANNELS.writeSafetyGroupPlc),
 
   // PLC 读取 / 状态查询
   projectVerifyPlc: invokeOptionalSend(CSOCKET_CHANNELS.projectVerifyPlc),

@@ -34,6 +34,7 @@ import type {
   UpdateStatus,
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
+import type { SafetyGroupWriteItem } from '../../shared/csocket/safety-group'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
@@ -199,6 +200,7 @@ export type CsocketAPI = {
   actionGo: CsocketSendFn<CppAckResult[]>
   actionSpeedScale: CsocketSendFn<CppAckResult[]>
   disconnectMotionConfigPlc: CsocketSendFn
+  writeSafetyGroupPlc: CsocketSendFn<CppAckResult, SafetyGroupWriteItem>
 
   // PLC 读取 / 状态查询
   projectVerifyPlc: CsocketSendFn

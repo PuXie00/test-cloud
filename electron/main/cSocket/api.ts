@@ -1418,6 +1418,27 @@ export class CsocketApiService {
     return this.sendBuilt('Config|disconnectMotionConfig', '0x104C', items, opts)
   }
 
+  // 写入安全组
+  writeSafetyGroupPlc(items?: {
+    groupId: number,
+    enable: number,
+    modelList: number[],// 模型设备id
+  }[], opts?: CsocketSendOpts) {
+    const mapped = items?.map((item) => ({
+      groupId: item.groupId,
+      enable: item.enable,
+      modelCount: item.modelList.length,
+      modelList: item.modelList.map((modelId) => ({
+        modelId: modelId,
+      })),
+    }))
+    return this.sendBuilt('Config|writeSafetyGroup', '0x1041', mapped ?? [], opts)
+  }
+  // // 读取安全组
+  // readSafetyGroupPlc(items?: unknown[], opts?: CsocketSendOpts) {
+  //   return this.sendBuilt('Config|readSafetyGroup', '0x1054', items ?? [], opts)
+  // }
+
   /*
   * PLC 读取 / 状态查询
   */

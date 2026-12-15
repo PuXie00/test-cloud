@@ -288,7 +288,7 @@ export const syncModelsByDiff = (
   prev: ModelSyncState,
   next: ModelSyncState,
   mode: ModelSyncMode = "explicit",
-): void => {
+): { creating: number[]; ready: Promise<boolean> } | undefined => {
   const prevById = new Map(prev.objects.map((object) => [object.id, object]));
   const nextById = new Map(next.objects.map((object) => [object.id, object]));
   const ids = new Set([...prevById.keys(), ...nextById.keys()]);
@@ -356,7 +356,7 @@ export const syncModelsByDiff = (
     return;
   }
 
-  runCsocket("syncModelsByDiff", async () => {
+  const ready = runCsocket("syncModelsByDiff", async () => {
     if (removedBatch.length > 0) {
       const result = await window.csocketApi.deleteModelPlc(removedBatch);
       if (isCppAckFailed(result)) return result;
@@ -376,4 +376,6 @@ export const syncModelsByDiff = (
     }
     return { success: true };
   });
+  // 恢复被删除的模型或切换模型类型时，安全组要等模型在下位机建好。
+  return { creating: [...addedBatch, ...typeBatch].map(item => item.deviceId), ready };
 };

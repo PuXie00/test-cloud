@@ -532,6 +532,44 @@ const validateScene = (value: unknown, path: string, a: StructuralAssertions): v
   });
 };
 
+/** 工程文件（包括快照）和编辑时共用，允许同一设备属于多个安全组。 */
+export const assertSafetyGroups = (
+  value: unknown,
+  path: string,
+  modelIds: ReadonlySet<number>,
+): void => {
+  if (value === undefined) return;
+  const a = new StructuralAssertions();
+  const groupIds = new Set<number>();
+  const names = new Set<string>();
+  a.array(value, path).forEach((item, index) => {
+    const groupPath = indexedPath(path, index);
+    const group = a.record(item, groupPath);
+    const id = a.nonNegativeInteger(group.groupId, `${groupPath}.groupId`);
+    if (!Number.isSafeInteger(id) || id < 1 || groupIds.has(id)) {
+      a.fail(`${groupPath}.groupId`, "安全组编号必须是唯一的正整数");
+    }
+    groupIds.add(id);
+    const name = a.string(group.name, `${groupPath}.name`).trim();
+    if (!name || names.has(name)) a.fail(`${groupPath}.name`, "安全组名称不能为空或重复");
+    names.add(name);
+    if (group.enable !== 0 && group.enable !== 1) {
+      a.fail(`${groupPath}.enable`, "expected 0 or 1");
+    }
+    const memberPath = `${groupPath}.modelList`;
+    const members = a.array(group.modelList, memberPath);
+    if (!members.length) a.fail(memberPath, "安全组至少需要一个模型");
+    const seen = new Set<number>();
+    members.forEach((member, memberIndex) => {
+      const itemPath = indexedPath(memberPath, memberIndex);
+      const modelId = validateSetupEntityId(member, itemPath, a);
+      if (!modelIds.has(modelId)) a.fail(itemPath, `安全组「${name}」引用了无效的模型设备 ${modelId}`);
+      if (seen.has(modelId)) a.fail(itemPath, `安全组「${name}」中模型设备 ${modelId} 重复`);
+      seen.add(modelId);
+    });
+  });
+};
+
 const validateSetup = (value: unknown, path: string, a: StructuralAssertions): void => {
   const setup = a.record(value, path);
   a.array(setup.plcs, `${path}.plcs`).forEach((plc, index) =>
@@ -566,19 +604,17 @@ const validateSetup = (value: unknown, path: string, a: StructuralAssertions): v
       indexedPath(`${path}.motors`, index) + ".id",
     );
   });
+  const modelIds = new Set<number>();
   a.array(setup.controlledObjects, `${path}.controlledObjects`).forEach((item, index) => {
     const object = a.record(item, indexedPath(`${path}.controlledObjects`, index));
-    claim(
-      validateSetupEntityId(
-        object.id,
-        indexedPath(`${path}.controlledObjects`, index) + ".id",
-        a,
-      ),
-      indexedPath(`${path}.controlledObjects`, index) + ".id",
-    );
+    const idPath = indexedPath(`${path}.controlledObjects`, index) + ".id";
+    const id = validateSetupEntityId(object.id, idPath, a);
+    claim(id, idPath);
+    if (object.controlType !== 0) modelIds.add(id);
   });
   validateAlignment(setup.alignment, `${path}.alignment`, a);
   validateScene(setup.scene, `${path}.scene`, a);
+  assertSafetyGroups(setup.safetyGroup, `${path}.safetyGroup`, modelIds);
 };
 
 const TIMELINE_BLOCK_KINDS = ["pose", "instruction", "static-preset", "dynamic-preset", "sequence-ref"] as const;

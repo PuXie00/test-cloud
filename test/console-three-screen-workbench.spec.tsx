@@ -104,8 +104,9 @@ vi.mock("@/app/project/use-project", () => ({
   useProject: () => ({
     canUndo: true, canRedo: true, undoProjectConfiguration: edit.undo, redoProjectConfiguration: edit.redo,
     currentProject: { id: 1, document: { setup: {
-    controlledObjects: [{ id: 1 }, { id: 2 }],
+    controlledObjects: [{ id: 1, controlType: 2 }, { id: 2, controlType: 4 }],
     scene: { groups: [{ id: "opening", name: "开场组", objectIds: [2] }] },
+    safetyGroup: [{ groupId: 1, name: "主舞台", enable: 1, modelList: [1] }],
   } } } }),
 }));
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
@@ -253,15 +254,21 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   expect(right.getByRole("tab", { name: "快捷分组", selected: true })).toBeTruthy();
   fireEvent.click(right.getByRole("tab", { name: "安全组" }));
   const safetyGroups = within(right.getByRole("tabpanel", { name: "安全组" }));
-  expect(safetyGroups.getByText("安全组列表")).toBeTruthy();
-  expect(safetyGroups.queryByRole("button")).toBeNull();
+  expect(safetyGroups.getByRole("textbox", { name: "安全组名称" })).toBeTruthy();
+  expect(safetyGroups.getByRole("switch", { name: "启用安全组 主舞台", checked: true })).toBeTruthy();
+  fireEvent.click(lower.getByRole("tab", { name: "详情" }));
+  expect(lower.getByText("请在监控网格或 3D 中选择物体或电机")).toBeTruthy();
+  fireEvent.click(safetyGroups.getByRole("button", { name: "主舞台（1）" }));
+  expect(safetyGroups.getByRole("button", { name: "主舞台（1）", pressed: true })).toBeTruthy();
+  expect(lower.getByText(/显示 升降台 /)).toBeTruthy();
+  fireEvent.click(lower.getByRole("tab", { name: "手控" }));
   fireEvent.click(right.getByRole("tab", { name: "快捷分组" }));
   expect(right.getByText("执行器")).toBe(faders);
   expect(lower.getByText("手动操作区")).toBeTruthy();
   expect(lower.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expect(lower.queryByRole("tab", { name: "参数表" })).toBeNull();
   fireEvent.click(lower.getByRole("tab", { name: "详情" }));
-  expect(lower.getByText("请在监控网格或 3D 中选择物体或电机")).toBeTruthy();
+  expect(lower.getByText(/显示 升降台 /)).toBeTruthy();
   fireEvent.click(right.getByRole("button", { name: "开场组（1）" }));
   expect(lower.getByText(/显示 转台 /)).toBeTruthy();
   fireEvent.click(lower.getByRole("tab", { name: "手控" }));

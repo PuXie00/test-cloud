@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -102,6 +103,7 @@ import {
   syncMotorsByDiff,
 } from "./motor-csocket-payload";
 import { syncModelsByDiff, type ModelSyncState } from "./model-csocket-payload";
+import { SafetyGroupSyncContext, SafetyGroupWriter } from "./safety-group-sync";
 import {
   applyMultiPointAxesConfiguration as applyMultiPointAxesConfigurationToState,
   changeObjectControlType as changeObjectControlTypeInState,
@@ -425,6 +427,13 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
   const modelsAtTrackedEditStartRef = useRef<ModelSyncState | null>(null);
 
   const { objects, plcs, motors } = setup;
+  const projectId = currentProject?.document ? currentProject.id : undefined;
+  const safetyWriter = useMemo(() => projectId ? new SafetyGroupWriter(projectId) : null, [projectId]);
+  useLayoutEffect(() => safetyWriter?.reset, [safetyWriter]);
+  const syncModels = useCallback((...args: Parameters<typeof syncModelsByDiff>) => {
+    const batch = syncModelsByDiff(...args);
+    safetyWriter?.waitForModels(batch);
+  }, [safetyWriter]);
 
   const patchSetup = useCallback(
     (label: string, updater: (previous: WizardSetupState) => WizardSetupState) => {
@@ -459,7 +468,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       if (previousLocal && nextLocal) {
         syncMotorAxisTypesByDiff(previousLocal.motors, nextLocal.motors);
-        syncModelsByDiff(
+        syncModels(
           { objects: previousLocal.objects, motors: previousLocal.motors },
           { objects: nextLocal.objects, motors: nextLocal.motors },
           isTrackedEditActive ? "tracked-preview" : "explicit",
@@ -467,7 +476,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       return result;
     },
-    [isTrackedEditActive, runTrackedDocumentUpdate],
+    [isTrackedEditActive, runTrackedDocumentUpdate, syncModels],
   );
 
   useEffect(() => {
@@ -505,13 +514,22 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     if (documentRevision.origin === "history" || documentRevision.origin === "remote") {
       syncPlcDevicesByDiff(prevPlcs, hydrated.plcs);
       syncMotorsByDiff(prevMotors, hydrated.motors);
-      syncModelsByDiff(
+      syncModels(
         prevModelState,
         { objects: hydrated.objects, motors: hydrated.motors },
         "history",
       );
     }
-  }, [currentProject?.id, currentProject?.document, documentRevision]);
+  }, [currentProject?.id, currentProject?.document, documentRevision, syncModels]);
+
+  // 独立观察已提交的工程配置，覆盖直接编辑、模型联动、撤销/重做和主备同步。
+  const safetyGroups = currentProject?.document?.setup.safetyGroup;
+  const reopenRevision = documentRevision.origin === "version-restore" ? documentRevision.value : undefined;
+  useEffect(() => {
+    if (!safetyWriter || isTrackedEditActive) return;
+    if (reopenRevision !== undefined) safetyWriter.reset();
+    safetyWriter.observe(safetyGroups ?? []);
+  }, [safetyWriter, safetyGroups, reopenRevision, isTrackedEditActive]);
 
   /** tracked edit：begin 快照；commit（非 history）时 flush 驱动参与模型连续字段 */
   useEffect(() => {
@@ -539,7 +557,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       const modelStart = modelsAtTrackedEditStartRef.current;
       modelsAtTrackedEditStartRef.current = null;
       if (modelStart && documentRevisionRef.current.origin !== "history") {
-        syncModelsByDiff(
+        syncModels(
           modelStart,
           {
             objects: setupRef.current.objects,
@@ -550,7 +568,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
     }
     wasTrackedEditActiveRef.current = isTrackedEditActive;
-  }, [isTrackedEditActive]);
+  }, [isTrackedEditActive, syncModels]);
 
   const addObjectFromShape = useCallback(
     (
@@ -661,11 +679,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         "project-command",
       );
       if (result.ok && result.changed && after) {
-        syncModelsByDiff(before, after, "explicit");
+        syncModels(before, after, "explicit");
       }
       return result;
     },
-    [runTrackedDocumentUpdate],
+    [runTrackedDocumentUpdate, syncModels],
   );
 
   const removeObject = useCallback(
@@ -694,11 +712,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       );
       if (result.ok && result.changed && after) {
         syncMotorAxisTypesByDiff(before.motors, after.motors);
-        syncModelsByDiff(before, after, "explicit");
+        syncModels(before, after, "explicit");
       }
       return result;
     },
-    [runTrackedDocumentUpdate],
+    [runTrackedDocumentUpdate, syncModels],
   );
 
   const updateObject = useCallback(
@@ -1564,7 +1582,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     ],
   );
 
-  return <ProjectStoreContext.Provider value={value}>{children}</ProjectStoreContext.Provider>;
+  return (
+    <ProjectStoreContext.Provider value={value}>
+      <SafetyGroupSyncContext.Provider value={safetyWriter}>{children}</SafetyGroupSyncContext.Provider>
+    </ProjectStoreContext.Provider>
+  );
 };
 
 export const useProjectStore = () => {

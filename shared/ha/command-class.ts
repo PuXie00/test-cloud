@@ -31,6 +31,7 @@ const CONFIG_COMMANDS = new Set([
   'Config|deleteModel',
   'Config|modelParam',
   'Config|configureRailBinding',
+  'Config|writeSafetyGroup',
 ])
 
 const WHOLE_PLC_COMMANDS = new Set([
