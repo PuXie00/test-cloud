@@ -59,7 +59,8 @@ it('displays all twelve faders as read-only positions and skips their unused add
 it('shows current-session wire data and sends a firmware request only after explicit confirmation', async () => {
   const snapshot: PanelDiagnosticsSnapshot = {
     consoleId:'台 1', session:1, canUpgrade:true, upgrade:{state:'idle'},
-    input:{hardware:17, major:2, minor:4, cached:false, pressed:['A1','C1'], faders:[0, ...Array(10).fill(100), 255],
+    input:{hardware:17, major:2, minor:4, cached:false, pressed:['A1','C1','V2Enable'], faders:[0, ...Array(10).fill(100), 255],
+      motionValues:[-100,32,0],
       fader27:10, fader28:20, encoders:[512,65535], joystick:[-128,0,127]},
     dmx:{sequence:1, receivedAt:Date.now(), startCode:0x17, channels:[...Array(511).fill(0), 145]},
   }
@@ -69,6 +70,10 @@ it('shows current-session wire data and sends a firmware request only after expl
   expect(await screen.findByText('CH512=145')).toBeTruthy()
   expect(screen.getByText(/起始码 0x17/)).toBeTruthy()
   expect(screen.getByText(/按住.*A1、C1/)).toBeTruthy()
+  const controls = within(screen.getByRole('group', { name: '运动输入校准' }))
+  expect(controls.getAllByRole('meter').map(meter => meter.getAttribute('aria-valuenow'))).toEqual(['-100', '32', '0'])
+  expect(controls.getByRole('meter', { name: 'R 旋钮' }).getAttribute('aria-valuetext')).toContain('使能按住')
+  expect(controls.queryByRole('button')).toBeNull()
   expect(within(screen.getByRole('group', {name:'推子 F1 位置'})).getByText('0')).toBeTruthy()
   expect(within(screen.getByRole('group', {name:'推子 F12 位置'})).getByText('255')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name:'升级按键板固件'}))
@@ -95,6 +100,7 @@ it('starts only for enabled hardware and tears down the live subscription when d
 
   view.rerender(<PanelDiagnostics status={{ state: 'offline', consoleId: '台 2', session: 2, detail: '通讯中断' }} />)
   expect(screen.getByText('面板离线')).toBeTruthy()
+  expect(within(screen.getByRole('group', { name: '运动输入校准' })).queryByRole('meter')).toBeNull()
   expect(screen.getByText('通讯中断')).toBeTruthy()
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '全部点亮' }).disabled).toBe(true)
   expect(getDiagnostics).toHaveBeenCalledTimes(1)

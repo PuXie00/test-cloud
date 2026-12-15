@@ -20,6 +20,7 @@ export function openPanelWorker(options: Options) {
   const host = '127.0.0.1'
   const socket = createSocket('udp4')
   let timer: ReturnType<typeof setInterval> | undefined
+  let diagnosticTimer: ReturnType<typeof setInterval> | undefined
   let drainTimeout: ReturnType<typeof setTimeout> | undefined
   let closing = false
   let closeRequested = false
@@ -57,11 +58,13 @@ export function openPanelWorker(options: Options) {
     send(data) { if (!upgrading) send(data) },
     publish(message) {
       if (message.type === 'status') online = message.status.state === 'online'
+      if (message.type === 'motion') diagnostics.observeMotion(message.frame)
       options.publish(message)
     },
     disconnect() {
       closing = true
       clearInterval(timer)
+      clearInterval(diagnosticTimer)
       clearTimeout(versionWait)
       if (inFlight === 0) closeSocket()
       else drainTimeout = setTimeout(closeSocket, 200)
@@ -103,6 +106,8 @@ export function openPanelWorker(options: Options) {
     session.start(performance.now())
     timer = setInterval(() => {
       if (!upgrading) session.tick(performance.now())
+    }, 25)
+    diagnosticTimer = setInterval(() => {
       const snapshot = diagnostics.flush()
       if (snapshot) options.publish({ type: 'diagnostics', snapshot })
     }, 200)

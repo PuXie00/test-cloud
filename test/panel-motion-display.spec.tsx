@@ -1,0 +1,81 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { panel } from '@/app/panel/panel-events'
+import { PanelMotionDisplay } from '@/app/panel/panel-motion-display'
+import { usePanelMotion } from '@/app/panel/panel-motion'
+
+vi.mock('@/app/panel/panel-motion', () => ({ usePanelMotion: vi.fn() }))
+
+beforeEach(() => {
+  vi.spyOn(panel, 'hasConfiguredHardware').mockReturnValue(true)
+  vi.spyOn(panel, 'getStatus').mockReturnValue({ state: 'online', session: 1, consoleId: 'desk' })
+  vi.mocked(usePanelMotion).mockReturnValue({
+    axes: [
+      { value: 62, enabled: false, running: false, label: '升降', detail: '实位 1200 mm' },
+      { value: -38, enabled: true, running: false, label: '摆动 X' },
+      { value: 24, enabled: true, running: true, label: '偏转' },
+    ],
+    notice: 'Y 点动中',
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+})
+
+it.each(['compact', 'workspace', 'debug'] as const)('collapses %s before hardware is configured', variant => {
+  vi.mocked(panel.hasConfiguredHardware).mockReturnValue(false)
+  const view = render(<PanelMotionDisplay variant={variant} />)
+  expect(view.container.childElementCount).toBe(0)
+  expect(usePanelMotion).not.toHaveBeenCalled()
+})
+
+it('shows signed displacement and both dial directions without claiming movement from the enable key', () => {
+  render(<PanelMotionDisplay variant="compact" />)
+  const axes = screen.getAllByRole('meter')
+  expect(screen.getByText('Y 点动中')).toBeTruthy()
+  expect(axes.map(axis => axis.getAttribute('aria-valuenow'))).toEqual(['62', '-38', '24'])
+  expect(within(axes[0]).getByText('+62%')).toBeTruthy()
+  expect(within(axes[1]).getByText('−38%')).toBeTruthy()
+  expect(axes[0].querySelector('rect[fill="currentColor"]')?.getAttribute('y')).toBe('10.98')
+  expect(axes[1].querySelector('g')?.getAttribute('transform')).toContain('scale(-1 1)')
+  expect(axes[2].querySelector('g')?.hasAttribute('transform')).toBe(false)
+  expect(axes[1].getAttribute('aria-valuetext')).toContain('使能按住')
+  expect(axes[1].dataset.signal).toBe('input')
+  expect(axes[2].dataset.signal).toBe('running')
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('shows the assigned dimension on the workspace and suppresses stale readings on disconnect', () => {
+  const view = render(<PanelMotionDisplay variant="workspace" />)
+  expect(screen.getByText('V1 · 升降')).toBeTruthy()
+  expect(screen.getByText('实位 1200 mm')).toBeTruthy()
+  expect(screen.getByText('Y 点动中')).toBeTruthy()
+  vi.mocked(panel.getStatus).mockReturnValue({ state: 'offline', session: 1, consoleId: 'desk' })
+  view.rerender(<PanelMotionDisplay variant="workspace" />)
+  expect(screen.getByText('面板离线')).toBeTruthy()
+  expect(screen.queryByRole('meter')).toBeNull()
+  expect(screen.queryByText('实位 1200 mm')).toBeNull()
+  expect(screen.queryByText('Y 点动中')).toBeNull()
+  expect(screen.getAllByRole('img').map(el => el.dataset.signal)).toEqual(['missing', 'missing', 'missing'])
+})
+
+it('limits physical-axis debug to the P joystick and keeps a centered input distinct from offline', () => {
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [{ value: 0, enabled: false, running: false, label: '电机 M03' }] })
+  render(<PanelMotionDisplay variant="debug" />)
+  const joystick = screen.getByRole('meter', { name: 'P 摇杆' })
+  expect(screen.getAllByRole('meter')).toHaveLength(1)
+  expect(screen.queryByRole('img')).toBeNull()
+  expect(within(joystick).getByText('0%')).toBeTruthy()
+  expect(within(joystick).getByText('电机 M03')).toBeTruthy()
+})
+
+it('shows operator instructions on the debug strip even before a new valid motion frame', () => {
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [], notice: '松开使能并回中' })
+  render(<PanelMotionDisplay variant="debug" />)
+  expect(screen.getByText('松开使能并回中')).toBeTruthy()
+  expect(screen.getByText('—')).toBeTruthy()
+})

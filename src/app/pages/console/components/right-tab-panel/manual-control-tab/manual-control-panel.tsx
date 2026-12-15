@@ -11,6 +11,7 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useProject } from "@/app/project/use-project";
 import { usePermissions } from "@/app/auth/permissions";
+import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useCoupleFlow } from "../../../hooks/use-couple-flow";
 import { StatusControlBar } from "./status-control-bar";
@@ -37,6 +38,8 @@ import {
 
 type ManualControlPanelProps = {
   statusOnly?: boolean;
+  /** 三屏控制页已有常驻幅度表。动作页预览遮住手控时保留表单状态并撤销点动目标。 */
+  panelMotion?: "workspace" | "compact" | "hidden";
   mainActions?: ReactNode;
   /** 页面条件不满足时禁用保存（未选物体时总是禁用） */
   saveDisabled?: boolean;
@@ -67,6 +70,7 @@ type ManualControlPanelProps = {
 /** 手动控制：状态条 / 点动 / 维度控制 / 快捷操作；控制页与动作页共用 */
 export const ManualControlPanel = ({
   statusOnly = false,
+  panelMotion = "compact",
   mainActions,
   saveDisabled = false,
   onSaveCurrentPose,
@@ -225,10 +229,12 @@ export const ManualControlPanel = ({
       />
       {canMove && !statusOnly && (
         <>
+          {panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
           <JogControl
             objectIds={selectedIds}
             dimensions={dimensions}
-            disabled={!availability.allowed("jog")}
+            editingPose={!!onDimensionWrite}
+            disabled={panelMotion === "hidden" || !availability.allowed("jog")}
             settingsDisabled={!availability.allowed("jogSettings")}
           />
           <DimensionControl

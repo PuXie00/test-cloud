@@ -1,4 +1,6 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { PanelJogRequest } from '../../shared/panel/jog'
+import type { PanelMotionFrame } from '../../shared/panel/motion'
 import { PANEL_CHANNELS, type PanelApi, type PanelInput, type PanelStatus, type PanelStopScope } from '../../shared/panel/types'
 
 // Each preload instance records the stop most recently observed by its own window.
@@ -42,6 +44,17 @@ export function createPanelApi(): PanelApi {
       const dispatch = (_event: IpcRendererEvent, input: PanelInput) => listener(input)
       ipcRenderer.on(PANEL_CHANNELS.input, dispatch)
       return () => { ipcRenderer.removeListener(PANEL_CHANNELS.input, dispatch) }
+    },
+    onMotion(listener) {
+      const dispatch = (_event: IpcRendererEvent, frame: PanelMotionFrame) => listener(frame)
+      ipcRenderer.on(PANEL_CHANNELS.motion, dispatch)
+      return () => { ipcRenderer.removeListener(PANEL_CHANNELS.motion, dispatch) }
+    },
+    jog: (request: PanelJogRequest) => ipcRenderer.invoke(PANEL_CHANNELS.jog, request),
+    onJogFault(listener) {
+      const dispatch = (_event: IpcRendererEvent, message: string) => listener(message)
+      ipcRenderer.on(PANEL_CHANNELS.jogFault, dispatch)
+      return () => { ipcRenderer.removeListener(PANEL_CHANNELS.jogFault, dispatch) }
     },
     setLights(lamps) {
       if (latest?.state === 'online') ipcRenderer.send(PANEL_CHANNELS.lights, latest.session, lamps)

@@ -48,6 +48,9 @@ vi.mock("../../../hooks/manual-commands", () => ({
   sendStopModel: vi.fn(),
 }));
 vi.mock("./couple-preview-dialog", () => ({ CouplePreviewDialog: () => null }));
+vi.mock("@/app/panel/panel-motion-display", () => ({
+  PanelMotionDisplay: ({ variant }: { variant: string }) => <div data-testid="motion" data-variant={variant} />,
+}));
 vi.mock("./jog-control", () => ({
   JogControl: ({ disabled, objectIds }: { disabled?: boolean; objectIds?: readonly number[] }) => (
     <div
@@ -95,6 +98,25 @@ it("附加编辑按钮与设备按钮同在主操作区，未选物体仍可编�
 });
 
 describe("手动控制实体按键灯", () => {
+  it("未选物体也显示幅度；已有工作区显示时不重复；手控被预览遮住时撤销目标", () => {
+    hookState.selectedIds = [];
+    const view = renderPanel();
+    expect(screen.getByTestId("motion").dataset.variant).toBe("compact");
+    expect(screen.getByTestId("jog").dataset.disabled).toBe("true");
+    hookState.selectedIds = [1];
+    view.rerender(<ManualControlPanel panelMotion="workspace" />);
+    expect(screen.queryByTestId("motion")).toBeNull();
+    const jog = screen.getByTestId("jog");
+    expect(jog.dataset.disabled).toBe("false");
+    view.rerender(<ManualControlPanel panelMotion="hidden" />);
+    expect(screen.queryByTestId("motion")).toBeNull();
+    expect(screen.getByTestId("jog")).toBe(jog);
+    expect(jog.dataset.disabled).toBe("true");
+    view.rerender(<ManualControlPanel />);
+    expect(jog.dataset.disabled).toBe("false");
+    expect(screen.getByTestId("motion").dataset.variant).toBe("compact");
+  });
+
   it("使能待确认时更换目标或丢失遥测，会关闭旧确认框", () => {
     const { rerender } = renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "使能" }));

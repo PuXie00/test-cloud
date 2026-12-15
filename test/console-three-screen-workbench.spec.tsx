@@ -17,6 +17,11 @@ import { useSelection } from "@/app/pages/console/hooks/use-selection";
 import type { BuildDebugInspection } from "@/app/pages/console/components/build-debug/use-build-inspection";
 import type { RightPanelTab } from "@/app/pages/console/components/RightSidebar";
 import { TripleConsoleContent } from "@/app/pages/console/components/triple-display/triple-console-content";
+import { panel } from "@/app/panel/panel-events";
+
+vi.mock("@/app/panel/panel-motion", () => ({
+  usePanelMotion: () => ({ axes: [62, -38, 24].map(value => ({ value, running: false, enabled: false })) }),
+}));
 
 const roots = new Map<string, HTMLElement>();
 let mode = "rehearsal";
@@ -248,9 +253,21 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   expect(within(right.getByRole("region", { name: "节目列表" })).getByText("节目")).toBeTruthy();
   const faders = right.getByText("执行器");
   expect(right.queryByLabelText("当前通道状态")).toBeNull();
-  for (const label of ["物理板子交互反馈", "虚轴 1、2、3", "timeCode", "规则引擎"]) {
-    expect(right.getByText(label)).toBeTruthy();
-  }
+  const timecode = right.getByText("timeCode");
+  expect(right.getByText("规则引擎")).toBeTruthy();
+  expect(right.queryByRole("region", { name: "运动输入" })).toBeNull();
+  expect(timecode.parentElement?.childElementCount).toBe(1);
+  const configured = vi.spyOn(panel, "hasConfiguredHardware").mockReturnValue(true);
+  const online = vi.spyOn(panel, "getStatus").mockReturnValue({ state: "online", consoleId: "desk", session: 1 });
+  rendered.rerender(view("control"));
+  const motion = right.getByRole("region", { name: "运动输入" });
+  expect(motion.nextElementSibling).toBe(timecode);
+  expect(within(motion).getAllByRole("meter").map(el => el.getAttribute("aria-label"))).toEqual(["P 摇杆", "R 旋钮", "Y 旋钮"]);
+  expect(lower.queryByRole("region", { name: "运动输入" })).toBeNull();
+  online.mockRestore();
+  configured.mockRestore();
+  rendered.rerender(view("control"));
+  expect(timecode.parentElement?.childElementCount).toBe(1);
   expect(right.getByRole("tab", { name: "快捷分组", selected: true })).toBeTruthy();
   fireEvent.click(right.getByRole("tab", { name: "安全组" }));
   const safetyGroups = within(right.getByRole("tabpanel", { name: "安全组" }));

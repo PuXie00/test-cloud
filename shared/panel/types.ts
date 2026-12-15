@@ -1,3 +1,6 @@
+import type { PanelJogRequest } from './jog'
+import type { PanelMotionFrame } from './motion'
+
 export interface PanelStatus {
   state: 'disabled' | 'offline' | 'authenticating' | 'unverified' | 'online'
   consoleId: string
@@ -33,6 +36,8 @@ export interface PanelWireSnapshot {
   input?: {
     hardware: number; major: number; minor: number; cached: boolean; pressed: string[]
     faders: number[]; fader27: number; fader28: number; encoders: number[]; joystick: number[]
+    /** 已验证报文的 P/R/Y 幅度，按输入到达时间计算，独立于诊断刷新周期。 */
+    motionValues?: PanelMotionFrame['values']
   }
   dmx?: { sequence: number; receivedAt: number; startCode: number; channels: number[] }
 }
@@ -50,6 +55,9 @@ export interface PanelApi {
   getStatus(): Promise<PanelStatus>
   onStatus(listener: (status: PanelStatus) => void): () => void
   onInput(listener: (input: PanelInput) => void): () => void
+  onMotion?(listener: (frame: PanelMotionFrame) => void): () => void
+  jog?(request: PanelJogRequest): Promise<boolean>
+  onJogFault?(listener: (message: string) => void): () => void
   /** 完整灯光快照，省略的灯应熄灭。 */
   setLights(lamps: PanelLamp[]): void
   setStopTargets(project: string, plcIds: number[]): void
@@ -66,6 +74,7 @@ export type PanelMainMessage = { type: 'lights'; lamps: PanelLamp[] } | { type: 
 export type PanelWorkerMessage =
   | { type: 'status'; status: PanelStatus }
   | { type: 'input'; input: PanelInput }
+  | { type: 'motion'; frame: PanelMotionFrame }
   | { type: 'heartbeat'; session: number; consoleId: string }
   | { type: 'diagnostics'; snapshot: PanelWireSnapshot }
   | { type: 'firmware-result'; code: number }
@@ -75,6 +84,9 @@ export const PANEL_CHANNELS = {
   getStatus: 'panel:get-status',
   status: 'panel:status',
   input: 'panel:input',
+  motion: 'panel:motion',
+  jog: 'panel:jog',
+  jogFault: 'panel:jog-fault',
   lights: 'panel:lights',
   stopScope: 'panel:stop-scope',
   getStopScope: 'panel:get-stop-scope',

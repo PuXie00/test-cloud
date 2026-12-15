@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Delete, Lightbulb, Power, Trash2, Usb } from
 import { lampIndex, LAMP_COUNT, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
+import { motionControls, PanelMotionMeter } from './panel-motion-meter'
 import { PanelProtocolDiagnostics, usePanelDiagnostics } from './panel-protocol-diagnostics'
 
 export const statusText: Record<PanelStatus['state'], string> = {
@@ -13,6 +14,7 @@ const labels: Record<string, string> = {
   Check:'检测', Save:'保存', Record:'记录', Info:'信息', Backspace:'退格', Sign:'−/+', Delete:'删除', Decimal:'.', Escape:'返回', Enter:'确定',
   KeyboardLock:'键盘锁', StopAll:'总停止', PrevChapter:'上一章', NextChapter:'下一章', PrevPage:'上一页', NextPage:'下一页',
   Show:'演出', Control:'控制', Build:'搭建', Program:'编程', Select:'选择', Talk:'按住说话', V1Stop:'P 停止',
+  V1Enable:'P 使能', V2Enable:'R 使能', V3Enable:'Y 使能',
   V2Home:'R 回零', V2Stop:'R 停止', V3Home:'Y 回零', V3Stop:'Y 停止',
   JoystickX:'摇杆 X', JoystickY:'摇杆 Y', JoystickTwist:'摇杆 Z', Encoder1:'旋钮 R', Encoder2:'旋钮 Y',
   'Key.43':'回原', 'Key.53':'走平', 'Key.56':'就近',
@@ -59,6 +61,7 @@ function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagn
   }, [status.state, status.session, status.consoleId])
   const data = usePanelDiagnostics(status)
   const input = data?.input
+  const motion = status.state === 'online' && !input?.cached ? input?.motionValues : undefined
   const lampPosition = lamp === null ? -1 : PANEL_LAMP_INDICES.indexOf(lamp)
   const previousLamp = PANEL_LAMP_INDICES[lamp === null ? 0 : lampPosition - 1]
   const nextLamp = PANEL_LAMP_INDICES[lampPosition + 1]
@@ -107,6 +110,11 @@ function ActivePanelDiagnostics({ status, allowMaintenance = false }: PanelDiagn
           <span className="text-xs text-muted-foreground">最近输入</span>
           <output className="break-words font-mono">{last ? describe(last.control) + '　' + inputType[last.type] + '　' + last.value : '—'}</output>
           {input && !input.cached && input.pressed.length > 0 && <output>按住　{input.pressed.map(describe).join('、')}</output>}
+          <div role="group" aria-label="运动输入校准" className="panel-motion mt-2" data-variant="compact">
+            {motionControls.map((control, index) => <PanelMotionMeter key={control} control={control}
+              label={index === 0 ? '行程' : '转速'} value={motion?.[index]}
+              enabled={input?.pressed.includes(`V${index + 1}Enable`)} />)}
+          </div>
         </div>
         <div className="grid gap-4">
           <div role="group" aria-label="功能键区" className="grid grid-cols-[1fr_1.5fr] gap-3">

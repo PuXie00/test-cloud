@@ -26,7 +26,9 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/pop
 import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
-import { tryStartJog } from "../../hooks/jog-start-throttle";
+import { endScreenJog, tryStartScreenJog } from "../../hooks/jog-start-throttle";
+import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
+import { useDebugPanelMotion } from "./debug-panel-motion";
 import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
 import { panel } from "@/app/panel/panel-events";
 import { useProject } from "@/app/project/use-project";
@@ -585,7 +587,8 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   const canCalibrate = can("build.calibrate");
   const plcSession = usePhysicalPlcSession();
   const projectId = useProject().currentProject?.id;
-  const stopGeneration = useSyncExternalStore(panel.subscribeStatus, () => panel.getStatus().stopGeneration);
+  const panelStatus = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
+  const { stopGeneration } = panelStatus;
   const speedUnit = debugSpeedDisplayUnit(display);
   const accelUnit = debugAccelDisplayUnit(display);
   const positionUnit = debugPositionDisplayUnit(display);
@@ -684,6 +687,16 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     ? [primaryMotorId] : batchIds;
   const setPositionDisabled = setPositionTargetIds.length === 0;
   const feedbackKey = [projectId, selectedIds.join(","), batchIds.join(",")].join("/");
+  useDebugPanelMotion({
+    ids: setPositionTargetIds,
+    selection: feedbackKey,
+    plcSession,
+    panelSession: panelStatus.session,
+    rangeProtect: limitRange,
+    available: panelStatus.state === "online" && !panelStatus.stopBlocked && projectId != null &&
+      selectedIds.length === batchIds.length &&
+      can("build.debug") && !paramsOpen && !paramsApplying && !setPositionApplying && !pendingCommand,
+  });
   const [feedback, setFeedback] = useState<{ key: string; text: string } | null>(null);
   const feedbackGeneration = useRef(0);
   const panelTargets = panelLayout ? feedbackKey : null;
@@ -709,11 +722,12 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     });
   };
   const startJog = (direction: 1 | -1) => {
-    if (!tryStartJog()) return false;
+    if (!tryStartScreenJog()) return false;
     void observeCommand("点动", applyJogMotor(setPositionTargetIds, direction, limitRange)).catch(() => {});
     return true;
   };
   const stopJog = () => {
+    endScreenJog();
     void observeCommand("停止点动", applyJogMotor(setPositionTargetIds, 0, limitRange)).catch(() => {});
   };
   const [dynamicOps, setDynamicOps] = useState<DisplayOperation[]>([]);
@@ -1449,7 +1463,8 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
             <span>点动控制</span>
             {limitControl}
           </div>
-          <div className={cn(body, "grid grid-cols-2 gap-2")}>
+          <div className={cn(body, "grid grid-cols-2 gap-2 [&>.panel-motion]:col-span-2")}>
+            <PanelMotionDisplay variant="debug" />
             {negativeJog}{positiveJog}
           </div>
         </div>
@@ -1484,10 +1499,11 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   return (
     <div data-panel-command-scope className={cn("flex shrink-0 flex-col gap-2 px-3 py-2", className)}>
       {/* Row1：高频 */}
-      <div className="flex min-h-10 flex-wrap items-center gap-2">
+      <div className="flex min-h-10 flex-wrap items-center gap-2 [&>.panel-motion]:w-56">
         {paramsPopover}
         {stopButton}
         {originButton}
+        <PanelMotionDisplay variant="debug" />
         {positiveJog}
         {negativeJog}
         <Popover

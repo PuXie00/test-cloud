@@ -15,6 +15,7 @@ import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/co
 import { panel } from './panel-events'
 import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { usePanelFunctionKeys } from './panel-function-keys'
+import { usePanelMotionInput } from './panel-motion'
 import { statusText } from './panel-diagnostics'
 
 interface Props {
@@ -55,6 +56,8 @@ function ActivePanelControls({
   const windows = usePanelWindows()
   const { program, currentChapterId, setCurrentChapter } = useProgram()
   const available = isAuthenticated && !isLocked && !switchUserOpen
+  usePanelMotionInput(windows, available && !calibrationOpen && mode !== 'show' && status.state === 'online' &&
+    !status.stopBlocked, physicalSession, [currentProject?.id, mode, activeNav, status.session, status.stopGeneration].join('/'))
   useEffect(() => {
     if (available) return trackPanelSelectFocus(windows, focused => panel.setSelectInputFocused(focused))
   }, [available, windows])

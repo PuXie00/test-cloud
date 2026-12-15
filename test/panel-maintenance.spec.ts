@@ -42,6 +42,7 @@ it('区分中间层的发送和监听端口，合并 DMX、固件版本和输入
     const input = Buffer.alloc(256)
     input[0] = 2
     input[127] = 45
+    input.writeInt8(-45, 71)
     input[253] = 17
     await emit(input)
     await wait(() => expect(messages).toContainEqual(expect.objectContaining({ status: expect.objectContaining({ state: 'online' }) })))
@@ -54,7 +55,7 @@ it('区分中间层的发送和监听端口，合并 DMX、固件版本和输入
     await emit(dmx)
     await wait(() => {
       const frame = messages.filter(m => m.type === 'diagnostics').at(-1)
-      expect(frame?.snapshot.input).toMatchObject({ hardware: 17, fader27: 45, cached: false })
+      expect(frame?.snapshot.input).toMatchObject({ hardware: 17, fader27: 45, cached: false, motionValues: [-45, 0, 0] })
       expect(frame?.snapshot.dmx).toMatchObject({ sequence: 2, startCode: 0xcc })
       expect(frame?.snapshot.dmx?.channels).toHaveLength(512)
       expect(frame?.snapshot.dmx?.channels[511]).toBe(0xae)

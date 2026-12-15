@@ -7,13 +7,14 @@ const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn()
 vi.mock('electron', () => ({ ipcMain: electron, utilityProcess: { fork: electron.fork } }))
 const project = vi.hoisted(() => ({ listen: vi.fn(), name: vi.fn(), read: vi.fn() }))
 const allStopPlc = vi.hoisted(() => vi.fn())
+const jogModel = vi.hoisted(() => vi.fn())
 const maintenance = vi.hoisted(() => ({ permitted: vi.fn(), masters: vi.fn(), axes: vi.fn() }))
 vi.mock('../electron/main/auth', () => ({ mayMaintainPanelFirmware: maintenance.permitted }))
 vi.mock('../electron/main/project/service', () => ({
   onCurrentProjectChange: project.listen, getCurrentProjectName: project.name, readProjectDocument: project.read,
 }))
 vi.mock('../electron/main/cSocket', () => ({ getCsocketApiService: () => ({
-  allStopPlc, getStatus: () => ({ state: 'connected' }), getMasterStatusSnapshot: maintenance.masters, getAxisInfoSnapshot: maintenance.axes,
+  allStopPlc, jogModel, getStatus: () => ({ state: 'connected' }), getMasterStatusSnapshot: maintenance.masters, getAxisInfoSnapshot: maintenance.axes,
 }) }))
 
 afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.resetModules(); vi.clearAllMocks() })
@@ -121,7 +122,7 @@ async function setupStopPanel() {
     project.listen.mock.calls[0][0]({ name, id })
   }
   return {
-    contents, event, channel, open, key, setStatus, panelMotionFence, resetPanelRenderer,
+    child, session, consoleId, contents, event, channel, open, key, setStatus, panelMotionFence, resetPanelRenderer,
     setMounted: (value: boolean) => { mounted = value },
     snapshot: () => channel('getStatus')(event),
     consume: (id: string): Promise<boolean> => channel('stopResult')(event, id),
@@ -131,6 +132,41 @@ async function setupStopPanel() {
 }
 
 const drainReplies = () => vi.advanceTimersByTimeAsync(0)
+
+it.each(['锁定', '总停', '校准', '面板离线', '页面重载', '工程切换'])('%s 即中断当前实体点动并拒绝旧令牌', async reason => {
+  const panel = await setupStopPanel()
+  const { event, child, channel, session, consoleId } = panel
+  panel.open('A', 'a', [8])
+  jogModel.mockResolvedValue({ success: true })
+  const lock = (value: number) => child.emit('message', { type: 'input', input: {
+    type: value ? 'keydown' : 'keyup', control: 'KeyboardLock', value, session, consoleId,
+  } })
+  lock(0)
+  const sample = (seq: number, enabled: boolean, p: number) => child.emit('message', { type: 'motion', frame: {
+    seq, at: Date.now(), session, consoleId, values: [p, 0, 0], deltas: [0, 0],
+    enabled: [enabled, false, false], stops: [false, false, false],
+  } })
+  sample(1, false, 0)
+  sample(2, true, 0)
+  sample(3, true, 100)
+  const send = channel('jog')
+  const start = { type: 'start', axis: 0, seq: 3, token: 'active', session, generation: panel.snapshot().stopGeneration,
+    kind: 'model', ids: [42], maxSpeed: 30, accelSeconds: 2, rangeProtect: false }
+  expect(await send({ ...event, senderFrame: {} }, start)).toBe(false)
+  expect(await send(event, { ...start, session: 0 })).toBe(false)
+  expect(await send(event, start)).toBe(true)
+  expect(jogModel).toHaveBeenCalledWith([expect.objectContaining({ deviceId: 42, direction: 1, velocity: 30 })])
+  if (reason === '锁定') lock(1)
+  if (reason === '校准') channel('diagnostic', true)(event, true)
+  if (reason === '面板离线') panel.setStatus('offline')
+  if (reason === '总停') panel.key(true)
+  if (reason === '页面重载') panel.resetPanelRenderer()
+  if (reason === '工程切换') panel.open('B', 'b', [9])
+  expect(jogModel).toHaveBeenLastCalledWith([expect.objectContaining({ deviceId: 42, direction: 0 })])
+  sample(4, true, 100)
+  expect(await send(event, { type: 'update', seq: 4, token: 'active' })).toBe(false)
+  expect(jogModel).toHaveBeenCalledTimes(2)
+})
 
 function deferredAck() {
   let resolve!: (ack: { success: boolean }) => void

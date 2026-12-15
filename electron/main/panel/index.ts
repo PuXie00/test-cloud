@@ -4,6 +4,8 @@ import { ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type Ip
 import { PANEL_CHANNELS, type PanelLamp, type PanelStopScope } from '../../../shared/panel/types'
 import { PanelSupervisor } from './supervisor'
 import { PanelStop } from './stop'
+import { PanelJog } from './jog'
+import type { PanelJogRequest } from '../../../shared/panel/jog'
 import { getCurrentProjectName, onCurrentProjectChange } from '../project/service'
 import { getCsocketApiService } from '../cSocket'
 import { mayMaintainPanelFirmware } from '../auth'
@@ -20,6 +22,7 @@ function lampsValid(payload: unknown): payload is PanelLamp[] {
 
 let service: PanelSupervisor | undefined
 let stop: PanelStop | undefined
+let jog: PanelJog | undefined
 let trustedStopSender: ((event: IpcMainInvokeEvent) => boolean) | undefined
 
 export const panelMotionFence = () => {
@@ -28,6 +31,7 @@ export const panelMotionFence = () => {
 }
 
 export const panelStopGeneration = () => stop?.fence.generation ?? 0
+export const interruptPanelJog = (ids?: number[]) => jog?.interrupt(ids)
 
 export function observePanelStop(event: IpcMainInvokeEvent, items: unknown, send: () => Promise<CppAckResult>) {
   return stop && trustedStopSender?.(event) ? stop.fromScreen(items, send) : send()
@@ -65,10 +69,17 @@ export function registerPanelHandlers(
   const consoleId = process.env.YZ_PANEL_CONSOLE_ID?.trim() || hostname()
   const entry = path.join(process.env.APP_ROOT, 'dist-electron', 'main', 'hardware-service.js')
   const enabled = process.env.IS_HARDWARE === 'true'
+  const motion = new PanelJog(getCsocketApiService, message => publish(PANEL_CHANNELS.jogFault, message))
+  jog = motion
+  const allowed = () => enabled && manager.status.state === 'online' && manager.status.keyLocked === false &&
+    !stopControl.diagnostic && !panelMotionFence().blocked && !!trustedContents() &&
+    !!stopControl.scope.project && stopControl.scope.project === getCurrentProjectName()
   const stopControl = new PanelStop(() => {
+    motion.reset()
     broadcastStatus(manager.status)
   })
   function broadcastStatus(status: typeof manager.status) {
+    if (status.state !== 'online' || status.keyLocked !== false) motion.reset()
     const { blocked, generation } = stopControl.fence
     publish(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
   }
@@ -84,14 +95,29 @@ export function registerPanelHandlers(
         publish(PANEL_CHANNELS.input, { ...input, diagnosticOnly: true })
         return
       }
+      if (input.control === 'StopAll' && input.type === 'keydown') motion.reset()
       const request = input.control === 'StopAll' && input.type === 'keydown'
         ? stopControl.request() : undefined
       publish(PANEL_CHANNELS.input, request ? { ...input, stopRequest: request } : input)
     },
+    frame => {
+      if (allowed()) motion.frame(frame)
+      else motion.reset()
+      publish(PANEL_CHANNELS.motion, frame)
+    },
   )
   if (enabled) onCurrentProjectChange(info => {
+    motion.reset()
     stopControl.changeProject(info)
     publish(PANEL_CHANNELS.stopScope, stopControl.scope)
+  })
+  ipcMain.handle(PANEL_CHANNELS.jog, (event, request: PanelJogRequest) => {
+    if (!enabled || !trustedSender(event)) return false
+    if (request?.type !== 'stop' && !allowed()) {
+      motion.reset()
+      return false
+    }
+    return motion.request(request, stopControl.fence.generation)
   })
   ipcMain.handle(PANEL_CHANNELS.getStatus, event => {
     if (!trustedSender(event)) throw new Error('仅限控台主窗口')
@@ -114,6 +140,7 @@ export function registerPanelHandlers(
   ipcMain.on(PANEL_CHANNELS.diagnostic, (event, active: unknown) => {
     const accepted = trustedSender(event) && typeof active === 'boolean'
     if (accepted) {
+      motion.reset()
       stopControl.diagnostic = active as boolean
       manager.setDiagnostic(active as boolean)
     }
@@ -151,9 +178,13 @@ export function registerPanelHandlers(
 
 /** 主窗口刷新或渲染进程退出后灯光先清空，下一次加载后按新上下文重建。 */
 export function resetPanelRenderer(): void {
+  jog?.reset()
   stop?.resetRenderer()
   service?.setDiagnostic(false)
   if (service) service.setLights(service.status.session, [])
 }
 
-export function shutdownPanel(): void { service?.stop() }
+export function shutdownPanel(): void {
+  jog?.reset()
+  service?.stop()
+}

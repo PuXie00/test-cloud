@@ -208,6 +208,7 @@ describe('按键板协议', () => {
       expect(messages.filter(m => m.type === 'status').at(-1)).toMatchObject({ status: { state: 'unverified' } })
       expect(messages.at(-1)).toMatchObject({ input: { type: 'keydown', control: 'Go' } })
       expect(messages.some(m => m.type === 'status' && m.status.state === 'online')).toBe(false)
+      expect(messages.some(m => m.type === 'motion')).toBe(false)
       session.lights([{ control: 'Light.0', rgb: [255, 255, 255] }])
       session.shutdown()
       expect(challenges(writes)).toHaveLength(configured ? 3 : 0)
@@ -291,7 +292,57 @@ describe('按键板协议', () => {
     expect(messages.slice(from).some(m => m.type === 'input' && m.input.control === 'B1')).toBe(false)
     data[211] = 1
     session.receive(data, 37_540)
-    expect(messages.at(-1)).toMatchObject({ input: { type: 'keydown', control: 'B1' } })
+    expect(messages.at(-2)).toMatchObject({ input: { type: 'keydown', control: 'B1' } })
+    expect(messages.at(-1)).toMatchObject({ type: 'motion', frame: { seq: 3 } })
+  })
+
+  it('每帧先分派键边沿再分派运动，活动时加快轮询，计时器与无效包不能生成续期信号', () => {
+    const messages: PanelWorkerMessage[] = []
+    const writes: Buffer[] = []
+    const session = new PanelSession('desk-G', 8, profile, {
+      send: data => writes.push(data), publish: m => messages.push(m), disconnect: () => {},
+    })
+    const frames = () => messages.filter(m => m.type === 'motion')
+    session.start(0)
+    session.receive(reply(challenges(writes)[0]), 10)
+    const data = snapshot()
+    data.writeInt8(-5, 71)
+    session.receive(data, 20)
+    session.tick(60)
+    expect(keyRequests(writes)).toHaveLength(2)
+    data[70] = 1
+    session.receive(data, 70)
+    expect(messages.at(-2)).toMatchObject({ input: { type: 'keydown', control: 'V1Enable' } })
+    expect(messages.at(-1)).toMatchObject({ type: 'motion', frame: {
+      seq: 2, session: 8, consoleId: 'desk-G', enabled: [true, false, false],
+    } })
+    session.tick(80)
+    session.tick(129)
+    expect(keyRequests(writes)).toHaveLength(3)
+    session.tick(130)
+    session.receive(Buffer.alloc(513), 131)
+    expect(keyRequests(writes)).toHaveLength(4)
+    expect(frames()).toHaveLength(2)
+    session.receive(data, 132)
+    expect(frames()).toHaveLength(3)
+    data[70] = 0
+    data[71] = 55
+    session.receive(data, 140)
+    session.tick(180)
+    expect(keyRequests(writes)).toHaveLength(5)
+    data[71] = 0
+    data.writeUInt16BE(5, 93)
+    session.receive(data, 190)
+    session.tick(230)
+    expect(keyRequests(writes)).toHaveLength(6)
+    session.receive(data, 290)
+    expect(messages.at(-1)).toMatchObject({ type: 'motion', frame: { values: [0, 0, 0] } })
+    session.tick(340)
+    expect(keyRequests(writes)).toHaveLength(6)
+    session.receive(Buffer.alloc(256), 350)
+    session.tick(3000)
+    session.receive(data, 3001)
+    expect(frames()).toHaveLength(6)
   })
 
   it('维持续约只使用已认证的有效快照，重复快照可以续约并限制上报频率', () => {

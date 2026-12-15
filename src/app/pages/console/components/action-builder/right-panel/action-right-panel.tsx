@@ -141,7 +141,7 @@ export const ActionRightPanel = ({
         </ReadOnlyScope>
         </div>
       )}
-      {shownTab === "manual" && <ActionManualControlTab />}
+      {shownTab === "manual" && <ActionManualControlTab hidden={Boolean(posePreviewContent)} />}
       {shownTab === "program" && <ProgramPanel variant="authoring" />}
     </div>
   </aside>

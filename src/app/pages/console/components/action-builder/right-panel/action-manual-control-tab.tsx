@@ -32,7 +32,7 @@ export const ActionEditActions = () => {
  * - 没选位姿时影子跟着游标，维度控制改的是手动目标
  * - 「取当前」把实时位置写进选中位姿；没选位姿时写到播放头，没选序列则新建序列（不加入节目）
  */
-export const ActionManualControlTab = ({ mainActions }: { mainActions?: ReactNode }) => {
+export const ActionManualControlTab = ({ mainActions, hidden }: { mainActions?: ReactNode; hidden?: boolean }) => {
   const { handleSelectionChange, handleSaveShape } = useActionBuilder();
   const { live, poses, saveLabel, saveBlockedReason, liveLabel, liveHint, save, writePoseAxis, captureAxis } =
     useLiveCapture();
@@ -40,6 +40,7 @@ export const ActionManualControlTab = ({ mainActions }: { mainActions?: ReactNod
   return (
     <ManualControlPanel
       mainActions={mainActions}
+      panelMotion={hidden ? "hidden" : "compact"}
       objectIds={live.kind === "poses" ? poses.map((block) => block.objectId) : undefined}
       liveLabel={liveLabel}
       liveHint={liveHint}

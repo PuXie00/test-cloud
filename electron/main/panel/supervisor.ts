@@ -1,3 +1,4 @@
+import type { PanelMotionFrame } from '../../../shared/panel/motion'
 import type { PanelDiagnosticsSnapshot, PanelInput, PanelLamp, PanelMainMessage, PanelStatus, PanelWireSnapshot, PanelWorkerMessage } from '../../../shared/panel/types'
 
 interface PanelChild {
@@ -17,6 +18,7 @@ export class PanelSupervisor {
   private retry?: ReturnType<typeof setTimeout>
   private watchdog?: ReturnType<typeof setTimeout>
   private lastHeartbeat = 0
+  private lastMotionSeq = 0
   private stopped = false
   private delay = 500
   private startedAt = 0
@@ -38,6 +40,7 @@ export class PanelSupervisor {
     private readonly fork: (session: number) => PanelChild,
     private readonly onStatus: (status: PanelStatus) => void,
     private readonly onInput: (input: PanelInput) => void,
+    private readonly onMotion?: (frame: PanelMotionFrame) => void,
   ) {
     this.current = { state: enabled ? 'offline' : 'disabled', consoleId, session: 0 }
   }
@@ -98,6 +101,12 @@ export class PanelSupervisor {
           } else {
             this.update(next)
           }
+        } else if (message?.type === 'motion') {
+          const { frame } = message
+          if (this.current.state !== 'online' || frame?.session !== this.current.session ||
+              frame.consoleId !== this.current.consoleId || !Number.isSafeInteger(frame.seq) || frame.seq <= this.lastMotionSeq) return
+          this.lastMotionSeq = frame.seq
+          if (!this.diagnostic) this.onMotion?.(frame)
         } else if (message?.type === 'input') {
           const input = message.input
           if (this.current.state !== 'online' && this.current.state !== 'unverified') return
@@ -128,6 +137,7 @@ export class PanelSupervisor {
   }
 
   private update(status: PanelStatus): void {
+    if (this.current.session !== status.session) this.lastMotionSeq = 0
     if (status.state !== 'online') clearTimeout(this.watchdog)
     if (this.current.session !== status.session || this.current.state !== status.state) {
       for (const input of this.pressed.values()) this.onInput({ ...input, type: 'keyup', value: 0 })

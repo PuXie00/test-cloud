@@ -34,7 +34,9 @@ vi.mock("@/app/project/display-length-unit-provider", () => ({
 }));
 
 vi.mock("./right-panel/live-edit", () => ({ LivePoseGoBinding: () => <span>实时位姿绑定</span> }));
-vi.mock("./right-panel/action-manual-control-tab", () => ({ ActionManualControlTab: () => <div>手动操作内容</div> }));
+vi.mock("./right-panel/action-manual-control-tab", () => ({
+  ActionManualControlTab: ({ hidden }: { hidden: boolean }) => <div data-hidden={hidden}>手动操作内容</div>,
+}));
 vi.mock("../program-panel/program-panel", () => ({
   ProgramPanel: ({ variant }: { variant: string }) => <div>{variant === "authoring" && "节目编排内容"}</div>,
 }));
@@ -132,6 +134,20 @@ describe("action builder right sidebar", () => {
     expect(screen.queryByRole("switch", { name: "强制轨迹" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "循环" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "动作序列" })).toBeNull();
+  });
+
+  it("suspends panel motion during pose preview without replacing the manual form", () => {
+    mockBuilder({ activeRightTab: "manual" });
+    const view = render(<ActionBuilderRightSidebar />);
+    const manual = screen.getByText("手动操作内容");
+    expect(manual.dataset.hidden).toBe("false");
+    mockBuilder({ activeRightTab: "manual", posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) } });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(manual.dataset.hidden).toBe("true");
+    mockBuilder({ activeRightTab: "manual" });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.getByText("手动操作内容")).toBe(manual);
+    expect(manual.dataset.hidden).toBe("false");
   });
 
   it("shows the preview properties and restores the previous panel when preview ends", () => {
