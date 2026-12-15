@@ -1,4 +1,6 @@
 import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mapping'
+import { PanelMotionSampler } from '../../shared/panel/motion'
+import { motionRatio } from '../../shared/panel/jog'
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
@@ -6,6 +8,7 @@ const CHALLENGE_TIMEOUT_MS = 2_500
 const MAX_CHALLENGES = 3
 const AUTH_RETRY_BACKOFF_MS = 30_000
 const KEY_POLL_MS = 500
+const MOTION_POLL_MS = 50
 const KEY_TIMEOUT_MS = 2_500
 const LAMP_REFRESH_MS = 2_000
 const requestKeys = Buffer.from('key+request', 'ascii')
@@ -27,6 +30,8 @@ export class PanelSession {
   private authDeadline = 0
   private verified = false
   private snapshots = new KeySnapshots()
+  private readonly motion: PanelMotionSampler
+  private motionActive = false
   private lastKeys = 0
   private lastHeartbeat = -Infinity
   private lastPoll = 0
@@ -38,7 +43,9 @@ export class PanelSession {
     private readonly session: number,
     private readonly profile: BoardProfile | null,
     private readonly io: Transport,
-  ) {}
+  ) {
+    this.motion = new PanelMotionSampler(consoleId, session)
+  }
 
   private status(state: PanelStatus['state'], detail?: string) {
     this.state = state
@@ -117,6 +124,13 @@ export class PanelSession {
     for (const change of changes) {
       this.io.publish({ type: 'input', input: { ...change, consoleId: this.consoleId, session: this.session } })
     }
+    if (this.verified) {
+      // 先分派锁定、停止等键边沿，再通知同帧的运动量。定时器只请求快照，不合成输入。
+      const frame = this.motion.read(packet, now)
+      const [p, r, y] = frame.values
+      this.motionActive = frame.enabled.some(Boolean) || motionRatio(0, p) !== 0 || r !== 0 || y !== 0
+      this.io.publish({ type: 'motion', frame })
+    }
     return false
   }
 
@@ -147,7 +161,7 @@ export class PanelSession {
       return
     }
     if (!this.fresh(now)) return
-    if (now - this.lastPoll >= KEY_POLL_MS) this.poll(now)
+    if (now - this.lastPoll >= (this.motionActive ? MOTION_POLL_MS : KEY_POLL_MS)) this.poll(now)
     if (this.state === 'online' && now - this.lastLightRefresh >= LAMP_REFRESH_MS) {
       // UDP 没有灯光回读。低频重发当前图，用于恢复丢失的最后一帧。
       this.io.send(this.lightsFrame)

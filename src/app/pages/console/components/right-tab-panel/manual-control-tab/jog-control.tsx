@@ -9,6 +9,7 @@ import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-p
 import { formatLengthFamily } from "@/app/project/display-length-units";
 import { useProject } from "@/app/project/use-project";
 import { useProjectDocument } from "@/app/project/use-project-document";
+import { usePanelMotionTarget } from "@/app/panel/panel-motion";
 import {
   DEFAULT_MANUAL_JOG,
   DIMENSION_KEY_TO_VIRTUAL_AXIS,
@@ -21,10 +22,12 @@ import type { DimensionDescriptor } from "../../monitor-grid/monitor-data";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../../hooks/use-project-store";
+import { useOptionalGoReady } from "../../../hooks/go-ready-provider";
 import { buildJogModelItems, sendJogModel } from "../../../hooks/manual-commands";
-import { tryStartJog } from "../../../hooks/jog-start-throttle";
+import { endScreenJog, tryStartScreenJog } from "../../../hooks/jog-start-throttle";
 import { virtualAxisLabel } from "../../action-builder/virtual-axis-edit";
 import { dimensionAxis } from "./shared-dimensions";
+import { manualPanelTarget } from "./manual-panel-target";
 
 type JogControlProps = {
   dimensions: DimensionDescriptor[];
@@ -34,6 +37,8 @@ type JogControlProps = {
   settingsDisabled?: boolean;
   /** 点动这些物体；不传时跟随全局选择 */
   objectIds?: readonly number[];
+  /** 动作页维度输入正在写编排位姿，实体控件不能随手改动位姿或其绑定。 */
+  editingPose?: boolean;
 };
 
 type AxisJogParams = {
@@ -106,8 +111,9 @@ export const JogControl = ({
   disabled = false,
   settingsDisabled = false,
   objectIds,
+  editingPose = false,
 }: JogControlProps) => {
-  const { persistManualJog } = useProject();
+  const { persistManualJog, currentProject } = useProject();
   const hostDocument = useDisplayDocument();
   const document = useProjectDocument();
   const dimensionKey = dimensions.map((dim) => dim.key).join(",");
@@ -151,10 +157,22 @@ export const JogControl = ({
     .map((id) => objects.find((item) => item.id === id))
     .filter((item): item is NonNullable<typeof item> => item != null);
 
+  // 实体按幅度调速，默认档也必须使用明确的项目参数，不能用速度 0 请求主控默认值。
+  const goReady = useOptionalGoReady();
+  usePanelMotionTarget(disabled || !currentProject || !goReady ? null : manualPanelTarget({
+    projectId: currentProject.id, selectedIds, snapshots, objects: selectedObjects, motors,
+    dimensions, editingPose, entries: goReady.state.entries, arm: goReady.arm, cancel: goReady.cancel,
+    params: (dim) => {
+      const axis = axisFor(dim);
+      return (!useDefaultSpeed && draft[dim.key]) || manualJog[axis] || DEFAULT_MANUAL_JOG[axis]!;
+    },
+  }));
+
   const stopHoldingJog = useCallback(() => {
     const snapshot = jogHoldRef.current;
     if (!snapshot) return;
     jogHoldRef.current = null;
+    endScreenJog();
     void sendJogModel(
       buildJogModelItems({
         deviceIds: snapshot.deviceIds,
@@ -181,7 +199,7 @@ export const JogControl = ({
       accelDecelTime: params.accelDecelTime,
     };
     const items = buildJogModelItems({ ...snapshot, dir });
-    if (items.length === 0 || !tryStartJog()) return;
+    if (items.length === 0 || !tryStartScreenJog()) return;
     jogHoldRef.current = snapshot;
     void sendJogModel(items);
   };

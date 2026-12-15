@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
+import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
 import { QuickGroupList } from "../../3d/overlays/QuickGroupMenu";
 import { useSetupEditState } from "../../hooks/axis-motion";
 import { ExecArea } from "../exec-area/exec-area";
@@ -23,12 +24,9 @@ export const ControlWorkspace = () => {
           <ProgramPanel variant="control" />
         </section>
 
-        <div className="grid min-h-0 min-w-0 grid-rows-[minmax(0,7fr)_minmax(0,3fr)] gap-1">
-          <div className={placeholderClass}>
-            <p>物理板子交互反馈</p>
-            <p className="mt-1 text-body-md">虚轴 1、2、3</p>
-          </div>
-          <div className={placeholderClass}>timeCode</div>
+        <div className="flex min-h-0 min-w-0 flex-col gap-1">
+          <PanelMotionDisplay variant="workspace" />
+          <div className={`${placeholderClass} flex-[3]`}>timeCode</div>
         </div>
 
         <section aria-label="分组" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg bg-card">

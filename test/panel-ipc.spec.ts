@@ -7,6 +7,30 @@ const ipc = vi.hoisted(() => ({ invoke: vi.fn(), send: vi.fn(), sendSync: vi.fn(
 const renderer = new EventEmitter()
 vi.mock('electron', () => ({ ipcRenderer: Object.assign(renderer, ipc) }))
 
+it('运动帧可独立订阅及解除，点动请求只走专用 IPC 通道', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const api = createPanelApi()
+  const listener = vi.fn()
+  const off = api.onMotion!(listener)
+  const frame = { seq: 7, session: 2, consoleId: 'desk', at: Date.now(), values: [15, 0, 0], deltas: [0, 0],
+    enabled: [true, false, false], stops: [false, false, false] }
+  renderer.emit(PANEL_CHANNELS.motion, {}, frame)
+  expect(listener).toHaveBeenCalledWith(frame)
+  off()
+  renderer.emit(PANEL_CHANNELS.motion, {}, frame)
+  expect(listener).toHaveBeenCalledOnce()
+  const stop = { type: 'stop', token: 'test' } as const
+  ipc.invoke.mockResolvedValueOnce(true)
+  expect(await api.jog!(stop)).toBe(true)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.jog, stop)
+  const fault = vi.fn()
+  const unsubscribe = api.onJogFault!(fault)
+  renderer.emit(PANEL_CHANNELS.jogFault, {}, '停止未确认')
+  unsubscribe()
+  renderer.emit(PANEL_CHANNELS.jogFault, {}, '不再接收')
+  expect(fault.mock.calls).toEqual([['停止未确认']])
+})
+
 it('渲染端只递交当前代次的灯图，延迟返回的状态不能覆盖新状态', async () => {
   const { createPanelApi } = await import('../electron/preload/panel-api')
   const api = createPanelApi()

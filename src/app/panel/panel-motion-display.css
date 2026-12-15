@@ -1,0 +1,139 @@
+.panel-motion {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  gap: 4px;
+  color: var(--foreground);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.panel-motion[data-variant="workspace"] {
+  flex: 7;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--card);
+  border-radius: 8px;
+  overflow: hidden;
+  container-type: size;
+}
+
+.panel-motion-notice {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 6px;
+  color: var(--muted-foreground);
+}
+
+.panel-motion-meter {
+  --signal: var(--primary);
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  padding: 4px 8px;
+  grid-template-columns: var(--gauge-size, 44px) minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  align-content: center;
+  gap: 2px 6px;
+  overflow: hidden;
+  background: var(--muted);
+  border-radius: var(--radius);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.panel-motion-meter[data-signal="missing"] { --signal: var(--muted-foreground); }
+.panel-motion-meter[data-signal="running"] { --signal: var(--show); }
+.panel-motion-meter[data-held="true"] { background: color-mix(in srgb, var(--signal) 10%, var(--muted)); }
+.panel-motion-meter[data-held="true"] .panel-motion-code,
+.panel-motion-meter[data-signal="running"] .panel-motion-code { color: var(--signal); }
+
+.panel-motion-code {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.panel-motion-code span,
+.panel-motion-readout {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.panel-motion-code b,
+.panel-motion-number,
+.panel-motion-readout {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-motion-code b { font-size: 15px; }
+.panel-motion-number { font-size: 14px; font-weight: 600; color: var(--signal); }
+.panel-motion-readout { grid-column: 2 / -1; color: var(--muted-foreground); }
+.panel-motion-gauge {
+  display: block;
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: var(--gauge-size, 44px);
+  height: var(--gauge-size, 44px);
+  color: var(--signal);
+}
+
+.panel-motion[data-variant="workspace"] .panel-motion-meter {
+  --gauge-size: clamp(32px, min(29cqh, 27cqw), 68px);
+}
+
+@container (min-width: 240px) {
+  .panel-motion[data-variant="workspace"] .panel-motion-number { font-size: 16px; }
+}
+
+.panel-motion[data-variant="compact"] {
+  flex: none;
+  height: 88px;
+  padding-inline: 6px;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-meter {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 2px;
+  gap: 2px;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-readout { display: none; }
+
+/* 提示占一行时将键名和数值并排，保持图形尺寸与下方点动操作的位置。 */
+.panel-motion[data-variant="compact"]:has(.panel-motion-notice) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: 16px 1fr;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-notice {
+  grid-column: 1 / -1;
+  color: var(--foreground);
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-rows: 16px 44px;
+  justify-items: center;
+  gap: 0 6px;
+}
+
+.panel-motion-notice ~ .panel-motion-meter .panel-motion-code:has(span:empty) { gap: 0; }
+.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter .panel-motion-code span { display: none; }
+.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter .panel-motion-gauge {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+.panel-motion[data-variant="debug"] { flex: none; height: 56px; }

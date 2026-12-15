@@ -17,12 +17,48 @@ const setup = (enabled: boolean) => {
     children.push(child)
     return child
   })
-  const manager = new PanelSupervisor(enabled, consoleId, fork, s => events.push(s), e => events.push(e))
+  const motion = vi.fn()
+  const manager = new PanelSupervisor(enabled, consoleId, fork, s => events.push(s), e => events.push(e), motion)
   manager.start()
-  return { manager, children, events, fork, consoleId }
+  return { manager, children, events, fork, consoleId, motion }
 }
 
 afterEach(() => vi.useRealTimers())
+
+it('运动帧只分派给当前在线会话，隔离校准与过期序号，重连重置计数', () => {
+  vi.useFakeTimers()
+  const { manager, children, motion, consoleId } = setup(true)
+  const { session } = manager.status
+  const child = children[0]
+  const sample = { session, consoleId, seq: 1, at: Date.now(), values: [10, 0, 0], deltas: [0, 0],
+    enabled: [true, false, false], stops: [false, false, false] }
+  const emit = (frame: typeof sample) => child.emit('message', { type: 'motion', frame })
+  emit(sample)
+  child.emit('message', { type: 'status', status: { session, consoleId, state: 'unverified' } })
+  emit(sample)
+  child.emit('message', { type: 'status', status: { session, consoleId, state: 'online' } })
+  emit({ ...sample, session: session - 1 })
+  emit({ ...sample, consoleId: 'other' })
+  expect(motion).not.toHaveBeenCalled()
+  emit(sample)
+  emit(sample)
+  expect(motion).toHaveBeenCalledTimes(1)
+  expect(motion).toHaveBeenCalledWith(sample)
+  manager.setDiagnostic(true)
+  emit({ ...sample, seq: 2 })
+  manager.setDiagnostic(false)
+  emit({ ...sample, seq: 2 })
+  expect(motion).toHaveBeenCalledTimes(1)
+  emit({ ...sample, seq: 3 })
+  expect(motion).toHaveBeenCalledTimes(2)
+  child.emit('exit', 0)
+  vi.advanceTimersByTime(500)
+  const next = manager.status.session
+  children[1].emit('message', { type: 'status', status: { session: next, consoleId, state: 'online' } })
+  children[1].emit('message', { type: 'motion', frame: { ...sample, session: next } })
+  expect(motion).toHaveBeenCalledTimes(3)
+  manager.stop()
+})
 
 it('关闭时不启动子进程', () => {
   const { manager, fork } = setup(false)

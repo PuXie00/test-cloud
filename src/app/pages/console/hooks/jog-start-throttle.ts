@@ -9,3 +9,15 @@ export const tryStartJog = (): boolean => {
   nextStartAt = now + JOG_START_INTERVAL_MS;
   return true;
 };
+
+// 一次按住只占用一次起动间隔，连续调速不重复申请。
+let owner: "screen" | "panel" | undefined;
+const begin = (source: NonNullable<typeof owner>) => {
+  if (owner || !tryStartJog()) return false;
+  owner = source;
+  return true;
+};
+export const tryStartScreenJog = () => begin("screen");
+export const tryStartPanelJog = () => begin("panel");
+export const endScreenJog = () => { if (owner === "screen") owner = undefined; };
+export const endPanelJog = () => { if (owner === "panel") owner = undefined; };
