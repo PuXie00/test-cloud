@@ -53,6 +53,8 @@ export type FaderSlotState = {
   nextSequence: ActionSequence | null;
   /** 只匹配当前条目及本通道紧邻的后一条，未配置时由执行侧取默认值。 */
   nextTransition?: ChannelTransitionConfig;
+  /** 本章节保存的通道过渡，推子槽据此显示相邻条目之间的过渡时长。 */
+  channelTransitions?: readonly ChannelTransitionConfig[];
   sequence: ActionSequence | null;
   /** 推子位置 0–200 */
   faderValue: number;
@@ -259,6 +261,7 @@ export const ExecutorSlotsProvider = ({
       nextTransition: entry && next ? pageItems.channelTransitions?.find((transition) =>
         transition.channelIndex === index && transition.fromEntryId === entry.entryId && transition.toEntryId === next.entryId,
       ) : undefined,
+      channelTransitions: pageItems.channelTransitions,
       faderValue,
       speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
       phase,

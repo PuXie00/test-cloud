@@ -14,7 +14,7 @@ import {
 import { sequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
 import { invalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { useActionBuilder } from "../use-action-builder";
-import { channelTransitionTimeline } from "../channel-transition-timeline";
+import { channelTransitionTimeline, transitionMarkerId } from "../channel-transition-timeline";
 import { TransitionFooter } from "./transition-footer";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
@@ -69,6 +69,9 @@ const isEditableTarget = (target: EventTarget | null): boolean => {
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
+
+/** 选中通道过渡时缩放到这一段，前后各露这么长的来源动作 */
+const CHANNEL_CONTEXT_MS = 2000;
 
 const unresolvedSequenceStub = (sequence: ActionSequenceConfig): ResolvedActionSequence => ({
   id: sequence.id,
@@ -165,13 +168,19 @@ const SequenceEditor = () => {
     [entries, intervals]);
   const interval = channel?.intervals[channel.index];
   const selection = channel ? null : authoredSelection;
-  const trackSelection = useMemo(() => {
+  const trackSelection = useMemo((): SequenceSelection => {
     if (!channel) return selection;
+    // 零时长的过渡没有区间可选，选中它在标尺上的标记
+    if (channel.intervals[channel.index]!.durationMs === 0) {
+      return { kind: "markers", markerIds: [transitionMarkerId(channel.index)] };
+    }
     const fromId = channel.entries[channel.index]!.entryId;
     const toId = channel.entries[channel.index + 1]!.entryId;
     return selectionFromBlockIds([fromId, toId], "segments",
       channel.objectId === undefined ? [] : [{ fromId, toId, objectId: channel.objectId }]);
   }, [channel, selection]);
+  // 在时间轴上点选、拖游标换到别的过渡时不缩放，免得画面在指针下跳动；其它入口换过渡时缩放到它
+  const pickedOnTimeline = useRef(false);
 
   // 左侧物体列表的点选与监控网格一致：单击选中、Ctrl/⌘ 切换、Shift 连选；经共享选中同步到 3D
   const handleObjectClick = (
@@ -200,6 +209,7 @@ const SequenceEditor = () => {
       if (!row) return;
       const index = channel.entries.findIndex((entry) => entry.entryId === row.fromId);
       if (index < 0 || channel.entries[index + 1]?.entryId !== row.toId) return;
+      if (index !== channel.index) pickedOnTimeline.current = true;
       handleSelectChannelTransition(index, row.objectId);
       handleObjectsFollow([row.objectId]);
       replaceSelection([row.objectId]);
@@ -318,9 +328,24 @@ const SequenceEditor = () => {
   }, [interval, liveMode, pause, cursorMs, totalMs, handlePlaybackCursorChange]);
   const channelStart = channel && timeline ? timeline.starts[channel.index]! : 0;
   const channelIndex = channel?.index;
+  const channelKey = channel && `${channel.programId}/${channel.chapterId}/${channel.channelIndex}`;
+  const [focusRange, setFocusRange] = useState<{ id: number; startMs: number; endMs: number }>();
+  const focusTarget = useRef({ channelStart, durationMs: totalMs });
+  focusTarget.current = { channelStart, durationMs: totalMs };
   useEffect(() => {
-    if (channelIndex !== undefined) setRevealCursorRequestId((id) => id + 1);
-  }, [channelIndex, channelStart]);
+    if (channelIndex === undefined) return;
+    if (pickedOnTimeline.current) {
+      pickedOnTimeline.current = false;
+      setRevealCursorRequestId((id) => id + 1);
+      return;
+    }
+    const { channelStart: start, durationMs } = focusTarget.current;
+    setFocusRange((previous) => ({
+      id: (previous?.id ?? 0) + 1,
+      startMs: Math.max(0, start - CHANNEL_CONTEXT_MS),
+      endMs: start + durationMs + CHANNEL_CONTEXT_MS,
+    }));
+  }, [channelKey, channelIndex]);
 
   // 一次拖动的监听器会一直使用按下时的回调，跨过多个区间后仍要和当前选中项比较。
   const activeChannel = useRef(channel);
@@ -343,7 +368,10 @@ const SequenceEditor = () => {
         localMs = time;
       }
     }
-    if (index !== current.index) handleSelectChannelTransition(index, current.objectId);
+    if (index !== current.index) {
+      pickedOnTimeline.current = true;
+      handleSelectChannelTransition(index, current.objectId);
+    }
     handlePlaybackCursorChange(localMs);
   };
   const videoCapture = useSequenceVideoCapture({
@@ -744,6 +772,7 @@ const SequenceEditor = () => {
             }
             snapEnabled={snapEnabled}
             fitRequestId={fitRequestId}
+            focusRange={channel ? focusRange : undefined}
             revealCursorRequestId={revealCursorRequestId + (cursorRevealRequestId ?? 0)}
             reportLocation={reportLocation?.sequence === sequence ? reportLocation : null}
             onMarkersShift={canEdit ? handleShiftMarkers : undefined}

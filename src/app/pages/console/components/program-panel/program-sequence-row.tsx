@@ -44,6 +44,8 @@ export type ProgramSequenceRowProps = {
   draggable?: boolean;
   dropActive?: boolean;
   striped?: boolean;
+  /** 序号高亮：这一条属于正在编辑的过渡 */
+  highlightNumber?: boolean;
   role?: "treeitem";
   ariaSelected?: boolean;
   onDragStart?: (event: DragEvent) => void;
@@ -80,6 +82,7 @@ export const ProgramSequenceRow = ({
   draggable = false,
   dropActive = false,
   striped = false,
+  highlightNumber = false,
   role,
   ariaSelected,
   onDragStart,
@@ -209,7 +212,8 @@ export const ProgramSequenceRow = ({
       )}
     >
       <div data-row-drag="" className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch", draggable && "touch-none")}>
-        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+        {/* 不用 cn：tailwind-merge 会把 text-mono-sm 当成颜色类，被颜色覆盖后丢掉字号 */}
+        <span className={`shrink-0 font-mono text-mono-sm tabular-nums ${highlightNumber ? "text-primary" : "text-muted-foreground"}`}>
           {itemNumber}
         </span>
         <div className="min-w-0 flex-1 py-1">

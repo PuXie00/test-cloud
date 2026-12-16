@@ -4,7 +4,7 @@ import {
   type ResolvedPosePoint,
 } from "@/app/project/action-sequence/resolve-sequence";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
-import type { ActionSequenceConfig, SequenceRefBlock } from "@/app/project/action-sequence/types";
+import type { ActionSequenceConfig, SequenceRefBlock, TimelineMarker } from "@/app/project/action-sequence/types";
 import type { ChannelTransitionDraft } from "./channel-transition-draft";
 import { blockSpanMs } from "./timeline/timeline-snap";
 
@@ -19,6 +19,14 @@ function sourceBar(source: ActionSequenceConfig) {
   };
 }
 
+/** 零时长过渡在标尺上的标记：没有可点的宽度，用标记代替。 */
+export const transitionMarkerId = (index: number) => `transition:${index}`;
+
+export const transitionMarkerIndex = (markerId: string): number | null => {
+  const match = /^transition:(\d+)$/.exec(markerId);
+  return match ? Number(match[1]) : null;
+};
+
 /**
  * 原生轨道的只读投影。仅平移每对条目自己的端点和区间，不能重新解析整条通道，
  * 否则会跨过缺席的模型连线，也会把同位的零秒交界当成重叠位姿。
@@ -29,9 +37,10 @@ export function channelTransitionTimeline(
 ) {
   const bars = new Map<ActionSequenceConfig, ReturnType<typeof sourceBar>>();
   const blocks: SequenceRefBlock[] = [];
+  const markers: TimelineMarker[] = [];
   const starts: number[] = [];
   const sequence: ActionSequenceConfig = {
-    id: -1, name: "通道过渡", trajectoryMode: true, blocks, segments: [],
+    id: -1, name: "通道过渡", trajectoryMode: true, blocks, segments: [], markers,
   };
   const resolved: ResolvedActionSequence = {
     id: sequence.id, totalMs: 0, commands: [], segments: [], poses: [],
@@ -52,7 +61,13 @@ export function channelTransitionTimeline(
     const start = resolved.totalMs;
     starts.push(start);
     resolved.totalMs += interval.durationMs;
-    if (interval.durationMs === 0) continue;
+    if (interval.durationMs === 0) {
+      markers.push({
+        id: transitionMarkerId(index), atMs: start,
+        name: interval.issues.length ? "待修复" : interval.objects.length ? "同位" : "无需过渡",
+      });
+      continue;
+    }
 
     const local = resolveActionSequence(interval.sequence);
     // 各区间的局部端点 ID 可以相同，选中时需按出场条目和模型精确区分。

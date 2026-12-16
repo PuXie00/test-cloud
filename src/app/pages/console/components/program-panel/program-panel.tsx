@@ -1,5 +1,6 @@
 import { cn } from "@/app/components/ui/utils";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
+import { getProgramTransitionIssues } from "../action-builder/channel-transition-summary";
 import { useProject } from "@/app/project/use-project";
 import { useProgram } from "../../hooks/use-program";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
@@ -30,7 +31,9 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
   const { sequenceId: previewSequenceId, togglePreview, startPreview, stopPreview } =
     useSequencePreview();
   const document = currentProject?.document;
-  const programRepairIssues = document ? getProgramRepairIssues(document, program.id) : [];
+  const programRepairIssues = document
+    ? [...getProgramRepairIssues(document, program.id), ...getProgramTransitionIssues(document, program.id)]
+    : [];
   const programRepairWarning =
     programRepairIssues.length > 0
       ? programRepairIssues.map((issue) => issue.message).join("；")

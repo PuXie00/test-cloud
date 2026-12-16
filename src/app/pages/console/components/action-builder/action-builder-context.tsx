@@ -56,6 +56,7 @@ import { TRANSITION_EDIT_ID, useTransitionDraft } from "./use-transition-draft";
 import {
   channelDurationWrites,
   channelInputs,
+  channelTransitionsChanged,
   createChannelTransitionDraft,
   resetChannelInterval,
   selectChannelInterval,
@@ -308,6 +309,25 @@ const UNREPAIRED_SAVE_MESSAGE = "动作序列有待修复的问题，请先修�
 const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
 
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
+const DROPPED_TRANSITIONS_TOAST_ID = "channel-transitions-dropped";
+
+const countChannelTransitions = (programs: readonly ProgramNode[]): number =>
+  programs.reduce((total, program) => (program.children ?? []).reduce(
+    (count, chapter) => count + (chapter.channelTransitions?.length ?? 0), total,
+  ), 0);
+
+/** 节目条目按 entryId 找，没有时按章节内下标。 */
+const programChildAt = (
+  programs: readonly ProgramNode[], chapterId: string, programId: string | undefined, index: number, entryId?: string,
+): ProgramNode | undefined => {
+  for (const program of programs) {
+    if (programId !== undefined && program.id !== programId) continue;
+    const children = program.children?.find((node) => node.id === chapterId)?.children ?? [];
+    const child = entryId === undefined ? children[index] : children.find((node) => node.entryId === entryId);
+    if (child) return child;
+  }
+  return undefined;
+};
 
 type PosePreviewSession = PosePreview & {
   sequence: ActionSequenceConfig;
@@ -873,23 +893,42 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [updateSelectedSequence],
   );
 
+  // 换序、增删条目会断开相邻两条，已调整的过渡随之丢弃。提示结果并可撤销，函数在撤销定义后接上。
+  const announceDroppedTransitionsRef = useRef<(count: number) => void>(() => {});
   const updatePrograms = useCallback(
     (updater: (current: ProgramNode[]) => ProgramNode[]): boolean => {
-      const nextPrograms = reconcileProgramTransitions(updater(motionRef.current.programs));
-      return recordEditorStep(() =>
+      const updated = updater(motionRef.current.programs);
+      const nextPrograms = reconcileProgramTransitions(updated);
+      const saved = recordEditorStep(() =>
         commitMotionProjection({ ...motionRef.current, programs: nextPrograms }),
       );
+      const dropped = countChannelTransitions(updated) - countChannelTransitions(nextPrograms);
+      if (saved && dropped > 0) announceDroppedTransitionsRef.current(dropped);
+      return saved;
     },
     [commitMotionProjection, recordEditorStep],
   );
 
-  const handleSequenceSelect = useCallback((sequenceId: number | null) => {
+  // 通道过渡有未保存的修改时，切换序列、通道或双选引用前先确认，确认后再执行原来的操作
+  const [transitionLeave, setTransitionLeave] = useState<{ proceed: () => void } | null>(null);
+  const guardTransitionLeave = useCallback((proceed: () => void): boolean => {
+    const active = transitionRef.current;
+    if (!active?.channel || active.past.length === 0 || !channelTransitionsChanged(active.channel)) return false;
+    setTransitionLeave({ proceed });
+    return true;
+  }, [transitionRef]);
+
+  const selectSequence = useCallback((sequenceId: number | null) => {
     replaceTransition(null);
     setSelectedSequenceId(sequenceId);
     setSelection(null);
     setSequenceMissingHint(false);
     setCursorMs(0);
   }, [replaceTransition]);
+
+  const handleSequenceSelect = useCallback((sequenceId: number | null) => {
+    if (!guardTransitionLeave(() => selectSequence(sequenceId))) selectSequence(sequenceId);
+  }, [guardTransitionLeave, selectSequence]);
 
   const handleSelectionChange = useCallback((next: SequenceSelection) => {
     setSelection(next);
@@ -1942,9 +1981,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   // 双选只在时间轴中打开两条引用。不分配工程 ID，不写入已有空序列，也不触发草稿存档。
-  const handleReferencePair = useCallback(
+  const openReferencePair = useCallback(
     (firstId: number, secondId: number): boolean => {
-      if (!canEditRef.current || firstId === secondId) return false;
       const library = motionRef.current.sequences;
       const first = library.find((item) => item.id === firstId);
       const second = library.find((item) => item.id === secondId);
@@ -1987,6 +2025,15 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [getTimelineObject, sequenceEditOptions, replaceTransition, transitionRef, cursorMs, handleCursorChange],
   );
 
+  // 有未保存的通道过渡时先确认；确认前视为已受理，序列库据此退出双选。
+  const handleReferencePair = useCallback(
+    (firstId: number, secondId: number): boolean => {
+      if (!canEditRef.current || firstId === secondId) return false;
+      return guardTransitionLeave(() => openReferencePair(firstId, secondId)) || openReferencePair(firstId, secondId);
+    },
+    [guardTransitionLeave, openReferencePair],
+  );
+
   const handleCancelTransition = useCallback(() => {
     const active = transitionRef.current;
     if (!active) return;
@@ -1995,44 +2042,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setSelection(null);
     handleCursorChange(active.returnCursorMs, { reveal: true });
   }, [replaceTransition, transitionRef, handleCursorChange]);
-
-  const handleEditChannelTransitions = useCallback(
-    (programId: string, chapterId: string, channelIndex: number): boolean => {
-      if (!canEditProgramRef.current || getCurrentDocument()?.motion !== hydratedMotionRef.current) return false;
-      const key = { programId, chapterId, channelIndex };
-      const inputs = channelInputs(key, motionRef.current);
-      if (!inputs || inputs.entries.length < 2) {
-        toast.warning("需要至少两条有效的动作序列");
-        return false;
-      }
-      const active = transitionRef.current;
-      if (active?.channel?.programId === programId && active.channel.chapterId === chapterId &&
-        active.channel.channelIndex === channelIndex) {
-        setActiveRightTab("selection");
-        return true;
-      }
-      let channel;
-      try {
-        channel = createChannelTransitionDraft(key, inputs, getTimelineObject);
-      } catch {
-        toast.warning("无法解析通道内的动作，请检查来源序列");
-        return false;
-      }
-      replaceTransition({
-        channel, channelSetup: setup, sequence: channel.intervals[0]!.sequence,
-        returnCursorMs: active?.returnCursorMs ?? cursorMs, past: [], future: [],
-      });
-      setActiveRightTab("selection");
-      setSelection(null);
-      setSequenceMissingHint(false);
-      handleCursorChange(0);
-      if (channel.entries.some(({ source }) => draftsRef.current.has(source.id))) {
-        toast.info("来源有未保存的修改，引用的是已保存的版本");
-      }
-      return true;
-    },
-    [getCurrentDocument, getTimelineObject, setup, transitionRef, replaceTransition, cursorMs, handleCursorChange],
-  );
 
   const handleSelectChannelTransition = useCallback(
     (index: number, objectId?: number) => {
@@ -2044,6 +2053,52 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       if (active.channel.index !== index) handleCursorChange(0);
     },
     [transitionRef, replaceTransition, handleCursorChange],
+  );
+
+  /** 打开一个通道的过渡编辑并定位到第 interval 段；已在编辑这个通道时只切换区间。 */
+  const handleEditChannelTransitions = useCallback(
+    (programId: string, chapterId: string, channelIndex: number, interval = 0): boolean => {
+      if (!canEditProgramRef.current || getCurrentDocument()?.motion !== hydratedMotionRef.current) return false;
+      const editing = transitionRef.current?.channel;
+      if (editing?.programId === programId && editing.chapterId === chapterId && editing.channelIndex === channelIndex) {
+        handleSelectChannelTransition(Math.min(Math.max(interval, 0), editing.intervals.length - 1), editing.objectId);
+        setActiveRightTab("selection");
+        return true;
+      }
+      // 先保存再打开时原草稿已关闭，返回位置在这里先记下。
+      const returnCursorMs = transitionRef.current?.returnCursorMs ?? cursorMs;
+      const open = (): boolean => {
+        const key = { programId, chapterId, channelIndex };
+        const inputs = channelInputs(key, motionRef.current);
+        if (!inputs || inputs.entries.length < 2) {
+          toast.warning("需要至少两条有效的动作序列");
+          return false;
+        }
+        let channel;
+        try {
+          const draft = createChannelTransitionDraft(key, inputs, getTimelineObject);
+          channel = selectChannelInterval(draft, Math.min(Math.max(interval, 0), draft.intervals.length - 1));
+        } catch {
+          toast.warning("无法解析通道内的动作，请检查来源序列");
+          return false;
+        }
+        replaceTransition({
+          channel, channelSetup: setup, sequence: channel.intervals[channel.index]!.sequence,
+          returnCursorMs, past: [], future: [],
+        });
+        setActiveRightTab("selection");
+        setSelection(null);
+        setSequenceMissingHint(false);
+        handleCursorChange(0);
+        if (channel.entries.some(({ source }) => draftsRef.current.has(source.id))) {
+          toast.info("来源有未保存的修改，引用的是已保存的版本");
+        }
+        return true;
+      };
+      return guardTransitionLeave(open) || open();
+    },
+    [getCurrentDocument, getTimelineObject, setup, transitionRef, replaceTransition, cursorMs, handleCursorChange,
+      handleSelectChannelTransition, guardTransitionLeave],
   );
 
   const handleResetChannelTransition = useCallback(() => {
@@ -2086,6 +2141,18 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     toast.success("已保存通道过渡");
     return true;
   }, [transitionRef, getCurrentDocument, getTimelineObject, updatePrograms, handleSelectChannelTransition, handleCancelTransition]);
+
+  /** 离开确认：保存失败时留在编辑中，保存的提示会指出哪一段有问题。 */
+  const handleResolveTransitionLeave = useCallback((choice: "save" | "discard" | "stay") => {
+    const pending = transitionLeave;
+    setTransitionLeave(null);
+    if (!pending || choice === "stay") return;
+    if (choice === "save") {
+      if (!handleSaveChannelTransitions()) return;
+      setActiveRightTab("selection");
+    }
+    pending.proceed();
+  }, [transitionLeave, handleSaveChannelTransitions]);
 
   const handleGenerateTransition = useCallback((): boolean => {
     const active = transitionRef.current;
@@ -2719,9 +2786,22 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [getCurrentDocument, updatePrograms],
   );
 
+  /** 编辑过渡的通道不能增删、换序或移入移出条目，否则保存时相邻关系对不上。 */
+  const isTransitionChannelLocked = useCallback(
+    (chapterId: string, programId: string | undefined, channels: readonly (number | undefined)[]): boolean => {
+      const channel = transitionRef.current?.channel;
+      if (!channel || channel.chapterId !== chapterId || (programId !== undefined && programId !== channel.programId) ||
+        !channels.includes(channel.channelIndex)) return false;
+      toast.warning(`正在编辑 F${channel.channelIndex + 1} 的通道过渡，保存或取消后再调整`);
+      return true;
+    },
+    [transitionRef],
+  );
+
   const handleProgramItemInsert = useCallback(
     (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => {
       if (item.kind !== "sequence") return;
+      if (isTransitionChannelLocked(chapterId, programId, [item.channelIndex ?? 0])) return;
       const entity = motionRef.current.sequences.find((seq) => seq.id === item.refId);
       if (!entity) return;
       const node: ProgramNode = {
@@ -2741,11 +2821,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         })),
       );
     },
-    [updatePrograms],
+    [updatePrograms, isTransitionChannelLocked],
   );
 
   const handleProgramItemRemove = useCallback(
     (chapterId: string, index: number, programId?: string, entryId?: string) => {
+      const removed = programChildAt(motionRef.current.programs, chapterId, programId, index, entryId);
+      if (isTransitionChannelLocked(chapterId, programId, [removed?.channelIndex])) return;
       updatePrograms((current) =>
         current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
@@ -2760,11 +2842,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         })),
       );
     },
-    [updatePrograms],
+    [updatePrograms, isTransitionChannelLocked],
   );
 
   const handleProgramItemMove = useCallback(
     (chapterId: string, fromIndex: number, toIndex: number, channelIndex?: number, programId?: string, entryId?: string) => {
+      const moving = programChildAt(motionRef.current.programs, chapterId, programId, fromIndex, entryId);
+      if (isTransitionChannelLocked(chapterId, programId, [moving?.channelIndex, channelIndex ?? moving?.channelIndex])) return;
       updatePrograms((current) =>
         current.map((program) => programId !== undefined && programId !== program.id ? program : ({
           ...program,
@@ -2783,7 +2867,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         })),
       );
     },
-    [updatePrograms],
+    [updatePrograms, isTransitionChannelLocked],
   );
 
   /**
@@ -2957,6 +3041,24 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const handleUndoEdit = useCallback(() => stepEditorHistory("undo"), [stepEditorHistory]);
   const handleRedoEdit = useCallback(() => stepEditorHistory("redo"), [stepEditorHistory]);
 
+  useEffect(() => {
+    announceDroppedTransitionsRef.current = (count) => {
+      // 只撤销丢弃过渡的那一步；之后又有修改时让用户自己逐步撤销。
+      const history = editorHistoryRef.current;
+      toast.warning(`已丢弃 ${count} 个自定义通道过渡`, {
+        id: DROPPED_TRANSITIONS_TOAST_ID,
+        action: {
+          label: "撤销",
+          onClick: () => {
+            if (transitionRef.current) toast.info("正在编辑通道过渡，保存或取消后再撤销");
+            else if (editorHistoryRef.current !== history) toast.info("之后还有修改，请用撤销逐步恢复");
+            else stepEditorHistory("undo");
+          },
+        },
+      });
+    };
+  }, [stepEditorHistory, transitionRef]);
+
   const value = useMemo(
     (): ActionBuilderContextValue => ({
       sequences,
@@ -3075,6 +3177,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleSelectChannelTransition,
       handleResetChannelTransition,
       handleSaveChannelTransitions,
+      transitionLeavePending: transitionLeave !== null,
+      handleResolveTransitionLeave,
       handleStaggerSegments,
       getLivePose,
       handleRenameSequence,
@@ -3205,6 +3309,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleSelectChannelTransition,
       handleResetChannelTransition,
       handleSaveChannelTransitions,
+      transitionLeave,
+      handleResolveTransitionLeave,
       handleStaggerSegments,
       getLivePose,
       handleRenameSequence,

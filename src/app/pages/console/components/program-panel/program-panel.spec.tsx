@@ -2,7 +2,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
 import { ConsoleModeProvider, useConsoleMode } from "../../hooks/use-console-mode";
 import type { Program } from "./program-data";
@@ -52,6 +54,7 @@ const { programState, programActions, actionBuilderState, documentRef } = vi.hoi
           name: string;
           type: "chapter";
           channelNotes?: string[];
+          channelTransitions?: ChannelTransitionConfig[];
           children: Array<{ channelIndex: number; entryId: string; id: string; name: string; type: "sequence"; note?: string }>;
         }>;
       }>,
@@ -172,7 +175,111 @@ afterEach(() => {
   programState.current = { id: "program-a", name: "节目 A", chapters: [] };
   actionBuilderState.current.programs = [];
   actionBuilderState.current.sequences = [];
+  Reflect.deleteProperty(actionBuilderState.current, "channelTransitionDraft");
   documentRef.current = null;
+});
+
+const motionSequence = (id: number, name: string, start: number, end: number): ActionSequenceConfig => ({
+  id, name, trajectoryMode: true, segments: [],
+  blocks: [
+    { kind: "pose", id: "a", atMs: 0, objectId: 1, pose: { v1: start } },
+    { kind: "pose", id: "b", atMs: 10000, objectId: 1, pose: { v1: end } },
+  ],
+});
+
+/** 「升起」到「下降」有 5 s 的自定义过渡，「下降」结束处就是「复位」的起点。 */
+const transitionProject = (profile: "trapezoid" | "idle" = "trapezoid") => {
+  const document = createEmptyDocument({ id: "project-a", name: "晚会", author: "测试" });
+  document.setup.controlledObjects = [singlePointFixture()];
+  const sequences = [motionSequence(1, "升起", 300, 100), motionSequence(2, "下降", 500, 900), motionSequence(3, "复位", 900, 300)];
+  const custom: ChannelTransitionConfig = {
+    channelIndex: 0, fromEntryId: "row-0", toEntryId: "row-1", durationMs: 5000,
+    profilesByObject: { 1: {
+      v1: profile === "idle" ? { kind: "idle" } : { kind: "trapezoid", params: { accelMs: 1000, decelMs: 1000 } },
+      v2: { kind: "idle" }, v3: { kind: "idle" },
+    } },
+  };
+  document.motion = {
+    actionSequences: sequences,
+    programs: [{ id: "p", name: "晚会", chapters: [{
+      id: "c", name: "开场", channelTransitions: [custom],
+      items: sequences.map((item, index) => ({ kind: "sequence", refId: item.id, entryId: `row-${index}`, channelIndex: 0 })),
+    }] }],
+  };
+  documentRef.current = document;
+  actionBuilderState.current.sequences = sequences;
+  actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", children: [{
+    id: "c", name: "开场", type: "chapter", channelTransitions: [custom],
+    children: sequences.map((item, index) => ({
+      type: "sequence", id: String(item.id), name: item.name, channelIndex: 0, entryId: `row-${index}`,
+    })),
+  }] }];
+  programState.current.chapters = [{
+    id: "c", name: "开场", channelTransitions: [custom],
+    items: sequences.map((item, index) => ({
+      kind: "sequence", entryId: `row-${index}`, channelIndex: 0, sequence: { id: item.id, name: item.name, durationMs: 10000 },
+    })),
+  }];
+};
+
+describe("通道内过渡", () => {
+  const renderAuthoring = () => render(<ConsoleModeProvider><ProgramPanel variant="authoring" /></ConsoleModeProvider>);
+
+  it("相邻条目之间显示过渡时长和状态，点击过渡行定位到这一段", () => {
+    transitionProject();
+    renderAuthoring();
+    const custom = screen.getByRole("button", { name: /^编辑第 1→2 条过渡：升起 → 下降 · 5\.0 s · 自定义$/ });
+    expect(custom.textContent).toBe("5.0 s自定义");
+    // 颜色和字号同时生效（tailwind-merge 会把自定义字号当成颜色类合并掉）
+    expect(within(custom).getByText("自定义").parentElement!.className).toMatch(/text-body-sm.*text-primary/);
+    const still = screen.getByRole("button", { name: /^编辑第 2→3 条过渡：下降 → 复位 · 首尾同位，不运动$/ });
+    expect(still.textContent).toBe("—同位");
+    fireEvent.click(still);
+    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("p", "c", 0, 1);
+  });
+
+  it("编辑过渡时锁定本通道的条目，列表按编辑中的区间显示并高亮这一段", () => {
+    transitionProject();
+    Object.assign(actionBuilderState.current, { channelTransitionDraft: {
+      programId: "p", chapterId: "c", channelIndex: 0, index: 1, chapterName: "开场", entries: [], saved: [],
+      intervals: [{ config: undefined }, { config: undefined }],
+    } });
+    renderAuthoring();
+    expect(screen.getByText("编辑过渡中")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "移除 升起" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "上移 下降" })).toBeNull();
+    expect(screen.queryByText("拖入 F1 队尾")).toBeNull();
+    expect(screen.getByRole("button", { name: /^编辑第 2→3 条过渡/, pressed: true })).toBeTruthy();
+    const number = within(screen.getByLabelText(/^下降/)).getByText("2");
+    expect(number.className).toMatch(/text-mono-sm.*text-primary/);
+    expect(screen.getByRole("button", { name: /^编辑第 1→2 条过渡：升起 → 下降 · 10\.0 s · 默认$/ })).toBeTruthy();
+  });
+
+  it("自定义过渡失效时节目标出待修复，通道按钮打开第一段待修复的过渡", () => {
+    transitionProject("idle");
+    renderAuthoring();
+    expect(screen.getByLabelText("开场 · F1 第 1→2 条过渡：模型 1 的过渡端点已变化，请重设区间")).toBeTruthy();
+    const row = screen.getByRole("button", { name: /^编辑第 1→2 条过渡：.*过渡端点已变化/ });
+    expect(row.textContent).toBe("5.0 s待修复");
+    const edit = screen.getByRole("button", { name: "编辑通道内过渡 开场 · F1" });
+    expect(edit.title).toBe("编辑通道内过渡（1 个待修复）");
+    fireEvent.click(edit);
+    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("p", "c", 0, 0);
+  });
+
+  it("移除条目前说明会丢弃的自定义过渡", () => {
+    transitionProject();
+    renderAuthoring();
+    fireEvent.click(screen.getByRole("button", { name: "移除 下降" }));
+    expect(screen.getByText("将同时丢弃 1 个自定义过渡")).toBeTruthy();
+  });
+
+  it("控制页只读显示相邻条目之间的过渡", () => {
+    transitionProject();
+    render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
+    expect(screen.getByText("第 1→2 条过渡：升起 → 下降 · 5.0 s · 自定义")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /条过渡/ })).toBeNull();
+  });
 });
 
 describe("ProgramPanel variants", () => {
@@ -637,7 +744,7 @@ describe("ProgramPanel chapter loading", () => {
     expect(actionBuilderState.current.handleEditChannelTransitions).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "F2" }));
     fireEvent.click(screen.getByRole("button", { name: "编辑通道内过渡 开场 · F2" }));
-    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("program-a", "c1", 1);
+    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("program-a", "c1", 1, 0);
   });
 
   it("同一 F 编号在不同章节显示各自的备注，清空只保存到所选章节", () => {

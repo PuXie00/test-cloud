@@ -97,7 +97,7 @@ const BackToAddButton = () => {
   );
 };
 
-const PropertiesShell = ({
+export const PropertiesShell = ({
   title,
   children,
   onDelete,
@@ -998,40 +998,6 @@ const SequenceRefFields = ({
         </button>
       ) : null}
     </>
-  );
-};
-
-export const ChannelTransitionProperties = ({
-  sequence, resolved, objectId, onReplaceBlock, onUpdateSegment,
-}: Pick<SequencePropertiesPanelProps, "sequence" | "resolved" | "onReplaceBlock" | "onUpdateSegment"> & {
-  objectId?: number;
-}) => {
-  const { getTimelineObject, channelTransitionDraft: channel } = useActionBuilder();
-  const segment = resolved.segments.find((item) => item.objectId === objectId);
-  const object = objectId !== undefined ? getTimelineObject(objectId) : undefined;
-  const interval = channel?.intervals[channel.index];
-  return (
-    <PropertiesShell
-      title={object ? `运动区间 · ${object.name}` : "运动区间"}
-      plain
-      headerStatus={segment && <SegmentStatusBadge status={segmentStatusOf(segment, object)} />}
-    >
-      {segment ? (
-        <SegmentPanel
-          key={segment.key}
-          sequence={sequence}
-          resolved={resolved}
-          segment={segment}
-          onReplaceBlock={onReplaceBlock}
-          onUpdateSegment={onUpdateSegment}
-          fixedEndpoints
-        />
-      ) : (
-        <p className="rounded-md bg-muted p-3 text-body-sm text-muted-foreground">
-          {interval?.issues[0] ?? (object ? "首尾相同，速度为 0，无需过渡" : "没有共同控制轴")}
-        </p>
-      )}
-    </PropertiesShell>
   );
 };
 

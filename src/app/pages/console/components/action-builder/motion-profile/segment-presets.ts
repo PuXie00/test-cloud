@@ -186,13 +186,13 @@ export type ReferencePlan = { durationMs: number; profiles: Map<VirtualAxisId, M
 const REFERENCE_EXTRA_STEPS = 5;
 
 /**
- * 整段按参考档：时长取要动的轴里最长的那个，各轴的起步、收尾换成这一档的加减速度。
- * 没有要动的轴、有轴没配速度或加速度、或加几档仍放不下时为 null。
+ * 几个轴共用一个时长按参考档走（可以来自不同物体）：时长取其中最长的，
+ * 各轴的起步、收尾换成这一档的加减速度。没有要动的轴、有轴没配速度或加速度、或加几档仍放不下时为 null。
  */
-export const referencePlan = (
-  axes: ReadonlyArray<SegmentRampAxis & { axis: VirtualAxisId }>,
+export const sharedReferencePlan = <T extends SegmentRampAxis>(
+  axes: readonly T[],
   kind: ReferenceKind,
-): ReferencePlan | null => {
+): { durationMs: number; profiles: Map<T, MotionProfile> } | null => {
   const moving = axes.filter((axis) => axis.distance > 0);
   if (moving.length === 0) return null;
   let base = 0;
@@ -203,15 +203,27 @@ export const referencePlan = (
   }
   for (let extra = 0; extra <= REFERENCE_EXTRA_STEPS; extra += 1) {
     const durationMs = base + extra * TIME_STEP_MS;
-    const profiles = new Map<VirtualAxisId, MotionProfile>();
+    const profiles = new Map<T, MotionProfile>();
     for (const axis of moving) {
       const profile = referenceProfile(axis, kind, durationMs);
       if (!profile) break;
-      profiles.set(axis.axis, profile);
+      profiles.set(axis, profile);
     }
     if (profiles.size === moving.length) return { durationMs, profiles };
   }
   return null;
+};
+
+/** 一段（一个物体）按参考档：见 sharedReferencePlan，曲线按轴取。 */
+export const referencePlan = (
+  axes: ReadonlyArray<SegmentRampAxis & { axis: VirtualAxisId }>,
+  kind: ReferenceKind,
+): ReferencePlan | null => {
+  const plan = sharedReferencePlan(axes, kind);
+  return plan && {
+    durationMs: plan.durationMs,
+    profiles: new Map([...plan.profiles].map(([axis, profile]) => [axis.axis, profile])),
+  };
 };
 
 /**

@@ -8,8 +8,15 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
 import type { TimelineEditorProps } from "../timeline/timeline-editor";
+import type { ContextType } from "react";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
+import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
+import { createEmptyDocument } from "@/app/project/project-document-empty";
+import { ProjectContext } from "@/app/project/project-provider";
 import { createChannelTransitionDraft, selectChannelInterval } from "../channel-transition-draft";
+import { channelTransitionTimeline, transitionMarkerId } from "../channel-transition-timeline";
 import { EditorDock } from "./editor-dock";
+import { TransitionFooter } from "./transition-footer";
 import { ActionWorkspace } from "../../triple-display/action-workspace";
 
 const sequence: ActionSequenceConfig = {
@@ -422,13 +429,78 @@ describe("editor dock sequence editor", () => {
     show(1, 7);
     rerender(<EditorDock />);
     const footer = screen.getByRole("group", { name: "通道过渡" });
-    expect(footer.textContent).toContain("速度 0");
+    expect(footer.textContent).toContain("同位");
+    expect(footer.textContent).not.toContain("速度 0");
     expect((screen.getByRole("button", { name: "播放" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.pointerDown(within(footer).getByRole("button", { name: "选择过渡区间" }), { button: 0, ctrlKey: false });
     const options = screen.getAllByRole("menuitemradio");
     expect(options).toHaveLength(3);
     fireEvent.click(options[2]!);
     expect(handleSelectChannelTransition).toHaveBeenLastCalledWith(2, 7);
+  });
+
+  it("从工具栏、列表等入口换过渡时缩放到这一段；在时间轴上拖到别的过渡时不缩放", () => {
+    const { channel, show } = channelFixture();
+    const { rerender } = render(<EditorDock />);
+    const { starts } = channelTransitionTimeline(channel.entries, channel.intervals);
+    expect(capturedEditor.current!.focusRange).toEqual({
+      id: 1, startMs: Math.max(0, starts[0]! - 2000), endMs: starts[0]! + channel.intervals[0]!.durationMs + 2000,
+    });
+    show(1, 7);
+    rerender(<EditorDock />);
+    expect(capturedEditor.current!.focusRange).toEqual({ id: 2, startMs: starts[1]! - 2000, endMs: starts[1]! + 2000 });
+    // 零时长的过渡选中它在标尺上的标记
+    expect(capturedEditor.current!.selection).toEqual({ kind: "markers", markerIds: [transitionMarkerId(1)] });
+    expect(capturedEditor.current!.sequence.markers).toEqual([{ id: transitionMarkerId(1), atMs: starts[1], name: "同位" }]);
+    act(() => capturedEditor.current!.onCursorChange(starts[2]! + 100));
+    show(2, 7);
+    rerender(<EditorDock />);
+    expect(capturedEditor.current!.focusRange!.id).toBe(2);
+  });
+
+  it("改过的区间按工程重新校验，超限时底栏和区间列表都标出待修复", () => {
+    const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
+    document.setup.controlledObjects = [singlePointFixture()];
+    const motion = (id: number, start: number, end: number): ActionSequenceConfig => ({
+      id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
+      blocks: [
+        { kind: "pose", id: "a", atMs: 0, objectId: 1, pose: { v1: start } },
+        { kind: "pose", id: "b", atMs: 10000, objectId: 1, pose: { v1: end } },
+      ],
+    });
+    document.motion.actionSequences = [motion(1, 300, 100), motion(2, 500, 900)];
+    const entries = document.motion.actionSequences.map((source, index) => ({ source, reverse: false, entryId: `e${index}` }));
+    const draft = createChannelTransitionDraft(
+      { programId: "p", chapterId: "c", channelIndex: 0 },
+      { entries, chapter: { id: "c", name: "开场", type: "chapter" }, saved: [] },
+      (id) => setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!),
+    );
+    // 编辑后的区间不再带规划时的问题，过渡压到 0.5 s 会超速
+    const tooFast = {
+      channelIndex: 0, fromEntryId: "e0", toEntryId: "e1", durationMs: 500,
+      profilesByObject: { 1: { v1: { kind: "trapezoid" as const, params: { accelMs: 100, decelMs: 100 } }, v2: { kind: "idle" as const }, v3: { kind: "idle" as const } } },
+    };
+    const channel = { ...draft, intervals: [{ ...draft.intervals[0]!, config: tooFast, durationMs: 500, issues: [] }] };
+    mockBuilder({ channelTransitionDraft: channel, handleSaveChannelTransitions: vi.fn(), handleSelectChannelTransition: vi.fn() });
+    const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
+    render(<ProjectContext.Provider value={project}><TransitionFooter /></ProjectContext.Provider>);
+    expect(screen.getByRole("alert").textContent).toContain("超出可用范围");
+    expect((screen.getByRole("button", { name: "保存通道过渡" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "选择过渡区间" }), { button: 0, ctrlKey: false });
+    expect(screen.getByRole("menuitemradio").textContent).toContain("待修复");
+  });
+
+  it("有未保存的通道过渡时，离开前可保存、放弃或继续编辑", () => {
+    channelFixture();
+    const handleResolveTransitionLeave = vi.fn();
+    Object.assign(builderState.current, { transitionLeavePending: true, handleResolveTransitionLeave });
+    render(<EditorDock />);
+    const dialog = screen.getByRole("alertdialog", { name: "通道过渡还没保存" });
+    expect(dialog.textContent).toContain("序章 · F3 的过渡修改还没保存");
+    expect(within(dialog).getByRole("button", { name: "继续编辑" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "放弃修改" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存并继续" }));
+    expect(handleResolveTransitionLeave).toHaveBeenNthCalledWith(1, "save");
   });
 
   it("通道模式不提供源序列操作，右键和快捷键也不能写入或复制来源", () => {

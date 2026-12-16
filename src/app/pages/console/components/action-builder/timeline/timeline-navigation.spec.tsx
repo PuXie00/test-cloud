@@ -84,6 +84,21 @@ describe("zoom around the playhead", () => {
     expect(playheadLeft()).toBe(`${TIMELINE_PAD_LEFT + msToPx(4000, fitted)}px`);
   });
 
+  it("缩放到给定的一段并从它的开头显示，不按游标对齐", () => {
+    const onTimelinePxPerSecondChange = vi.fn();
+    const props = { ...createTimelineProps(sequence), cursorMs: 4000, onTimelinePxPerSecondChange };
+    const { rerender } = render(<TimelineEditor {...props} />);
+    const range = { id: 1, startMs: 2000, endMs: 6000 };
+    rerender(<TimelineEditor {...props} focusRange={range} />);
+    const focused = onTimelinePxPerSecondChange.mock.calls[0]?.[0] as number;
+    expect(focused).toBeGreaterThan(props.timelinePxPerSecond);
+    rerender(<TimelineEditor {...props} focusRange={range} timelinePxPerSecond={focused} />);
+    expect(playheadLeft()).toBe(`${TIMELINE_PAD_LEFT + msToPx(2000, focused)}px`);
+    // 同一个请求不重复缩放
+    rerender(<TimelineEditor {...props} focusRange={{ ...range }} timelinePxPerSecond={focused} />);
+    expect(onTimelinePxPerSecondChange).toHaveBeenCalledTimes(1);
+  });
+
   it("computes the anchored view start", () => {
     expect(
       viewStartForCursorZoom({

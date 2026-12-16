@@ -25,7 +25,6 @@ import { applyPoseAxisWrite, type PoseAxisWrite } from "../sequence-ops";
 import {
 
   SequencePropertiesPanel,
-  ChannelTransitionProperties,
 
   type SequencePropertiesPanelProps,
 
@@ -339,30 +338,6 @@ describe("起始位姿的默认过渡", () => {
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(a, { speed: 60, acceleration: 20.1 });
     stepUp(`模型 ${b} 默认过渡加减速度`);
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenLastCalledWith(b, { speed: 50, acceleration: 25.1 });
-  });
-});
-
-describe("通道过渡的运动区间", () => {
-  it("只显示共同轴，首尾只读，保留时长和速度曲线", () => {
-    builderState.current.getTimelineObject = () => ({ enabledAxes: ["v1", "v2", "v3"] });
-    const pair: ActionSequenceConfig = {
-      ...sequence, blocks: [
-        { kind: "pose", id: "from", objectId: 7, atMs: 0, pose: { v1: 20 } },
-        { kind: "pose", id: "to", objectId: 7, atMs: 2000, pose: { v1: 30 } },
-      ], segments: [],
-    };
-    render(
-      <DisplayLengthUnitProvider initialUnit="mm">
-        <ChannelTransitionProperties sequence={pair} resolved={resolveActionSequence(pair)} objectId={7}
-          onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
-      </DisplayLengthUnitProvider>,
-    );
-    expect(screen.getByLabelText("V1 起点").tagName).toBe("SPAN");
-    expect(screen.getByLabelText("V1 终点").tagName).toBe("SPAN");
-    expect(screen.queryByLabelText("看 V2 的曲线")).toBeNull();
-    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
-    expect(screen.getByLabelText("时长")).toBeTruthy();
-    expect(screen.getByLabelText("V1 运动结果")).toBeTruthy();
   });
 });
 

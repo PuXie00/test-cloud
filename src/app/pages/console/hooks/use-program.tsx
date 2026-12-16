@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
 import { nextNewSequenceName } from "@/app/project/action-sequence/sequence-name";
 import { allocateSequenceIdsInProject } from "@/app/project/action-sequence/sequence-id";
@@ -224,7 +225,10 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     fromChapterId: string, fromIndex: number, toChapterId: string, channelIndex: number, expectedEntryId?: string,
   ) => {
     if (!Number.isInteger(channelIndex) || channelIndex < 0 || channelIndex >= PROGRAM_CHANNEL_COUNT) return;
-    updateProgramMetadata(programRef.current.id, (program, motion) => {
+    // 移出原通道会断开前后两段过渡，自定义的随之丢弃，移动后提示。
+    let dropped = 0;
+    const saved = updateProgramMetadata(programRef.current.id, (program, motion) => {
+      dropped = 0;
       const source = program.chapters.find(chapter => chapter.id === fromChapterId);
       if (!source || !program.chapters.some(chapter => chapter.id === toChapterId)) return program;
       const row = resolveProgramChapterItems(motion, source.items)[fromIndex];
@@ -238,10 +242,13 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
           chapter.id !== fromChapterId || index !== row.sourceIndex,
         );
         if (chapter.id === toChapterId) items.push(moved);
-        return reconcileChannelTransitions({ ...chapter, items }, items);
+        const next = reconcileChannelTransitions({ ...chapter, items }, items);
+        dropped += (chapter.channelTransitions?.length ?? 0) - (next.channelTransitions?.length ?? 0);
+        return next;
       });
       return { ...program, chapters };
     });
+    if (saved && dropped > 0) toast.warning(`已丢弃 ${dropped} 个自定义通道过渡`);
   }, [updateProgramMetadata]);
 
   const selectChannelEntry = useCallback((chapterId: string, channelIndex: number, entryId: string) => {
