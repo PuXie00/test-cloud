@@ -5,19 +5,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const sourceRoot = fileURLToPath(new URL('..', import.meta.url))
 const defaultDestination = '\\\\wsl.localhost\\Ubuntu-24.04\\home\\adminroot\\project\\console'
 
+// 仅排除根目录的工程数据和构建产物。源码中的 project 模块和 agent-shell/dist 必须同步。
+const excludedRootDirectories = new Set(['project', 'dist'])
+
 /** 目录名不区分大小写。relese 按输入保留，release 是仓库里的实际目录。 */
 const excludedDirectories = new Set([
   '.git',
   '.cursor',
   '.superpowers',
   'aiagent',
-  'dist',
   'dist-electron',
   'doc',
   'docs',
   'node_modules',
   'outputs',
-  'project',
   'relese',
   'release',
   'runtime',
@@ -28,6 +29,7 @@ export const shouldCopy = (relativePath) => {
   const parts = relativePath.split(/[\\/]/).filter(Boolean)
   for (let index = 0; index < parts.length; index += 1) {
     const name = parts[index].toLowerCase()
+    if (index === 0 && excludedRootDirectories.has(name)) return false
     if (excludedDirectories.has(name)) return false
     if (index === parts.length - 1 && excludedFiles.has(name)) return false
   }

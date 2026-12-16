@@ -281,12 +281,12 @@ export const ViewportOverlay = ({ transformLockReason }: { transformLockReason: 
       >
         <div className="flex items-center gap-1">
           <ViewportRecordingControls
-            key={currentProject?.id}
+            key={`recording:${currentProject?.id}`}
             projectId={currentProject?.id}
             onPointerGuard={stopPointer}
           />
           <QuickGroupMenu canEdit={canEdit} />
-          <SafetyGroupMenu key={currentProject?.id} canEdit={canEdit} />
+          <SafetyGroupMenu key={`safety-group:${currentProject?.id}`} canEdit={canEdit} />
         </div>
         {isControl ? (
           <div className="ml-auto flex items-center gap-2">
