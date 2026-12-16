@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import { app, ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { parsePanelSensitivity } from '../../../shared/panel/sensitivity'
 import { PANEL_CHANNELS, type PanelLamp, type PanelStopScope } from '../../../shared/panel/types'
+import { inspectPanelFirmwarePackage } from './firmware-package'
 import { readPanelSetting, savePanelSetting } from './settings'
 import { PanelSupervisor } from './supervisor'
 import { PanelStop } from './stop'
@@ -163,8 +164,13 @@ export function registerPanelHandlers(
     const axes = api.getAxisInfoSnapshot().data
     if (Array.isArray(axes) && axisMotionDownloadBlock(axes as AxisInfo[])) return '等待运动轴停止'
   }
-  ipcMain.handle(PANEL_CHANNELS.getDiagnostics, event =>
-    trustedSender(event) && stopControl.diagnostic ? manager.diagnostics(maintenanceBlock()) : null)
+  ipcMain.handle(PANEL_CHANNELS.getDiagnostics, async event => {
+    if (!trustedSender(event) || !stopControl.diagnostic) return null
+    const firmwarePackage = await inspectPanelFirmwarePackage()
+    if (!trustedSender(event) || !stopControl.diagnostic) return null
+    const snapshot = manager.diagnostics(maintenanceBlock())
+    return { ...snapshot, firmwarePackage, canUpgrade: snapshot.canUpgrade && firmwarePackage.state !== 'missing' }
+  })
   function registerSetting<T extends object>(config: {
     file: string
     get: string
@@ -197,6 +203,7 @@ export function registerPanelHandlers(
     const scope = stopControl.scope
     const diagnostic = manager.diagnosticGeneration
     if (!(await mayMaintainPanelFirmware())) return false
+    if ((await inspectPanelFirmwarePackage()).state === 'missing') return false
     if (!trustedSender(event) || scope !== stopControl.scope || diagnostic !== manager.diagnosticGeneration ||
         !stopControl.diagnostic || maintenanceBlock()) return false
     return manager.startFirmwareUpgrade(session)

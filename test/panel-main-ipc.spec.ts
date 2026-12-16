@@ -11,8 +11,9 @@ vi.mock('electron', () => ({ app: { getPath: electron.getPath }, ipcMain: electr
 const project = vi.hoisted(() => ({ listen: vi.fn(), name: vi.fn(), read: vi.fn() }))
 const allStopPlc = vi.hoisted(() => vi.fn())
 const jogModel = vi.hoisted(() => vi.fn())
-const maintenance = vi.hoisted(() => ({ permitted: vi.fn(), masters: vi.fn(), axes: vi.fn() }))
+const maintenance = vi.hoisted(() => ({ permitted: vi.fn(), masters: vi.fn(), axes: vi.fn(), firmware: vi.fn() }))
 vi.mock('../electron/main/auth', () => ({ mayMaintainPanelFirmware: maintenance.permitted }))
+vi.mock('../electron/main/panel/firmware-package', () => ({ inspectPanelFirmwarePackage: maintenance.firmware }))
 vi.mock('../electron/main/project/service', () => ({
   onCurrentProjectChange: project.listen, getCurrentProjectName: project.name, readProjectDocument: project.read,
 }))
@@ -49,6 +50,7 @@ it('主进程按当前窗口、权限、工程主控和轴状态决定升级，�
   project.name.mockReturnValue('A')
   project.read.mockResolvedValue({ meta: { id: 'a' }, setup: { plcs: [{ id: 8 }] } })
   project.listen.mock.calls[0][0]({ name: 'A', id: 'a' })
+  maintenance.firmware.mockResolvedValue({ state: 'found', modifiedAt: 1 })
   await Promise.resolve()
   const session = manager.status.session
   const run = channel('firmwareUpgrade')
@@ -65,6 +67,12 @@ it('主进程按当前窗口、权限、工程主控和轴状态决定升级，�
   maintenance.axes.mockReturnValue({ success: true, data: [{ deviceId: 4, axisStatus: 3 }] })
   expect(await run(event, session)).toBe(false)
   maintenance.axes.mockReturnValue({ success: true, data: [{ deviceId: 4, axisStatus: 2 }] })
+  maintenance.firmware.mockResolvedValue({ state: 'missing' })
+  expect(await channel('getDiagnostics')(event)).toMatchObject({ canUpgrade: false, firmwarePackage: { state: 'missing' } })
+  expect(await run(event, session)).toBe(false)
+  maintenance.firmware.mockResolvedValue({ state: 'found', modifiedAt: 1 })
+  expect(await channel('getDiagnostics')(event)).toMatchObject({ canUpgrade: true, upgradeBlock: undefined })
+  expect(await channel('getDiagnostics')({ ...event, senderFrame: {} })).toBeNull()
   const before = panelMotionFence()
   expect(await run(event, session)).toBe(true)
   expect(panelMotionFence()).toEqual({ blocked: true, generation: before.generation + 1 })

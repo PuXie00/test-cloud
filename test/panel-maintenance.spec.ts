@@ -1,12 +1,33 @@
 import { createHash } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import { EventEmitter, once } from 'node:events'
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { openPanelWorker } from '../electron/hardware-service/udp'
+import { inspectPanelFirmwarePackage } from '../electron/main/panel/firmware-package'
 import { PanelSupervisor } from '../electron/main/panel/supervisor'
 import type { PanelWorkerMessage } from '../shared/panel/types'
 
 afterEach(() => vi.useRealTimers())
+
+it('升级包须为非空文件，返回修改时间供现场核对', async () => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'test-firmware-'))
+  try {
+    const file = path.join(folder, 'keyupdate.bin')
+    expect(await inspectPanelFirmwarePackage(file)).toEqual({ state: 'missing' })
+    writeFileSync(file, '')
+    expect(await inspectPanelFirmwarePackage(file)).toEqual({ state: 'missing' })
+    expect(await inspectPanelFirmwarePackage(folder)).toEqual({ state: 'missing' })
+    writeFileSync(file, Buffer.from([1, 2, 3]))
+    utimesSync(file, 1_800_000_000, 1_800_000_000)
+    expect(await inspectPanelFirmwarePackage(file)).toEqual({ state: 'found', modifiedAt: 1_800_000_000_000 })
+    expect(await inspectPanelFirmwarePackage(path.join(file, 'child'))).toEqual({ state: 'unknown' })
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
 
 it('区分中间层的发送和监听端口，合并 DMX、固件版本和输入快照，仅处理本次升级应答', async () => {
   const command = createSocket('udp4')

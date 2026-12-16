@@ -185,6 +185,18 @@ export class PanelEvents {
     this.flush()
   }
 
+  /** 自检进度整帧下发一次。未列出的灯位熄灭。 */
+  showTestLamps(lamps: Iterable<readonly [number, PanelLamp['rgb']]>) {
+    if (!this.diagnostic) return
+    this.testLamps.clear()
+    for (const [index, rgb] of lamps) {
+      if (PANEL_LAMP_INDICES.includes(index) && rgb.some(value => value !== 0)) {
+        this.testLamps.set(index, { control: 'Light.' + index, rgb })
+      }
+    }
+    this.flush()
+  }
+
   private flush() {
     if (this.status.state !== 'online') return
     this.api?.setLights(this.diagnostic
