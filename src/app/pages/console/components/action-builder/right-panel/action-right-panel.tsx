@@ -16,7 +16,7 @@ import { ProgramPanel } from "../../program-panel/program-panel";
 import { ActionManualControlTab } from "./action-manual-control-tab";
 import { LivePoseGoBinding } from "./live-edit";
 import { SelectionTabContent } from "./selection-tab-content";
-import { ChannelTransitionProperties } from "./sequence-properties-panel";
+import { ChannelTransitionProperties } from "./channel-transition-properties";
 
 /** "manual" 与视口「当前位置」同步：选中该 tab 即显示设备实时位置 */
 export type ActionRightTab = "selection" | "manual" | "program";

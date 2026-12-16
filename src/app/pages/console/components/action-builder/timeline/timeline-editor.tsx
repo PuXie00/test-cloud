@@ -128,6 +128,8 @@ export type TimelineEditorProps = {
   snapEnabled?: boolean;
   /** 变化时缩放到全部 */
   fitRequestId?: number;
+  /** id 变化时缩放到这一段并从它的开头显示（通道过渡：所选过渡，前后各露一点来源动作） */
+  focusRange?: { id: number; startMs: number; endMs: number };
   /** 变化时把跑到视野外的指针移回视野（跳关键帧） */
   revealCursorRequestId?: number;
   reportLocation?: ReportLocation | null;
@@ -247,6 +249,7 @@ export const TimelineEditor = ({
   onObjectClick,
   snapEnabled = true,
   fitRequestId = 0,
+  focusRange,
   revealCursorRequestId = 0,
   reportLocation = null,
   onMarkersShift,
@@ -390,6 +393,20 @@ export const TimelineEditor = ({
     setPx(nextPx);
     setViewStart(0);
   }, [fitRequestId, setViewStart]);
+
+  // 缩放到给定的一段：这一段铺满时间区，从它的开头显示
+  const focusId = focusRange?.id;
+  const focusRangeRef = useRef(focusRange);
+  focusRangeRef.current = focusRange;
+  useEffect(() => {
+    const range = focusRangeRef.current;
+    if (focusId === undefined || !range) return;
+    const { viewportWidth: width, onTimelinePxPerSecondChange: setPx, pxPerSecond: currentPx } = fitStateRef.current;
+    const nextPx = fitAllPxPerSecond(range.endMs - range.startMs, width);
+    if (nextPx !== currentPx) skipZoomAnchorRef.current = true;
+    setPx(nextPx);
+    setViewStart(range.startMs);
+  }, [focusId, setViewStart]);
 
   // 缩放（工具栏滑条、− +）以游标为准：游标在视野里时它在屏幕上的位置不变，不在视野里时缩放完放到中间
   const zoomStateRef = useRef({ pxPerSecond, cursorMs, viewportWidth });

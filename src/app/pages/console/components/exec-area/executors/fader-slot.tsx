@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { targetWindow } from "@/app/display/target-window";
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
@@ -12,7 +12,10 @@ import { useConsoleMode } from "../../../hooks/use-console-mode";
 import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
 import { VerticalFader } from "./vertical-fader";
 import { usePermissions } from "@/app/auth/permissions";
+import { ProjectContext } from "@/app/project/project-provider";
 import { SPEED_CEILING_PERCENT, speedTopPercent } from "../../../hooks/speed-cap";
+import { useChannelTransitionSummaries } from "../../action-builder/channel-transition-summary";
+import { describeChannelTransition } from "../../program-panel/channel-transition-row";
 import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajectory-badge";
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
@@ -102,6 +105,14 @@ export const FaderSlot = ({
   const notice = unsaved ? "未保存" : repairMessage;
   const speedDisabled = !canRun || busy || (!isReady && !isRunning && !task) || otherTaskMoving ||
     Boolean(task && (task.emergencyStopped || task.status === "error" || task.status === "stopping" || isExecCardInTransition(task)));
+  // 与按 C 时的规划一致；现场位置偏离或有接入的模型时，实际时长以运行为准
+  const document = useContext(ProjectContext)?.currentProject?.document;
+  const transitions = useChannelTransitionSummaries(document, slot.index, slot.queue?.map(({ item, entryId }) => ({
+    entryId, sequenceId: item.sequence.id, reverse: item.runOptions?.reverse,
+  })) ?? null, slot.channelTransitions);
+  const objectName = (objectId: number) => document?.setup.controlledObjects.find((item) => item.id === objectId)?.name;
+  const upcoming = transitions?.[slot.queuePosition];
+  const upcomingText = upcoming && !upcoming.unavailable ? ` · ${describeChannelTransition(upcoming, objectName)}` : "";
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
@@ -267,6 +278,7 @@ export const FaderSlot = ({
             disabled={Boolean(repairMessage)} title={[currentName, slot.itemNote].filter(Boolean).join(" · ")}
             className={cn("channel-current-cue", isPreviewing && "text-primary")}>{currentName}</button>
           <ChannelQueuePicker key={slot.itemKey} slot={slot} disabled={!canBrowse || !onNavigate}
+            transitions={transitions} objectName={objectName}
             onSelect={(itemKey) => onNavigate?.({ itemKey })} />
         </div>
         {notice && <span id={reasonId} className="sr-only">{notice}</span>}
@@ -285,7 +297,7 @@ export const FaderSlot = ({
         <button type="button" className={cn("channel-main-key", transitionNext ?
           "bg-primary text-primary-foreground enabled:hover:bg-primary/90" : "channel-browse-key")}
           aria-label={`${slot.label} ${transitionNext ? "过渡到下一条" : "下一条"}`}
-          title={keyTitle("C", transitionNext ? `过渡到「${nextName}」起点，准备后等待 GO` : "选中下一条动作")}
+          title={keyTitle("C", transitionNext ? `过渡到「${nextName}」起点${upcomingText}，准备后等待 GO` : "选中下一条动作")}
           disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
           {transitionNext ? <span className="leading-tight">过渡到<br />下一条</span> : <>下一条<ChevronRight size={14} aria-hidden /></>}
         </button>

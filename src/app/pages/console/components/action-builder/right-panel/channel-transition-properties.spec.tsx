@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
+import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
+import { createChannelTransitionDraft, type ChannelTransitionDraft } from "../channel-transition-draft";
+import { retimeSegmentCurves } from "../sequence-ops";
+import type { ControlledObject } from "../timeline/timeline-data";
+import { ChannelTransitionProperties } from "./channel-transition-properties";
+import { uniformDurationWrites } from "./segment-retime";
+
+const { builderState } = vi.hoisted(() => ({ builderState: { current: {} as Record<string, unknown> } }));
+vi.mock("../use-action-builder", () => ({ useActionBuilder: () => builderState.current }));
+
+afterEach(cleanup);
+beforeAll(() => {
+  Object.defineProperties(HTMLElement.prototype, {
+    setPointerCapture: { configurable: true, value: vi.fn() },
+    hasPointerCapture: { configurable: true, value: vi.fn(() => true) },
+    releasePointerCapture: { configurable: true, value: vi.fn() },
+  });
+});
+
+/** 点一下读数进入键入，回车提交 */
+const typeValue = (label: string, text: string) => {
+  const readout = screen.getByLabelText(label);
+  fireEvent.pointerDown(readout, { pointerId: 1, button: 0, clientX: 100 });
+  fireEvent.pointerUp(readout, { pointerId: 1, button: 0, clientX: 100 });
+  const input = screen.getByRole("textbox") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: "Enter" });
+};
+
+const names: Record<number, string> = { 7: "主吊杆", 8: "侧吊杆", 9: "转台", 10: "车台" };
+const objectOf = (id: number): ControlledObject => ({
+  id, name: names[id] ?? String(id), currentPosition: 0, unit: "mm", axisLabel: "V1", enabled: true,
+  enabledAxes: ["v1"], maxSpeedByAxis: { v1: 200 }, minAccelTimeByAxis: { v1: 1 },
+  defaultSpeedByAxis: { v1: 10 }, defaultAccelByAxis: { v1: 10 },
+});
+const action = (id: number, poses: Record<number, KeyframePose>): ActionSequenceConfig => ({
+  id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
+  blocks: Object.entries(poses).map(([key, pose]) => ({ kind: "pose", objectId: Number(key), atMs: 0, pose, id: key })),
+});
+
+/** 主吊杆走 100、侧吊杆走 20、转台不动、车台只在后一条：主吊杆决定最短时长。 */
+const setup = (
+  sequence?: (draft: ChannelTransitionDraft) => ActionSequenceConfig,
+  target: Record<number, KeyframePose> = { 7: { v1: 100 }, 8: { v1: 20 }, 9: { v1: 50 }, 10: { v1: 5 } },
+) => {
+  const entries = [
+    action(1, { 7: { v1: 0 }, 8: { v1: 0 }, 9: { v1: 50 } }),
+    action(2, target),
+  ].map((source, index) => ({ source, reverse: false, entryId: `entry-${index}` }));
+  const channel = createChannelTransitionDraft(
+    { programId: "show", chapterId: "ch", channelIndex: 0 },
+    { entries, chapter: { id: "ch", name: "序章", type: "chapter" }, saved: [] }, objectOf,
+  );
+  const handlers = {
+    handleRetimeSegmentCurves: vi.fn((_writes: readonly unknown[]) => true), handleResetChannelTransition: vi.fn(),
+    handleSelectChannelTransition: vi.fn(), handleObjectsFollow: vi.fn(),
+  };
+  builderState.current = {
+    ...handlers, getTimelineObject: objectOf, channelTransitionDraft: channel, sequenceIssues: [],
+    getLivePose: () => undefined, handleSetPassSpeedMode: vi.fn(), handlePhaseInputModeChange: vi.fn(),
+  };
+  const shown = sequence?.(channel) ?? channel.intervals[0]!.sequence;
+  render(
+    <DisplayLengthUnitProvider initialUnit="mm">
+      <ChannelTransitionProperties sequence={shown} resolved={resolveActionSequence(shown)} objectId={channel.objectId}
+        onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
+    </DisplayLengthUnitProvider>,
+  );
+  return { channel, ...handlers };
+};
+
+describe("通道过渡属性", () => {
+  it("时长和参考作用于整段，「最快」取所有模型都能做到的最短时长", () => {
+    const { channel, handleRetimeSegmentCurves, handleResetChannelTransition } = setup();
+    const { durationMs } = channel.intervals[0]!;
+    expect(screen.getByText("过渡 1/1")).toBeTruthy();
+    expect(screen.getByLabelText("过渡时长").textContent).toContain((durationMs / 1000).toFixed(1));
+    expect(screen.getByRole("button", { name: `默认 ${(durationMs / 1000).toFixed(1)} s`, pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "最快 4.5 s" }));
+    expect(handleRetimeSegmentCurves).toHaveBeenCalledWith([
+      expect.objectContaining({ objectId: 7, axis: "v1", durationMs: 4500 }),
+      expect.objectContaining({ objectId: 8, axis: "v1", durationMs: 4500 }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /^默认/ }));
+    expect(handleResetChannelTransition).toHaveBeenCalledOnce();
+    // 模型自己的时长不再单独显示，曲线和运动结果保留，首尾只读
+    expect(screen.queryByLabelText("时长")).toBeNull();
+    expect(screen.getByLabelText("V1 起点").tagName).toBe("SPAN");
+    expect(screen.getByLabelText("V1 运动结果")).toBeTruthy();
+  });
+
+  it("改时长时所有模型一起改", () => {
+    const { handleRetimeSegmentCurves } = setup();
+    typeValue("过渡时长", "12");
+    const writes = handleRetimeSegmentCurves.mock.calls[0]![0] as { objectId: number; durationMs: number }[];
+    expect(new Set(writes.map((write) => write.objectId))).toEqual(new Set([7, 8, 9]));
+    expect(writes.every((write) => write.durationMs === 12000)).toBe(true);
+  });
+
+  it("总览按模型列出行程和峰值，标出瓶颈；点一行看它的曲线", () => {
+    const { handleSelectChannelTransition, handleObjectsFollow } = setup();
+    const overview = screen.getByRole("region", { name: "模型总览" });
+    expect(within(overview).getByRole("button", { name: "看 主吊杆 的曲线，决定最短时长", pressed: true })).toBeTruthy();
+    const side = within(overview).getByRole("button", { name: "看 侧吊杆 的曲线" });
+    expect(side.textContent).toContain("20 mm");
+    expect(within(overview).getByRole("button", { name: "看 转台 的曲线，首尾同位" }).textContent).toContain("同位");
+    expect(within(overview).getByText("车台").parentElement!.textContent).toBe("车台接入按实位");
+    fireEvent.click(side);
+    expect(handleSelectChannelTransition).toHaveBeenCalledWith(0, 8);
+    expect(handleObjectsFollow).toHaveBeenCalledWith([8]);
+  });
+
+  it("压到超过上限时对应模型标出需检查", () => {
+    setup((channel) => {
+      const shown = channel.intervals[0]!.sequence;
+      const result = retimeSegmentCurves(shown, uniformDurationWrites(resolveActionSequence(shown).segments, objectOf, 500));
+      if (!result.ok) throw new Error(result.reason);
+      return result.sequence;
+    });
+    const overview = screen.getByRole("region", { name: "模型总览" });
+    expect(within(overview).getByRole("button", { name: /^看 主吊杆 的曲线，需检查/ })).toBeTruthy();
+  });
+
+  it("首尾同位时时长只读，只提示一次，不高亮没有曲线的模型", () => {
+    setup(undefined, { 7: { v1: 0 }, 8: { v1: 0 } });
+    expect(screen.getAllByText("首尾同位，不运动")).toHaveLength(1);
+    expect(screen.queryByRole("group", { name: "参考时长" })).toBeNull();
+    const overview = screen.getByRole("region", { name: "模型总览" });
+    expect(within(overview).queryAllByRole("button")).toHaveLength(0);
+    expect(within(overview).getByText("主吊杆").className).toContain("text-foreground");
+  });
+});

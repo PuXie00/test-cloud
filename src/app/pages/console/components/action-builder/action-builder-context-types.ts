@@ -228,10 +228,14 @@ export type ActionBuilderContextValue = {
   handleGenerateTransition: () => boolean;
   handleCancelTransition: () => void;
   channelTransitionDraft: ChannelTransitionDraft | null;
-  handleEditChannelTransitions: (programId: string, chapterId: string, channelIndex: number) => boolean;
+  /** interval：定位到通道内第几段过渡，缺省为第一段 */
+  handleEditChannelTransitions: (programId: string, chapterId: string, channelIndex: number, interval?: number) => boolean;
   handleSelectChannelTransition: (index: number, objectId?: number) => void;
   handleResetChannelTransition: () => void;
   handleSaveChannelTransitions: () => boolean;
+  /** 通道过渡有未保存的修改，切换序列、通道或双选引用前等待确认 */
+  transitionLeavePending: boolean;
+  handleResolveTransitionLeave: (choice: "save" | "discard" | "stay") => void;
   /** 在游标处（或给定时刻）给这些物体加位姿 */
   handleCreatePose: (objectIds: number[], atMs?: number) => void;
   handleCreateSetEnabled: (objectIds: number[], enabled: boolean) => void;

@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import type { ComponentProps } from "react";
+import type { ComponentProps, ContextType } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import { createEmptyDocument } from "@/app/project/project-document-empty";
+import { ProjectContext } from "@/app/project/project-provider";
+import { ACTION_RUN_STATE } from "../../../hooks/exec-card-run-status";
 import { ConsoleModeProvider } from "../../../hooks/use-console-mode";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
@@ -182,5 +187,44 @@ describe("通道四键", () => {
     expect(key("下一条").disabled).toBe(true);
     fireEvent.click(key("停止"));
     expect(props.onStop).toHaveBeenCalledWith("other-entry-task");
+  });
+});
+
+describe("推子槽上的通道过渡", () => {
+  it("C 键提示过渡时长，队列弹窗在相邻条目之间显示过渡", () => {
+    const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
+    document.setup.controlledObjects = [singlePointFixture()];
+    const sequence = (id: number, name: string, start: number, end: number): ActionSequenceConfig => ({
+      id, name, trajectoryMode: true, segments: [],
+      blocks: [
+        { kind: "pose", id: "a", atMs: 0, objectId: 1, pose: { v1: start } },
+        { kind: "pose", id: "b", atMs: 10000, objectId: 1, pose: { v1: end } },
+      ],
+    });
+    document.motion.actionSequences = [
+      sequence(3, "开幕", 900, 300), sequence(1, "主吊杆入场", 300, 100), sequence(2, "主吊杆回位", 500, 900),
+    ];
+    const item = (entryId: string, id: number, name: string) => ({
+      kind: "sequence" as const, entryId, channelIndex: 0, sequence: { id, name, durationMs: 10000 },
+    });
+    const queued: FaderSlotState = {
+      ...slot,
+      queue: [
+        { key: "chapter-1#entry-a#0", item: item("entry-a", 3, "开幕"), itemIndex: 0, entryId: "entry-a" },
+        { key: slot.itemKey, item: item("entry-b", 1, "主吊杆入场"), itemIndex: 1, entryId: "entry-b" },
+        { key: "chapter-1#entry-c#2", item: item("entry-c", 2, "主吊杆回位"), itemIndex: 2, entryId: "entry-c" },
+      ],
+      channelTransitions: [],
+    };
+    const finished: ExecCard = {
+      ...task, status: "completed", sequenceId: 1, sequenceHandle: { actionId: 1 },
+      run: { state: ACTION_RUN_STATE.running, runTimeMs: 16000, loopCount: 1, loopCountSet: 1, reportedAt: 2 },
+    };
+    const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
+    render(<ProjectContext.Provider value={project}>{view({ ...controls(), slot: queued, task: finished })}</ProjectContext.Provider>);
+    expect(key("过渡到下一条").title).toBe("过渡到「主吊杆回位」起点 · 10.0 s · 默认，准备后等待 GO");
+    fireEvent.click(button("F1 切换序列，当前第 2 条，共 3 条"));
+    expect(screen.getByText("第 1→2 条过渡：开幕 → 主吊杆入场 · 首尾同位，不运动")).toBeTruthy();
+    expect(screen.getByText("第 2→3 条过渡：主吊杆入场 → 主吊杆回位 · 10.0 s · 默认")).toBeTruthy();
   });
 });

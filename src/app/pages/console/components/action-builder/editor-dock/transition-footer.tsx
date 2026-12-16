@@ -1,10 +1,17 @@
+import { useContext, useMemo } from "react";
 import { ArrowRight, ChevronDown, Link2, RotateCcw } from "lucide-react";
 import { usePermissions } from "@/app/auth/permissions";
+import { ProjectContext } from "@/app/project/project-provider";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/app/components/ui/alert-dialog";
 import { Button, buttonVariants } from "@/app/components/ui/button";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu";
 import type { ChannelTransitionDraft } from "../channel-transition-draft";
+import { useChannelTransitionSummaries, type ChannelTransitionSummary } from "../channel-transition-summary";
 import { formatDurationSeconds } from "../timeline/timeline-data";
 import { useActionBuilder } from "../use-action-builder";
 
@@ -20,8 +27,28 @@ const Pair = ({ firstName, secondName }: { firstName: string; secondName: string
 const entryName = ({ source, reverse }: ChannelTransitionDraft["entries"][number]) =>
   reverse ? `${source.name} · 反向` : source.name;
 
+type Interval = ChannelTransitionDraft["intervals"][number];
+
+/** 与节目列表的过渡行用同一套说法：默认只给时长，零时长分同位和无需过渡 */
+const intervalState = ({ durationMs, objects }: Interval) =>
+  durationMs > 0 ? formatDurationSeconds(durationMs) : objects.length ? "同位" : "无需过渡";
+
+/**
+ * 编辑中的区间按工程里的搭建和来源重新规划并校验（与列表、保存一致），
+ * 改过的区间也能马上看到超限等问题。没有工程时（单独渲染）为 null。
+ */
+const useLiveSummaries = (channel: ChannelTransitionDraft | null) => {
+  const document = useContext(ProjectContext)?.currentProject?.document;
+  const intervals = channel?.intervals;
+  const configs = useMemo(() => intervals?.flatMap(({ config }) => (config ? [config] : [])), [intervals]);
+  return useChannelTransitionSummaries(document, channel?.channelIndex ?? 0,
+    channel?.entries.map(({ entryId, source, reverse }) => ({ entryId, sequenceId: source.id, reverse })) ?? null, configs);
+};
+
 /** 首尾同位、无共同轴时在标尺上没有可点的宽度，仍可按节目顺序选择。 */
-const ChannelIntervalPicker = ({ channel }: { channel: ChannelTransitionDraft }) => {
+const ChannelIntervalPicker = ({ channel, summaries }: {
+  channel: ChannelTransitionDraft; summaries: readonly ChannelTransitionSummary[] | null;
+}) => {
   const { handleSelectChannelTransition } = useActionBuilder();
   const { entries, intervals, index } = channel;
   return (
@@ -39,8 +66,9 @@ const ChannelIntervalPicker = ({ channel }: { channel: ChannelTransitionDraft })
             <DropdownMenuRadioItem key={entries[i]!.entryId} value={String(i)} className="gap-2 text-body-sm">
               <span className="font-mono tabular-nums text-muted-foreground">{i + 1}</span>
               <Pair firstName={entryName(entries[i]!)} secondName={entryName(entries[i + 1]!)} />
-              <span className="ml-auto shrink-0 pl-2 font-mono tabular-nums">
-                {item.issues.length ? "需检查" : formatDurationSeconds(item.durationMs)}
+              <span className={`ml-auto shrink-0 pl-2 font-mono tabular-nums ${
+                item.issues.length || summaries?.[i]?.issue ? "text-warning" : item.config && item.durationMs > 0 ? "text-primary" : ""}`}>
+                {item.issues.length || summaries?.[i]?.issue ? "待修复" : intervalState(item)}
               </span>
             </DropdownMenuRadioItem>
           ))}
@@ -50,28 +78,60 @@ const ChannelIntervalPicker = ({ channel }: { channel: ChannelTransitionDraft })
   );
 };
 
+/** 切换序列、通道或双选引用会关闭草稿：有未保存的修改时先让操作员选择。 */
+const ChannelTransitionLeaveDialog = ({ channel }: { channel: ChannelTransitionDraft }) => {
+  const { transitionLeavePending, handleResolveTransitionLeave } = useActionBuilder();
+  return (
+    <AlertDialog open={Boolean(transitionLeavePending)}
+      onOpenChange={(open) => { if (!open) handleResolveTransitionLeave("stay"); }}>
+      <AlertDialogContent className="bg-card">
+        <AlertDialogHeader>
+          <AlertDialogTitle>通道过渡还没保存</AlertDialogTitle>
+          <AlertDialogDescription>
+            {channel.chapterName} · F{channel.channelIndex + 1} 的过渡修改还没保存，节目和执行用的仍是上次保存的过渡。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>继续编辑</AlertDialogCancel>
+          <AlertDialogAction onClick={() => handleResolveTransitionLeave("discard")}
+            className="border border-border bg-transparent text-foreground hover:bg-accent">
+            放弃修改
+          </AlertDialogAction>
+          <AlertDialogAction onClick={() => handleResolveTransitionLeave("save")}>保存并继续</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+};
+
 export const TransitionFooter = () => {
   const {
     transitionDraft, channelTransitionDraft: channel, getTimelineObject, handleCancelTransition,
     handleGenerateTransition, handleSaveChannelTransitions, handleResetChannelTransition,
   } = useActionBuilder();
   const editable = usePermissions().can(channel ? "program.edit" : "action.edit");
+  const summaries = useLiveSummaries(channel);
   const interval = channel?.intervals[channel.index];
-  const issue = interval?.issues[0];
+  const issue = interval?.issues[0] ?? (channel ? summaries?.[channel.index]?.issue : undefined);
   return (
     <div role="group" aria-label={channel ? "通道过渡" : "过渡动作"} className="flex shrink-0 items-center gap-2 bg-muted px-2 py-1">
       <div className="flex min-w-0 flex-1 items-center gap-2 text-body-sm">
         <Link2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        {channel ? <ChannelIntervalPicker channel={channel} /> : transitionDraft && <Pair {...transitionDraft} />}
+        {channel ? <ChannelIntervalPicker channel={channel} summaries={summaries} /> : transitionDraft && <Pair {...transitionDraft} />}
         {interval && !issue && (
           <span className="shrink-0 text-muted-foreground">
-            {interval.durationMs ? (interval.config ? "自定义" : "默认") : interval.objects.length ? "速度 0" : "无共同轴"}
-            <span className="ml-2 font-mono tabular-nums">{formatDurationSeconds(interval.durationMs)}</span>
+            {interval.durationMs > 0 ? (
+              <>
+                {interval.config ? "自定义" : "默认"}
+                <span className="ml-2 font-mono tabular-nums">{formatDurationSeconds(interval.durationMs)}</span>
+              </>
+            ) : intervalState(interval)}
           </span>
         )}
         {interval && interval.onlyTo.length > 0 && (
-          <span className="truncate text-muted-foreground" title={interval.onlyTo.map((id) => getTimelineObject(id)?.name).join("、")}>
-            新增轴按实位接入
+          <span className="shrink-0 text-muted-foreground"
+            title={`${interval.onlyTo.map((id) => getTimelineObject(id)?.name ?? `模型 ${id}`).join("、")}按实位接入，实际时长以现场位置为准`}>
+            +接入
           </span>
         )}
         {issue && <span role="alert" className="truncate text-warning" title={issue}>{issue}</span>}
@@ -91,6 +151,7 @@ export const TransitionFooter = () => {
           {channel ? "保存通道过渡" : "生成过渡动作"}
         </Button>
       )}
+      {channel && <ChannelTransitionLeaveDialog channel={channel} />}
     </div>
   );
 };

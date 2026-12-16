@@ -116,6 +116,7 @@ export const SegmentPanel = ({
   onReplaceBlock,
   onUpdateSegment,
   fixedEndpoints = false,
+  sharedDuration = false,
 }: {
   sequence: ActionSequenceConfig;
   resolved: ResolvedActionSequence;
@@ -123,6 +124,8 @@ export const SegmentPanel = ({
   onReplaceBlock: (block: TimelineBlock) => void;
   onUpdateSegment: (fromRef: string, toRef: string, settings: MotionSegmentSettings) => void;
   fixedEndpoints?: boolean;
+  /** 时长和参考时长由上层统一设置（通道过渡里所有模型共用一个时长），这里不再单独显示 */
+  sharedDuration?: boolean;
 }) => {
   const {
     getTimelineObject,
@@ -364,7 +367,7 @@ export const SegmentPanel = ({
         })}
       />
 
-      <section aria-label="区间时长" className="rounded-md bg-muted p-3">
+      {!sharedDuration && <section aria-label="区间时长" className="rounded-md bg-muted p-3">
         <div className="flex items-center justify-between gap-2">
           <p className="truncate font-mono text-mono-sm tabular-nums text-muted-foreground">
             {formatTime(segment.startMs)} → {formatTime(segment.endMs)} s
@@ -410,7 +413,7 @@ export const SegmentPanel = ({
         {tooShort ? (
           <p className="mt-1 text-body-sm text-warning">比「最快」还短</p>
         ) : null}
-      </section>
+      </section>}
 
       <section aria-label="各轴起点和终点" className="flex flex-col gap-0.5 rounded-md bg-muted p-1.5">
         {enabledAxes.map((axis) => {

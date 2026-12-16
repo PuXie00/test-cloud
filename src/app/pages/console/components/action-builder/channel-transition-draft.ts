@@ -2,6 +2,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
+import { areSemanticallyEqual } from "@/app/project/project-configuration-history";
 import { planChannelTransition, type ChannelTransitionPlan } from "./channel-transition-plan";
 import { uniformDurationWrites } from "./right-panel/segment-retime";
 import type { SegmentRetimeWrite } from "./sequence-ops";
@@ -118,6 +119,14 @@ export function resetChannelInterval(channel: ChannelTransitionDraft, objectOf: 
   const intervals = channel.intervals.slice();
   intervals[channel.index] = planInterval(channel.entries, channel.index, objectOf);
   return selectChannelInterval({ ...channel, intervals }, channel.index, channel.objectId);
+}
+
+/** 与工程里保存的区间比较。保存时同样只写有时长的自定义区间，恢复默认的那一对不再保存。 */
+export function channelTransitionsChanged({ intervals, saved }: ChannelTransitionDraft): boolean {
+  const current = intervals.flatMap(({ config, durationMs }) => (config && durationMs > 0 ? [config] : []));
+  if (current.length !== saved.length) return true;
+  const byFrom = new Map(saved.map((item) => [item.fromEntryId, item]));
+  return current.some((config) => !areSemanticallyEqual(config, byFrom.get(config.fromEntryId)));
 }
 
 export function validateChannelIntervals(

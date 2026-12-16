@@ -1,10 +1,12 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { usePermissions } from "@/app/auth/permissions";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { Chapter, ChapterItem } from "./program-data";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
+import { useChannelTransitionSummaries } from "../action-builder/channel-transition-summary";
+import { ChannelTransitionRow } from "./channel-transition-row";
 import { ChapterItemRow } from "./chapter-item-row";
 import { ProgramChannelSelector } from "./program-channel-selector";
 import { groupProgramIndices } from "./program-utils";
@@ -58,6 +60,13 @@ export const ChapterSection = ({
   const channels = groupProgramIndices(chapter.items);
   const queue = channels[channel]!;
   const note = chapter.channelNotes?.[channel];
+  // 只读：让操作员事先知道按 C 过渡要走多久、哪一段待修复
+  const summaries = useChannelTransitionSummaries(document, channel, queue.map((index) => {
+    const item = chapter.items[index]!;
+    return { entryId: item.entryId, sequenceId: item.sequence.id, reverse: item.runOptions?.reverse };
+  }), chapter.channelTransitions);
+  const entryName = (item: ChapterItem) => item.runOptions?.reverse ? `${item.sequence.name} · 反向` : item.sequence.name;
+  const objectName = (objectId: number) => document?.setup.controlledObjects.find((item) => item.id === objectId)?.name;
 
   return (
     <div className="mb-1 rounded-md bg-muted/60">
@@ -123,15 +132,22 @@ export const ChapterSection = ({
             const item = chapter.items[index]!;
             const issue = document && getMotionItemRepairIssue(document, "sequence", item.sequence.id);
             const entryId = item.entryId;
+            const summary = position > 0 ? summaries?.[position - 1] : undefined;
             return (
-              <ChapterItemRow key={entryId} item={item} entryId={entryId}
-                chapterName={`${chapter.name} · F${channel + 1}`} itemIndex={index} queueIndex={position}
-                readNoteItem={readNoteItem} onSaveNote={canRename ? (text) => onSaveItemNote(index, item.sequence.id, text, entryId) : undefined}
-                isActive={item.sequence.id === activeSequenceId} hasWarning={Boolean(issue)} warningMessage={issue?.message}
-                draggable={canRename} striped={position % 2 !== 0} onDragStart={onItemDragStart(chapter.id, item, index)}
-                onClick={() => onClickItem?.(item)} onDoubleClick={() => onDoubleClickItem?.(item)}
-                onPreviewHoldStart={onPreviewHoldStart && (() => onPreviewHoldStart(item))}
-                onPreviewHoldEnd={onPreviewHoldEnd} />
+              <Fragment key={entryId}>
+                {summary && (
+                  <ChannelTransitionRow summary={summary} position={position - 1} objectName={objectName}
+                    fromName={entryName(chapter.items[queue[position - 1]!]!)} toName={entryName(item)} />
+                )}
+                <ChapterItemRow item={item} entryId={entryId}
+                  chapterName={`${chapter.name} · F${channel + 1}`} itemIndex={index} queueIndex={position}
+                  readNoteItem={readNoteItem} onSaveNote={canRename ? (text) => onSaveItemNote(index, item.sequence.id, text, entryId) : undefined}
+                  isActive={item.sequence.id === activeSequenceId} hasWarning={Boolean(issue)} warningMessage={issue?.message}
+                  draggable={canRename} striped={position % 2 !== 0} onDragStart={onItemDragStart(chapter.id, item, index)}
+                  onClick={() => onClickItem?.(item)} onDoubleClick={() => onDoubleClickItem?.(item)}
+                  onPreviewHoldStart={onPreviewHoldStart && (() => onPreviewHoldStart(item))}
+                  onPreviewHoldEnd={onPreviewHoldEnd} />
+              </Fragment>
             );
           })}
         </div>

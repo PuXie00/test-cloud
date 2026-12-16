@@ -158,19 +158,125 @@ describe("referencing another sequence", () => {
     expect(saved()).toBeUndefined();
   });
 
-  it("编辑期间通道条目被删除时拦住旧过渡", async () => {
+  it("编辑期间锁定本通道条目；其他入口改了通道时拦住旧过渡", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
     const source = createSaved(result, [[0, 100]]);
     const program = result.current.builder.programs[0]!;
     const chapter = program.children![0]!;
+    const items = () => result.current.project.currentProject!.document!.motion.programs[0]!.chapters[0]!.items;
     for (let i = 0; i < 2; i++) {
       act(() => result.current.builder.handleProgramItemInsert(chapter.id, { kind: "sequence", refId: source, channelIndex: 10 }, 0));
     }
     act(() => { expect(result.current.builder.handleEditChannelTransitions(program.id, chapter.id, 10)).toBe(true); });
+    const count = items().length;
     act(() => result.current.builder.handleProgramItemRemove(chapter.id, 0, program.id));
+    act(() => result.current.builder.handleProgramItemInsert(chapter.id, { kind: "sequence", refId: source, channelIndex: 10 }));
+    expect(toastWarning).toHaveBeenCalledWith("正在编辑 F11 的通道过渡，保存或取消后再调整");
+    expect(items()).toHaveLength(count);
+    // 控制页等入口不经过编排页的锁
+    const { entryId } = result.current.builder.channelTransitionDraft!.entries[0]!;
+    act(() => {
+      result.current.project.updateCurrentDocument((doc) => ({
+        ...doc,
+        motion: {
+          ...doc.motion,
+          programs: doc.motion.programs.map((item) => item.id !== program.id ? item : {
+            ...item,
+            chapters: item.chapters.map((node) => node.id !== chapter.id ? node : {
+              ...node, items: node.items.filter((entry) => entry.entryId !== entryId),
+            }),
+          }),
+        },
+      }), "program");
+    });
     act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(false); });
     expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("重新编辑"));
+  });
+
+  it("从过渡行打开时定位到所选区间；有未保存的修改时，切换序列前先确认", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const first = createSaved(result, [[0, 100], [4000, 110]]);
+    const second = createSaved(result, [[0, 120], [4000, 100]]);
+    const programId = result.current.builder.programs[0]!.id;
+    const chapterId = result.current.builder.programs[0]!.children![0]!.id;
+    for (const refId of [first, second, first]) {
+      act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId, channelIndex: 10 }));
+    }
+    const draft = () => result.current.builder.channelTransitionDraft;
+    const saved = () => result.current.project.currentProject!.document!.motion.programs[0]!.chapters[0]!.channelTransitions;
+    const open = (interval: number) => result.current.builder.handleEditChannelTransitions(programId, chapterId, 10, interval);
+    act(() => { expect(open(1)).toBe(true); });
+    expect(draft()!.index).toBe(1);
+    act(() => { expect(open(0)).toBe(true); });
+    expect(draft()!.index).toBe(0);
+    // 没改过时直接切换
+    act(() => result.current.builder.handleSequenceSelect(first));
+    expect(draft()).toBeNull();
+
+    const edit = () => {
+      act(() => { expect(open(0)).toBe(true); });
+      const { builder } = result.current;
+      const interval = resolveActionSequence(builder.sequence!).segments[0]!;
+      act(() => {
+        expect(builder.handleRetimeSegmentCurves(segmentDurationWrites(interval, builder.getTimelineObject(7), interval.durationMs + 2000))).toBe(true);
+      });
+      return interval.durationMs + 2000;
+    };
+    edit();
+    act(() => result.current.builder.handleSequenceSelect(second));
+    expect(result.current.builder.transitionLeavePending).toBe(true);
+    act(() => result.current.builder.handleResolveTransitionLeave("stay"));
+    expect(result.current.builder.transitionLeavePending).toBe(false);
+    expect(draft()).not.toBeNull();
+    act(() => result.current.builder.handleSequenceSelect(second));
+    act(() => result.current.builder.handleResolveTransitionLeave("discard"));
+    expect(draft()).toBeNull();
+    expect(result.current.builder.selectedSequenceId).toBe(second);
+    expect(saved()).toBeUndefined();
+
+    const durationMs = edit();
+    // 换到别的通道同样先确认
+    act(() => { expect(result.current.builder.handleEditChannelTransitions(programId, chapterId, 0)).toBe(true); });
+    expect(result.current.builder.transitionLeavePending).toBe(true);
+    act(() => result.current.builder.handleResolveTransitionLeave("stay"));
+    expect(draft()?.channelIndex).toBe(10);
+    act(() => result.current.builder.handleSequenceSelect(first));
+    act(() => result.current.builder.handleResolveTransitionLeave("save"));
+    expect(saved()).toMatchObject([{ channelIndex: 10, durationMs }]);
+    expect(draft()).toBeNull();
+    expect(result.current.builder.selectedSequenceId).toBe(first);
+  });
+
+  it("换序丢弃自定义过渡时提示，可直接撤销恢复", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const first = createSaved(result, [[0, 100], [4000, 110]]);
+    const second = createSaved(result, [[0, 120]]);
+    const programId = result.current.builder.programs[0]!.id;
+    const chapterId = result.current.builder.programs[0]!.children![0]!.id;
+    for (const refId of [first, second]) {
+      act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId, channelIndex: 10 }));
+    }
+    const saved = () => result.current.project.currentProject!.document!.motion.programs[0]!.chapters[0]!.channelTransitions;
+    act(() => { expect(result.current.builder.handleEditChannelTransitions(programId, chapterId, 10)).toBe(true); });
+    const { builder } = result.current;
+    const interval = resolveActionSequence(builder.sequence!).segments[0]!;
+    act(() => {
+      builder.handleRetimeSegmentCurves(segmentDurationWrites(interval, builder.getTimelineObject(7), interval.durationMs + 1000));
+    });
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(true); });
+    expect(saved()).toHaveLength(1);
+
+    const children = result.current.builder.programs[0]!.children![0]!.children!;
+    const last = children.length - 1;
+    act(() => result.current.builder.handleProgramItemMove(chapterId, last, last - 1, 10, programId));
+    expect(saved()).toBeUndefined();
+    const call = toastWarning.mock.calls.find(([message]) => message === "已丢弃 1 个自定义通道过渡");
+    expect(call).toBeTruthy();
+    act(() => (call![1] as { action: { onClick: () => void } }).action.onClick());
+    expect(saved()).toHaveLength(1);
   });
 
   it("inserts a reference at the playhead and follows the source when it is saved", async () => {

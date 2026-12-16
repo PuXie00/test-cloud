@@ -40,7 +40,7 @@ const limitsFromObject = (
 };
 
 export const sequenceValidationContextFromSetup = (
-  document: ProjectDocument,
+  document: Pick<ProjectDocument, "setup">,
 ): SequenceValidationContext => ({
   objects: document.setup.controlledObjects.map((object) => {
     const controlType = decodeControlType(object.controlType);

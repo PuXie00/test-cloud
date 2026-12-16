@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { toast } from "sonner";
 import { ProjectProvider } from "@/app/project/project-provider";
 import {
   installMemoryProjectAPI,
@@ -97,7 +98,10 @@ describe("ProgramProvider document persist", () => {
     expect(result.current.program.pageItems.channelTransitions).toEqual([transition]);
     act(() => result.current.program.setItemRunOptions(chapterId, 1, { reverse: true }, to!.entryId));
     expect(result.current.program.pageItems.channelTransitions).toEqual([transition]);
+    const warning = vi.spyOn(toast, "warning");
     act(() => result.current.program.moveItemToChannel(chapterId, 1, chapterId, 2, to!.entryId));
+    expect(warning).toHaveBeenCalledWith("已丢弃 1 个自定义通道过渡");
+    warning.mockRestore();
     expect(result.current.program.pageItems.channelTransitions).toBeUndefined();
     expect(result.current.project.currentProject!.document!.motion.programs[0]!.chapters[0])
       .not.toHaveProperty("channelTransitions");

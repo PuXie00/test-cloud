@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { createChannelTransitionDraft } from "./channel-transition-draft";
-import { channelTransitionTimeline } from "./channel-transition-timeline";
+import { channelTransitionTimeline, transitionMarkerId, transitionMarkerIndex } from "./channel-transition-timeline";
 import { segmentSelection, selectedSegmentsOf } from "./sequence-selection";
 
 const action = (id: number, poses: [number, number, KeyframePose][]): ActionSequenceConfig => ({
@@ -57,6 +57,7 @@ describe("通道过渡原生轨道", () => {
       expect(selectedSegmentsOf(resolved, selection)).toEqual([row]);
     }
     expect(resolved.poses.every((point) => !point.editable)).toBe(true);
+    expect(sequence.markers).toEqual([]);
     expect(intervals[1]!.sequence.blocks[0]).toMatchObject({ atMs: 0 });
   });
 
@@ -67,6 +68,13 @@ describe("通道过渡原生轨道", () => {
     expect(sequence.blocks).toHaveLength(3);
     expect(resolved.totalMs).toBe(0);
     expect(resolved.segments).toEqual([]);
+    // 零时长的过渡在标尺上用标记代替，可以点选
+    expect(sequence.markers).toEqual([
+      { id: transitionMarkerId(0), atMs: 0, name: "同位" },
+      { id: transitionMarkerId(1), atMs: 0, name: "同位" },
+    ]);
+    expect(transitionMarkerIndex(transitionMarkerId(1))).toBe(1);
+    expect(transitionMarkerIndex("marker-1")).toBeNull();
   });
 
   it("嵌套引用保留原时长，没有共同模型或共同轴的行不跨过中间条目连线", () => {
