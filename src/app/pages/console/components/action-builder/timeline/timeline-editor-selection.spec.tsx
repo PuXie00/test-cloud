@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { panel } from "@/app/panel/panel-events";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { TIMELINE_PAD_LEFT } from "./timeline-data";
 import { TimelineEditor } from "./timeline-editor";
@@ -187,6 +188,88 @@ describe("timeline object list", () => {
     expect(stripes).toHaveLength(1);
     // 模型 8 是第二行
     expect(stripes[0]!.style.top).toBe("36px");
+  });
+});
+
+describe("read-only sequence references", () => {
+  const source: ActionSequenceConfig = {
+    ...sequence,
+    name: "A",
+    blocks: [
+      { id: "start", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 10 } },
+      { id: "end", kind: "pose", objectId: 7, atMs: 1000, pose: { v1: 50 } },
+    ],
+  };
+  const references: ActionSequenceConfig = {
+    ...sequence,
+    id: 3,
+    blocks: [
+      buildSequenceRefBlock(source, { id: "left", atMs: 0 }),
+      buildSequenceRefBlock({ ...source, id: 2, name: "B" }, { id: "right", atMs: 3000 }),
+    ],
+  };
+
+  it("allows clicks but only offers drag and double-click in ordinary editing", () => {
+    const props = {
+      ...createTimelineProps(references),
+      sequenceNames: new Map([[1, "A"], [2, "B"]]),
+      onOpenSequence: vi.fn(),
+    };
+    const { rerender } = render(<TimelineEditor {...props} readOnlyRefs />);
+    const ref = screen.getByRole("button", { name: "引用 A" });
+    const drag = () => {
+      fireEvent.pointerDown(ref, { button: 0, clientX: 75 });
+      fireEvent.pointerMove(window, { clientX: 125 });
+      fireEvent.pointerUp(window, { clientX: 125 });
+    };
+    expect(ref.title).not.toMatch(/双击|打开|拖/);
+    expect(ref.className).not.toContain("cursor-grab");
+    drag();
+    fireEvent.doubleClick(ref);
+    expect(props.onOpenSequence).not.toHaveBeenCalled();
+    expect(props.onPresetMove).not.toHaveBeenCalled();
+    expect(props.onBlocksShift).not.toHaveBeenCalled();
+    expect(props.onCursorChange).not.toHaveBeenCalled();
+    expect(props.onSelectionChange).not.toHaveBeenCalled();
+    fireEvent.click(ref);
+    expect(props.onSelectionChange).toHaveBeenCalledWith({ kind: "block", blockId: "left" }, "replace");
+
+    rerender(<TimelineEditor {...props} />);
+    expect(ref.title).toContain("双击打开原序列");
+    expect(ref.className).toContain("cursor-grab");
+    fireEvent.doubleClick(ref);
+    expect(props.onOpenSequence).toHaveBeenCalledWith(1);
+    drag();
+    expect(props.onPresetMove).toHaveBeenCalledWith("left", 500);
+  });
+
+  it("keeps interval clicks separate from scrubbing and disables dragging and marquee selection", () => {
+    const props = createTimelineProps(references);
+    render(<TimelineEditor {...props} readOnlyRefs />);
+    const tracks = screen.getByTestId("timeline-tracks");
+    mockRect(screen.getByTestId("timeline-scroll"), { left: 0, top: 0, width: 800, height: 120 });
+    const band = screen.getByRole("button", { name: "运动区间 7 2000ms" });
+    expect(band.className).not.toContain("cursor-grab");
+    const press = { button: 0, clientX: TIMELINE_PAD_LEFT + 200, clientY: 40 };
+    const move = { clientX: TIMELINE_PAD_LEFT + 250, clientY: 40 };
+    fireEvent.pointerDown(band, press);
+    fireEvent.pointerMove(window, move);
+    fireEvent.pointerUp(window, move);
+    fireEvent.click(band);
+    expect(props.onCursorChange).not.toHaveBeenCalled();
+    expect(props.onBlocksShift).not.toHaveBeenCalled();
+    expect(props.onSelectionChange).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "multi-block", blockIds: ["left", "right"], focus: "segments" }),
+      "replace",
+    );
+
+    fireEvent.pointerDown(tracks, { ...press, shiftKey: true });
+    expect(props.onCursorChange).toHaveBeenLastCalledWith(2000);
+    fireEvent.pointerMove(window, move);
+    expect(tracks.querySelector(".z-40")).toBeNull();
+    fireEvent.pointerUp(window, move);
+    expect(props.onCursorChange).toHaveBeenLastCalledWith(2500);
+    expect(props.onSelectionChange).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -23,7 +23,7 @@ export type SequenceRefBarProps = {
   pxPerSecond: number;
   /** additive：Ctrl/⌘ 单击加选或减选 */
   onSelect: (additive: boolean) => void;
-  onMove: (atMs: number) => void;
+  onMove?: (atMs: number) => void;
   onMoveEnd?: () => void;
   /** 双击：打开被引用的序列 */
   onOpen?: () => void;
@@ -66,6 +66,7 @@ export const SequenceRefBar = ({
     const view = targetWindow(event.currentTarget);
     if (event.button !== 0) return;
     event.stopPropagation();
+    if (!onMove) return;
     dragClick.pressStarted();
     const startX = event.clientX;
     const initialAtMs = atMs;
@@ -90,7 +91,7 @@ export const SequenceRefBar = ({
     const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
   };
 
-  const title = `引用「${name}」${detached ? "（原序列已删除，不再跟着更新）" : ""}，${formatTime(durationMs)} s：双击打开原序列`;
+  const title = `引用「${name}」${detached ? "（原序列已删除，不再跟着更新）" : ""}，${formatTime(durationMs)} s${onOpen ? "，双击打开原序列" : ""}`;
 
   return (
     <button
@@ -111,7 +112,8 @@ export const SequenceRefBar = ({
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       className={cn(
-        "absolute top-1 z-10 flex h-[calc(100%-8px)] cursor-grab items-center gap-1 overflow-hidden rounded-sm border border-dashed px-1 active:cursor-grabbing",
+        "absolute top-1 z-10 flex h-[calc(100%-8px)] items-center gap-1 overflow-hidden rounded-sm border border-dashed px-1",
+        onMove ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         invalid
           ? "border-warning bg-warning/40 text-warning"
           : selected

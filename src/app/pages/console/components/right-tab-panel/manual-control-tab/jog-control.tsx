@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
@@ -31,6 +31,7 @@ import { manualPanelTarget } from "./manual-panel-target";
 
 type JogControlProps = {
   dimensions: DimensionDescriptor[];
+  motionDisplay?: ReactNode;
   /** 禁用点动按钮 */
   disabled?: boolean;
   /** 禁用默认速度、速度、加减速时间设置 */
@@ -108,6 +109,7 @@ const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps
 
 export const JogControl = ({
   dimensions,
+  motionDisplay,
   disabled = false,
   settingsDisabled = false,
   objectIds,
@@ -252,7 +254,7 @@ export const JogControl = ({
   );
 
   return (
-    <div data-guide="console-controlled-object-jog" className="space-y-2 px-3">
+    <div data-guide="console-controlled-object-jog" role="group" aria-label="点动控制" className="px-3">
       <div className="rounded-md overflow-hidden">
         <div className="flex h-9 items-center justify-between bg-muted px-3">
           <span>点动控制</span>
@@ -264,8 +266,9 @@ export const JogControl = ({
             默认速度
           </Checkbox>
         </div>
-        <div className="bg-background px-3 py-1">
-          <div className="">
+        <div className="bg-background px-3 py-1 empty:hidden">
+          {motionDisplay}
+          {dimensions.length > 0 && <div>
             {dimensions.map((dim) => {
               const axisLabel = virtualAxisLabel(axisFor(dim));
               const value = draft[dim.key] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
@@ -370,7 +373,7 @@ export const JogControl = ({
                 </div>
               );
             })}
-          </div>
+          </div>}
         </div>
       </div>
     </div>

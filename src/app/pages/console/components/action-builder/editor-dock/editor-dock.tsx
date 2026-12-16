@@ -3,9 +3,8 @@ import { usePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import { targetWindow } from "@/app/display/target-window";
 import { usePermissions } from "@/app/auth/permissions";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { ArrowRight, Link2, MousePointerClick } from "lucide-react";
+import { MousePointerClick } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/app/components/ui/button";
 import { cn } from "@/app/components/ui/utils";
 import type { ActionSequenceConfig, TimelineMarker } from "@/app/project/action-sequence/types";
 import {
@@ -15,7 +14,8 @@ import {
 import { sequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
 import { invalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { useActionBuilder } from "../use-action-builder";
-import { ChannelTransitionEditor } from "./channel-transition-editor";
+import { channelTransitionTimeline } from "../channel-transition-timeline";
+import { TransitionFooter } from "./transition-footer";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
 import { useRunningActionIds } from "../../../hooks/action-run";
@@ -30,6 +30,7 @@ import {
   followedObjectIds,
   isBlockSelected,
   segmentSelection,
+  selectionFromBlockIds,
   selectionBlockIds,
   selectionMarkerIds,
   type ObjectFollow,
@@ -83,7 +84,7 @@ const SequenceEditor = () => {
   const view = useDisplayDocument().defaultView ?? window;
   const {
     sequence,
-    selection,
+    selection: authoredSelection,
     timelineObjects,
     cursorMs,
     cursorRevealRequestId,
@@ -138,8 +139,8 @@ const SequenceEditor = () => {
     handleTimelinePxPerSecondChange,
     handleSave,
     transitionDraft,
-    handleGenerateTransition,
-    handleCancelTransition,
+    channelTransitionDraft: channel,
+    handleSelectChannelTransition,
     draftSequenceIds,
     canUndoEdit,
     canRedoEdit,
@@ -154,7 +155,23 @@ const SequenceEditor = () => {
   const runningActionIds = useRunningActionIds();
   const { selectedId, multiSelectedIds, select, toggleMulti, replaceSelection } = useSelection();
   // 没有「编辑动作序列」：时间轴只读，能播放、跳转、看曲线，不能拖、删、加标记、粘贴
-  const canEdit = usePermissions().can("action.edit");
+  const { can } = usePermissions();
+  const canEdit = !channel && can("action.edit");
+  const canEditInterval = channel ? can("program.edit") : canEdit;
+  // 轨道展示整个通道。右侧属性和预览仍使用选中区间的局部时间与临时端点。
+  const entries = channel?.entries;
+  const intervals = channel?.intervals;
+  const timeline = useMemo(() => entries && intervals ? channelTransitionTimeline(entries, intervals) : null,
+    [entries, intervals]);
+  const interval = channel?.intervals[channel.index];
+  const selection = channel ? null : authoredSelection;
+  const trackSelection = useMemo(() => {
+    if (!channel) return selection;
+    const fromId = channel.entries[channel.index]!.entryId;
+    const toId = channel.entries[channel.index + 1]!.entryId;
+    return selectionFromBlockIds([fromId, toId], "segments",
+      channel.objectId === undefined ? [] : [{ fromId, toId, objectId: channel.objectId }]);
+  }, [channel, selection]);
 
   // 左侧物体列表的点选与监控网格一致：单击选中、Ctrl/⌘ 切换、Shift 连选；经共享选中同步到 3D
   const handleObjectClick = (
@@ -163,6 +180,9 @@ const SequenceEditor = () => {
     rowObjectIds: readonly number[],
   ) => {
     const mode = resolveSelectionMode(event);
+    if (channel && interval?.objects.some((item) => item.objectId === objectId)) {
+      handleSelectChannelTransition(channel.index, objectId);
+    }
     if (mode === "toggle") {
       toggleMulti(objectId);
       return;
@@ -175,6 +195,16 @@ const SequenceEditor = () => {
   };
   // 轨道上点选块时物体选中跟着走（3D、左侧轨道、手动控制都对上），规则见 followedObjectIds
   const handleTimelineSelectionChange = (next: SequenceSelection, follow?: ObjectFollow) => {
+    if (channel) {
+      const row = next?.kind === "multi-block" ? next.referenceRows?.at(-1) : undefined;
+      if (!row) return;
+      const index = channel.entries.findIndex((entry) => entry.entryId === row.fromId);
+      if (index < 0 || channel.entries[index + 1]?.entryId !== row.toId) return;
+      handleSelectChannelTransition(index, row.objectId);
+      handleObjectsFollow([row.objectId]);
+      replaceSelection([row.objectId]);
+      return;
+    }
     handleSelectionChange(next);
     if (!follow || !sequence) return;
     const current =
@@ -240,8 +270,8 @@ const SequenceEditor = () => {
     ? curveAxis
     : (curveAxes.find((item) => item.available)?.axis ?? curveAxis);
 
-  const totalMs = resolved?.totalMs ?? 0;
-  const canPlay = resolved !== null && totalMs > 0;
+  const totalMs = interval?.durationMs ?? resolved?.totalMs ?? 0;
+  const canPlay = resolved !== null && totalMs > 0 && !interval?.issues.length;
 
   // 在整条序列的关键帧之间跳，和选中的物体无关
   const keyframes = useMemo(
@@ -255,6 +285,14 @@ const SequenceEditor = () => {
     handleCursorChange(ms);
     setRevealCursorRequestId((id) => id + 1);
   };
+  const jumpBy = (direction: -1 | 1) => {
+    if (channel) {
+      const index = channel.index + direction;
+      if (channel.intervals[index]) handleSelectChannelTransition(index, channel.objectId);
+    } else {
+      jumpTo(direction < 0 ? prevKeyframe : nextKeyframe);
+    }
+  };
   const handleZoomFit = () => setFitRequestId((id) => id + 1);
   const handleSnapToggle = () => setSnapEnabled((enabled) => !enabled);
   const markers = useMemo(() => (sequence ? sortedMarkers(sequence) : []), [sequence]);
@@ -263,12 +301,51 @@ const SequenceEditor = () => {
     handleSelectionChange({ kind: "markers", markerIds: [marker.id] });
     jumpTo(marker.atMs);
   };
-  const { isPlaying, pause, toggle: handlePlayToggle } = useTimelinePlayback({
+  const { isPlaying, pause, toggle } = useTimelinePlayback({
     cursorMs,
     totalMs,
     onCursorMs: handlePlaybackCursorChange ?? (() => {}),
-    pauseKey: sequence,
+    pauseKey: interval?.sequence ?? sequence,
   });
+  const handlePlayToggle = useCallback(() => {
+    if (channel && liveMode) setLiveMode(false);
+    toggle();
+  }, [channel, liveMode, setLiveMode, toggle]);
+  useEffect(() => {
+    if (!interval) return;
+    if (liveMode || interval.issues.length) pause();
+    if (cursorMs > totalMs) handlePlaybackCursorChange(totalMs);
+  }, [interval, liveMode, pause, cursorMs, totalMs, handlePlaybackCursorChange]);
+  const channelStart = channel && timeline ? timeline.starts[channel.index]! : 0;
+  const channelIndex = channel?.index;
+  useEffect(() => {
+    if (channelIndex !== undefined) setRevealCursorRequestId((id) => id + 1);
+  }, [channelIndex, channelStart]);
+
+  // 一次拖动的监听器会一直使用按下时的回调，跨过多个区间后仍要和当前选中项比较。
+  const activeChannel = useRef(channel);
+  activeChannel.current = channel;
+  // 拖动原生标尺可以进入其他过渡。来源动作只读，落在其内部时停在最近的过渡端点。
+  const scrubChannel = (ms: number) => {
+    const current = activeChannel.current;
+    if (!current || current.intervals !== intervals || !timeline) return;
+    pause();
+    if (liveMode) setLiveMode(false);
+    let index = current.index;
+    let distance = Infinity;
+    let localMs = 0;
+    for (const [i, start] of timeline.starts.entries()) {
+      const time = Math.max(0, Math.min(ms - start, current.intervals[i]!.durationMs));
+      const gap = Math.abs(ms - start - time);
+      if (gap < distance || (gap === distance && i === current.index)) {
+        index = i;
+        distance = gap;
+        localMs = time;
+      }
+    }
+    if (index !== current.index) handleSelectChannelTransition(index, current.objectId);
+    handlePlaybackCursorChange(localMs);
+  };
   const videoCapture = useSequenceVideoCapture({
     sequence, totalMs, cursorMs, onCursorMs: handlePlaybackCursorChange, pause, liveMode, setLiveMode,
   });
@@ -343,7 +420,7 @@ const SequenceEditor = () => {
       if (event.altKey && !event.ctrlKey && !event.metaKey) {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
-          jumpTo(event.key === "ArrowLeft" ? prevKeyframe : nextKeyframe);
+          jumpBy(event.key === "ArrowLeft" ? -1 : 1);
           return;
         }
       }
@@ -395,6 +472,8 @@ const SequenceEditor = () => {
     selectedBlockIds.length,
     prevKeyframe,
     nextKeyframe,
+    channel,
+    handleSelectChannelTransition,
     selection,
     handleAddMarker,
     hasDeletableSelection,
@@ -558,16 +637,17 @@ const SequenceEditor = () => {
       tabIndex={0}
       className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
     >
-      <SequenceVideoExport key={sequence.id} ref={exportVideo} name={sequence.name} captureState={videoCapture} />
+      {!channel && <SequenceVideoExport key={sequence.id} ref={exportVideo} name={sequence.name} captureState={videoCapture} />}
       <TimelineToolbar
-        onOpenMotionReport={() => setReportScope({
+        channelTitle={channel ? `${channel.chapterName} · F${channel.channelIndex + 1}` : undefined}
+        onOpenMotionReport={channel ? undefined : () => setReportScope({
           sequence, ids: multiSelectedIds.length ? [...multiSelectedIds] : selectedId == null ? [] : [selectedId],
         })}
         motionReportWarning={resolveError !== null}
         onExportVideo={() => exportVideo.current?.()}
         canExportVideo={canPlay}
         readOnly={!canEdit}
-        trajectoryMode={sequence.trajectoryMode}
+        trajectoryMode={channel ? undefined : sequence.trajectoryMode}
         onTrajectoryModeChange={handleTrajectoryModeChange}
         loop={sequence.loop === true}
         canLoop={resolved !== null && sequencePathIsClosed(resolved)}
@@ -582,8 +662,8 @@ const SequenceEditor = () => {
         onPlayToggle={handlePlayToggle}
         onSave={handleSave}
         canSave={!transitionDraft && sequence !== null && draftSequenceIds.has(sequence.id)}
-        onUndo={canEdit ? handleUndoEdit : undefined}
-        onRedo={canEdit ? handleRedoEdit : undefined}
+        onUndo={canEditInterval ? handleUndoEdit : undefined}
+        onRedo={canEditInterval ? handleRedoEdit : undefined}
         canUndo={canUndoEdit}
         canRedo={canRedoEdit}
         onDelete={() =>
@@ -592,18 +672,18 @@ const SequenceEditor = () => {
             : setDeleteOpen(true)
         }
         onZoomFit={handleZoomFit}
-        onPrevKeyframe={() => jumpTo(prevKeyframe)}
-        onNextKeyframe={() => jumpTo(nextKeyframe)}
-        canPrevKeyframe={prevKeyframe !== null}
-        canNextKeyframe={nextKeyframe !== null}
+        onPrevKeyframe={() => jumpBy(-1)}
+        onNextKeyframe={() => jumpBy(1)}
+        canPrevKeyframe={channel ? channel.index > 0 : prevKeyframe !== null}
+        canNextKeyframe={channel ? channel.index + 1 < channel.intervals.length : nextKeyframe !== null}
         snapEnabled={snapEnabled}
         onSnapToggle={handleSnapToggle}
         markers={markers}
         onAddMarker={canEdit ? addMarkerAtPlayhead : undefined}
         onAddPose={canEdit ? addPoseAtPlayhead : undefined}
         panelRecord={canRecord ? previewValues ? "active" : "ready" : undefined}
-        onJumpToMarker={jumpToMarker}
-        viewMode={viewMode}
+        onJumpToMarker={channel ? undefined : jumpToMarker}
+        viewMode={channel ? undefined : viewMode}
         onViewModeChange={setViewMode}
         curveGraph={curveGraph}
         onCurveGraphChange={handleCurveGraphChange}
@@ -627,6 +707,7 @@ const SequenceEditor = () => {
         </div>
       )}
       <ClipboardContextMenu
+        disabled={Boolean(channel)}
         copyLabel="复制动作块"
         pasteLabel="粘贴到播放头"
         canCopy={selectedBlockIds.length > 0}
@@ -638,15 +719,16 @@ const SequenceEditor = () => {
       >
         <div data-guide="console-action-timeline" className="flex min-h-0 flex-1">
           <TimelineEditor
-            sequence={sequence}
-            resolved={timelineResolved}
+            sequence={timeline?.sequence ?? sequence}
+            resolved={timeline?.resolved ?? timelineResolved}
+            readOnlyRefs={Boolean(channel)}
             objects={timelineObjects}
-            selection={selection}
-            cursorMs={cursorMs}
+            selection={trackSelection}
+            cursorMs={channelStart + cursorMs}
             isPlaying={isPlaying}
             timelinePxPerSecond={timelinePxPerSecond}
             onSelectionChange={handleTimelineSelectionChange}
-            onCursorChange={handleCursorChange}
+            onCursorChange={channel ? scrubChannel : handleCursorChange}
             onScrubbingChange={handleTimelineScrubbingChange}
             onPoseMove={canEdit ? handleMoveTimelineBlock : ignoreEdit}
             onPresetMove={canEdit ? handleMoveTimelineBlock : ignoreEdit}
@@ -654,7 +736,7 @@ const SequenceEditor = () => {
             onBlocksShiftEnd={canEdit ? handleShiftTimelineBlocksEnd : undefined}
             onDynamicPresetResize={canEdit ? handleResizeDynamicPreset : ignoreEdit}
             onTimelinePxPerSecondChange={handleTimelinePxPerSecondChange}
-            invalidTargets={invalidTargets}
+            invalidTargets={channel ? undefined : invalidTargets}
             selectedObjectIds={multiSelectedIds}
             onObjectClick={handleObjectClick}
             onCreatePoseAt={
@@ -667,10 +749,10 @@ const SequenceEditor = () => {
             onMarkersShift={canEdit ? handleShiftMarkers : undefined}
             onMarkersShiftEnd={canEdit ? handleShiftMarkersEnd : undefined}
             onMarkerRename={canEdit ? (marker) => setRenamingMarkerId(marker.id) : undefined}
-            viewMode={viewMode}
+            viewMode={channel ? "tracks" : viewMode}
             curveAxis={shownCurveAxis}
             curveGraph={curveGraph}
-            curveUnderlay={curveUnderlay}
+            curveUnderlay={!channel && curveUnderlay}
             onPoseAxisDrag={canEdit ? handleDragPoseAxis : undefined}
             onPoseAxisDragEnd={canEdit ? handleDragPoseAxisEnd : undefined}
             onScaleSelection={
@@ -679,31 +761,13 @@ const SequenceEditor = () => {
                 : undefined
             }
             onScaleSelectionEnd={handleScaleTimelineBlocksEnd}
-            sequenceNames={sequenceNames}
-            onOpenSequence={handleSequenceSelect}
+            sequenceNames={channel ? undefined : sequenceNames}
+            onOpenSequence={channel ? undefined : handleSequenceSelect}
             onDropSequence={canEdit ? (sequenceId, atMs) => handleInsertSequenceRef(sequenceId, atMs) : undefined}
           />
         </div>
       </ClipboardContextMenu>
-      {transitionDraft && (
-        <div role="group" aria-label="过渡动作" className="flex shrink-0 items-center gap-2 bg-muted px-2 py-1">
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-body-sm">
-            <Link2 className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <span className="truncate" title={transitionDraft.firstName}>{transitionDraft.firstName}</span>
-            <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden />
-            <span className="sr-only">到</span>
-            <span className="truncate" title={transitionDraft.secondName}>{transitionDraft.secondName}</span>
-          </div>
-          <Button type="button" size="sm" variant="ghost" className="text-body-sm pointer-coarse:h-10" onClick={handleCancelTransition}>
-            取消
-          </Button>
-          {canEdit && (
-            <Button type="button" size="sm" className="text-body-sm pointer-coarse:h-10" onClick={handleGenerateTransition}>
-              生成过渡动作
-            </Button>
-          )}
-        </div>
-      )}
+      {(transitionDraft || channel) && <TransitionFooter />}
     </div>
   );
 };
@@ -715,7 +779,7 @@ const ignoreEdit = () => {};
  * 编辑坞：随动作序列库选中项变形 — 动作 → 时间轴。
  */
 export const EditorDock = ({ className }: { className?: string }) => {
-  const { dockMode, channelTransitionDraft } = useActionBuilder();
+  const { dockMode } = useActionBuilder();
 
   return (
     <div
@@ -725,7 +789,7 @@ export const EditorDock = ({ className }: { className?: string }) => {
         className,
       )}
     >
-      {channelTransitionDraft ? <ChannelTransitionEditor channel={channelTransitionDraft} /> : dockMode === "sequence" && <SequenceEditor />}
+      {dockMode === "sequence" && <SequenceEditor />}
       {dockMode === "empty" && (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body-sm text-muted-foreground">
           <MousePointerClick className="h-4 w-4" aria-hidden />

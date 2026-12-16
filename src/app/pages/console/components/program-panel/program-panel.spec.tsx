@@ -493,7 +493,13 @@ describe("ProgramPanel variants", () => {
     expect(screen.getByText("13 项")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /运行 / })).toBeNull();
     const move = screen.getByRole("button", { name: "移动 S1 到通道" });
-    expect(move.closest("[draggable=true]")?.getAttribute("aria-label")).toBe("S1");
+    const row = move.closest<HTMLElement>("[draggable=true]")!;
+    expect(row.getAttribute("aria-label")).toBe("S1");
+    // 动作行与队尾共用宽度，不为触屏滚动再占一列。
+    expect(row.parentElement).toBe(screen.getByText("拖入 F1 队尾").parentElement);
+    expect(row.classList.contains("touch-pan-y")).toBe(true);
+    expect(within(row).getByText("S1").closest(".touch-none")).toBeTruthy();
+    expect(move.closest(".touch-none")).toBeNull();
     fireEvent.click(move);
     const dialog = within(screen.getByRole("dialog", { name: "移动到通道" }));
     fireEvent.click(dialog.getByRole("button", { name: "F2" }));

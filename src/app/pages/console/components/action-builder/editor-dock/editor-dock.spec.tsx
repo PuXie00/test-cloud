@@ -8,7 +8,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getViz3DEngine } from "@/app/viz3d";
 import type { TimelineEditorProps } from "../timeline/timeline-editor";
-import { createChannelTransitionDraft } from "../channel-transition-draft";
+import { createChannelTransitionDraft, selectChannelInterval } from "../channel-transition-draft";
 import { EditorDock } from "./editor-dock";
 import { ActionWorkspace } from "../../triple-display/action-workspace";
 
@@ -43,21 +43,25 @@ vi.mock("sonner", () => ({
   toast: { warning: toastWarning, success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
-vi.mock("../timeline/timeline-editor", () => ({
-  TimelineEditor: (props: TimelineEditorProps) => {
-    capturedEditor.current = props;
-    return (
-      <div data-testid="timeline-editor">
-        <button type="button" data-block-id="pose-1">
-          位姿 pose-1
-        </button>
-        <button type="button" data-from-ref="a1" data-to-ref="b1">
-          区间 a1
-        </button>
-      </div>
-    );
-  },
-}));
+vi.mock("../timeline/timeline-editor", async (importActual) => {
+  const { TimelineEditor } = await importActual<typeof import("../timeline/timeline-editor")>();
+  return {
+    TimelineEditor: (props: TimelineEditorProps) => {
+      capturedEditor.current = props;
+      if (props.readOnlyRefs) return <TimelineEditor {...props} />;
+      return (
+        <div data-testid="timeline-editor">
+          <button type="button" data-block-id="pose-1">
+            位姿 pose-1
+          </button>
+          <button type="button" data-from-ref="a1" data-to-ref="b1">
+            区间 a1
+          </button>
+        </div>
+      );
+    },
+  };
+});
 
 vi.mock("../use-action-builder", () => ({
   useActionBuilder: () => builderState.current,
@@ -337,12 +341,14 @@ describe("editor dock sequence editor", () => {
     expect(handleSave).toHaveBeenCalledTimes(1);
   });
 
-  it("通道时间轴显示只读来源、反向和零速区间，选择模型行后可预览和保存", () => {
+  const channelFixture = () => {
     const action = (id: number, v1: number): ActionSequenceConfig => ({
       ...sequence, id, name: `动作 ${id}`,
-      blocks: [{ id: `p${id}`, kind: "pose", objectId: 7, atMs: 0, pose: { v1 } }],
+      blocks: [7, 8].map((objectId) => ({
+        id: `p${id}-${objectId}`, kind: "pose", objectId, atMs: 3000, pose: { v1 },
+      })),
     });
-    const entries = [action(1, 10), action(2, 20), action(3, 20)].map((source, index) => ({
+    const entries = [action(1, 10), action(2, 20), action(3, 20), action(4, 30)].map((source, index) => ({
       source, reverse: index === 1, entryId: `entry-${index}`,
     }));
     const channel = createChannelTransitionDraft(
@@ -353,25 +359,95 @@ describe("editor dock sequence editor", () => {
         minAccelTimeByAxis: { v1: 1 }, defaultSpeedByAxis: { v1: 10 }, defaultAccelByAxis: { v1: 10 },
       }),
     );
-    const handleSelectChannelTransition = vi.fn();
-    const handleSaveChannelTransitions = vi.fn();
-    const handlePlaybackCursorChange = vi.fn();
-    mockBuilder({
-      channelTransitionDraft: channel, handleSelectChannelTransition, handleTimelinePlayingChange: vi.fn(),
-      handlePlaybackCursorChange, handleSaveChannelTransitions,
+    const handlers = {
+      handleSelectChannelTransition: vi.fn(), handleTimelinePlayingChange: vi.fn(),
+      handlePlaybackCursorChange: vi.fn(), handleSaveChannelTransitions: vi.fn(),
+      handleUndoEdit: vi.fn(), handleRedoEdit: vi.fn(), handleBlockCopy: vi.fn(), handleBlockPaste: vi.fn(),
+      handleAddMarker: vi.fn(), handleCreatePose: vi.fn(), handleBlockDelete: vi.fn(), handleSave: vi.fn(),
+    };
+    const show = (index: number, objectId: number) => mockBuilder({
+      ...handlers, channelTransitionDraft: selectChannelInterval(channel, index, objectId),
+      sequence: channel.intervals[index]!.sequence, canUndoEdit: true, canPasteBlock: true,
+      timelineViewMode: "curves", curveUnderlay: true, cursorMs: index === 1 ? 0 : 500,
     });
+    show(0, 7);
+    return { channel, show, ...handlers };
+  };
+
+  it("通道复用动作时间轴，点选跨引用的运动区间按条目和模型切换，游标使用区间局部时间", () => {
+    const { channel, handleSelectChannelTransition, handlePlaybackCursorChange, handleSaveChannelTransitions } = channelFixture();
     render(<EditorDock />);
     expect(screen.getByText("序章 · F3")).toBeTruthy();
-    expect(screen.getByText("反向")).toBeTruthy();
-    expect(screen.queryByTestId("timeline-editor")).toBeNull();
-    expect(screen.queryByText("生成过渡动作")).toBeNull();
-    expect(screen.getByRole("button", { name: "模型 7 · 过渡 2" }).textContent).toContain("速度 0");
-    fireEvent.click(screen.getByRole("button", { name: "模型 7 · 过渡 2" }));
-    expect(handleSelectChannelTransition).toHaveBeenCalledWith(1, 7);
-    fireEvent.change(screen.getByRole("slider", { name: "过渡预览进度" }), { target: { value: "100" } });
-    expect(handlePlaybackCursorChange).toHaveBeenCalledWith(100);
-    fireEvent.click(screen.getByRole("button", { name: "保存通道过渡" }));
+    expect(screen.getAllByRole("button", { name: "引用 动作 2 · 反向" })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "适合窗口" })).toBeTruthy();
+    expect(screen.queryByRole("slider", { name: "过渡预览进度" })).toBeNull();
+    const props = capturedEditor.current!;
+    expect(props.viewMode).toBe("tracks");
+    expect(props.curveUnderlay).toBe(false);
+    expect(props.cursorMs).toBe(3500);
+    expect(props.sequence.blocks.map((block) => block.id)).toEqual(channel.entries.map((item) => item.entryId));
+    expect(screen.getAllByRole("button", { name: /^运动区间 7 / })[0]!.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getAllByRole("button", { name: /^运动区间 8 / })[1]!);
+    expect(handleSelectChannelTransition).toHaveBeenCalledWith(2, 8);
+    expect(replaceSelection).toHaveBeenCalledWith([8]);
+    act(() => props.onCursorChange(9000 + channel.intervals[0]!.durationMs + 250));
+    expect(handleSelectChannelTransition).toHaveBeenLastCalledWith(2, 7);
+    expect(handlePlaybackCursorChange).toHaveBeenLastCalledWith(250);
+    const save = screen.getByRole("button", { name: "保存通道过渡" });
+    expect(save.classList.contains("text-primary-foreground")).toBe(true);
+    fireEvent.click(save);
     expect(handleSaveChannelTransitions).toHaveBeenCalledOnce();
+  });
+
+  it("按住同一游标先跨区间再拖回时，属性和局部预览回到原区间", () => {
+    const { channel, show, handleSelectChannelTransition, handlePlaybackCursorChange } = channelFixture();
+    const { rerender } = render(<EditorDock />);
+    const drag = capturedEditor.current!.onCursorChange;
+    act(() => drag(9000 + channel.intervals[0]!.durationMs + 250));
+    expect(handleSelectChannelTransition).toHaveBeenLastCalledWith(2, 7);
+    show(2, 7);
+    rerender(<EditorDock />);
+    act(() => drag(3600));
+    expect(handleSelectChannelTransition).toHaveBeenLastCalledWith(0, 7);
+    expect(handlePlaybackCursorChange).toHaveBeenLastCalledWith(600);
+  });
+
+  it("过渡可通过工具栏和底部选择零秒的相邻区间，不能播放零时长", () => {
+    const { handleSelectChannelTransition, show, handleUndoEdit } = channelFixture();
+    const { rerender } = render(<EditorDock />);
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(handleUndoEdit).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "下一个过渡" }));
+    expect(handleSelectChannelTransition).toHaveBeenCalledWith(1, 7);
+    show(1, 7);
+    rerender(<EditorDock />);
+    const footer = screen.getByRole("group", { name: "通道过渡" });
+    expect(footer.textContent).toContain("速度 0");
+    expect((screen.getByRole("button", { name: "播放" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.pointerDown(within(footer).getByRole("button", { name: "选择过渡区间" }), { button: 0, ctrlKey: false });
+    const options = screen.getAllByRole("menuitemradio");
+    expect(options).toHaveLength(3);
+    fireEvent.click(options[2]!);
+    expect(handleSelectChannelTransition).toHaveBeenLastCalledWith(2, 7);
+  });
+
+  it("通道模式不提供源序列操作，右键和快捷键也不能写入或复制来源", () => {
+    const handlers = channelFixture();
+    render(<EditorDock />);
+    for (const name of ["生成过渡动作", "加位姿", "标记", "删除序列", "保存", "整体校验"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(capturedEditor.current!.onBlocksShift).toBeUndefined();
+    expect(capturedEditor.current!.onOpenSequence).toBeUndefined();
+    expect(capturedEditor.current!.onDropSequence).toBeUndefined();
+    fireEvent.contextMenu(screen.getAllByRole("button", { name: "引用 动作 1" })[0]!);
+    expect(screen.queryByRole("menu")).toBeNull();
+    for (const key of ["k", "m", "Delete", "c", "v"]) {
+      fireEvent.keyDown(window, { key, ctrlKey: key === "c" || key === "v" });
+    }
+    for (const name of ["handleBlockCopy", "handleBlockPaste", "handleCreatePose", "handleAddMarker", "handleBlockDelete", "handleSave"] as const) {
+      expect(handlers[name]).not.toHaveBeenCalled();
+    }
   });
 
   it("offers generation and cancellation below the timeline only while editing a temporary transition", () => {
@@ -396,7 +472,9 @@ describe("editor dock sequence editor", () => {
     }
     expect(handleSave).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    fireEvent.click(within(bar).getByRole("button", { name: "生成过渡动作" }));
+    const generate = within(bar).getByRole("button", { name: "生成过渡动作" });
+    expect(generate.classList.contains("text-primary-foreground")).toBe(true);
+    fireEvent.click(generate);
     expect(handleGenerateTransition).toHaveBeenCalledTimes(1);
     expect(handleCancelTransition).not.toHaveBeenCalled();
     fireEvent.click(within(bar).getByRole("button", { name: "取消" }));

@@ -102,6 +102,19 @@ afterEach(() => {
 });
 
 describe("JogControl 虚轴并集", () => {
+  it("面板读数和点动操作在同一组，按标题、读数、虚轴的顺序显示", () => {
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <JogControl dimensions={select([LIFT])} motionDisplay={<section aria-label="运动输入" />} />
+      </DisplayLengthUnitProvider>,
+    );
+    const jog = screen.getByRole("group", { name: "点动控制" });
+    const input = screen.getByRole("region", { name: "运动输入" });
+    expect(jog.contains(input)).toBe(true);
+    expect(screen.getByText("默认速度").compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input.compareDocumentPosition(jogButton("正向点动", 0)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("单选只显示该物体有的虚轴", () => {
     renderJog(select([LIFT]));
     expect(screen.getByText("虚轴1 升降")).not.toBeNull();

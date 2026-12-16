@@ -6,7 +6,6 @@ import type { ProgramItemRef } from "@/app/project/project-document-types";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
 import { LoopBadge } from "../loop-badge";
 import { isNestedDragControl, useTouchHtmlDrag } from "../use-touch-html-drag";
-import { TouchListScrollGutter } from "@/app/components/ics/touch-list-scroll-gutter";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import type { ReadProgramNoteItem } from "./use-program-note-item";
 import {
@@ -171,7 +170,12 @@ export const ProgramSequenceRow = ({
       onPointerDownCapture={(event) => {
         pressedControl.current = isNestedDragControl(event.currentTarget, event.target);
       }}
-      onTouchStart={startTouchDrag}
+      onTouchStart={(event) => {
+        // 触屏从序号、名称和备注拖动；时长和操作区留给纵向滚动。
+        if (event.target instanceof targetWindow(event.currentTarget).Element && event.target.closest("[data-row-drag]")) {
+          startTouchDrag(event);
+        }
+      }}
       onDragStart={(event) => {
         if (pressedControl.current || holdActiveRef.current || suppressClickRef.current || !draggable) {
           event.preventDefault();
@@ -196,22 +200,24 @@ export const ProgramSequenceRow = ({
       onPointerCancel={endHold}
       onContextMenu={(event) => event.preventDefault()}
       className={cn(
-        "group mx-1 flex min-h-[40px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm border-l-2 border-t-2 px-2 transition-colors",
-        draggable && "cursor-grab touch-none select-none active:cursor-grabbing",
+        "group mx-1 flex min-h-[40px] min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-sm border-l-2 border-t-2 px-2 transition-colors",
+        draggable && "cursor-grab touch-pan-y select-none active:cursor-grabbing",
         dropActive ? "border-t-primary" : "border-t-transparent",
         ariaSelected ? "border-l-primary bg-accent" : "border-l-transparent",
         !ariaSelected && (striped ? "bg-accent/40" : "bg-input-background"),
         "hover:bg-accent",
       )}
     >
-      <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-        {itemNumber}
-      </span>
-      <div className="min-w-0 flex-1 py-1">
-        <div className="truncate text-body-sm text-foreground">{name}</div>
-        {note && (
-          <p id={noteId} className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</p>
-        )}
+      <div data-row-drag="" className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch", draggable && "touch-none")}>
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+          {itemNumber}
+        </span>
+        <div className="min-w-0 flex-1 py-1">
+          <div className="truncate text-body-sm text-foreground">{name}</div>
+          {note && (
+            <p id={noteId} className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</p>
+          )}
+        </div>
       </div>
       {forced ? <ForcedTrajectoryBadge /> : null}
       {loop ? <LoopBadge /> : null}
@@ -297,7 +303,7 @@ export const ProgramSequenceRow = ({
 
   return (
     <>
-      <div className="flex">{row}{draggable && <TouchListScrollGutter />}</div>
+      {row}
       {editingNote && onSaveNote && readNoteItem && (
         <ProgramItemNoteDialog
           title={`动作备注 · ${noteLocation} · ${name}`}

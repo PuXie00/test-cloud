@@ -229,8 +229,8 @@ export const ManualControlPanel = ({
       />
       {canMove && !statusOnly && (
         <>
-          {panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
           <JogControl
+            motionDisplay={panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
             objectIds={selectedIds}
             dimensions={dimensions}
             editingPose={!!onDimensionWrite}

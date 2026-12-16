@@ -53,6 +53,8 @@ import { pxPerSecondFromZoomSlider, ZOOM_SLIDER_STEPS, zoomSliderValue } from ".
 import { formatProjectHistoryShortcutHint } from "@/app/project/project-history-shortcuts";
 
 type TimelineToolbarProps = {
+  /** 通道只编排相邻区间，序列本身不可修改。 */
+  channelTitle?: string;
   onOpenMotionReport?: () => void;
   motionReportWarning?: boolean;
   canExportVideo?: boolean;
@@ -143,6 +145,7 @@ const viewMenuItemClass = "[@media(pointer:coarse)]:py-2.5";
 const keepMenuOpen = (event: Event) => event.preventDefault();
 
 export const TimelineToolbar = ({
+  channelTitle,
   onOpenMotionReport,
   motionReportWarning,
   canExportVideo = false,
@@ -202,6 +205,13 @@ export const TimelineToolbar = ({
 
   return (
     <div className="flex h-9 shrink-0 items-center gap-0.5 bg-muted px-2">
+    {channelTitle && (
+      <>
+        <span className="mr-2 min-w-0 truncate text-body-sm font-semibold" title={channelTitle}>{channelTitle}</span>
+        <ToolbarIcon icon={Undo2} label="撤销" disabled={!onUndo || !canUndo} onClick={onUndo} />
+        <ToolbarIcon icon={Redo2} label="重做" disabled={!onRedo || !canRedo} onClick={onRedo} />
+      </>
+    )}
 
     {onOpenMotionReport && <button type="button" data-panel-command="Check" data-panel-state={motionReportWarning ? "warning" : undefined}
       className={menuButtonClass + " shrink-0"} onClick={onOpenMotionReport}>
@@ -410,8 +420,8 @@ export const TimelineToolbar = ({
         {onPrevKeyframe ? (
           <ToolbarIcon
             icon={SkipBack}
-            label="上一个关键帧"
-            title="上一个关键帧（Alt+←）"
+            label={channelTitle ? "上一个过渡" : "上一个关键帧"}
+            title={channelTitle ? "上一个过渡（Alt+←）" : "上一个关键帧（Alt+←）"}
             onClick={onPrevKeyframe}
             disabled={!canPrevKeyframe}
           />
@@ -419,6 +429,7 @@ export const TimelineToolbar = ({
         <ToolbarIcon
           icon={PlayIcon}
           label={playLabel}
+            title={channelTitle ? "预览所选过渡" : undefined}
           onClick={onPlayToggle}
           disabled={!canPlay && !isPlaying}
           className="text-primary hover:text-primary"
@@ -426,8 +437,8 @@ export const TimelineToolbar = ({
         {onNextKeyframe ? (
           <ToolbarIcon
             icon={SkipForward}
-            label="下一个关键帧"
-            title="下一个关键帧（Alt+→）"
+            label={channelTitle ? "下一个过渡" : "下一个关键帧"}
+            title={channelTitle ? "下一个过渡（Alt+→）" : "下一个关键帧（Alt+→）"}
             onClick={onNextKeyframe}
             disabled={!canNextKeyframe}
           />
@@ -475,7 +486,7 @@ export const TimelineToolbar = ({
     ) : null}
 
     <div className="ml-auto flex items-center gap-1">
-      {readOnly ? (
+      {channelTitle ? null : readOnly ? (
         <span className="px-2 text-body-sm text-muted-foreground">只读</span>
       ) : (
         <>

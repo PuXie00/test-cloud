@@ -5,6 +5,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { ContentLibraryPanel } from "./content-library-panel";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
+import * as touchDrag from "../../use-touch-html-drag";
 
 const sequence: ActionSequenceConfig = {
   id: 1,
@@ -68,6 +69,7 @@ const mockBuilder = (overrides: Record<string, unknown> = {}) => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   projectState.current = null;
 });
 
@@ -83,6 +85,34 @@ describe("content library panel", () => {
     expect(screen.getByRole("listbox", { name: "动作序列库列表" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "共享斜面" }).textContent).toMatch(/2 块/);
     expect(screen.getByRole("button", { name: "共享斜面" }).textContent).not.toMatch(/tracks/i);
+  });
+
+  it("序列行占满列表宽度，触控从名称拖动，时长、状态可纵向滚动", () => {
+    const startTouchDrag = vi.fn();
+    vi.spyOn(touchDrag, "useTouchHtmlDrag").mockReturnValue(startTouchDrag);
+    mockBuilder({ draftSequenceIds: new Set([1]) });
+    render(<ContentLibraryPanel />);
+    const row = screen.getByRole("button", { name: "共享斜面，未保存" });
+    const name = screen.getByText("共享斜面");
+    const duration = screen.getByText(/2 块/);
+    expect(row.parentElement).toBe(screen.getByRole("listbox", { name: "动作序列库列表" }));
+    expect(row.draggable).toBe(true);
+    expect(row.classList.contains("touch-pan-y")).toBe(true);
+    expect(duration.closest(".touch-none")).toBeNull();
+    fireEvent.touchStart(duration);
+    fireEvent.touchStart(screen.getByText("未保存"));
+    expect(startTouchDrag).not.toHaveBeenCalled();
+    expect(name.closest(".touch-none")).toBeTruthy();
+    fireEvent.touchStart(name);
+    expect(startTouchDrag).toHaveBeenCalledOnce();
+    expect(builderState.current.handleSequenceSelect).not.toHaveBeenCalled();
+  });
+
+  it("只读时名称区域也允许纵向滚动", () => {
+    render(<TestPermissionsProvider permissions={[]}><ContentLibraryPanel /></TestPermissionsProvider>);
+    const row = screen.getByRole("button", { name: "共享斜面" });
+    expect(row.draggable).toBe(false);
+    expect(row.querySelector(".touch-none")).toBeNull();
   });
 
   it("marks a sequence with an unsaved draft", () => {

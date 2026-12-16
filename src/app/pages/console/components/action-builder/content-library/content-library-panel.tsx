@@ -12,7 +12,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/app/componen
 import { Button } from "@/app/components/ui/button";
 import { ProgramChannelSelector } from "../../program-panel/program-channel-selector";
 import { useTouchHtmlDrag } from "../../use-touch-html-drag";
-import { TouchListScrollGutter } from "@/app/components/ics/touch-list-scroll-gutter";
 import { groupProgramIndices } from "../../program-panel/program-utils";
 import { cn } from "@/app/components/ui/utils";
 import { useActionBuilder } from "../use-action-builder";
@@ -118,6 +117,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const { can } = usePermissions();
   const canEdit = can("action.edit");
   const canProgram = can("program.edit");
+  const canDrag = canProgram || canEdit;
   // 「去这里」会让设备动：和 GO 一样要「手动运动」
   const canMove = can("control.manual");
   const goToSequence = useGoToSequence();
@@ -205,65 +205,67 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
       .join("，");
 
     return (
-      <div key={`${entry.kind}:${id}`} className="flex">
-        <div
-          role="button"
-          tabIndex={0}
-          data-sequence-id={id}
-          aria-label={rowLabel}
-          aria-pressed={selected}
-          draggable={canProgram || canEdit}
-          onTouchStart={startTouchDrag}
-          onDragStart={canProgram || canEdit ? handleRowDragStart(entry) : undefined}
-          onClick={(event) => handleRowClick(entry, event)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              handleRowClick(entry);
-            }
-          }}
-          className={cn(
-            "flex min-h-[44px] min-w-0 flex-1 cursor-pointer select-none items-center gap-2 border-l-2 px-2 py-1.5 text-left transition-colors",
-            (canProgram || canEdit) && "touch-none",
-            selected
-              ? "border-l-primary bg-muted"
-              : "border-l-transparent hover:bg-muted/30",
-          )}
-        >
-          <ListClock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+      <div
+        key={`${entry.kind}:${id}`}
+        role="button"
+        tabIndex={0}
+        data-sequence-id={id}
+        aria-label={rowLabel}
+        aria-pressed={selected}
+        draggable={canDrag}
+        onTouchStart={(event) => {
+          // 触屏从名称拖动，时长和状态区域保留给列表纵向滚动。
+          if (canDrag && event.target instanceof view.Element && event.target.closest("[data-row-drag]")) {
+            startTouchDrag(event);
+          }
+        }}
+        onDragStart={canDrag ? handleRowDragStart(entry) : undefined}
+        onClick={(event) => handleRowClick(entry, event)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleRowClick(entry);
+          }
+        }}
+        className={cn(
+          "flex min-h-[44px] min-w-0 cursor-pointer touch-pan-y select-none items-center gap-2 border-l-2 px-2 text-left transition-colors",
+          selected
+            ? "border-l-primary bg-muted"
+            : "border-l-transparent hover:bg-muted/30",
+        )}
+      >
+        <ListClock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
 
-          <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <p
-                title={selected && canEdit && !picking ? "点击重命名" : undefined}
-                // 已选中的序列点名字重命名，不取消选中
-                onClick={(event) => {
-                  if (!selected || chapterMenuFor !== null || !canEdit || picking || isAdditiveClick(event)) return;
-                  event.stopPropagation();
-                  setRenameSequenceId(id);
-                }}
-                className={cn(
-                  "min-w-0 truncate text-body-sm",
-                  selected ? cn("font-medium text-primary", canEdit && !picking && "cursor-text") : "text-foreground/90",
-                )}
-              >
-                {entry.sequence.name}
-              </p>
-              {forced ? <ForcedTrajectoryBadge /> : null}
-              {loop ? <LoopBadge /> : null}
-            </div>
-            <p className="font-mono text-[10px] tabular-nums text-muted-foreground">
-              {`${formatDurationSeconds(sequenceDurationMs(entry.sequence))} · ${countSequenceBlocks(entry.sequence)} 块`}
-              {unsaved ? (
-                <span className="ml-1.5 font-sans text-body-sm text-warning">未保存</span>
-              ) : null}
-              {needsRepair ? (
-                <span className="ml-1.5 font-sans text-body-sm text-warning">待修复</span>
-              ) : null}
+        <div className="min-w-0 flex-1">
+          <div data-row-drag="" className={cn("flex min-w-0 items-center gap-1.5 pt-1.5", canDrag && "touch-none")}>
+            <p
+              title={selected && canEdit && !picking ? "点击重命名" : undefined}
+              // 已选中的序列点名字重命名，不取消选中
+              onClick={(event) => {
+                if (!selected || chapterMenuFor !== null || !canEdit || picking || isAdditiveClick(event)) return;
+                event.stopPropagation();
+                setRenameSequenceId(id);
+              }}
+              className={cn(
+                "min-w-0 truncate text-body-sm",
+                selected ? cn("font-medium text-primary", canEdit && !picking && "cursor-text") : "text-foreground/90",
+              )}
+            >
+              {entry.sequence.name}
             </p>
+            {forced ? <ForcedTrajectoryBadge /> : null}
+            {loop ? <LoopBadge /> : null}
           </div>
+          <p className="pb-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+            {`${formatDurationSeconds(sequenceDurationMs(entry.sequence))} · ${countSequenceBlocks(entry.sequence)} 块`}
+            {unsaved ? (
+              <span className="ml-1.5 font-sans text-body-sm text-warning">未保存</span>
+            ) : null}
+            {needsRepair ? (
+              <span className="ml-1.5 font-sans text-body-sm text-warning">待修复</span>
+            ) : null}
+          </p>
         </div>
-        {(canProgram || canEdit) && <TouchListScrollGutter />}
       </div>
     );
   };

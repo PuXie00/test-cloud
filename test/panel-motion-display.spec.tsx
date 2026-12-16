@@ -36,7 +36,7 @@ it.each(['compact', 'workspace', 'debug'] as const)('collapses %s before hardwar
 it('shows signed displacement and both dial directions without claiming movement from the enable key', () => {
   render(<PanelMotionDisplay variant="compact" />)
   const axes = screen.getAllByRole('meter')
-  expect(screen.getByText('Y 点动中')).toBeTruthy()
+  expect(screen.getByText('Y 点动中').dataset.status).toBe('notice')
   expect(axes.map(axis => axis.getAttribute('aria-valuenow'))).toEqual(['62', '-38', '24'])
   expect(within(axes[0]).getByText('+62%')).toBeTruthy()
   expect(within(axes[1]).getByText('−38%')).toBeTruthy()
@@ -47,6 +47,25 @@ it('shows signed displacement and both dial directions without claiming movement
   expect(axes[1].dataset.signal).toBe('input')
   expect(axes[2].dataset.signal).toBe('running')
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('keeps the compact status row and all three gauges in place on disconnect', () => {
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [62, -38, 24].map(value => ({
+    value, enabled: false, running: false, label: '',
+  })) })
+  const view = render(<PanelMotionDisplay variant="compact" />)
+  const status = screen.getByText('面板在线')
+  expect(status.dataset.status).toBe('online')
+  const meters = screen.getAllByRole('meter')
+  vi.mocked(panel.getStatus).mockReturnValue({ state: 'offline', session: 1, consoleId: 'desk' })
+  view.rerender(<PanelMotionDisplay variant="compact" />)
+  expect(screen.getByText('面板离线')).toBe(status)
+  expect(status.dataset.status).toBe('offline')
+  const missing = screen.getAllByRole('img')
+  expect(missing).toHaveLength(3)
+  missing.forEach((item, index) => expect(item).toBe(meters[index]))
+  expect(screen.getAllByText('—')).toHaveLength(3)
+  expect(screen.queryByText('+62%')).toBeNull()
 })
 
 it('shows the assigned dimension on the workspace and suppresses stale readings on disconnect', () => {

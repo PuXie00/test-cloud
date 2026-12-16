@@ -14,10 +14,14 @@ function MotionDisplay({ variant }: Props) {
   const status = useSyncExternalStore(panel.subscribeStatus, panel.getStatus)
   const { axes, notice } = usePanelMotion()
   const online = status.state === 'online'
-  const message = online ? notice : '面板离线'
+  const message = online ? notice || (variant === 'compact' ? '面板在线' : undefined) : '面板离线'
   const controls = variant === 'debug' ? motionControls.slice(0, 1) : motionControls
   return <section className="panel-motion" data-variant={variant} aria-label="运动输入" title={message}>
-    {variant !== 'debug' && message && <span className="panel-motion-notice">{message}</span>}
+    {variant !== 'debug' && message && (
+      <span className="panel-motion-notice" data-status={!online ? 'offline' : notice ? 'notice' : 'online'}>
+        {message}
+      </span>
+    )}
     {controls.map((control, index) => {
       const axis = axes[index]
       const label = variant === 'workspace' ? [`V${index + 1}`, axis?.label].filter(Boolean).join(' · ') : axis?.label

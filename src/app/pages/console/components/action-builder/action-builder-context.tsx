@@ -2220,7 +2220,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   /** 游标处存为造型：序列在游标那一刻的值，选中的物体（没选就是序列里的全部物体） */
   const handleSaveShapeAtCursor = useCallback(() => {
-    if (!sequence) return;
+    if (!sequence || transitionRef.current?.channel) return;
     let resolved: ResolvedActionSequence;
     try {
       resolved = resolveActionSequence(sequence);
@@ -2242,7 +2242,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       }
       return Object.keys(next).length > 0 ? next : null;
     });
-  }, [sequence, cursorMs, selectedObjectIds, addShapeSequence]);
+  }, [sequence, cursorMs, selectedObjectIds, addShapeSequence, transitionRef]);
 
   /** 错峰：选中的区间（每台一段）到达不动，起点按先后依次晚 gapMs 出发 */
   const handleStaggerSegments = useCallback(
@@ -2488,7 +2488,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const handleBlockCopy = useCallback(() => {
-    if (selectedBlockIds.length === 0 || !sequence) return;
+    if (selectedBlockIds.length === 0 || !sequence || transitionRef.current?.channel) return;
     const copied = copyTimelineBlocks(sequence, selectedBlockIds);
     if (copied.blocks.length === 0) return;
     actionClipboard.setBlocks({
@@ -2497,7 +2497,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       objects: describeClipboardObjects(timelineClipboardObjectIds(copied)),
     });
     toast.success(`已复制 ${copied.blocks.length} 个动作块`);
-  }, [selectedBlockIds, sequence, currentProject?.id, describeClipboardObjects]);
+  }, [selectedBlockIds, sequence, currentProject?.id, describeClipboardObjects, transitionRef]);
 
   /** 粘贴到播放头位置、当前选中的物体上；粘贴不成功都用警告提示原因 */
   const handleBlockPaste = useCallback(() => {

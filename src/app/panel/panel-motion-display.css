@@ -109,31 +109,46 @@
 
 .panel-motion[data-variant="compact"] .panel-motion-readout { display: none; }
 
-/* 提示占一行时将键名和数值并排，保持图形尺寸与下方点动操作的位置。 */
+/* 手动控制与点动按钮共用左右边距。状态切换时三列和读数保持原位。 */
 .panel-motion[data-variant="compact"]:has(.panel-motion-notice) {
+  --gauge-size: 36px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: 16px 1fr;
+  height: auto;
+  gap: 6px 8px;
+  padding: 4px 0;
 }
 
 .panel-motion[data-variant="compact"] .panel-motion-notice {
   grid-column: 1 / -1;
-  color: var(--foreground);
+  padding: 0;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-notice::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-notice[data-status="online"]::before {
+  background: var(--show);
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-notice[data-status="notice"] {
+  color: var(--warning);
 }
 
 .panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter {
-  display: grid;
-  grid-template-columns: auto auto;
-  grid-template-rows: 16px 44px;
-  justify-items: center;
-  gap: 0 6px;
+  padding: 4px;
+  gap: 0;
 }
 
-.panel-motion-notice ~ .panel-motion-meter .panel-motion-code:has(span:empty) { gap: 0; }
-.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter .panel-motion-code span { display: none; }
-.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter .panel-motion-gauge {
-  grid-column: 1 / -1;
-  grid-row: 2;
-}
+.panel-motion[data-variant="compact"] .panel-motion-code span:empty { display: none; }
+.panel-motion[data-variant="compact"] .panel-motion-number { white-space: nowrap; }
 
 .panel-motion[data-variant="debug"] { flex: none; height: 56px; }

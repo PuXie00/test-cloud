@@ -122,12 +122,12 @@ export const TopBar = ({
     if (settingsNav !== null && settingsSection === null) setSettingsNav(null);
   }, [settingsNav, settingsSection]);
   const { activeNav } = useConsoleNav();
-  const { canUndoEdit, canRedoEdit, handleUndoEdit, handleRedoEdit } = useActionBuilder();
+  const { canUndoEdit, canRedoEdit, handleUndoEdit, handleRedoEdit, channelTransitionDraft } = useActionBuilder();
   // 动作编辑页的撤销 / 重做走编辑器自己的记录，不碰搭建的工程历史
   const isActionEditor = activeNav === "sequences" && !isShow;
   // 撤销 / 重做跟着页面的编辑权限：动作页看动作编辑，其他页面的记录只有工程配置和规则
   const undoPermitted = isActionEditor
-    ? can("action.edit")
+    ? can(channelTransitionDraft ? "program.edit" : "action.edit")
     : canAny("build.edit", "build.rules") && motionLocks.setup === null;
   const undoEnabled = undoPermitted && (isActionEditor ? canUndoEdit : !isShow && canUndo);
   const redoEnabled = undoPermitted && (isActionEditor ? canRedoEdit : !isShow && canRedo);

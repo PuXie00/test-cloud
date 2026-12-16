@@ -45,6 +45,7 @@ const shortcutHint = (key: "C" | "V"): string =>
 
 type ClipboardContextMenuProps = {
   children: ReactNode;
+  disabled?: boolean;
   copyLabel: string;
   pasteLabel: string;
   canCopy: boolean;
@@ -61,6 +62,7 @@ type ClipboardContextMenuProps = {
 /** 动作序列库、时间轴共用的右键“复制 / 粘贴”菜单；快捷键只作用于时间轴动作块 */
 export const ClipboardContextMenu = ({
   children,
+  disabled,
   copyLabel,
   pasteLabel,
   canCopy,
@@ -70,7 +72,7 @@ export const ClipboardContextMenu = ({
   onContextMenu,
   showShortcuts = true,
   actions = [],
-}: ClipboardContextMenuProps) => (
+}: ClipboardContextMenuProps) => disabled ? children : (
   <ContextMenu>
     <ContextMenuTrigger asChild onContextMenu={onContextMenu}>
       {children}

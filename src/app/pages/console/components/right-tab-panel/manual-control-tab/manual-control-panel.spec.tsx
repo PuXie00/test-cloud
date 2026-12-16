@@ -52,12 +52,14 @@ vi.mock("@/app/panel/panel-motion-display", () => ({
   PanelMotionDisplay: ({ variant }: { variant: string }) => <div data-testid="motion" data-variant={variant} />,
 }));
 vi.mock("./jog-control", () => ({
-  JogControl: ({ disabled, objectIds }: { disabled?: boolean; objectIds?: readonly number[] }) => (
+  JogControl: ({ disabled, objectIds, motionDisplay }: {
+    disabled?: boolean; objectIds?: readonly number[]; motionDisplay?: React.ReactNode;
+  }) => (
     <div
       data-testid="jog"
       data-disabled={String(Boolean(disabled))}
       data-objects={(objectIds ?? []).join(",")}
-    />
+    >{motionDisplay}</div>
   ),
 }));
 vi.mock("./dimension-control", () => ({
@@ -101,7 +103,7 @@ describe("手动控制实体按键灯", () => {
   it("未选物体也显示幅度；已有工作区显示时不重复；手控被预览遮住时撤销目标", () => {
     hookState.selectedIds = [];
     const view = renderPanel();
-    expect(screen.getByTestId("motion").dataset.variant).toBe("compact");
+    expect(within(screen.getByTestId("jog")).getByTestId("motion").dataset.variant).toBe("compact");
     expect(screen.getByTestId("jog").dataset.disabled).toBe("true");
     hookState.selectedIds = [1];
     view.rerender(<ManualControlPanel panelMotion="workspace" />);

@@ -68,7 +68,9 @@ export const TreeRow = ({
         onPointerDown={(event) => {
           restRowProps.onPointerDown?.(event);
           if (event.defaultPrevented) return;
-          if ((event.target as Element).closest("button,input")) return;
+          const target = event.target as Element;
+          if (target.closest("button,input")) return;
+          if (event.pointerType === "touch" && target.hasAttribute("data-tree-pan")) return;
           if (event.pointerType !== "touch" && event.currentTarget.draggable) return;
           rowDragListeners?.onPointerDown?.(event);
         }}
@@ -76,14 +78,14 @@ export const TreeRow = ({
         className={cn(
           "group relative focus-visible:outline-none flex min-h-9 items-center transition-colors pointer-coarse:min-h-11",
           "cursor-pointer border-l-2 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
-          rowDragListeners && "touch-none cursor-grab active:cursor-grabbing",
+          rowDragListeners && "touch-pan-y cursor-grab active:cursor-grabbing",
           selected
             ? "border-l-primary bg-primary/15"
             : "border-l-transparent hover:bg-accent",
           rowClassName,
         )}
         style={{
-          paddingRight: 8,
+          paddingRight: extra ? 12 : 8,
           paddingLeft: depth === 0 ? 2 : depth * indent - 6,
         }}
       >
@@ -106,12 +108,16 @@ export const TreeRow = ({
             )}
           </button>
         ) : (
-          <span className="h-8 w-6 shrink-0 pointer-coarse:w-9" aria-hidden />
+          <span data-tree-pan="" className="w-6 shrink-0 self-stretch pointer-coarse:w-9" aria-hidden />
         )}
 
-        {icon && <span className="flex shrink-0 text-muted-foreground">{icon}</span>}
-
-        <div className="flex min-w-0 flex-1 items-center gap-1 ml-1.5">{label}</div>
+        {/* 图标和名称可拖动，名称用不完的行宽可直接滑动列表。 */}
+        <div data-tree-pan="" className="flex min-w-0 flex-1 self-stretch">
+          <div className={cn("flex min-w-0 items-center", rowDragListeners ? "touch-none" : "flex-1")}>
+            {icon && <span className="flex shrink-0 text-muted-foreground">{icon}</span>}
+            <div className="ml-1.5 flex min-w-0 flex-1 items-center gap-1">{label}</div>
+          </div>
+        </div>
 
         {extra && (
           <div
