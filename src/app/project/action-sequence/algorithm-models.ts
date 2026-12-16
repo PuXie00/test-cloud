@@ -140,7 +140,7 @@ const paramsFor = (object: ControlledObjectConfig, axis: VirtualAxisId) =>
   object.motionParams[motionAxisIdForVirtualAxis(axis)];
 
 /** 最大速度取虚轴最大速度（v1 = 绑定驱动单元轴最大速度取最小），最大加减速度 = 最大速度 / 最短加速时间 */
-const maxVadFor = (
+export const maxVadFor = (
   object: ControlledObjectConfig,
   motors: readonly MotorConfig[],
   axis: VirtualAxisId,
@@ -153,7 +153,7 @@ const maxVadFor = (
 };
 
 /** 正常速度与加速度（减速度同加速度），不超过最大值 */
-const defaultVadFor = (
+export const defaultVadFor = (
   object: ControlledObjectConfig,
   axis: VirtualAxisId,
   max: [number, number, number],
@@ -308,6 +308,16 @@ export type AlgorithmModelSet = {
   runtime: RuntimeModelState[];
 };
 
+/** 整条序列实际控制的轴。设为常数的轴也算，不能只看需要运动的轴。 */
+export const controlledAxesOf = (
+  resolved: ResolvedActionSequence,
+  object: Pick<ControlledObjectConfig, "id" | "enabledVirtualAxes">,
+): VirtualAxisId[] => {
+  if (!resolved.posesByObject.has(object.id)) return [];
+  const uncontrolled = uncontrolledAxesOf(resolved, object.id);
+  return AXES.filter((axis) => object.enabledVirtualAxes.includes(axis) && !uncontrolled.includes(axis));
+};
+
 /**
  * 序列里每个有受控轴的物体一个模型；model_id、device_id 都是物体 id。
  * 没有启用轴、或序列一个轴都不控制的物体不参与（它不动，也不需要准备）。
@@ -327,10 +337,7 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
     if (!first) continue;
     const object = objects.find((item) => item.id === objectId);
     if (!object) throw new Error(`缺少受控物体 ${objectId}`);
-    const uncontrolled = uncontrolledAxesOf(resolved, objectId);
-    const controlled = AXES.filter(
-      (axis) => object.enabledVirtualAxes.includes(axis) && !uncontrolled.includes(axis),
-    );
+    const controlled = controlledAxesOf(resolved, object);
     if (controlled.length === 0) continue;
 
     const live = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };

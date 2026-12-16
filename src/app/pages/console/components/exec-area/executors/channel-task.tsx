@@ -4,10 +4,6 @@ import { usePermissions } from "@/app/auth/permissions";
 import { canCloseExecCard, canRerunExecCard } from "../../../hooks/exec-card-run-status";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
-export function isChannelTaskMoving(task: ExecCard): boolean {
-  return task.status === "running" || task.status === "stopping" || task.plcActive === true;
-}
-
 type Props = {
   task: ExecCard;
   busy: boolean;

@@ -1,40 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Plus, RefreshCw, Search } from "lucide-react";
 import { isHoistId, type AssetWriteCommand } from "@shared/asset/commands";
+import type { AssetAlarm, AssetListFilter } from "@shared/asset/types";
 import { Button } from "@/app/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/app/components/ui/dialog";
 import { cn } from "@/app/components/ui/utils";
 import { AlarmHistory, assetField, DailyStats, formatAssetTime, ProjectHistory } from "./asset-history";
 import { AssetRemarks } from "./asset-remarks";
-
-const reader = () => {
-  if (!window.assetAPI) throw new Error("资产数据库读取服务不可用");
-  return window.assetAPI;
-};
-
-/** 只有当前查询的结果可见。快速切换设备或筛选时，忽略已经过期的查询。 */
-function useAssetRead<T>(read: () => Promise<T>, revision: number) {
-  const [result, setResult] = useState<{ read: typeof read; value?: T; error?: string }>();
-  useEffect(() => {
-    let active = true;
-    void Promise.resolve().then(read).then((value) => {
-      if (active) setResult({ read, value });
-    }).catch((error) => {
-      if (active) setResult({ read, error: error instanceof Error ? error.message : "资产数据读取失败" });
-    });
-    return () => { active = false; };
-  }, [read, revision]);
-  return result?.read === read ? result : undefined;
-}
+import { AssetPager, assetReader, useAssetPage, useAssetRead } from "./asset-pagination";
 
 type Write = (command: AssetWriteCommand) => Promise<boolean>;
 
-const readCandidates = () => reader().candidates();
+const readCandidates = (page: number) => assetReader().candidates({ page });
 
 function AddDevice({ revision, onWrite, onCancel }: { revision: number; onWrite: Write; onCancel: () => void }) {
   const [input, setInput] = useState("");
-  const candidates = useAssetRead(readCandidates, revision);
-  const ids = candidates?.value ?? [];
+  const { result: candidates, setPage } = useAssetPage(readCandidates, revision);
+  const ids = candidates?.value?.rows ?? [];
   const id = /^\d+$/.test(input.trim()) ? Number(input) : NaN;
   return <form className="max-w-xl space-y-4 p-5" onSubmit={(e) => {
     e.preventDefault();
@@ -47,6 +29,7 @@ function AddDevice({ revision, onWrite, onCancel }: { revision: number; onWrite:
         {ids.map((deviceId) => <option key={deviceId} value={deviceId}>{deviceId}</option>)}
       </select>
     </label>
+    {candidates?.value && <AssetPager label="候选设备" {...candidates.value} onPageChange={setPage} />}
     {candidates?.error && <p role="alert" className="text-destructive">{candidates.error}</p>}
     <label className="grid gap-1">设备 ID（HoistId）
       <input autoFocus inputMode="numeric" min={1} max={65535} required className={assetField} value={input}
@@ -63,14 +46,14 @@ function AddDevice({ revision, onWrite, onCancel }: { revision: number; onWrite:
 const tabs = ["运行统计", "使用工程", "报警记录", "设备备注"] as const;
 type Tab = (typeof tabs)[number];
 
-function DevicePanel({ id, revision, onWrite }: {
-  id: number; revision: number; onWrite: Write;
+function DevicePanel({ id, revision, remarkRevision, onWrite }: {
+  id: number; revision: number; remarkRevision: number; onWrite: Write;
 }) {
-  const read = useCallback(() => reader().detail(id), [id]);
+  const read = useCallback(() => assetReader().detail(id), [id]);
   const result = useAssetRead(read, revision);
   const [tab, setTab] = useState<Tab>("运行统计");
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [alarmId, setAlarmId] = useState<number | null>(null);
+  const [selectedAlarm, setSelectedAlarm] = useState<AssetAlarm | null>(null);
   if (!result) return <p className="p-5 text-muted-foreground">正在读取设备信息…</p>;
   if (result.error) return <p role="alert" className="p-5 text-destructive">{result.error}</p>;
   const detail = result.value;
@@ -82,7 +65,7 @@ function DevicePanel({ id, revision, onWrite }: {
         {!confirmRemove && <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(true)}>移出设备</Button>}
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
-        <span>登记时间 {formatAssetTime(detail.device.addedAt)}</span><span>登记人 {detail.device.addedBy || "—"}</span>
+        <span>登记时间 {formatAssetTime(detail.addedAt)}</span><span>登记人 {detail.addedBy || "—"}</span>
       </div>
       {confirmRemove && <div className="flex flex-wrap items-center gap-2 rounded-sm bg-muted/40 p-2">
         <span className="mr-auto">移出后将隐藏此设备，重新加入可查看历史数据。</span>
@@ -93,31 +76,31 @@ function DevicePanel({ id, revision, onWrite }: {
     <div className="flex flex-wrap gap-1 border-b border-border px-4 pt-2">
       {tabs.map((item) => <button type="button" key={item} aria-pressed={item === tab}
         className={cn("border-b-2 border-transparent px-3 py-2 text-muted-foreground hover:text-foreground", item === tab && "border-primary text-primary")}
-        onClick={() => { setAlarmId(null); setTab(item); }}>{item}</button>)}
+        onClick={() => { setSelectedAlarm(null); setTab(item); }}>{item}</button>)}
     </div>
     <div className="min-h-0 flex-1 overflow-auto p-4">
-      {tab === "运行统计" && <DailyStats stats={detail.dailyStats} />}
-      {tab === "使用工程" && <ProjectHistory projects={detail.projects} />}
-      {tab === "报警记录" && <AlarmHistory alarms={detail.alarms} onRemark={(id) => { setAlarmId(id); setTab("设备备注"); }} />}
-      {tab === "设备备注" && <AssetRemarks detail={detail} initialAlarm={alarmId} onWrite={onWrite} />}
+      {tab === "运行统计" && <DailyStats id={id} revision={revision} />}
+      {tab === "使用工程" && <ProjectHistory id={id} revision={revision} />}
+      {tab === "报警记录" && <AlarmHistory id={id} revision={revision} onRemark={(alarm) => { setSelectedAlarm(alarm); setTab("设备备注"); }} />}
+      {tab === "设备备注" && <AssetRemarks id={id} revision={revision + remarkRevision} initialAlarm={selectedAlarm} onWrite={onWrite} />}
     </div>
   </div>;
 }
 
 function AssetManagementBody() {
-  const [keyword, setKeyword] = useState("");
+  const [filter, setFilter] = useState<AssetListFilter>({ page: 1, keyword: "" });
+  const keyword = filter.keyword ?? "";
   const [selected, setSelected] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
-  const [membersRevision, setMembersRevision] = useState(0);
   const [refresh, setRefresh] = useState(0);
   const [remarkRevision, setRemarkRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState("");
   const inFlight = useRef(false);
   // 登记状态改变时立即丢弃旧列表和详情，普通刷新则保留当前选中项。
-  const read = useCallback(() => reader().list({ keyword: keyword.trim() }), [keyword, membersRevision]);
+  const read = useCallback(() => assetReader().list(filter), [filter]);
   const list = useAssetRead(read, refresh);
-  const rows = list?.value ?? [];
+  const rows = list?.value?.rows ?? [];
   const id = rows.find((row) => row.deviceId === selected)?.deviceId ?? rows[0]?.deviceId;
 
   const write: Write = async (command) => {
@@ -130,10 +113,11 @@ function AssetManagementBody() {
       const ack = await window.csocketApi.assetWrite(command);
       if (ack?.success !== true) throw new Error(ack?.message || "资产操作失败");
       if (command.type === "deviceAdd" || command.type === "deviceEdit") {
-        setMembersRevision((n) => n + 1);
         setAdding(false);
         setSelected(command.type === "deviceAdd" ? command.deviceId : null);
-        if (command.type === "deviceAdd") setKeyword("");
+        setFilter(command.type === "deviceAdd"
+          ? { page: 1, keyword: "", focusDeviceId: command.deviceId }
+          : { page: list?.value?.page ?? 1, keyword });
       } else {
         setRemarkRevision((n) => n + 1);
       }
@@ -159,10 +143,10 @@ function AssetManagementBody() {
         <div className="relative m-3">
           <Search aria-hidden className="pointer-events-none absolute top-2.5 left-2 size-4 text-muted-foreground" />
           <input type="search" aria-label="按设备 ID 或工程名筛选" placeholder="设备 ID 或工程名" value={keyword}
-            className={cn(assetField, "w-full pl-8")} onChange={(e) => setKeyword(e.target.value)} />
+            className={cn(assetField, "w-full pl-8")} onChange={(e) => setFilter({ keyword: e.target.value, page: 1 })} />
         </div>
-        <p className="px-3 pb-2 text-muted-foreground">{list?.value ? `已登记设备 · ${rows.length}` : "已登记设备"}</p>
-        <div className="min-h-0 overflow-auto">
+        <p className="px-3 pb-2 text-muted-foreground">{list?.value ? `已登记设备 · ${list.value.total}` : "已登记设备"}</p>
+        <div className="min-h-0 flex-1 overflow-auto">
           {list?.error && <p role="alert" className="p-3 text-destructive">{list.error}</p>}
           {!list && <p className="p-3 text-muted-foreground">正在读取…</p>}
           {rows.map((row) => <button type="button" key={row.deviceId} aria-label={`查看设备 ${row.deviceId}`} aria-pressed={!adding && id === row.deviceId}
@@ -172,10 +156,11 @@ function AssetManagementBody() {
           </button>)}
           {list?.value && !rows.length && <p className="p-3 text-muted-foreground">{keyword ? "没有匹配的设备" : "暂无已登记设备"}</p>}
         </div>
+        {list?.value && <AssetPager label="已登记设备" {...list.value} onPageChange={(page) => setFilter({ keyword, page })} />}
       </aside>
       <section aria-label="设备详情" className="flex min-w-0 flex-1 flex-col">
         {adding ? <AddDevice revision={refresh} onWrite={write} onCancel={() => { setAdding(false); setWriteError(""); }} /> :
-          id !== undefined && <DevicePanel key={id} id={id} revision={refresh + remarkRevision} onWrite={write} />}
+          id !== undefined && <DevicePanel key={id} id={id} revision={refresh} remarkRevision={remarkRevision} onWrite={write} />}
       </section>
     </fieldset>
   </>;

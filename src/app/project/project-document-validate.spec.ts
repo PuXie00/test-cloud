@@ -4,8 +4,10 @@ import type { ActionSequenceConfig, TimelineBlock } from "./action-sequence/type
 import { GZ_2025_DOCUMENT } from "./mock-documents/gz-2025.document";
 import { SH_BALLET_DOCUMENT } from "./mock-documents/sh-ballet.document";
 import { createEmptyDocument } from "./project-document-empty";
-import { assertProjectDocumentStructure } from "./project-document-assert";
+import { assertProjectDocumentStructure, readStoredProjectDocument } from "./project-document-assert";
 import { validateProjectDocument } from "./project-document-validate";
+import { hydrateSetupFromDocument } from "./setup-hydrate";
+import { persistSetupFromWizard } from "./setup-persist";
 import {
   getMotionItemRepairIssue,
   getProgramRepairIssues,
@@ -76,6 +78,52 @@ const documentOf = (
   if (extra?.motion) Object.assign(document.motion, extra.motion);
   return document;
 };
+
+describe("setup.safetyGroup", () => {
+  const group = { groupId: 1, name: "舞台", enable: 1 as const, modelList: [OBJECT_A, OBJECT_B] };
+
+  it("preserves overlapping groups when changing the setup and reopening old and new documents", () => {
+    const document = documentOf();
+    expect(readStoredProjectDocument(document).setup.safetyGroup).toBeUndefined();
+    document.setup.safetyGroup = [group, { groupId: 3, name: "左侧", enable: 0, modelList: [OBJECT_A] }];
+    const wizard = hydrateSetupFromDocument(document.setup);
+    wizard.objects[0]!.name = "新名称";
+    const setup = persistSetupFromWizard(wizard, document.setup);
+    const reopened = readStoredProjectDocument(JSON.parse(JSON.stringify({ ...document, setup })));
+    expect(reopened.setup.safetyGroup).toEqual(document.setup.safetyGroup);
+    expect(validateProjectDocument(reopened).ok).toBe(true);
+  });
+
+  it.each([
+    { groupId: 0 }, { groupId: -1 }, { groupId: 1.5 }, { groupId: 1 },
+    { name: " " }, { name: " 舞台 " }, { enable: 2 },
+    { modelList: [] }, { modelList: [OBJECT_A, OBJECT_A] }, { modelList: [99] },
+  ])("rejects an invalid group on load and edit: %j", (invalid) => {
+    const document = documentOf();
+    document.setup.safetyGroup = [
+      group,
+      { ...group, groupId: 2, name: "左侧", ...invalid },
+    ] as typeof document.setup.safetyGroup;
+    expect(() => readStoredProjectDocument(document)).toThrow(/setup\.safetyGroup/);
+    expect(validateProjectDocument(document).ok).toBe(false);
+  });
+
+  it("does not accept static props as model devices", () => {
+    const document = documentOf();
+    document.setup.controlledObjects[0] = makeObject(OBJECT_A, "无控制", {
+      controlType: 0, enabledVirtualAxes: [], driveAxes: [], motionParams: {},
+    });
+    document.setup.safetyGroup = [group];
+    expect(() => readStoredProjectDocument(document)).toThrow(/modelList/);
+    expect(validateProjectDocument(document).ok).toBe(false);
+  });
+
+  it("checks the model references inside each snapshot", () => {
+    const document = structuredClone(GZ_2025_DOCUMENT);
+    document.snapshots[0]!.payload.setup.safetyGroup = [{ ...group, modelList: [65535] }];
+    expect(() => readStoredProjectDocument(document)).toThrow(/snapshots\[0\]\.payload\.setup\.safetyGroup/);
+  });
+});
 
 describe("validateProjectDocument sequence refs", () => {
   it("does not type motion with positionCues", () => {
@@ -259,6 +307,45 @@ describe("pose blocks with axes left unset", () => {
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeedModes/);
     sequence.blocks[0] = { ...pose, passSpeedModes: { v4: "next" } } as never;
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeedModes/);
+  });
+});
+
+describe("zero-hoist control types", () => {
+  it.each([0, 5] as const)("rejects a hoist layout for control type %i", (controlType) => {
+    const document = documentOf();
+    document.setup.controlledObjects[0] = makeObject(OBJECT_A, "A", {
+      controlType, enabledVirtualAxes: [], motionParams: {}, driveAxes: [], mountLayout: { kind: "custom" },
+    });
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/mountLayout/);
+  });
+
+  it.each([0, 5] as const)("clears legacy points and bindings on load for control type %i", (controlType) => {
+    const document = structuredClone(GZ_2025_DOCUMENT);
+    for (const setup of [document.setup, document.snapshots[0]!.payload.setup]) {
+      const object = setup.controlledObjects[0]!;
+      object.controlType = controlType;
+      object.enabledVirtualAxes = [];
+      object.motionParams = {};
+      expect(object.driveAxes.length).toBeGreaterThan(0);
+      expect(setup.motors.some(motor => motor.controlledObjectId === object.id)).toBe(true);
+    }
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/expected at most 0 drive axes/);
+    const persisted = persistSetupFromWizard(hydrateSetupFromDocument(document.setup));
+    const normalized = readStoredProjectDocument(document);
+    expect(persisted.controlledObjects[0]!.driveAxes).toEqual([]);
+    expect(persisted.motors.map(({ controlledObjectId, axisKey }) => [controlledObjectId, axisKey])).toEqual(
+      normalized.setup.motors.map(({ controlledObjectId, axisKey }) => [controlledObjectId, axisKey]),
+    );
+    for (const setup of [normalized.setup, normalized.snapshots[0]!.payload.setup]) {
+      const object = setup.controlledObjects[0]!;
+      expect(object.driveAxes).toEqual([]);
+      for (const motor of GZ_2025_DOCUMENT.setup.motors) {
+        expect(setup.motors.find(item => item.id === motor.id)).toEqual(
+          motor.controlledObjectId === object.id ? { ...motor, controlledObjectId: null, axisKey: null } : motor,
+        );
+      }
+    }
+    expect(() => assertProjectDocumentStructure(normalized)).not.toThrow();
   });
 });
 

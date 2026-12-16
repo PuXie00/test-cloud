@@ -1,10 +1,46 @@
 import { EventEmitter } from 'node:events'
 import { expect, it, vi } from 'vitest'
 import { PANEL_CHANNELS, type PanelStatus } from '../shared/panel/types'
+import { CSOCKET_CHANNELS } from '../shared/csocket/channels'
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn(), send: vi.fn(), sendSync: vi.fn() }))
 const renderer = new EventEmitter()
 vi.mock('electron', () => ({ ipcRenderer: Object.assign(renderer, ipc) }))
+
+it('通过独立 IPC 读取和提交本机灵敏度', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const api = createPanelApi()
+  const value = { p: 20, r: 45, y: 60 }
+  ipc.invoke.mockResolvedValueOnce(value).mockResolvedValueOnce(true)
+  expect(await api.getSensitivity!()).toEqual(value)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.getSensitivity)
+  expect(await api.setSensitivity!(value)).toBe(true)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.setSensitivity, value)
+})
+
+it('运动帧可独立订阅及解除，点动请求只走专用 IPC 通道', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const api = createPanelApi()
+  const listener = vi.fn()
+  const off = api.onMotion!(listener)
+  const frame = { seq: 7, session: 2, consoleId: 'desk', at: Date.now(), values: [15, 0, 0], deltas: [0, 0],
+    enabled: [true, false, false], stops: [false, false, false] }
+  renderer.emit(PANEL_CHANNELS.motion, {}, frame)
+  expect(listener).toHaveBeenCalledWith(frame)
+  off()
+  renderer.emit(PANEL_CHANNELS.motion, {}, frame)
+  expect(listener).toHaveBeenCalledOnce()
+  const stop = { type: 'stop', token: 'test' } as const
+  ipc.invoke.mockResolvedValueOnce(true)
+  expect(await api.jog!(stop)).toBe(true)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.jog, stop)
+  const fault = vi.fn()
+  const unsubscribe = api.onJogFault!(fault)
+  renderer.emit(PANEL_CHANNELS.jogFault, {}, '停止未确认')
+  unsubscribe()
+  renderer.emit(PANEL_CHANNELS.jogFault, {}, '不再接收')
+  expect(fault.mock.calls).toEqual([['停止未确认']])
+})
 
 it('渲染端只递交当前代次的灯图，延迟返回的状态不能覆盖新状态', async () => {
   const { createPanelApi } = await import('../electron/preload/panel-api')
@@ -60,7 +96,7 @@ it('工程切换通知赶在首次工程查询之前到达，保留当前活跃 
   expect(ipc.send.mock.calls).toEqual([[PANEL_CHANNELS.stopTargets, scope, [5, 6]]])
 })
 
-it('恢复过程中先收到同一停令的状态更新，仍能领取主进程快照上的停令', async () => {
+it.each([true, false])('恢复过程中先收到同一停令的更新，主控发令中=%s 时仍能领取结果', async stopBlocked => {
   const { createPanelApi } = await import('../electron/preload/panel-api')
   const api = createPanelApi()
   let finish!: (s: PanelStatus) => void
@@ -68,7 +104,40 @@ it('恢复过程中先收到同一停令的状态更新，仍能领取主进程�
   const state: PanelStatus = { state: 'online', consoleId: 'desk', session: 2, stopBlocked: true, stopGeneration: 2 }
   ipc.invoke.mockReturnValueOnce(new Promise<PanelStatus>(done => { finish = done }))
   const query = api.getStatus()
-  renderer.emit(PANEL_CHANNELS.status, {}, { ...state, keyLocked: true })
+  renderer.emit(PANEL_CHANNELS.status, {}, { ...state, keyLocked: true, stopBlocked })
   finish({ ...state, keyLocked: false, pendingStop: queued })
-  expect(await query).toMatchObject({ keyLocked: true, pendingStop: queued })
+  expect(await query).toMatchObject({ keyLocked: true, stopBlocked, pendingStop: queued })
+})
+
+it('屏幕按钮发出新停令后，延迟返回的快照不会把上一次实体停令交给窗口', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const api = createPanelApi()
+  let finish!: (s: PanelStatus) => void
+  const state: PanelStatus = { state: 'online', consoleId: 'desk', session: 2, stopGeneration: 3, stopBlocked: false }
+  ipc.invoke.mockReturnValueOnce(new Promise<PanelStatus>(done => { finish = done }))
+  const query = api.getStatus()
+  renderer.emit(PANEL_CHANNELS.status, {}, state)
+  finish({ ...state, stopGeneration: 2, pendingStop: { id: 'old', project: 'A' } })
+  expect(await query).toEqual(state)
+})
+
+it('业务 IPC 使用当前窗口已收到的停令代次，延迟的状态查询不会倒退', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const { createCsocketApi } = await import('../electron/preload/csocket-api')
+  const panel = createPanelApi()
+  const motion = createCsocketApi()
+  const state: PanelStatus = { state: 'online', consoleId: 'desk', session: 3, stopGeneration: 4 }
+  const items = [{ deviceId: 7, direction: 1 }]
+  ipc.invoke.mockResolvedValueOnce(state)
+  await panel.getStatus()
+  await motion.jogMotor(items)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(CSOCKET_CHANNELS.jogMotor, items, undefined, 4)
+  let finish!: (s: PanelStatus) => void
+  ipc.invoke.mockReturnValueOnce(new Promise<PanelStatus>(done => { finish = done }))
+  const query = panel.getStatus()
+  renderer.emit(PANEL_CHANNELS.status, {}, { ...state, stopGeneration: 5 })
+  finish(state)
+  await query
+  await motion.jogMotor(items)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(CSOCKET_CHANNELS.jogMotor, items, undefined, 5)
 })

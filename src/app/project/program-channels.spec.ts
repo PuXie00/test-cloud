@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { motionProgramToProgram } from "@/app/pages/console/components/program-panel/resolve-program-motion";
+import { reconcileProgramTransitions, stripSequenceFromProgramTree } from "@/app/pages/console/components/action-builder/timeline/timeline-data";
 import { motionToProgramNodes } from "./motion-adapters";
 import { actionBuilderStateToMotion, programToMotion } from "./motion-persist";
-import { createProgramEntryId } from "./program-channels";
+import { createProgramEntryId, type ChannelTransitionConfig } from "./program-channels";
 import { assertProjectDocumentStructure } from "./project-document-assert";
 import { createEmptyDocument } from "./project-document-empty";
 import { isSequenceProgramItemRef, type ProgramChapterConfig } from "./project-document-types";
@@ -27,7 +28,61 @@ const makeDocument = () => {
   return document;
 };
 
+const transition = (channelIndex: number): ChannelTransitionConfig => ({
+  channelIndex, fromEntryId: `entry-${channelIndex}`, toEntryId: `entry-${channelIndex + 12}`,
+  durationMs: 1200,
+  profilesByObject: {
+    7: { v1: { kind: "trapezoid", params: { accelMs: 200, decelMs: 300 } }, v2: { kind: "idle" }, v3: { kind: "idle" } },
+  },
+});
+
 describe("chapter channel persistence", () => {
+  it("round-trips authored transitions between repeated references through both views", () => {
+    const document = makeDocument();
+    const transitions = [transition(0), transition(1)];
+    document.motion.programs[0].chapters[0].channelTransitions = transitions;
+    const { motion } = hydrateDocument(toDocumentLike(document));
+    const nodes = motionToProgramNodes(motion);
+    const authored = actionBuilderStateToMotion({ programs: nodes, sequences: motion.actionSequences }, motion);
+    expect(authored.programs[0].chapters[0].channelTransitions).toEqual(transitions);
+    const program = motionProgramToProgram(authored)!;
+    program.chapters[0].items[0].runOptions = { reverse: false };
+    expect(programToMotion(program, authored).programs[0].chapters[0].channelTransitions).toEqual(transitions);
+    expect(program.chapters[0].channelTransitions?.[0]).not.toBe(authored.programs[0].chapters[0].channelTransitions?.[0]);
+  });
+
+  it("keeps only still-adjacent pairs after an insertion, channel change or deletion", () => {
+    const { motion } = makeDocument();
+    motion.programs[0].chapters[0].channelTransitions = [transition(0), transition(1)];
+    const nodes = motionToProgramNodes(motion);
+    const children = nodes[0].children![0].children!;
+    children.splice(1, 0, { ...children[0], entryId: "copy", type: "sequence", channelIndex: 0 });
+    const cleaned = reconcileProgramTransitions(nodes);
+    expect(cleaned[0].children![0].channelTransitions).toEqual([transition(1)]);
+    const authored = actionBuilderStateToMotion({ programs: nodes, sequences: motion.actionSequences }, motion);
+    expect(authored.programs[0].chapters[0].channelTransitions).toEqual([transition(1)]);
+    expect(stripSequenceFromProgramTree(cleaned, 8)[0].children![0]).not.toHaveProperty("channelTransitions");
+
+    const program = motionProgramToProgram(motion)!;
+    program.chapters[0].items[13].channelIndex = 0;
+    expect(programToMotion(program, motion).programs[0].chapters[0].channelTransitions).toEqual([transition(0)]);
+    program.chapters[0].items.reverse();
+    expect(programToMotion(program, motion).programs[0].chapters[0]).not.toHaveProperty("channelTransitions");
+  });
+
+  it.each([
+    [transition(0), transition(0)],
+    [{ ...transition(0), channelIndex: 1 }],
+    [{ ...transition(0), fromEntryId: "entry-12", toEntryId: "entry-0" }],
+    [{ ...transition(0), durationMs: -100 }],
+    [{ ...transition(0), profilesByObject: { 7: {} } }],
+  ].map((transitions) => ({ transitions })))("rejects invalid channel transitions %#", ({ transitions }) => {
+    const document = makeDocument();
+    document.motion.programs[0].chapters[0].channelTransitions = transitions as ChannelTransitionConfig[];
+    expect(() => hydrateDocument(toDocumentLike(document))).toThrow(/channelTransitions/);
+    expect(validateProjectDocument(document).ok).toBe(false);
+  });
+
   it("preserves explicit channels and occurrence IDs through loading and saving", () => {
     const raw = toDocumentLike(makeDocument());
     const first = hydrateDocument(raw);

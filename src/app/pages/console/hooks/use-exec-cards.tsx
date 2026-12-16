@@ -294,7 +294,8 @@ export const ExecCardsProvider = ({
         toast.error(`动作停止未确认：${error instanceof Error ? error.message : String(error)}`);
         setCards((current) => current.map((entry) =>
           entry.id === id && entry.status === "stopping" && entry.stopRequestedAt === stopRequestedAt && !entry.emergencyStopped
-            ? { ...entry, status: card.status, stopRequestedAt: undefined }
+            // 恢复停止入口，保留这次运行的停止记录，避免静默后误认为正常完成。
+            ? { ...entry, status: card.status }
             : entry,
         ));
       });

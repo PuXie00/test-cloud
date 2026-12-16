@@ -130,17 +130,15 @@ export const onlyNumericDriveParamsChanged = (prev: Motor, next: Motor): boolean
   return anyNumericChanged;
 };
 
-export const runCsocket = (label: string, run: () => Promise<CppAckResult>): void => {
-  void (async () => {
-    try {
-      const result = await run();
-      if (isCppAckFailed(result)) {
-        console.error(`[csocket] ${label}`, result);
-      }
-    } catch (err) {
-      console.error(`[csocket] ${label}`, err);
-    }
-  })();
+export const runCsocket = async (label: string, run: () => Promise<CppAckResult>): Promise<boolean> => {
+  try {
+    const result = await run();
+    if (isCppAckFailed(result)) console.error(`[csocket] ${label}`, result);
+    return result?.success === true;
+  } catch (err) {
+    console.error(`[csocket] ${label}`, err);
+    return false;
+  }
 };
 
 /** undo/redo 水合时按 id 差量同步 C++ PLC 设备 */

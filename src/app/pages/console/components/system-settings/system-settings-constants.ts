@@ -3,11 +3,11 @@ import { Bell, Gamepad2, Globe, Info, Palette, PackageCheck, UserRound } from "l
 import type { PermissionId } from "@shared/auth/permissions";
 import type { SettingsNavId, SettingsNavItem } from "./system-settings-types";
 
-/** 「用户」「关于软件」人人可见；其余是本机设置，要「系统设置」权限 */
+/** 控台配置仅在硬件模式下开放。其他分类按各自的权限显示。 */
 export const SETTINGS_NAV_ITEMS: (SettingsNavItem & { icon: LucideIcon; permission?: PermissionId })[] = [
   { id: "user", label: "用户", icon: UserRound },
   { id: "interface", label: "界面设置", icon: Palette, permission: "system.settings" },
-  { id: "calibration", label: "控台校准", icon: Gamepad2, permission: "system.settings" },
+  { id: "calibration", label: "控台配置", icon: Gamepad2 },
   { id: "network", label: "网络配置", icon: Globe, permission: "system.settings" },
   { id: "notifications", label: "通知与声音", icon: Bell, permission: "system.settings" },
   { id: "update", label: "软件更新", icon: PackageCheck, permission: "system.settings" },
@@ -29,16 +29,3 @@ export const NETWORK_PLACEHOLDER = {
   dns: "192.168.1.1",
   port: "502",
 };
-
-export const CALIBRATION_PLACEHOLDER = {
-  brightness: 76,
-  faderValue: 63,
-  pressedKeys: ["E", "F", "B"] as const,
-  systemTime: "2026-06-01 14:36:09",
-};
-
-export const KEYBOARD_ROWS = [
-  ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
-  ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
-  ["Z", "X", "C", "V", "B", "N", "M"],
-] as const;

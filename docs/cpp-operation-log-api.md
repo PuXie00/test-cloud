@@ -32,7 +32,7 @@ PRAGMA synchronous = NORMAL;
 CREATE TABLE IF NOT EXISTS log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT, -- 前端转成字符串当记录 id
   ts          INTEGER NOT NULL,                  -- 毫秒时间戳（本机时钟）
-  category    TEXT    NOT NULL CHECK (category IN ('optCall','optRet','axisAlarm','system')),
+  category    TEXT    NOT NULL CHECK (category IN ('optCall','optRet','alarm','system')),
   level       TEXT    NOT NULL CHECK (level IN ('debug','info','warning','error')),
   message     TEXT    NOT NULL,                  -- 展示文案；报警时为报警描述
   user_name   TEXT,                              -- 操作人，取报文里的 userName（登录用户名，如 admin）
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS axis_alarm_snapshot (
 |---|---|---|---|
 | `optCall` | 前端下发的指令 | **只存库，不查、不显示** | C++ 自定 |
 | `optRet` | 操作回码，PLC 回码后写 | 显示为「操作」 | `user_name`、`op_group`、`result_ok`；`op_type`、`addr` 只存库 |
-| `axisAlarm` | 轴报警 | 显示为「报警」，每条都能回看快照 | 只要 `ts`、`level`、`message` |
+| `alarm` | 轴报警 | 显示为「报警」，每条都能回看快照 | 只要 `ts`、`level`、`message` |
 | `system` | 状态变化 / 内部细节 | 显示为「系统」 | 只要 `ts`、`level`、`message` |
 
 - 下发指令（`optCall`）和操作回码（`optRet`）各记一条。
@@ -120,7 +120,7 @@ LogRecord（JSON 字段 ← 表列）：
 |---|---|---|
 | `id` | string | `id` 转字符串 |
 | `timestamp` | number | `ts` |
-| `category` | `"optRet"` \| `"axisAlarm"` \| `"system"` | `category` |
+| `category` | `"optRet"` \| `"alarm"` \| `"system"` | `category` |
 | `level` | `"debug"` \| `"info"` \| `"warning"` \| `"error"` | `level` |
 | `message` | string | `message` |
 | `user` | string，可缺省 | `user_name` |

@@ -9,7 +9,7 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Box, Cpu, Link2, Loader2, Plus, ScanLine, Zap } from "lucide-react";
+import { Box, Cpu, Link2, Loader2, LockKeyhole, Plus, ScanLine, Zap } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -39,6 +39,7 @@ import {
 } from "@/app/pages/console/hooks/plc-online";
 import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
 import { useSetupEditState } from "@/app/pages/console/hooks/axis-motion";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 import type { InsertMotorsPosition } from "@/app/pages/console/hooks/setup-operations";
@@ -146,7 +147,9 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   } = useProjectStore();
   const objectDeletion = useObjectDeletion();
   // 没有「编辑工程配置」或轴运动中只能浏览：不显示增删、右键菜单，Delete 键和拖动挂载 / 绑定都不生效
-  const canEdit = !useSetupEditState().readOnly;
+  const setupEdit = useSetupEditState();
+  const canEdit = !setupEdit.readOnly;
+  const { objectIds: lockedObjects, motorIds: lockedMotors, reasonFor } = useCoupledSetupLock();
   const { getPlcOnline, scan } = usePlcRuntime();
   const {
     multiSelectedIds,
@@ -175,9 +178,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   const [collapsedObjectIds, setCollapsedObjectIds] = useState<Set<string>>(() => new Set());
   const [dropHighlight, setDropHighlight] = useState<TreeDropHighlight>(null);
   const [activeDragNode, setActiveDragNode] = useState<StructurePanelNode | null>(null);
-  const [deleteImpact, setDeleteImpact] = useState<DeleteImpact | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const pendingDeleteRef = useRef<DeleteTarget | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ target: DeleteTarget; impact: DeleteImpact } | null>(null);
   const dragPointerRef = useRef<ReturnType<typeof trackStructureDragPointer> | null>(null);
   useEffect(() => () => dragPointerRef.current?.stop(), []);
 
@@ -458,30 +459,50 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     [clearSelection, multiSelectedIds, replaceSelection, setTreeFocus, treeFocus],
   );
 
+  const objectTargetIds = useCallback(
+    (id: number) => multiSelectedIds.includes(id) ? multiSelectedIds : [id],
+    [multiSelectedIds],
+  );
+  const motorTargetIds = useCallback(
+    (id: number) => multiSelectedMotorIds.includes(id) ? multiSelectedMotorIds : [id],
+    [multiSelectedMotorIds],
+  );
+
+  // 删主控会删掉下属电机；删父物体也会改写直接子物体的挂载及姿态。
+  const deletionLock = useCallback((target: DeleteTarget): string | null => {
+    if (setupEdit.readOnly) return setupEdit.reason ?? "工程配置只读";
+    if (target.kind === "plc") return reasonFor([], getPlcMotors(target.plcId).map(motor => motor.id));
+    if (target.kind === "motor") return reasonFor([], [target.motorId]);
+    if (target.kind === "motors") return reasonFor([], target.motorIds);
+    const ids = target.kind === "objects" ? target.objectIds : [target.objectId];
+    const children = ids.flatMap(id => mountChildrenById.get(id) ?? []);
+    return reasonFor([...ids, ...children.map(child => child.id)]);
+  }, [getPlcMotors, mountChildrenById, reasonFor, setupEdit]);
+
   const executeDelete = useCallback(
     (target: DeleteTarget) => {
+      if (deletionLock(target)) return;
       if (target.kind === "motor") removeMotor(target.motorId);
       else if (target.kind === "motors") removeMotors(target.motorIds);
       else if (target.kind === "plc") removePlc(target.plcId);
       clearSelection();
       setTreeFocus(null);
     },
-    [clearSelection, removeMotor, removeMotors, removePlc, setTreeFocus],
+    [clearSelection, deletionLock, removeMotor, removeMotors, removePlc, setTreeFocus],
   );
 
   const requestObjectDelete = useCallback(
     (objectId: number) => {
-      const objectIds =
-        multiSelectedIds.length > 1 && multiSelectedIds.includes(objectId)
-          ? [...multiSelectedIds]
-          : [objectId];
+      const objectIds = objectTargetIds(objectId);
+      if (deletionLock({ kind: "objects", objectIds })) return;
       objectDeletion.requestDelete(objectIds);
     },
-    [multiSelectedIds, objectDeletion],
+    [deletionLock, objectTargetIds, objectDeletion],
   );
 
   const requestDelete = useCallback(
     (target: DeleteTarget) => {
+      if (deletionLock(target)) return;
       if (target.kind === "object") {
         requestObjectDelete(target.objectId);
         return;
@@ -495,15 +516,13 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       if (!impact) return;
 
       if (deleteImpactRequiresConfirmation(impact)) {
-        pendingDeleteRef.current = target;
-        setDeleteImpact(impact);
-        setDeleteOpen(true);
+        setPendingDelete({ target, impact });
         return;
       }
 
       executeDelete(target);
     },
-    [executeDelete, motors, objectDeletion, objects, plcs, requestObjectDelete],
+    [deletionLock, executeDelete, motors, objectDeletion, objects, plcs, requestObjectDelete],
   );
 
   const resolveMotorDeleteTarget = useCallback(
@@ -517,14 +536,15 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   );
 
   const handleConfirmDelete = useCallback(() => {
-    const target = pendingDeleteRef.current;
-    if (target) executeDelete(target);
-    pendingDeleteRef.current = null;
-    setDeleteImpact(null);
-    setDeleteOpen(false);
-  }, [executeDelete]);
+    if (pendingDelete) executeDelete(pendingDelete.target);
+    setPendingDelete(null);
+  }, [executeDelete, pendingDelete]);
 
+  const objectDeleteLock = objectDeletion.impact
+    ? deletionLock({ kind: "objects", objectIds: objectDeletion.impact.objectIds })
+    : null;
   const handleConfirmObjectDelete = useCallback((): boolean => {
+    if (objectDeleteLock) return false;
     const removedIds = objectDeletion.impact?.objectIds ?? [];
     const outcome = objectDeletion.confirmDelete();
     if (outcome === "deleted") {
@@ -540,7 +560,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return true;
     }
     return false;
-  }, [findObject, multiSelectedIds, objectDeletion, pruneObjectSelection]);
+  }, [findObject, multiSelectedIds, objectDeleteLock, objectDeletion, pruneObjectSelection]);
 
   const handleObjectDeleteOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -584,25 +604,18 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     [addMotorsFromScannedAxes, getPlcOnline],
   );
 
-  /** 拖动已多选的物体时整组挂载，否则只挂被拖的那个 */
-  const mountDragIds = useCallback(
-    (objectId: number): number[] =>
-      multiSelectedIds.includes(objectId) ? multiSelectedIds : [objectId],
-    [multiSelectedIds],
-  );
-
   /** 受控物体视图：拖到物体中部 = 挂载到它；拖到上下沿 = 与它同级（根层即解除挂载） */
   const resolveObjectDropParent = useCallback(
     ({ dragNode, dropNode, dropPosition }: TreeDropArgs<StructurePanelNode>) => {
       if (!showMountTree || !isPendingCo(dragNode) || !isPendingCo(dropNode)) return undefined;
       return resolveMountDropParent(
         objects,
-        mountDragIds(dragNode.object.id),
+        objectTargetIds(dragNode.object.id),
         dropNode.object.id,
         dropPosition,
       );
     },
-    [mountDragIds, objects, showMountTree],
+    [objectTargetIds, objects, showMountTree],
   );
 
   const handleDrop = useCallback(
@@ -614,7 +627,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       }
       const parentId = resolveObjectDropParent(args);
       if (parentId === undefined || !isPendingCo(dragNode)) return;
-      mountObjects(mountDragIds(dragNode.object.id), parentId);
+      mountObjects(objectTargetIds(dragNode.object.id), parentId);
       if (parentId != null) {
         setCollapsedObjectIds((current) => {
           if (!current.has(String(parentId))) return current;
@@ -624,17 +637,18 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         });
       }
     },
-    [mountDragIds, mountObjects, resolveObjectDropParent, setTreeFocus],
+    [objectTargetIds, mountObjects, resolveObjectDropParent, setTreeFocus],
   );
 
-  const motorDragIds = useCallback(
-    (id: number) => multiSelectedMotorIds.includes(id) ? multiSelectedMotorIds : [id],
-    [multiSelectedMotorIds],
+  const canDragMotor = useCallback(
+    (node: StructureTreeNode): node is MotorTreeNode =>
+      canEdit && isMotorNode(node) && !reasonFor([], motorTargetIds(node.motor.id)),
+    [canEdit, motorTargetIds, reasonFor],
   );
 
   const getMotorRowProps = useCallback(
     (node: StructureTreeNode) => {
-      if (node.kind !== "motor" || !canEdit) return undefined;
+      if (!canDragMotor(node)) return undefined;
       return {
         draggable: true,
         // 手指由整行的指针传感器接管；鼠标保留原生拖放的数据载荷。
@@ -643,11 +657,11 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
             !(event.target as Element).closest("button,input");
         },
         onDragStart: (event: DragEvent<HTMLDivElement>) => {
-          writeMotorHoistDrag(event.dataTransfer, motorDragIds(node.motor.id).map(String));
+          writeMotorHoistDrag(event.dataTransfer, motorTargetIds(node.motor.id).map(String));
         },
       };
     },
-    [canEdit, motorDragIds],
+    [canDragMotor, motorTargetIds],
   );
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
@@ -666,6 +680,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     const data = event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined;
     if (!canEdit || !panel || !point || !isPendingCo(data?.node)) return null;
     const dragNode = data.node;
+    if (reasonFor(objectTargetIds(dragNode.object.id))) return null;
     const hit = panel.ownerDocument.elementFromPoint(point.x, point.y);
     const row = hit?.closest<HTMLElement>("[data-structure-drop-target]");
     if (!row || !panel.contains(row)) return null;
@@ -708,8 +723,9 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     if (!canEdit || !point) return;
     const node = (event.active.data.current as TreeDndDragData<StructurePanelNode> | undefined)?.node;
     if (isMotorNode(node)) {
+      if (!canDragMotor(node)) return;
       const doc = treeScrollRef.current?.ownerDocument;
-      if (doc) dropMotorsAtPoint(doc, point.x, point.y, motorDragIds(node.motor.id));
+      if (doc) dropMotorsAtPoint(doc, point.x, point.y, motorTargetIds(node.motor.id));
       return;
     }
     const target = resolveDragTarget(event, point);
@@ -768,6 +784,19 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     return <Box className="h-3.5 w-3.5" aria-hidden />;
   };
 
+  const lockIcon = (reason: string | null) => reason && (
+    <span className="shrink-0 text-muted-foreground" title={reason} role="img" aria-label={reason}>
+      <LockKeyhole className="size-3" aria-hidden />
+    </span>
+  );
+
+  const renderObjectLabel = (node: PendingCoNode | LinkedCoTreeNode) => (
+    <>
+      <span className="min-w-0 truncate">{node.object.name}</span>
+      {lockIcon(reasonFor([node.object.id]))}
+    </>
+  );
+
   const renderStructureLabel = (node: StructureTreeNode) => {
     if (node.kind === "plc") {
       const status = getPlcTreeStatus(getPlcOnline(node.plc.id));
@@ -794,9 +823,12 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     // 在线与否看图标颜色：绿在线、黄型号不符、灰离线 / 未扫描
     if (node.kind === "motor") {
       return (
-        <span className="min-w-0 truncate font-mono tabular-nums">
-          {formatMotorDisplayName(motors, node.motor)}
-        </span>
+        <>
+          <span className="min-w-0 truncate font-mono tabular-nums">
+            {formatMotorDisplayName(motors, node.motor)}
+          </span>
+          {lockIcon(reasonFor([], [node.motor.id]))}
+        </>
       );
     }
     if (node.kind === "discovered-motor") {
@@ -810,7 +842,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         </span>
       );
     }
-    return <span className="min-w-0 truncate">{node.object.name}</span>;
+    return renderObjectLabel(node);
   };
 
   const handleJumpToBoundObject = useCallback(
@@ -889,11 +921,12 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
 
   const handleUnbindMotor = useCallback(
     (motorId: number) => {
+      if (!canEdit || lockedMotors.has(motorId)) return;
       const motor = motors.find((item) => item.id === motorId);
       if (motor?.controlledObjectId == null || motor.axisKey == null) return;
       bindAxis(motor.controlledObjectId, motor.axisKey, null);
     },
-    [bindAxis, motors],
+    [bindAxis, canEdit, lockedMotors, motors],
   );
 
   const renderStructureContextMenu = (node: StructureTreeNode) => {
@@ -909,13 +942,14 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
 
     if (isMotorNode(node)) {
       const isBound = node.motor.controlledObjectId != null && node.motor.axisKey != null;
+      const locked = lockedMotors.has(node.motor.id);
       const isMotorMultiSelect =
         multiSelectedMotorIds.length > 1 &&
         multiSelectedMotorIds.includes(node.motor.id);
 
       return (
         <ContextMenuContent className={isMotorMultiSelect ? undefined : "min-w-55"}>
-          {!isMotorMultiSelect ? (
+          {!isMotorMultiSelect && !locked ? (
             <>
               <MotorInsertMenuItems
                 onRequestInsert={(position) =>
@@ -930,7 +964,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
             </>
           ) : null}
           <ContextMenuItem
-            disabled={!isBound}
+            disabled={!isBound || locked}
             onSelect={() => handleUnbindMotor(node.motor.id)}
           >
             解绑吊点
@@ -939,6 +973,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
           <ContextMenuItem
             data-guide="console-real-axis-delete"
             variant="destructive"
+            disabled={Boolean(deletionLock(resolveMotorDeleteTarget(node.motor.id)))}
             onSelect={() => requestDelete(resolveMotorDeleteTarget(node.motor.id))}
           >
             删除
@@ -952,6 +987,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         <ContextMenuContent>
           <ContextMenuItem
             variant="destructive"
+            disabled={Boolean(deletionLock({ kind: "objects", objectIds: objectTargetIds(node.object.id) }))}
             onSelect={() => requestObjectDelete(node.object.id)}
           >
             删除
@@ -967,6 +1003,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         <ContextMenuItem
           data-guide="console-master-delete"
           variant="destructive"
+          disabled={Boolean(deletionLock({ kind: "plc", plcId: node.plc.id }))}
           onSelect={() => requestDelete({ kind: "plc", plcId: node.plc.id })}
         >
           删除
@@ -1069,19 +1106,18 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                   onClearSelection={clearTreeSelection}
                   onSelect={(node, event) => handleObjectSelect(node.object.id, event)}
                   onDelete={canEdit ? handlePendingObjectDeleteKey : undefined}
-                  renderLabel={(node) => (
-                    <span className="min-w-0 truncate">{node.object.name}</span>
-                  )}
+                  renderLabel={renderObjectLabel}
                   renderIcon={() => <Box className="h-3.5 w-3.5" aria-hidden />}
                   renderContextMenu={canEdit ? (node) => (
                     <ContextMenuContent>
                       {node.object.parentId != null ? (
-                        <ContextMenuItem onSelect={() => mountObjects([node.object.id], null)}>
+                        <ContextMenuItem disabled={lockedObjects.has(node.object.id)} onSelect={() => mountObjects([node.object.id], null)}>
                           解除挂载
                         </ContextMenuItem>
                       ) : null}
                       <ContextMenuItem
                         variant="destructive"
+                        disabled={Boolean(deletionLock({ kind: "objects", objectIds: objectTargetIds(node.object.id) }))}
                         onSelect={() => requestObjectDelete(node.object.id)}
                       >
                         删除
@@ -1091,7 +1127,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                   dndIdPrefix="pending-co"
                   getRowProps={() => objectDropTarget}
                   dndContext="none"
-                  draggable={canEdit}
+                  draggable={canEdit && ((node) => !reasonFor(objectTargetIds(node.object.id)))}
                   droppable={canEdit && showMountTree}
                   dropHighlight={dropHighlight}
                   aria-label={objectSectionAriaLabel}
@@ -1171,7 +1207,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                 getRowProps={(node) => isPlcNode(node) ? plcDropTarget : getMotorRowProps(node)}
                 dndIdPrefix="plc-tree"
                 dndContext="none"
-                draggable={canEdit && isMotorNode}
+                draggable={canEdit && canDragMotor}
                 droppable={(node) => canEdit && structureView === "all" && node.kind === "plc"}
                 dropHighlight={dropHighlight}
                 aria-label="主控结构"
@@ -1213,9 +1249,10 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         initialPosition={motorInsert?.position ?? "after"}
       />
       <DeleteImpactDialog
-        impact={deleteImpact}
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        impact={pendingDelete?.impact}
+        open={pendingDelete !== null}
+        onOpenChange={open => { if (!open) setPendingDelete(null); }}
+        blockedReason={pendingDelete && deletionLock(pendingDelete.target)}
         onConfirm={handleConfirmDelete}
       />
       <DeleteImpactDialog
@@ -1223,6 +1260,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         open={objectDeletion.open}
         onOpenChange={handleObjectDeleteOpenChange}
         onConfirm={handleConfirmObjectDelete}
+        blockedReason={objectDeleteLock}
         error={objectDeletion.lastError}
       />
     </div>

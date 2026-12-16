@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AlignAxis, AlignEdge, AxisScreenDirections, TransformCenterPreset } from "@/app/viz3d";
+import { useCoupledSetupLock } from "../hooks/coupled-setup-lock";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useViz3DContext } from "./Viz3DProvider";
 import { persistPivotChanges, persistTransformPayloadsBatch } from "./viz3d-transform-persist";
@@ -106,38 +107,42 @@ export const axisIconStyle = (
 export const useSceneBuildActions = () => {
   const engine = useViz3DContext();
   const { updateObject, updateObjectsBatch } = useProjectStore();
+  const { reasonFor } = useCoupledSetupLock();
 
   const alignSelection = useCallback(
     (axis: AlignAxis, edge: AlignEdge) => {
-      persistTransformPayloadsBatch(
-        updateObjectsBatch,
-        engine.align(engine.getSelection(), axis, edge),
-      );
+      // 排布方法会先改变引擎节点，必须在调用前检查实际选区。
+      const ids = engine.getSelection();
+      if (reasonFor(ids.map(Number))) return;
+      persistTransformPayloadsBatch(updateObjectsBatch, engine.align(ids, axis, edge));
     },
-    [engine, updateObjectsBatch],
+    [engine, reasonFor, updateObjectsBatch],
   );
 
   const distributeSelection = useCallback(
     (axis: AlignAxis) => {
-      const payloads = engine.distribute(engine.getSelection(), axis);
+      const ids = engine.getSelection();
+      if (reasonFor(ids.map(Number))) return;
+      const payloads = engine.distribute(ids, axis);
       if (payloads.length === 0) {
         toast.warning("位置没有变化：这些物体已经均布，或在这个方向上没有拉开距离");
         return;
       }
       persistTransformPayloadsBatch(updateObjectsBatch, payloads);
     },
-    [engine, updateObjectsBatch],
+    [engine, reasonFor, updateObjectsBatch],
   );
 
   const setTransformCenter = useCallback(
     (objectId: string, preset: TransformCenterPreset) => {
+      if (reasonFor([Number(objectId)])) return;
       const payload = engine.setTransformCenter(objectId, preset);
       if (!payload) {
         return;
       }
       persistPivotChanges(updateObject, [payload]);
     },
-    [engine, updateObject],
+    [engine, reasonFor, updateObject],
   );
 
   return {

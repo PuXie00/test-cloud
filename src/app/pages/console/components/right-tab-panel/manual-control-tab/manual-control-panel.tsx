@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link2 } from "lucide-react";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
 import {
@@ -6,15 +7,11 @@ import {
   sendResetModel,
   sendStopModel,
 } from "../../../hooks/manual-commands";
-import {
-  goObjectInfoFromSetup,
-  shorterRotation,
-  type GoDirection,
-} from "../../../hooks/go-motion";
 import { useSelection } from "../../../hooks/use-selection";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useProject } from "@/app/project/use-project";
 import { usePermissions } from "@/app/auth/permissions";
+import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useCoupleFlow } from "../../../hooks/use-couple-flow";
 import { StatusControlBar } from "./status-control-bar";
@@ -28,6 +25,7 @@ import { poseFromControlSnapshot } from "./pose-from-control-snapshot";
 import { unionDimensions } from "./shared-dimensions";
 import { resolveManualControlAvailability } from "./manual-control-availability";
 import { resolveObjectStatusLabel } from "../../monitor-grid/object-status-badge";
+import { isCoupledModelStatus } from "../../monitor-grid/monitor-status";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +38,9 @@ import {
 
 type ManualControlPanelProps = {
   statusOnly?: boolean;
+  /** 三屏控制页已有常驻幅度表。动作页预览遮住手控时保留表单状态并撤销点动目标。 */
+  panelMotion?: "workspace" | "compact" | "hidden";
+  mainActions?: ReactNode;
   /** 页面条件不满足时禁用保存（未选物体时总是禁用） */
   saveDisabled?: boolean;
   /** 保存到哪里由页面决定 */
@@ -69,6 +70,8 @@ type ManualControlPanelProps = {
 /** 手动控制：状态条 / 点动 / 维度控制 / 快捷操作；控制页与动作页共用 */
 export const ManualControlPanel = ({
   statusOnly = false,
+  panelMotion = "compact",
+  mainActions,
   saveDisabled = false,
   onSaveCurrentPose,
   objectIds,
@@ -180,18 +183,8 @@ export const ManualControlPanel = ({
     void sendResetModel(deviceIds);
   };
 
-  // 回原：无极旋转只有正转、反转，按现在的角度选转得少的那边
   const handleHome = () => {
-    const setup = currentProject?.document?.setup;
-    const directionOf = (deviceId: number): GoDirection => {
-      const object = setup?.controlledObjects.find((item) => item.id === deviceId);
-      if (!setup || !object) return 0;
-      const rotation = goObjectInfoFromSetup(object, setup.motors).rotation;
-      if (!rotation) return 0;
-      const angle = snapshots.find((snapshot) => snapshot.descriptor.id === deviceId)?.positions?.h;
-      return angle === undefined ? 1 : shorterRotation(angle, 0, rotation.period);
-    };
-    void sendHomeModel(deviceIds, directionOf);
+    void sendHomeModel(deviceIds);
   };
 
   const handleStop = () => {
@@ -199,7 +192,7 @@ export const ManualControlPanel = ({
   };
 
   return (
-    <div className="custom-scrollbar h-full overflow-y-auto bg-card-muted">
+    <div data-panel-command-scope className="custom-scrollbar h-full overflow-y-auto bg-card-muted">
       {liveLabel ? (
         <div className="px-3 pt-3">
           <div
@@ -213,14 +206,21 @@ export const ManualControlPanel = ({
         </div>
       ) : null}
       <StatusControlBar
+        mainActions={mainActions}
+        key={`${currentProject?.id}/${selectedIds.join(",")}/${deviceIds.join(",")}`}
         objectLabel={objectLabel}
         objectSummary={objectSummary}
         batchNames={snapshots.map((snapshot) => snapshot.descriptor.name)}
         status={statusLabels.join(" / ")}
         objectStatus={statusKeys.length === 1 ? (statusKeys[0] ?? "offline") : "offline"}
         notice={primary || previewing ? availability.notice : null}
-        allowed={availability.allowed}
+        allowed={operation => availability.allowed(operation) &&
+          (selectedIds.length === snapshots.length || !["couple", "enable", "reset"].includes(operation))}
         coupleBusy={couple.busy}
+        coupling={snapshots.some((snapshot) => snapshot.live && snapshot.modelStatus === 3)}
+        coupled={snapshots.length > 0 && snapshots.length === selectedIds.length &&
+          snapshots.every((snapshot) => snapshot.live && isCoupledModelStatus(snapshot.modelStatus))}
+        hasAlarm={snapshots.some((snapshot) => snapshot.live && snapshot.descriptor.status === "alarm")}
         onCoupleChoice={handleCoupleChoice}
         onEnableChoice={handleEnableChoice}
         onReset={handleReset}
@@ -230,9 +230,11 @@ export const ManualControlPanel = ({
       {canMove && !statusOnly && (
         <>
           <JogControl
+            motionDisplay={panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
             objectIds={selectedIds}
             dimensions={dimensions}
-            disabled={!availability.allowed("jog")}
+            editingPose={!!onDimensionWrite}
+            disabled={panelMotion === "hidden" || !availability.allowed("jog")}
             settingsDisabled={!availability.allowed("jogSettings")}
           />
           <DimensionControl
@@ -256,7 +258,7 @@ export const ManualControlPanel = ({
         />
       )}
       <AlertDialog open={couple.phase === "solving"}>
-        <AlertDialogContent className="bg-card">
+        <AlertDialogContent className="bg-card" data-panel-pending-command="Couple" data-panel-escape-disabled>
           <AlertDialogHeader>
             <AlertDialogTitle>正在计算耦合姿态…</AlertDialogTitle>
             <AlertDialogDescription>请等待反解完成，不要重复点击。</AlertDialogDescription>

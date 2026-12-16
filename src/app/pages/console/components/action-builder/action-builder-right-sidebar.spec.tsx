@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { ActionBuilderRightSidebar } from "./action-builder-right-sidebar";
@@ -33,6 +33,14 @@ vi.mock("@/app/project/display-length-unit-provider", () => ({
   useSessionDisplayLengthUnit: () => "mm" as const,
 }));
 
+vi.mock("./right-panel/live-edit", () => ({ LivePoseGoBinding: () => <span>实时位姿绑定</span> }));
+vi.mock("./right-panel/action-manual-control-tab", () => ({
+  ActionManualControlTab: ({ hidden }: { hidden: boolean }) => <div data-hidden={hidden}>手动操作内容</div>,
+}));
+vi.mock("../program-panel/program-panel", () => ({
+  ProgramPanel: ({ variant }: { variant: string }) => <div>{variant === "authoring" && "节目编排内容"}</div>,
+}));
+
 const mockBuilder = (overrides: Record<string, unknown> = {}) => {
   builderState.current = {
     activeRightTab: "selection",
@@ -42,6 +50,9 @@ const mockBuilder = (overrides: Record<string, unknown> = {}) => {
     selection: { kind: "block", blockId: "bad-preset" },
     selectedObjectIds: [],
     sequenceMissingHint: false,
+    posePreview: null,
+    clearPosePreview: vi.fn(),
+    handlePreviewPoseAxisWrite: vi.fn(),
     handleReplaceTimelineBlock: vi.fn(),
     handleUpdateSegmentSettings: vi.fn(),
     handleBlockDelete: vi.fn(),
@@ -72,6 +83,42 @@ describe("action builder right sidebar", () => {
     expect(screen.getByRole("button", { name: "删除" })).not.toBeNull();
   });
 
+  it.each(["manual", "program"])("keeps selection properties visible when the shared tab is %s", (activeRightTab) => {
+    mockBuilder({ activeRightTab, liveMode: true });
+    const view = render(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("实时位姿绑定")).toBeTruthy();
+    expect(screen.queryByText("节目编排内容")).toBeNull();
+    expect(screen.queryByText("手动操作内容")).toBeNull();
+
+    mockBuilder({ activeRightTab, liveMode: false });
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.queryByText("实时位姿绑定")).toBeNull();
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+  });
+
+  it("lets the single-screen sidebar switch between properties, manual control and program management", () => {
+    const setActiveRightTab = vi.fn();
+    mockBuilder({ setActiveRightTab });
+    const view = render(<ActionBuilderRightSidebar />);
+    expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: "手动控制" }));
+    expect(setActiveRightTab).toHaveBeenCalledWith("manual");
+    mockBuilder({ activeRightTab: "manual", setActiveRightTab });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.getByText("手动操作内容")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "节目管理" }));
+    expect(setActiveRightTab).toHaveBeenCalledWith("program");
+    mockBuilder({ activeRightTab: "program", setActiveRightTab });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.getByText("节目编排内容")).toBeTruthy();
+    expect(screen.queryByText("手动操作内容")).toBeNull();
+  });
+
   it("does not show a trajectory switch in the right panel when nothing is selected", () => {
     mockBuilder({
       sequence: {
@@ -87,5 +134,166 @@ describe("action builder right sidebar", () => {
     expect(screen.queryByRole("switch", { name: "强制轨迹" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "循环" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "动作序列" })).toBeNull();
+  });
+
+  it("suspends panel motion during pose preview without replacing the manual form", () => {
+    mockBuilder({ activeRightTab: "manual" });
+    const view = render(<ActionBuilderRightSidebar />);
+    const manual = screen.getByText("手动操作内容");
+    expect(manual.dataset.hidden).toBe("false");
+    mockBuilder({ activeRightTab: "manual", posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) } });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(manual.dataset.hidden).toBe("true");
+    mockBuilder({ activeRightTab: "manual" });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.getByText("手动操作内容")).toBe(manual);
+    expect(manual.dataset.hidden).toBe("false");
+  });
+
+  it("shows the preview properties and restores the previous panel when preview ends", () => {
+    const handleCreatePose = vi.fn();
+    const setActiveRightTab = vi.fn();
+    mockBuilder({
+      activeRightTab: "program",
+      setActiveRightTab,
+      handleCreatePose,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) },
+    });
+    const view = render(<ActionBuilderRightSidebar />);
+
+    expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByText("2.3 s")).toBeTruthy();
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("125");
+    fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenCalledWith([8]);
+    expect(setActiveRightTab).not.toHaveBeenCalled();
+
+    mockBuilder({ activeRightTab: "program" });
+    view.rerender(<ActionBuilderRightSidebar />);
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "节目管理", selected: true })).toBeTruthy();
+    expect(screen.getByText("节目编排内容")).toBeTruthy();
+  });
+
+  it("edits mixed previews using absolute values and signed relative increments", () => {
+    const handlePreviewPoseAxisWrite = vi.fn();
+    const getTimelineObject = (id: number) => ({
+      name: `模型 ${id}`,
+      enabledAxes: ["v1"],
+      rangeByAxis: { v1: { min: 0, max: 101 } },
+      controlType: "singlePointMove",
+    });
+    mockBuilder({
+      getTimelineObject,
+      handlePreviewPoseAxisWrite,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }], [9, { v1: 101 }]]) },
+    });
+    const view = render(<ActionBuilderRightSidebar propertiesOnly />);
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("--");
+    expect(preview.getByText("模型 8、模型 9")).toBeTruthy();
+
+    mockBuilder({
+      getTimelineObject,
+      handlePreviewPoseAxisWrite,
+      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }]]) },
+    });
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    const singlePreview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    const numeric = singlePreview.getByLabelText("虚轴1").closest("[data-history-interaction='numeric']") as HTMLElement;
+    fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101 });
+
+    fireEvent.click(singlePreview.getByRole("tab", { name: "相对" }));
+    expect(singlePreview.getByLabelText("虚轴1 预览值").textContent).toContain("100 mm");
+    fireEvent.click(singlePreview.getByRole("button", { name: "−0.5" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: -0.5 });
+  });
+
+  it.each([{ objectIds: [8] }, { objectIds: [8, 9] }])("uses ordinary pose properties for $objectIds", ({ objectIds }) => {
+    const handleCreatePose = vi.fn();
+    const handlePreviewPoseAxisWrite = vi.fn();
+    const handleReplaceTimelineBlock = vi.fn();
+    const handleApplyPoseAxisWrite = vi.fn();
+    mockBuilder({
+      sequence: {
+        id: 1, name: "Seq", trajectoryMode: false, segments: [],
+        blocks: objectIds.map((objectId) => ({
+          id: String(objectId), kind: "pose", objectId, atMs: 2300, pose: { v1: 100 },
+        })),
+      },
+      selection: null,
+      getTimelineObject: (id: number) => ({
+        name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove",
+      }),
+      posePreview: { atMs: 2300, values: new Map(objectIds.map((id) => [id, { v1: 125 }])) },
+      handleCreatePose,
+      handlePreviewPoseAxisWrite,
+      handleReplaceTimelineBlock,
+      handleApplyPoseAxisWrite,
+    });
+    render(<ActionBuilderRightSidebar propertiesOnly />);
+
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "位姿" : "多选位姿" })).toBeTruthy();
+    const absolute = screen.getByLabelText("虚轴1");
+    expect(absolute.textContent).toContain("125");
+    const numeric = absolute.closest("[data-history-interaction='numeric']") as HTMLElement;
+    fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126 });
+
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    fireEvent.click(screen.getByRole("button", { name: "+0.5" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: 0.5 });
+    expect(handleReplaceTimelineBlock).not.toHaveBeenCalled();
+    expect(handleApplyPoseAxisWrite).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenCalledWith(objectIds);
+  });
+
+  it("limits the preview properties to the current object while adding every previewed pose", () => {
+    const sequence: ActionSequenceConfig = {
+      id: 1,
+      name: "Seq",
+      trajectoryMode: false,
+      segments: [],
+      blocks: [{ id: "pose-a", kind: "pose", objectId: 8, atMs: 2300, pose: { v1: 100 } }],
+    };
+    const handleCreatePose = vi.fn();
+    const getTimelineObject = (id: number) => ({
+      name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove",
+    });
+    const showPreview = (values: ReadonlyMap<number, { v1: number }>, activeObjectIds: number[]) =>
+      mockBuilder({
+        sequence,
+        selection: null,
+        getTimelineObject,
+        handleCreatePose,
+        posePreview: { atMs: 2300, values, activeObjectIds },
+      });
+
+    showPreview(new Map([[8, { v1: 125 }]]), [8]);
+    const view = render(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
+
+    const pending = new Map([[8, { v1: 125 }], [9, { v1: 240 }]]);
+    showPreview(pending, [9]);
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    expect(preview.getByText("模型 9")).toBeTruthy();
+    expect(preview.queryByText("模型 8")).toBeNull();
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
+    fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
+
+    showPreview(pending, [8]);
+    view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
+    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
   });
 });

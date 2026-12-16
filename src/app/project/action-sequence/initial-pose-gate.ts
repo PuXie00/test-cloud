@@ -11,7 +11,7 @@ import { resolveActionSequence, type ResolvedActionSequence } from "./resolve-se
 
 export type { HpyPose } from "./nearest-start-motion";
 
-const AXIS_EPSILON: Record<VirtualAxisId, number> = {
+export const AXIS_EPSILON: Record<VirtualAxisId, number> = {
   v1: 1,
   v2: 0.1,
   v3: 0.1,
@@ -97,6 +97,8 @@ export type StartGateOptions = {
 };
 
 export type StartGateInput = StartGateOptions & {
+  /** 弹窗选择接入点会改变算法的 nearest，过渡参数仍按这次打开弹窗前的就近开关。 */
+  nearestEnabled?: boolean;
   sequence: ActionSequenceConfig;
   objects: readonly ControlledObjectConfig[];
   motors: readonly MotorConfig[];
@@ -134,18 +136,9 @@ export const sequenceLoopCount = (sequence: ActionSequenceConfig): 0 | 1 =>
  * 在容差内的计划标为 at-start，仍保留算法的准备 Move 供下发。
  * 给了参考帧时直接从参考帧就近：曲线中途回到起点位姿时，先按回起点算会被当成从头开始。
  */
-export const planStartTransition = (input: {
-  resolved: ResolvedActionSequence;
-  sequence: ActionSequenceConfig;
-  objects: readonly ControlledObjectConfig[];
-  motors: readonly MotorConfig[];
-  telemetryByObjectId: ReadonlyMap<number, HpyPose>;
-  nearest: boolean;
-  reverse: boolean;
-  referenceFrameMs?: number;
-  specifiedFrameMs?: number;
-}): NearestStartPlan => {
-  const planWith = (nearest: boolean, specifiedFrameMs?: number) =>
+export const planStartTransition = (input: StartGateInput & { resolved: ResolvedActionSequence }): NearestStartPlan => {
+  const defaults = (input.nearestEnabled ?? input.nearest) ? input.sequence.transitionDefaultsByObject : undefined;
+  const planWith = (nearest: boolean, { useDefaults = true } = {}) =>
     planNearestStart({
       resolved: input.resolved,
       objects: input.objects,
@@ -155,10 +148,11 @@ export const planStartTransition = (input: {
       nearest,
       reverse: input.reverse,
       loopCount: sequenceLoopCount(input.sequence),
+      ...(useDefaults && defaults ? { transitionDefaultsByObject: defaults } : {}),
       ...(nearest && input.referenceFrameMs !== undefined
         ? { referenceFrameMs: input.referenceFrameMs }
         : {}),
-      ...(specifiedFrameMs !== undefined ? { specifiedFrameMs } : {}),
+      ...(input.specifiedFrameMs !== undefined ? { specifiedFrameMs: input.specifiedFrameMs } : {}),
     });
   const atStart = (plan: NearestStartPlan): NearestStartPlan => ({
     ...plan,
@@ -168,7 +162,7 @@ export const planStartTransition = (input: {
 
   // 指定帧不经过回起点判断：接在哪一帧由操作者定，不在起点也不改从头开始
   if (input.specifiedFrameMs !== undefined) {
-    const specified = { ...planWith(true, input.specifiedFrameMs), nearest: true };
+    const specified = { ...planWith(true), nearest: true };
     return planIsAtStart(specified) ? { ...specified, startMode: "at-start" } : specified;
   }
 
@@ -179,7 +173,8 @@ export const planStartTransition = (input: {
 
   let boundary: NearestStartPlan;
   try {
-    boundary = planWith(false);
+    // 先用原参数判断是否已在运行方向的起点，容差内的小位移也沿用原计划。
+    boundary = planWith(false, { useDefaults: false });
   } catch (error) {
     // 回起点算不出来时，开了就近仍可以接到别的帧
     if (!input.nearest) throw error;
@@ -187,7 +182,7 @@ export const planStartTransition = (input: {
     return planIsAtStart(nearest) ? atStart(nearest) : nearest;
   }
   if (planIsAtStart(boundary)) return atStart(boundary);
-  if (!input.nearest) return boundary;
+  if (!input.nearest) return defaults ? planWith(false) : boundary;
   const nearest = planWith(true);
   return planIsAtStart(nearest) ? atStart(nearest) : nearest;
 };

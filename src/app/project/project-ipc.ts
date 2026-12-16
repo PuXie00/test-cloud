@@ -5,7 +5,7 @@ import type {
   ProjectResult,
   ProjectSummary,
 } from "@/types/electron";
-import { assertProjectDocumentStructure } from "./project-document-assert";
+import { readStoredProjectDocument } from "./project-document-assert";
 import {
   PROJECT_SCHEMA_VERSION,
   type ProjectDocument,
@@ -104,7 +104,5 @@ export const hydrateDocument = (raw: ProjectDocumentLike): ProjectDocument => {
       `Unsupported project schema version "${String(schemaVersion)}"; expected "${PROJECT_SCHEMA_VERSION}"`,
     );
   }
-  const cloned = structuredClone(raw) as ProjectDocument;
-  assertProjectDocumentStructure(cloned);
-  return cloned;
+  return readStoredProjectDocument(structuredClone(raw));
 };

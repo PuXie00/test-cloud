@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { PanelBottom } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
+import { PanelTopOpen } from "lucide-react";
 import { useAuth } from "@/app/auth/use-auth";
 import { usePermissions } from "@/app/auth/permissions";
 import { TabBar } from "@/app/components/ics/tab-bar";
@@ -7,27 +7,24 @@ import { ConsoleDisplayPortal } from "@/app/display/console-displays";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { ViewportSlot } from "../../3d/viewport-slot-context";
 import { useConsoleMode } from "../../hooks/use-console-mode";
-import { useProjectStore } from "../../hooks/use-project-store";
+import { useControlLayout } from "../../hooks/use-control-layout";
 import { RulesProvider } from "../../hooks/use-rules";
-import { useSelection } from "../../hooks/use-selection";
-import { ActionBuilderRightSidebar } from "../action-builder/action-builder-right-sidebar";
-import { ContentLibraryPanel } from "../action-builder/content-library/content-library-panel";
-import { EditorDock } from "../action-builder/editor-dock/editor-dock";
-import { ActionManualControlTab } from "../action-builder/right-panel/action-manual-control-tab";
+import { ActionEditActions, ActionManualControlTab } from "../action-builder/right-panel/action-manual-control-tab";
 import { useActionBuilder } from "../action-builder/use-action-builder";
-import { ExecArea } from "../exec-area/exec-area";
+import { BuildDebugBar } from "../build-debug/build-debug-bar";
+import { useBuildInspection } from "../build-debug/use-build-inspection";
 import type { LeftNavId } from "../LeftSidebar";
 import { useConsoleLogin } from "../login-overlay/console-login-context";
 import { MonitorGrid } from "../monitor-grid/monitor-grid";
-import { ProgramPanel } from "../program-panel/program-panel";
 import { RightSidebar, type RightPanelTab } from "../RightSidebar";
 import { ProjectStructurePanel } from "../right-sidebar/project-structure-panel";
 import { PropertySection } from "../right-sidebar/property-panel";
+import { DetailTab } from "../right-tab-panel/detail-tab/detail-tab";
 import { LogTab } from "../right-tab-panel/log-tab/log-tab";
-import { ManualControlPanel } from "../right-tab-panel/manual-control-tab/manual-control-panel";
 import { ManualControlTab } from "../right-tab-panel/manual-control-tab/manual-control-tab";
-import { ActionParameterTable } from "./action-parameter-table";
-import { ChannelReadings } from "./channel-readings";
+import { ActionWorkspace } from "./action-workspace";
+import { BuildEditActions } from "./build-edit-actions";
+import { ControlWorkspace } from "./control-workspace";
 
 /** 两块业务屏直接展示工作区。锁屏或切换用户时，与主屏同时拦住操作。 */
 const AuxiliaryScreen = ({ role, children }: { role: "workspace" | "panel"; children: ReactNode }) => {
@@ -66,13 +63,11 @@ type Props = {
   onDevicesTabChange: (tab: RightPanelTab) => void;
 };
 
-const CONTROL_TABS = [{ id: "manual", label: "手控" }, { id: "parameters", label: "参数表" }] as const;
-const SETUP_TABS = [{ id: "object", label: "物体" }, { id: "motor", label: "轴" }, { id: "manual", label: "手控" }] as const;
-type SetupTab = typeof SETUP_TABS[number]["id"];
+const CONTROL_TABS = [{ id: "manual", label: "手控" }, { id: "detail", label: "详情" }] as const;
 
 const StageScreen = ({ view }: { view: LeftNavId }) => (
   <section data-console-screen="stage" aria-label="舞台工作区" className="flex min-h-0 min-w-0 flex-1 gap-1">
-    <div className="flex w-[38%] min-w-0 flex-col gap-1 overflow-hidden">
+    <div className={`flex w-[38%] min-w-0 flex-col gap-1 overflow-hidden ${view === "devices" ? "order-last" : ""}`}>
       {view === "devices" ? <ProjectStructurePanel treeOnly /> : <>
         <MonitorGrid className="min-h-0 flex-[3]" />
         {view === "control" && (
@@ -84,84 +79,63 @@ const StageScreen = ({ view }: { view: LeftNavId }) => (
   </section>
 );
 
-const PerformancePanel = ({ action, isShow, channelIndex }: { action: boolean; isShow: boolean; channelIndex: number | null }) => {
+const PerformancePanel = ({ action, isShow }: { action: boolean; isShow: boolean }) => {
   const { canAny } = usePermissions();
   const canManual = !isShow && canAny("control.manual", "control.device", "control.couple");
-  const [controlTab, setControlTab] = useState<"manual" | "parameters">("manual");
+  const { activeRightTab, setActiveRightTab } = useControlLayout();
   const { liveMode, setLiveMode } = useActionBuilder();
-  const active = canManual && (action ? liveMode : controlTab === "manual") ? "manual" : "parameters";
+  const active = canManual && (action ? liveMode : activeRightTab !== "detail") ? "manual" : "detail";
   return (
     <>
-      <TabBar tabs={canManual ? CONTROL_TABS : CONTROL_TABS.filter(({ id }) => id === "parameters")}
-        active={active} onChange={(tab) => action ? setLiveMode(tab === "manual") : setControlTab(tab)} />
-      <div className="min-h-0 flex-1">
-        {active === "parameters" ? <ActionParameterTable editing={action} channelIndex={channelIndex} /> : action ? <ActionManualControlTab /> : <ManualControlTab />}
+      <TabBar tabs={canManual ? CONTROL_TABS : CONTROL_TABS.filter(({ id }) => id !== "manual")}
+        active={active} onChange={(tab) => action ? setLiveMode(tab === "manual") : setActiveRightTab(tab)} />
+      <div className="min-h-0 flex-1 bg-card">
+        {active === "detail" ? <DetailTab /> : action
+          ? <ActionManualControlTab mainActions={<ActionEditActions />} />
+          : <ManualControlTab />}
       </div>
     </>
   );
 };
 
-const BuildScreen = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab" | "onDevicesTabChange">) => {
-  const { can, canAny } = usePermissions();
-  const canManual = canAny("control.manual", "control.device", "control.couple");
-  const { findMotor, getObjectMotors } = useProjectStore();
-  const { selectedId, multiSelectedIds, multiSelectedMotorIds, objectSelectGeneration,
-    treeFocus, select, setTreeFocus, replaceMotorSelection } = useSelection();
-  const axisId = multiSelectedMotorIds.at(-1) ?? (treeFocus?.kind === "motor" ? treeFocus.id : null);
-  const ownerId = selectedId ?? (axisId != null ? findMotor(axisId)?.controlledObjectId : null);
-  const manualIds = multiSelectedIds.length ? multiSelectedIds : ownerId != null ? [ownerId] : [];
-  const selectionTab = axisId != null ? "motor" : "object";
-  const [tab, setTab] = useState<SetupTab>(selectionTab);
-  const [selectionKey, setSelectionKey] = useState("");
-  const currentKey = [treeFocus?.kind, treeFocus?.id, axisId, selectedId, objectSelectGeneration].join("/");
-  if (selectionKey !== currentKey) {
-    setSelectionKey(currentKey);
-    setTab(selectionTab);
+/** 工程操作常驻下屏，只有右屏展示调试目标时才挂载实轴控制。 */
+const BuildOperationPanel = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab" | "onDevicesTabChange">) => {
+  const canDebug = usePermissions().can("build.debug");
+  if (canDebug && devicesTab === "debug") {
+    return <BuildDebugBar layout="panel" mainActions={<BuildEditActions />} />;
   }
-  const inspectMotor = (id: number) => {
-    replaceMotorSelection([id]);
-    setTreeFocus({ kind: "motor", id });
-    setTab("motor");
-  };
-  const switchTab = (next: SetupTab) => {
-    if (next === "object" && selectionTab === "motor" && ownerId != null) {
-      select(ownerId);
-      setTreeFocus({ kind: "controlled-object", id: ownerId });
-    }
-    if (next === "motor" && selectionTab !== "motor" && ownerId != null) {
-      const first = getObjectMotors(ownerId)[0];
-      if (first) inspectMotor(first.id);
-    }
-    setTab(next);
-  };
+  return (
+    <div className="min-h-0 flex-1 space-y-3 bg-card px-3 py-1">
+      <BuildEditActions />
+      {canDebug ? (
+        <button type="button" onClick={() => onDevicesTabChange("debug")}
+          className="flex h-11 w-full items-center justify-center gap-2 rounded-sm bg-primary text-body-md text-primary-foreground">
+          <PanelTopOpen className="size-4" aria-hidden />打开右屏调试列表
+        </button>
+      ) : <p className="text-body-sm text-muted-foreground">当前账号无实轴调试权限</p>}
+    </div>
+  );
+};
+
+const BuildScreen = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab" | "onDevicesTabChange">) => {
+  const { can } = usePermissions();
+  const inspection = useBuildInspection();
   const effectiveTab = devicesTab === "structure" ? can("build.debug") ? "debug" : can("build.edit") ? "wizard" : "rules" : devicesTab;
-  const visibleTab = tab === "manual" && !canManual ? selectionTab : tab;
   return (
     <>
       <ConsoleDisplayPortal role="workspace">
         <AuxiliaryScreen role="workspace">
           <div className="flex min-h-0 min-w-0 flex-1 gap-1">
+            <PropertySection />
             <RulesProvider>
-              <RightSidebar expanded activeTab={effectiveTab} onTabChange={onDevicesTabChange} onInspectMotor={inspectMotor} />
+              <RightSidebar activeTab={effectiveTab} onTabChange={onDevicesTabChange} inspection={inspection} />
             </RulesProvider>
-            {canManual && <section className="flex w-[28%] min-w-60 flex-col overflow-hidden rounded-md bg-card">
-              <button type="button" className="flex h-11 items-center justify-between gap-2 bg-muted px-3 text-heading-md"
-                onClick={() => setTab("manual")} aria-label="在下屏查看手动控制">
-                手动控制 <PanelBottom className="size-4" aria-hidden />
-              </button>
-              <div className="min-h-0 flex-1"><ManualControlPanel objectIds={manualIds} statusOnly /></div>
-            </section>}
           </div>
         </AuxiliaryScreen>
       </ConsoleDisplayPortal>
       <ConsoleDisplayPortal role="panel">
         <AuxiliaryScreen role="panel">
-          <TabBar tabs={canManual ? SETUP_TABS : SETUP_TABS.filter(({ id }) => id !== "manual")} active={visibleTab} onChange={switchTab} />
-          <div className="min-h-0 flex-1">
-            {visibleTab === "manual" ? <ManualControlPanel objectIds={manualIds} showCurrentValues />
-              : visibleTab === selectionTab ? <PropertySection className="w-full max-w-none" />
-              : <p className="p-3 text-body-sm text-muted-foreground">{visibleTab === "motor" ? "请选择电机" : "请选择受控物体"}</p>}
-          </div>
+          <BuildOperationPanel devicesTab={effectiveTab} onDevicesTabChange={onDevicesTabChange} />
         </AuxiliaryScreen>
       </ConsoleDisplayPortal>
     </>
@@ -169,11 +143,6 @@ const BuildScreen = ({ devicesTab, onDevicesTabChange }: Pick<Props, "devicesTab
 };
 
 export const TripleConsoleContent = ({ activeNav, isShow, devicesTab, onDevicesTabChange }: Props) => {
-  const [channelIndex, setChannelIndex] = useState<number | null>(null);
-  const inspectChannel = (event: { target: EventTarget | null }) => {
-    const index = (event.target as Element | null)?.closest?.("[data-executor-channel]")?.getAttribute("data-executor-channel");
-    if (index != null) setChannelIndex(Number(index));
-  };
   return (
     <>
       <StageScreen view={activeNav} />
@@ -181,24 +150,12 @@ export const TripleConsoleContent = ({ activeNav, isShow, devicesTab, onDevicesT
         <>
           <ConsoleDisplayPortal role="workspace">
             <AuxiliaryScreen role="workspace">
-              {activeNav === "sequences" ? (
-                <div className="flex min-h-0 min-w-0 flex-1 gap-1">
-                  <ContentLibraryPanel className="w-[17%] min-w-40 shrink-0" />
-                  <EditorDock className="h-full min-w-0 flex-1" />
-                  <ActionBuilderRightSidebar separateManual />
-                </div>
-              ) : (
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1" onFocusCapture={inspectChannel} onPointerDownCapture={inspectChannel}>
-                  <ChannelReadings channelIndex={channelIndex} />
-                  <ProgramPanel variant="control" className="min-h-0 flex-1 rounded-lg bg-card" />
-                  <ExecArea className="h-[clamp(344px,45vh,50%)] shrink-0" />
-                </div>
-              )}
+              {activeNav === "sequences" ? <ActionWorkspace /> : <ControlWorkspace />}
             </AuxiliaryScreen>
           </ConsoleDisplayPortal>
           <ConsoleDisplayPortal role="panel">
             <AuxiliaryScreen role="panel">
-              <PerformancePanel action={activeNav === "sequences"} isShow={isShow} channelIndex={channelIndex} />
+              <PerformancePanel action={activeNav === "sequences"} isShow={isShow} />
             </AuxiliaryScreen>
           </ConsoleDisplayPortal>
         </>

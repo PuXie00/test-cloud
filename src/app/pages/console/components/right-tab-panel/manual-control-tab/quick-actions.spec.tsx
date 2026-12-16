@@ -12,6 +12,7 @@ describe("QuickActions", () => {
       <QuickActions canSave={false} onSave={onSave} />,
     );
     const button = screen.getByRole("button", { name: "保存当前位姿" });
+    expect(button.dataset.panelCommand).toBe("Record");
     expect((button as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(button);
     expect(onSave).not.toHaveBeenCalled();

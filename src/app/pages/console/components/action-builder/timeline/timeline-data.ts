@@ -3,7 +3,7 @@ import type {
   ProgramItemRunOptions,
   VirtualAxisId,
 } from "@/app/project/project-document-types";
-import type { ProgramEntryPlacement } from "@/app/project/program-channels";
+import { reconcileChannelTransitions, type ChannelTransitionConfig, type ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export const VIRTUAL_AXIS_IDS: VirtualAxisId[] = ["v1", "v2", "v3"];
 
@@ -28,6 +28,8 @@ export type ControlledObject = {
   defaultSpeedByAxis?: Partial<Record<VirtualAxisId, number>>;
   defaultAccelByAxis?: Partial<Record<VirtualAxisId, number>>;
   controlType?: ControlType;
+  /** 无极旋转虚轴 1 的一圈行程，null 表示电机工作行程配置不一致。 */
+  rotationPeriod?: number | null;
 };
 
 export type ProgramNode = (
@@ -38,6 +40,7 @@ export type ProgramNode = (
   name: string;
   children?: ProgramNode[];
   channelNotes?: string[];
+  channelTransitions?: ChannelTransitionConfig[];
   /** 节目、章节或本次动作条目的备注。 */
   note?: string;
   /** sequence 节点：节目条目的推子槽运行选项，动作页改节目时原样带回 */
@@ -98,6 +101,21 @@ export const findControlledObjectById = (
 export const countSequenceBlocks = (sequence: { blocks: readonly unknown[] }): number =>
   sequence.blocks.length;
 
+/** 让编辑中的节目树与工程写回保持一致，避免重排后又恢复已失效的过渡。 */
+export const reconcileProgramTransitions = (programs: ProgramNode[]): ProgramNode[] => {
+  const next = programs.map((program) => {
+    const children = program.children;
+    if (!children?.some((chapter) => chapter.channelTransitions)) return program;
+    const chapters = children.map((chapter) =>
+      chapter.channelTransitions
+        ? reconcileChannelTransitions(chapter, (chapter.children ?? []).filter((item) => item.type === "sequence"))
+        : chapter,
+    );
+    return chapters.every((chapter, index) => chapter === children[index]) ? program : { ...program, children: chapters };
+  });
+  return next.every((program, index) => program === programs[index]) ? programs : next;
+};
+
 /** 从节目树去掉对指定动作序列的引用，避免落盘时悬空 ref。 */
 export const stripSequenceFromProgramTree = (
   programs: ProgramNode[],
@@ -126,7 +144,7 @@ export const stripSequenceFromProgramTree = (
     }
     return changed ? next : nodes;
   };
-  return strip(programs);
+  return reconcileProgramTransitions(strip(programs));
 };
 
 /** 节目树里引用该序列的节点改名，与动作序列库保持一致 */

@@ -5,6 +5,7 @@ import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { useAxisMotionLocks } from "../hooks/axis-motion";
 import { BuildDebugMotorList } from "./build-debug/build-debug-motor-list";
+import type { BuildDebugInspection } from "./build-debug/use-build-inspection";
 import { ConfigWizardPanel } from "./right-sidebar/config-wizard/config-wizard-panel";
 import { ProjectStructurePanel } from "./right-sidebar/project-structure-panel";
 import { RulesPanel } from "./right-sidebar/rules-panel";
@@ -45,11 +46,12 @@ export const isRightPanelTabAllowed = (
 type RightSidebarProps = {
   activeTab: RightPanelTab;
   onTabChange: (tab: RightPanelTab) => void;
-  expanded?: boolean;
-  onInspectMotor?: (id: number) => void;
+  /** 三屏已有独立工程树与操作屏，设备工作区只需列表和属性联动。 */
+  inspection?: BuildDebugInspection;
 };
 
-export const RightSidebar = ({ activeTab, onTabChange, expanded = false, onInspectMotor }: RightSidebarProps) => {
+export const RightSidebar = ({ activeTab, onTabChange, inspection }: RightSidebarProps) => {
+  const expanded = !!inspection;
   const { can } = usePermissions();
   // 轴运动中搭建只读；调试页的点动、停止照常
   const motionLock = useAxisMotionLocks().setup;
@@ -68,7 +70,7 @@ export const RightSidebar = ({ activeTab, onTabChange, expanded = false, onInspe
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {activeTab === "structure" && <ProjectStructurePanel />}
-        {activeTab === "debug" && can("build.debug") && <BuildDebugMotorList onInspectMotor={onInspectMotor} />}
+        {activeTab === "debug" && can("build.debug") && <BuildDebugMotorList inspection={inspection} />}
         {activeTab === "wizard" && can("build.edit") && (
           <ReadOnlyScope
             readOnly={motionLock !== null}

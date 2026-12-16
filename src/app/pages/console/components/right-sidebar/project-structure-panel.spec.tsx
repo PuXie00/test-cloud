@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { reconcilePlcOnline } from "@/app/pages/console/hooks/plc-online";
 import type { ScannedMaster } from "@/app/pages/console/hooks/plc-runtime-types";
 import { SelectionProvider } from "@/app/pages/console/hooks/selection-provider";
+import { coupledSetupLock, CoupledSetupLockContext } from "@/app/pages/console/hooks/coupled-setup-lock";
 import type { ControlledObject, Motor, Plc } from "./config-wizard/config-wizard-types";
 import { ProjectStructurePanel } from "./project-structure-panel";
 import { registerMotorHoistDropTarget } from "../../3d/motor-hoist-drop";
@@ -15,6 +16,9 @@ let store: { objects: ControlledObject[]; plcs: Plc[]; motors: Motor[] };
 let scanMasters: ScannedMaster[] | null;
 const addMotorsFromScannedAxes = vi.fn();
 const mountObjects = vi.fn();
+const removeMotor = vi.fn();
+const requestDelete = vi.fn();
+let coupled: Set<number>;
 let readOnly = false;
 
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
@@ -31,7 +35,7 @@ vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
       ),
     findObject: (id: number) => store.objects.find((o) => o.id === id),
     removePlc: vi.fn(),
-    removeMotor: vi.fn(),
+    removeMotor,
     removeMotors: vi.fn(),
     bindAxis: vi.fn(),
     addMotorsFromScannedAxes,
@@ -59,13 +63,16 @@ vi.mock("@/app/pages/console/hooks/use-object-deletion", () => ({
     impact: null,
     open: false,
     lastError: null,
-    requestDelete: vi.fn(),
+    requestDelete,
     cancelDelete: vi.fn(),
     confirmDelete: vi.fn(),
   }),
 }));
 vi.mock("./property-panel", () => ({ PropertySection: () => null }));
-vi.mock("./delete-impact-dialog", () => ({ DeleteImpactDialog: () => null }));
+vi.mock("./delete-impact-dialog", () => ({
+  DeleteImpactDialog: ({ open, blockedReason }: { open: boolean; blockedReason?: string }) =>
+    open ? <button disabled={Boolean(blockedReason)}>确认删除</button> : null,
+}));
 vi.mock("./config-wizard/dialogs/motor-add-dialog", () => ({ MotorAddDialog: () => null }));
 vi.mock("./config-wizard/dialogs/plc-add-dialog", () => ({ PlcAddDialog: () => null }));
 vi.mock("./config-wizard/dialogs/plc-scan-dialog", () => ({ PlcScanDialog: () => null }));
@@ -104,6 +111,11 @@ const renderPanel = () =>
     <SelectionProvider>
       <ProjectStructurePanel />
     </SelectionProvider>,
+    { wrapper: ({ children }) => (
+      <CoupledSetupLockContext.Provider value={coupledSetupLock(coupled, store.motors)}>
+        {children}
+      </CoupledSetupLockContext.Provider>
+    ) },
   );
 
 // 右键菜单打开时 Radix 会把其余内容藏起来（aria-hidden），按选择器找
@@ -125,6 +137,9 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  coupled = new Set();
+  removeMotor.mockReset();
+  requestDelete.mockReset();
   readOnly = false;
   mountObjects.mockReset();
   scanMasters = null;
@@ -141,6 +156,54 @@ beforeEach(() => {
 });
 
 afterEach(cleanup);
+
+describe("工程结构 · 耦合只读", () => {
+  it("允许选择和展开，禁止删除已耦合物体、其电机及包含它的主控，同主控其他电机可编辑", () => {
+    coupled.add(50);
+    renderPanel();
+    fireEvent.click(toggleButton("co:1:50"));
+    fireEvent.click(row("co:1:50"));
+    expect(row("co:1:50").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(row("co:1:50"), { key: "Delete" });
+    expect(requestDelete).not.toHaveBeenCalled();
+    fireEvent.click(row("10"));
+    expect(row("10").draggable).toBe(false);
+    fireEvent.keyDown(row("10"), { key: "Backspace" });
+    fireEvent.keyDown(row("1"), { key: "Delete" });
+    expect(screen.queryByText("确认删除")).toBeNull();
+    fireEvent.click(row("11"), { ctrlKey: true });
+    expect(row("11").draggable).toBe(false);
+    fireEvent.keyDown(row("11"), { key: "Delete" });
+    expect(screen.queryByText("确认删除")).toBeNull();
+    fireEvent.click(row("11"));
+    expect(row("11").draggable).toBe(true);
+    fireEvent.keyDown(row("11"), { key: "Delete" });
+    expect(removeMotor).toHaveBeenCalledWith(11);
+  });
+
+  it("已耦合电机右键不能解绑和删除", () => {
+    coupled.add(50);
+    renderPanel();
+    fireEvent.click(toggleButton("co:1:50"));
+    fireEvent.contextMenu(row("10"));
+    for (const name of ["解绑吊点", "删除"]) {
+      expect(screen.getByRole("menuitem", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+  });
+
+  it("确认删除时重新检查耦合状态，解耦后恢复", () => {
+    const view = renderPanel();
+    fireEvent.keyDown(row("1"), { key: "Delete" });
+    const confirm = () => screen.getByRole<HTMLButtonElement>("button", { name: "确认删除" });
+    expect(confirm().disabled).toBe(false);
+    coupled.add(50);
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    expect(confirm().disabled).toBe(true);
+    coupled.clear();
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    expect(confirm().disabled).toBe(false);
+  });
+});
 
 describe("工程结构 · 松手挂载", () => {
   const originalHitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
@@ -223,6 +286,14 @@ describe("工程结构 · 松手挂载", () => {
     expect(mountObjects).not.toHaveBeenCalled();
   });
 
+  it("拖动中物体被耦合，松手时不改挂载", () => {
+    const view = start();
+    coupled.add(40);
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    fireEvent.pointerUp(document, point(130));
+    expect(mountObjects).not.toHaveBeenCalled();
+  });
+
   it("副窗口里只有起拖手指松开才提供落点", () => {
     const frame = document.createElement("iframe");
     document.body.appendChild(frame);
@@ -260,7 +331,7 @@ describe("工程结构 · 拖动电机绑定", () => {
     fireEvent.pointerMove(document, onCanvas);
   };
 
-  it.each(["drop", "cancel", "lock", "outside"])("从电机行立即拖动保留多选，松手或中断：%s", (end) => {
+  it.each(["drop", "cancel", "lock", "coupled", "outside"])("从电机行立即拖动保留多选，松手或中断：%s", (end) => {
     const view = renderPanel();
     fireEvent.click(toggleButton("co:1:50"));
     fireEvent.click(row("11"));
@@ -273,8 +344,9 @@ describe("工程结构 · 拖动电机绑定", () => {
     const unregister = registerMotorHoistDropTarget(canvas, drop);
     try {
       start();
-      if (end === "lock") {
-        readOnly = true;
+      if (end === "lock" || end === "coupled") {
+        if (end === "lock") readOnly = true;
+        else coupled.add(50);
         view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
       }
       if (end === "cancel") fireEvent.pointerCancel(document, onCanvas);

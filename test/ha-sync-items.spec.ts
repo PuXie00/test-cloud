@@ -60,6 +60,43 @@ describe('sync items', () => {
     expect([...items.keys()].every((key) => key.startsWith('setup:'))).toBe(true)
   })
 
+  it('按 groupId 增删改安全组，共用模型的另一组保留本机未同步的修改', () => {
+    const scope = { motion: false, rules: false, meta: false, models: false }
+    const first = { groupId: 1, name: '左侧', enable: 1, modelList: [6, 7] }
+    const second = { groupId: 2, name: '右侧', enable: 0, modelList: [7] }
+    const third = { ...first, groupId: 3, name: '中间' }
+    const added = { ...second, groupId: 4, name: '前方' }
+    const edited = { ...first, enable: 0, modelList: [6] }
+    const local = { ...second, name: '右侧吊杆' }
+    const groups = (...safetyGroup: typeof first[]) => ({ setup: { safetyGroup } })
+    const change = diffSyncItems(
+      extractSyncItems(groups(first, second, third), scope),
+      extractSyncItems(groups(edited, second, added), scope),
+    )
+    expect(change).toEqual({
+      put: { 'setup:safetyGroup:1': edited, 'setup:safetyGroup:4': added },
+      del: ['setup:safetyGroup:3'],
+    })
+    expect(changeTouchesSetup(change)).toBe(true)
+    expect(applySyncChange(groups(first, local, third), change).setup.safetyGroup).toEqual([edited, local, added])
+    expect(describeSyncKey('setup:safetyGroup:1', edited)).toBe('安全组「左侧」')
+    expect(describeSyncKey('setup:safetyGroup:3')).toBe('安全组 3')
+  })
+
+  it('整份替换按对方安全组顺序，旧工程缺少该字段时视作空列表', () => {
+    const base = doc()
+    const a = { groupId: 12, name: '一组', enable: 1, modelList: [6] }
+    const b = { groupId: 3, name: '二组', enable: 1, modelList: [7] }
+    const mine = { ...base, setup: { ...base.setup, safetyGroup: [a, b] } }
+    const theirs = { ...base, setup: { ...base.setup, safetyGroup: [b, a] } }
+    const scope = DEFAULT_HA_SYNC_SCOPE
+    const items = extractSyncItems(theirs, scope)
+    expect(replaceSyncScope(mine, items, scope).setup.safetyGroup).toEqual([b, a])
+    expect(replaceSyncScope(base, items, scope).setup).toMatchObject({ safetyGroup: [b, a] })
+    expect(replaceSyncScope(mine, extractSyncItems(base, scope), scope).setup.safetyGroup).toEqual([])
+    expect(replaceSyncScope(base, extractSyncItems(base, scope), scope).setup).not.toHaveProperty('safetyGroup')
+  })
+
   it('finds what changed, including deletes, and ignores unchanged items', () => {
     const before = doc()
     const after = {

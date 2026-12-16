@@ -178,8 +178,7 @@
         {"id": "yTargetPosition", "label": "Y目标位置", "dataType": "uint32", "byteLength": 4, "unit": "deg", "DefaultValue": 0, "scale": 0.01, "min": 0, "max": 4294967295, "values": []},
         {"id": "yVelocity", "label": "Y速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s", "DefaultValue": 0, "scale": 0.1, "min": 0, "max": 65535, "values": []},
         {"id": "yAcceleration", "label": "Y加速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []},
-        {"id": "yDeceleration", "label": "Y减速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []},
-        {"id": "moveDirection", "label": "move方向(无极旋转)", "dataType": "enum", "byteLength": 1, "unit": "", "DefaultValue": 0, "scale": 1, "values": [[0, "自动"], [1, "正向"], [2, "反向"]]}
+        {"id": "yDeceleration", "label": "Y减速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []}
       ],
       "response": [
         {"id": "deviceID"},
@@ -211,8 +210,7 @@
         {"id": "yTargetPosition", "label": "Y目标位置", "dataType": "uint32", "byteLength": 4, "unit": "deg", "DefaultValue": 0, "scale": 0.01, "min": 0, "max": 4294967295, "values": []},
         {"id": "yVelocity", "label": "Y速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s", "DefaultValue": 0, "scale": 0.1, "min": 0, "max": 65535, "values": []},
         {"id": "yAcceleration", "label": "Y加速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []},
-        {"id": "yDeceleration", "label": "Y减速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []},
-        {"id": "moveDirection", "label": "move方向(无极旋转)", "dataType": "enum", "byteLength": 1, "unit": "", "DefaultValue": 0, "scale": 1, "values": [[0, "自动"], [1, "正向"], [2, "反向"]]}
+        {"id": "yDeceleration", "label": "Y减速度", "dataType": "uint16", "byteLength": 2, "unit": "deg/s2", "DefaultValue": 0, "scale": 1, "min": 0, "max": 65535, "values": []}
       ],
       "response": [
         {"id": "deviceID"},

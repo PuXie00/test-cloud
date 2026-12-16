@@ -20,6 +20,7 @@ type DeleteImpactDialogProps = {
   onOpenChange: (open: boolean) => void;
   /** Return `false` to keep the dialog open (blocks AlertDialogAction auto-close). */
   onConfirm: () => boolean | void;
+  blockedReason?: string | null;
   error?: string | null;
 };
 
@@ -29,6 +30,7 @@ export const DeleteImpactDialog = ({
   open,
   onOpenChange,
   onConfirm,
+  blockedReason,
   error = null,
 }: DeleteImpactDialogProps) => {
   if (!impact && !objectImpact) return null;
@@ -51,6 +53,7 @@ export const DeleteImpactDialog = ({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent
         data-guide="console-deletion-dialog"
+        data-panel-pending-command="Delete"
         className="bg-card"
       >
         <AlertDialogHeader>
@@ -74,9 +77,9 @@ export const DeleteImpactDialog = ({
                   ))}
                 </ul>
               ) : null}
-              {error ? (
+              {blockedReason || error ? (
                 <p role="alert" className="text-destructive">
-                  {error}
+                  {blockedReason ?? error}
                 </p>
               ) : null}
             </div>
@@ -86,6 +89,7 @@ export const DeleteImpactDialog = ({
           <AlertDialogCancel>取消</AlertDialogCancel>
           <AlertDialogAction
             data-guide="console-deletion-confirm"
+            disabled={Boolean(blockedReason)}
             onClick={handleConfirmClick}
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >

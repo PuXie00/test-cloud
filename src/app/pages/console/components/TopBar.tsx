@@ -1,8 +1,10 @@
 import { CircleAlert, HardDrive, Loader2, Menu, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useNavigate } from "react-router";
 import { ConsolePanelControls } from "@/app/panel/console-panel-controls";
+import { panel } from "@/app/panel/panel-events";
+import { useAuth } from "@/app/auth/use-auth";
 import { usePermissions } from "@/app/auth/permissions";
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { AppMenuPanel } from "@/app/components/ics/app-menu-panel";
@@ -39,6 +41,8 @@ import { useHaWholePlcBlock } from "@/app/hot-standby/use-ha-whole-plc-block";
 import { useConsoleLogin } from "./login-overlay/console-login-context";
 import { PermissionsDialog } from "./permissions/permissions-dialog";
 import { SystemSettingsDialog } from "./system-settings/system-settings-dialog";
+import { DEFAULT_SETTINGS_NAV } from "./system-settings/system-settings-constants";
+import type { SettingsNavId } from "./system-settings/system-settings-types";
 import { useAlignmentChecklist } from "./drive-debug/alignment-checklist/alignment-checklist-provider";
 import { AlignmentChecklistDialog } from "./drive-debug/alignment-checklist/alignment-checklist-dialog";
 import { SystemStatusPopover } from "./system-status/system-status-popover";
@@ -60,7 +64,7 @@ export const TopBar = ({
 }: TopBarProps) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsNav, setSettingsNav] = useState<SettingsNavId | null>(null);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
   // 主备热备：下载是整台 PLC 的操作，备机上不能做，提示到主机上下载
@@ -74,7 +78,8 @@ export const TopBar = ({
   const [confirmDirection, setConfirmDirection] = useState<"enter" | "exit">("enter");
   const { can, canAny, isAdmin } = usePermissions();
   const { views } = useConsoleDisplays();
-  const { openSwitchUser, logoutInPlace } = useConsoleLogin();
+  const { isAuthenticated } = useAuth();
+  const { openSwitchUser, logoutInPlace, switchUserOpen } = useConsoleLogin();
   const navigate = useNavigate();
   const { mode, isLocked, enterShow, exitShow, lock } = useConsoleMode();
   const { allConfirmed: alignmentConfirmed, openDialog: openAlignmentDialog, dialogOpen: alignmentDialogOpen } =
@@ -109,13 +114,20 @@ export const TopBar = ({
   const projectName = currentProject?.name ?? "未选择工程";
   const projectLabel = isDirty && currentProject ? `${projectName}*` : projectName;
   const isShow = mode === "show";
+  const hardwareEnabled = useSyncExternalStore(panel.subscribeStatus, panel.hasConfiguredHardware);
+  const calibrationAvailable = hardwareEnabled && isAuthenticated && !isLocked && !switchUserOpen;
+  const sectionAvailable = settingsNav === "calibration" ? calibrationAvailable : !isShow;
+  const settingsSection = sectionAvailable ? settingsNav : null;
+  useEffect(() => {
+    if (settingsNav !== null && settingsSection === null) setSettingsNav(null);
+  }, [settingsNav, settingsSection]);
   const { activeNav } = useConsoleNav();
-  const { canUndoEdit, canRedoEdit, handleUndoEdit, handleRedoEdit } = useActionBuilder();
+  const { canUndoEdit, canRedoEdit, handleUndoEdit, handleRedoEdit, channelTransitionDraft } = useActionBuilder();
   // 动作编辑页的撤销 / 重做走编辑器自己的记录，不碰搭建的工程历史
   const isActionEditor = activeNav === "sequences" && !isShow;
   // 撤销 / 重做跟着页面的编辑权限：动作页看动作编辑，其他页面的记录只有工程配置和规则
   const undoPermitted = isActionEditor
-    ? can("action.edit")
+    ? can(channelTransitionDraft ? "program.edit" : "action.edit")
     : canAny("build.edit", "build.rules") && motionLocks.setup === null;
   const undoEnabled = undoPermitted && (isActionEditor ? canUndoEdit : !isShow && canUndo);
   const redoEnabled = undoPermitted && (isActionEditor ? canRedoEdit : !isShow && canRedo);
@@ -398,9 +410,10 @@ export const TopBar = ({
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
             <SystemStatusPopover />
-            <ConsolePanelControls onStop={onStop} onShow={isShow ? requestExitShow : requestEnterShow}
-              canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject && !isSaving}
-              onUndo={handleUndo} onRedo={handleRedo} onSave={() => void handleSaveProject()} />
+            {hardwareEnabled && <ConsolePanelControls onStop={onStop} onShow={isShow ? requestExitShow : requestEnterShow}
+              calibrationOpen={settingsSection === "calibration"} onOpenCalibration={() => setSettingsNav("calibration")}
+              canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject} saving={isSaving}
+              onUndo={handleUndo} onRedo={handleRedo} onSave={() => void handleSaveProject()} />}
             {systemStatus.kind === "projectMismatch" && can("build.plc") ? (
               <button
                 data-guide="console-download-configuration"
@@ -444,7 +457,7 @@ export const TopBar = ({
         onAssetManage={() => setAssetOpen(true)}
         onPermissionsConfig={() => setPermissionsOpen(true)}
         onCollabManage={() => setCollabOpen(true)}
-        onSystemSettings={() => setSettingsOpen(true)}
+        onSystemSettings={() => setSettingsNav(DEFAULT_SETTINGS_NAV)}
         onLockScreen={lock}
         onSwitchUser={openSwitchUser}
         hiddenItems={hiddenMenuItems}
@@ -463,7 +476,8 @@ export const TopBar = ({
         onCloseProject={() => void handleCloseProject()}
         onDownload={() => void handleDownloadPlcProject()}
       />
-      <SystemSettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SystemSettingsDialog section={settingsSection} onSectionChange={setSettingsNav}
+        calibrationAvailable={calibrationAvailable} showMode={isShow} />
       <PermissionsDialog open={permissionsOpen} onOpenChange={setPermissionsOpen} />
       <HotStandbyDialog open={collabOpen} onOpenChange={setCollabOpen} />
       <OperationLogDialog open={operationLogOpen} onOpenChange={setOperationLogOpen} />

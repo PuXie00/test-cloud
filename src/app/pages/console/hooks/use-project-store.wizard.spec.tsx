@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   installMemoryProjectAPI,
   uninstallMemoryProjectAPI,
@@ -34,6 +34,7 @@ describe("向导用到的工程操作", () => {
       configureModelParamModel: ok,
       deleteModelPlc: ok,
       syncMotorPlc: ok,
+      configureAxisParamMotor: ok,
     } as unknown as Window["csocketApi"];
   });
 
@@ -108,6 +109,50 @@ describe("向导用到的工程操作", () => {
     expect(result.current.store.motors.filter((motor) => motor.controlledObjectId != null).length).toBe(
       allBound - plan!.assignments.length,
     );
+  });
+
+  it("切换模型时保留吊点绑定，批量切到轨道车时清零，撤销可恢复", async () => {
+    const result = await openProject();
+    const { plcId, productModel } = result.current.store.motors[0]!;
+    let motorId: number;
+    await act(async () => {
+      result.current.store.addObjectFromShape("cube", {}, { controlType: "multiPointSwing" });
+      motorId = result.current.store.addMotor({ plcId, productModel, busNo: 1 })[0]!.id;
+    });
+    const object = result.current.store.objects.at(-1)!;
+    const axisKey = object.axes[3]!.key;
+    const motor = () => result.current.store.motors.find((item) => item.id === motorId)!;
+    await act(async () => {
+      expect(result.current.store.bindAxis(object.id, axisKey, motorId)).toBe(true);
+    });
+    const syncMotors = vi.spyOn(window.csocketApi, "syncMotorPlc");
+    const changeModel = vi.spyOn(window.csocketApi, "modifyModelType");
+    await act(async () => {
+      expect(result.current.store.changeObjectControlType([object.id], "continuousRotation").ok).toBe(true);
+    });
+    expect(result.current.store.findObject(object.id)?.axes).toEqual(object.axes);
+    expect(motor()).toMatchObject({ controlledObjectId: object.id, axisKey, axisType: 1 });
+    expect(syncMotors).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ deviceId: motorId!, deviceType: 1 }),
+    ]));
+    expect(changeModel).toHaveBeenCalledWith([
+      expect.objectContaining({
+        deviceId: object.id,
+        paramCount: expect.objectContaining({ axisIdList: [0, 0, 0, motorId!] }),
+      }),
+    ]);
+
+    await act(async () => {
+      result.current.store.updateObjectsBatch([{ id: object.id, patch: { controlType: "railCar" } }]);
+    });
+    expect(result.current.store.findObject(object.id)?.axes).toEqual([]);
+    expect(motor()).toMatchObject({ controlledObjectId: null, axisKey: null });
+    await act(async () => {
+      expect(result.current.store.bindAxis(object.id, axisKey, motorId)).toBe(false);
+      result.current.project.undoProjectConfiguration();
+    });
+    expect(result.current.store.findObject(object.id)?.axes).toEqual(object.axes);
+    expect(motor()).toMatchObject({ controlledObjectId: object.id, axisKey });
   });
 
   it("没有可分配的电机时不产生撤销记录", async () => {

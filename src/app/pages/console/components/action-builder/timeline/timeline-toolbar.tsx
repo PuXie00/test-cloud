@@ -53,7 +53,10 @@ import { pxPerSecondFromZoomSlider, ZOOM_SLIDER_STEPS, zoomSliderValue } from ".
 import { formatProjectHistoryShortcutHint } from "@/app/project/project-history-shortcuts";
 
 type TimelineToolbarProps = {
+  /** 通道只编排相邻区间，序列本身不可修改。 */
+  channelTitle?: string;
   onOpenMotionReport?: () => void;
+  motionReportWarning?: boolean;
   canExportVideo?: boolean;
   onExportVideo?: () => void;
   /** 没有编辑权限：不显示删除、保存，开关只读 */
@@ -93,6 +96,7 @@ type TimelineToolbarProps = {
   onSnapToggle?: () => void;
   /** 在游标处给选中的物体加位姿（K） */
   onAddPose?: () => void;
+  panelRecord?: "ready" | "active";
   /** 「标记」菜单：添加标记（M），点列表里的标记跳过去 */
   markers?: readonly TimelineMarker[];
   onAddMarker?: () => void;
@@ -141,7 +145,9 @@ const viewMenuItemClass = "[@media(pointer:coarse)]:py-2.5";
 const keepMenuOpen = (event: Event) => event.preventDefault();
 
 export const TimelineToolbar = ({
+  channelTitle,
   onOpenMotionReport,
+  motionReportWarning,
   canExportVideo = false,
   onExportVideo,
   trajectoryMode,
@@ -175,6 +181,7 @@ export const TimelineToolbar = ({
   markers = [],
   onAddMarker,
   onAddPose,
+  panelRecord,
   onJumpToMarker,
   viewMode,
   onViewModeChange,
@@ -198,8 +205,16 @@ export const TimelineToolbar = ({
 
   return (
     <div className="flex h-9 shrink-0 items-center gap-0.5 bg-muted px-2">
+    {channelTitle && (
+      <>
+        <span className="mr-2 min-w-0 truncate text-body-sm font-semibold" title={channelTitle}>{channelTitle}</span>
+        <ToolbarIcon icon={Undo2} label="撤销" disabled={!onUndo || !canUndo} onClick={onUndo} />
+        <ToolbarIcon icon={Redo2} label="重做" disabled={!onRedo || !canRedo} onClick={onRedo} />
+      </>
+    )}
 
-    {onOpenMotionReport && <button type="button" className={menuButtonClass + " shrink-0"} onClick={onOpenMotionReport}>
+    {onOpenMotionReport && <button type="button" data-panel-command="Check" data-panel-state={motionReportWarning ? "warning" : undefined}
+      className={menuButtonClass + " shrink-0"} onClick={onOpenMotionReport}>
       整体校验
     </button>}
 
@@ -352,6 +367,8 @@ export const TimelineToolbar = ({
       <button
         type="button"
         aria-label="加位姿"
+        data-panel-command={panelRecord ? "Record" : undefined}
+        data-panel-state={panelRecord === "active" ? "active" : undefined}
         title="在游标处给选中的物体加位姿（K）"
         onClick={onAddPose}
         className={menuButtonClass}
@@ -403,8 +420,8 @@ export const TimelineToolbar = ({
         {onPrevKeyframe ? (
           <ToolbarIcon
             icon={SkipBack}
-            label="上一个关键帧"
-            title="上一个关键帧（Alt+←）"
+            label={channelTitle ? "上一个过渡" : "上一个关键帧"}
+            title={channelTitle ? "上一个过渡（Alt+←）" : "上一个关键帧（Alt+←）"}
             onClick={onPrevKeyframe}
             disabled={!canPrevKeyframe}
           />
@@ -412,6 +429,7 @@ export const TimelineToolbar = ({
         <ToolbarIcon
           icon={PlayIcon}
           label={playLabel}
+            title={channelTitle ? "预览所选过渡" : undefined}
           onClick={onPlayToggle}
           disabled={!canPlay && !isPlaying}
           className="text-primary hover:text-primary"
@@ -419,8 +437,8 @@ export const TimelineToolbar = ({
         {onNextKeyframe ? (
           <ToolbarIcon
             icon={SkipForward}
-            label="下一个关键帧"
-            title="下一个关键帧（Alt+→）"
+            label={channelTitle ? "下一个过渡" : "下一个关键帧"}
+            title={channelTitle ? "下一个过渡（Alt+→）" : "下一个关键帧（Alt+→）"}
             onClick={onNextKeyframe}
             disabled={!canNextKeyframe}
           />
@@ -468,7 +486,7 @@ export const TimelineToolbar = ({
     ) : null}
 
     <div className="ml-auto flex items-center gap-1">
-      {readOnly ? (
+      {channelTitle ? null : readOnly ? (
         <span className="px-2 text-body-sm text-muted-foreground">只读</span>
       ) : (
         <>
@@ -476,6 +494,7 @@ export const TimelineToolbar = ({
           <button
             type="button"
             onClick={onSave}
+            aria-label="保存"
             disabled={!canSave}
             title={canSave ? "有未保存的修改：保存到节目列表（不是保存工程）" : "没有未保存的修改"}
             className={cn(
@@ -487,7 +506,7 @@ export const TimelineToolbar = ({
             )}
           >
             <Save className="h-3.5 w-3.5" aria-hidden />
-            保存
+            {/* 保存 */}
           </button>
         </>
       )}

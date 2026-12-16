@@ -35,7 +35,7 @@ import {
   type LicenseActivateItem,
 } from '../../../shared/csocket/license'
 import type { CppSocketClient } from './client'
-import { motionAccessError } from '../panel/motion-access'
+import { motionAccessError, rendererStopGeneration } from '../panel/motion-access'
 import type { PanelStatus } from '../../../shared/panel/types'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
@@ -207,6 +207,8 @@ export class CsocketApiService {
   private panelStatus: () => PanelStatus['state'] = () =>
     process.env.IS_HARDWARE === 'true' ? 'offline' : 'disabled'
   private motionFence = () => ({ blocked: false, generation: 0 })
+  private stopGeneration = () => 0
+  private interruptPanelJog?: (ids?: number[]) => void
 
 
   constructor(
@@ -238,9 +240,12 @@ export class CsocketApiService {
     this.haHooks = hooks
   }
 
-  setPanelStatusSource(getState: () => PanelStatus['state'], getFence?: () => { blocked: boolean; generation: number }): void {
+  setPanelStatusSource(getState: () => PanelStatus['state'], getFence?: () => { blocked: boolean; generation: number },
+    getStopGeneration?: () => number, interruptPanelJog?: (ids?: number[]) => void): void {
     this.panelStatus = getState
     if (getFence) this.motionFence = getFence
+    if (getStopGeneration) this.stopGeneration = getStopGeneration
+    this.interruptPanelJog = interruptPanelJog
   }
 
   setStatusSink(sink: CsocketStatusSink): void {
@@ -292,8 +297,7 @@ export class CsocketApiService {
       const msg = envelope.result
       const optCmd = envelope.OptCmd
       if (!optCmd) return
-      if (optCmd === 'HA|info' || optCmd === 'HA|recv') {
-        console.log('HA|info or HA|recv', JSON.stringify(msg));
+      if (optCmd === 'HA|info' || optCmd === 'HA|recv' || optCmd === 'HA|haRecv') {
         this.haHooks?.push(optCmd, msg)
         return
       }
@@ -343,6 +347,7 @@ export class CsocketApiService {
       }
       if (optCmd === 'Info|act') {
         // 主备热备：另一台准备、启动的动作不当成本机的（C++ 推不推都不影响）
+        // console.log('Info|act', JSON.stringify(msg));
         let report: CppAckResult | undefined | null = msg
         try {
           report = this.haHooks?.filterActionReport ? this.haHooks.filterActionReport(msg) : msg
@@ -373,6 +378,7 @@ export class CsocketApiService {
     })
 
     this.client.onStatus((status) => {
+      if (status.state !== 'connected') this.interruptPanelJog?.()
       this.axisDetailBase.setConnected(status.state === 'connected')
       this.statusSink?.connection(status.state)
       this.haHooks?.connection(status.state)
@@ -427,7 +433,16 @@ export class CsocketApiService {
     params: unknown[],
     opts?: CsocketSendOpts,
   ): Promise<SendData> {
-    const denied = motionAccessError(this.panelStatus(), this.license.snapshot(), id, params, opts?.paramHeard, this.motionFence().blocked)
+    // 主控或屏幕主动停止后，仍按住的实体键不能继续发调速指令。
+    if (id === 'Opera|stop' || id === 'Opera|eStop') {
+      const ids = params.map(item => (item as { deviceId?: number })?.deviceId)
+        .filter((value): value is number => typeof value === 'number')
+      this.interruptPanelJog?.(ids.length ? ids : undefined)
+    }
+    const fence = this.motionFence()
+    const observed = rendererStopGeneration.getStore()
+    const stale = observed !== undefined && observed !== this.stopGeneration()
+    const denied = motionAccessError(this.panelStatus(), this.license.snapshot(), id, params, opts?.paramHeard, fence.blocked, stale)
     if (denied) return Promise.resolve({ success: false, code: 'MOTION_NOT_AUTHORIZED', message: denied })
     // 主备热备：备机的配置带「不写 PLC」标志；备机不能做的（整台 PLC、没核对完时的设备操作）直接拦下
     const gate = this.haGate(id, params)
@@ -643,7 +658,7 @@ export class CsocketApiService {
         const saved = await this.actionDataSavePlc(isTMaped, opts)
         if (!actionDataSaved(saved)) return [saved]
         if (generation !== this.motionFence().generation) {
-          return [saved, { success: false, code: 'MOTION_NOT_AUTHORIZED', message: '准备期间收到实体总停止' }]
+          return [saved, { success: false, code: 'MOTION_NOT_AUTHORIZED', message: '准备已中断，请重新准备' }]
         }
         const prepareItems = isTMaped.map(toReadyPrepareItem)
         const prepared = await this.sendBuilt(
@@ -994,15 +1009,17 @@ export class CsocketApiService {
     deviceId: number //电机id
     rangeProtectEnable: number //范围保护
     direction: number//方向
-
+    velocity?: number
+    acceleration?: number
+    deceleration?: number
    }[], opts?: CsocketSendOpts) {
     const mapped = items.map((item) => ({
       deviceId: item.deviceId,
       rangeProtectEnable: item.rangeProtectEnable,
       direction: item.direction,
-      velocity: 0,
-      acceleration: 0,
-      deceleration: 0,
+      velocity: item.velocity ?? 0,
+      acceleration: item.acceleration ?? 0,
+      deceleration: item.deceleration ?? 0,
     }))
     return this.sendBuilt('Opera|jog', '0x0006', mapped, opts)
   }
@@ -1024,7 +1041,6 @@ export class CsocketApiService {
       velocity: 0,
       acceleration: 0,
       deceleration: 0,
-      moveDirection: 0,// 移动方向 0为自动 1为正向 2为反向
     }))
     return this.sendBuilt('Opera|moveAbs', '0x0007', mapped, opts)
   }
@@ -1166,7 +1182,6 @@ export class CsocketApiService {
       yVelocity: number,//虚轴3速度
       yAcceleration: number,//虚轴3加速度
       yDeceleration: number,//虚轴3减速度
-      moveDirection: number,//移动方向 0为自动 1为正向 2为反向
     }[],
     opts?: CsocketSendOpts,
   ) {
@@ -1412,6 +1427,27 @@ export class CsocketApiService {
   ) {
     return this.sendBuilt('Config|disconnectMotionConfig', '0x104C', items, opts)
   }
+
+  // 写入安全组
+  writeSafetyGroupPlc(items?: {
+    groupId: number,
+    enable: number,
+    modelList: number[],// 模型设备id
+  }[], opts?: CsocketSendOpts) {
+    const mapped = items?.map((item) => ({
+      groupId: item.groupId,
+      enable: item.enable,
+      modelCount: item.modelList.length,
+      modelList: item.modelList.map((modelId) => ({
+        modelId: modelId,
+      })),
+    }))
+    return this.sendBuilt('Config|writeSafetyGroup', '0x1041', mapped ?? [], opts)
+  }
+  // // 读取安全组
+  // readSafetyGroupPlc(items?: unknown[], opts?: CsocketSendOpts) {
+  //   return this.sendBuilt('Config|readSafetyGroup', '0x1054', items ?? [], opts)
+  // }
 
   /*
   * PLC 读取 / 状态查询

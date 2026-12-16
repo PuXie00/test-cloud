@@ -5,7 +5,6 @@ import {
 } from "@/app/components/ui/context-menu";
 import { cn } from "@/app/components/ui/utils";
 import { TreeRow } from "./tree-row";
-import { TouchListScrollGutter } from "../touch-list-scroll-gutter";
 import { flattenVisibleNodes } from "./tree-utils";
 import type { DndRowProps } from "./tree-view-dnd";
 import { TreeDndShell } from "./tree-view-dnd";
@@ -183,25 +182,22 @@ export const TreeView = <T,>({
       role="tree"
       aria-label={ariaLabel}
       data-guide={dataGuide}
-      className={cn("flex py-1", className)}
+      className={cn("flex min-w-0 shrink-0 flex-col py-1", className)}
     >
-      <div className="flex min-w-0 flex-1 flex-col">
-        <TreeDndShell
-          dndIdPrefix={dndIdPrefix}
-          dndContext={dndContext}
-          draggable={draggable}
-          droppable={droppable}
-          canDrop={canDrop}
-          onDrop={onDrop}
-          dropHighlight={dropHighlight}
-          renderIcon={renderIcon}
-          renderLabel={renderLabel}
-          rowHeight={rowHeight}
-          rows={rows}
-          renderRow={renderRow}
-        />
-      </div>
-      {draggable && <TouchListScrollGutter onTap={onClearSelection} />}
+      <TreeDndShell
+        dndIdPrefix={dndIdPrefix}
+        dndContext={dndContext}
+        draggable={draggable}
+        droppable={droppable}
+        canDrop={canDrop}
+        onDrop={onDrop}
+        dropHighlight={dropHighlight}
+        renderIcon={renderIcon}
+        renderLabel={renderLabel}
+        rowHeight={rowHeight}
+        rows={rows}
+        renderRow={renderRow}
+      />
     </div>
   );
 };

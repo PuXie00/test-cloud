@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { toast } from "sonner";
 import { usePlcRuntime } from "./plc-runtime-provider";
 import { useExecCardActions } from "./use-exec-cards";
 import { useExecutorSlotActions } from "./use-executor-slots";
@@ -15,9 +16,12 @@ export const useAllStop = (): AllStop => {
   return useCallback((alreadySent?: Promise<boolean>) => {
     const end = beginAllStop();
     emergencyStopAll();
-    const confirmation = typeof alreadySent?.then === "function" ? alreadySent : allStopAll();
-    void confirmation.catch(() => false).then((stopped) => {
-      if (!stopped) return;
+    const result = typeof alreadySent?.then === "function" ? alreadySent : allStopAll();
+    void result.catch(() => false).then((stopped) => {
+      if (!stopped) {
+        toast.error("总停止失败");
+        return;
+      }
       clearAll();
       resetAllSlots();
     }).finally(end);

@@ -188,7 +188,6 @@ describe("buildMoveTargetItem", () => {
       yVelocity: 0,
       yAcceleration: 0,
       yDeceleration: 0,
-      moveDirection: 0,
     });
     expect(item).not.toHaveProperty("hPositionSign");
     expect(item).not.toHaveProperty("pPositionSign");

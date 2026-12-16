@@ -1,8 +1,8 @@
 import { axesForControlTypeChange } from "@/app/pages/console/components/right-sidebar/config-wizard/axis-utils";
 import {
   CONTROL_TYPE_RULES,
-  controlTypeHasNoDriveAxes,
   controlTypeHasMultiPointSwingParams,
+  controlTypeHasNoDriveAxes,
   defaultMotionParamsForControlType,
   maxDriveAxesForControlType,
   resolveSwingYawModelParams,
@@ -70,6 +70,9 @@ export const applyMultiPointAxesConfiguration = (
   const object = state.objects.find((item) => item.id === objectId);
   if (!object) {
     return rejectMultiPointAxesConfiguration(state, "???????");
+  }
+  if (controlTypeHasNoDriveAxes(object.controlType)) {
+    return rejectMultiPointAxesConfiguration(state, "该控制类型的吊点数固定为 0");
   }
 
   const footprint = createShapeFootprint(object);
@@ -317,15 +320,14 @@ export const changeObjectControlType = (
 
   const motionParams = defaultMotionParamsForControlType(resolved);
   const requiredAxisType = requiredAxisTypeForControlType(resolved);
-  // h 类型变了（升降 ↔ 旋转，单位不同）重置为默认值；p / y 沿用原参数
-  const hKindChanged =
-    motionKindForAxisId(CONTROL_TYPE_RULES[object.controlType].motionAxes, "h") !==
-    motionKindForAxisId(CONTROL_TYPE_RULES[resolved].motionAxes, "h");
+  const previousMotionAxes = CONTROL_TYPE_RULES[object.controlType].motionAxes;
+  const nextMotionAxes = CONTROL_TYPE_RULES[resolved].motionAxes;
+  // 运动含义变化时使用新轴的默认参数，例如从偏转切换到摆动 Y。
   const keptAxisIds = MOTION_AXIS_IDS.filter(
     (id) =>
       motionParams[id] !== undefined &&
       object.motionParams?.[id] !== undefined &&
-      !(id === "h" && hKindChanged),
+      motionKindForAxisId(previousMotionAxes, id) === motionKindForAxisId(nextMotionAxes, id),
   );
   // 沿用的参数收进新类型的行程范围
   for (const id of keptAxisIds) {
@@ -337,8 +339,7 @@ export const changeObjectControlType = (
   const mergedAxes = axesForControlTypeChange(object, resolved);
   const maxDriveAxes = maxDriveAxesForControlType(resolved);
   const nextAxes = maxDriveAxes !== undefined ? mergedAxes.slice(0, maxDriveAxes) : mergedAxes;
-  const keepMountLayout = controlTypeHasMultiPointSwingParams(resolved) &&
-    nextAxes.length === object.axes.length && nextAxes.every((axis, i) => axis.key === object.axes[i]?.key);
+  const keepMountLayout = controlTypeHasMultiPointSwingParams(resolved) && nextAxes.length === object.axes.length;
   const nextKeys = new Set(nextAxes.map((axis) => axis.key));
 
   return {

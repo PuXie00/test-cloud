@@ -11,7 +11,7 @@ import type { ControlTypeCode } from "./control-type-code";
 import type { MotionSpeedControl } from "./motion-speed";
 import type { MultiLevelConfig } from "./multi-level-hoist";
 import type { SavedView } from "./saved-view";
-import { isProgramChannelIndex, isProgramEntryId, type ProgramEntryPlacement } from "./program-channels";
+import { isProgramChannelIndex, isProgramEntryId, type ChannelTransitionConfig, type ProgramEntryPlacement } from "./program-channels";
 
 export type { SavedView } from "./saved-view";
 export type { ControlTypeCode } from "./control-type-code";
@@ -199,12 +199,21 @@ export type SceneConfig = {
   groups?: SceneGroupConfig[];
 };
 
+export type SafetyGroupConfig = {
+  groupId: number;
+  name: string;
+  enable: 0 | 1;
+  /** 受控物体的设备 ID。空列表只用于下发删除，不保存在工程中。 */
+  modelList: number[];
+};
+
 export type ProjectSetup = {
   plcs: PlcConfig[];
   motors: MotorConfig[];
   controlledObjects: ControlledObjectConfig[];
   alignment: Record<string, AlignmentRecord>;
   scene?: SceneConfig;
+  safetyGroup?: SafetyGroupConfig[];
   /** 手动点动参数（工程级按虚轴）；不属于受控物体配置 */
   manualJog?: ManualJogSettings;
 };
@@ -273,6 +282,7 @@ export type ProgramChapterConfig = {
   note?: string;
   /** 通道备注，数组下标 0–11 对应 F1–F12。 */
   channelNotes?: string[];
+  channelTransitions?: ChannelTransitionConfig[];
   items: ProgramItemRef[];
 };
 

@@ -14,6 +14,7 @@ import type {
 } from "@/app/project/project-document-types";
 import { hydrateSetupFromDocument } from "@/app/project/setup-hydrate";
 import { persistSetupFromWizard } from "@/app/project/setup-persist";
+import { removeSafetyGroupMembers, type SafetyGroupRemovalImpact } from "@/app/project/safety-group-members";
 import { countBoundMotorsNeedingAxisTypeChange } from "./binding-utils";
 import { changeObjectControlType as changeObjectControlTypeInState } from "./setup-operations";
 
@@ -25,6 +26,7 @@ export type ControlTypeChangeImpact = {
   axisTypeChangeMotors: number;
   affectedSequenceTracks: number;
   affectedBlocks: number;
+  safetyGroups?: SafetyGroupRemovalImpact;
 };
 
 export const EMPTY_CONTROL_TYPE_CHANGE_IMPACT: ControlTypeChangeImpact = Object.freeze({
@@ -138,7 +140,11 @@ export const analyzeControlTypeChangeImpact = (
     affectedBlocks += rewritten.rewrittenBlocks;
   }
 
+  const safetyGroups = controlType === "staticProp"
+    ? removeSafetyGroupMembers(document.setup.safetyGroup, targetIdSet)?.impact
+    : undefined;
   const changed =
+    safetyGroups !== undefined ||
     removedDriveAxes > 0 ||
     unboundMotors > 0 ||
     axisTypeChangeMotors > 0 ||
@@ -152,6 +158,7 @@ export const analyzeControlTypeChangeImpact = (
     axisTypeChangeMotors,
     affectedSequenceTracks,
     affectedBlocks,
+    safetyGroups,
   };
 };
 
@@ -263,7 +270,11 @@ export const applyControlTypeChange = (
     return rewritten.sequence;
   });
 
-  const setup = persistSetupFromWizard(next, document.setup);
+  const setup = persistSetupFromWizard(next, document.setup, hydrated);
+  if (controlType === "staticProp") {
+    const result = removeSafetyGroupMembers(setup.safetyGroup, new Set(targetIds));
+    if (result) setup.safetyGroup = result.groups;
+  }
   const motion = sequencesChanged
     ? {
         ...document.motion,

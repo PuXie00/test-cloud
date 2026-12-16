@@ -1,10 +1,18 @@
 import path from 'node:path'
 import { hostname } from 'node:os'
-import { ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { parsePanelSensitivity } from '../../../shared/panel/sensitivity'
 import { PANEL_CHANNELS, type PanelLamp, type PanelStopScope } from '../../../shared/panel/types'
+import { readPanelSetting, savePanelSetting } from './settings'
 import { PanelSupervisor } from './supervisor'
 import { PanelStop } from './stop'
-import { onCurrentProjectChange } from '../project/service'
+import { PanelJog } from './jog'
+import type { PanelJogRequest } from '../../../shared/panel/jog'
+import { getCurrentProjectName, onCurrentProjectChange } from '../project/service'
+import { getCsocketApiService } from '../cSocket'
+import { mayMaintainPanelFirmware } from '../auth'
+import { parseMasterStatusAck } from '../../../shared/csocket/plc-master-status'
+import { axisMotionDownloadBlock, type AxisInfo } from '../../../shared/csocket/axis-info'
 import type { CppAckResult } from '../../../shared/csocket/types'
 
 function lampsValid(payload: unknown): payload is PanelLamp[] {
@@ -16,12 +24,19 @@ function lampsValid(payload: unknown): payload is PanelLamp[] {
 
 let service: PanelSupervisor | undefined
 let stop: PanelStop | undefined
+let jog: PanelJog | undefined
 let trustedStopSender: ((event: IpcMainInvokeEvent) => boolean) | undefined
 
-export const panelMotionFence = () => stop?.fence ?? { blocked: false, generation: 0 }
+export const panelMotionFence = () => {
+  const fence = stop?.fence ?? { blocked: false, generation: 0 }
+  return { blocked: fence.blocked || !!service?.firmwareMotionBlocked, generation: fence.generation + (service?.firmwareGeneration ?? 0) }
+}
 
-export function observePanelFallbackStop(event: IpcMainInvokeEvent, items: unknown, send: () => Promise<CppAckResult>) {
-  return stop && trustedStopSender?.(event) ? stop.observeFallback(items, send) : send()
+export const panelStopGeneration = () => stop?.fence.generation ?? 0
+export const interruptPanelJog = (ids?: number[]) => jog?.interrupt(ids)
+
+export function observePanelStop(event: IpcMainInvokeEvent, items: unknown, send: () => Promise<CppAckResult>) {
+  return stop && trustedStopSender?.(event) ? stop.fromScreen(items, send) : send()
 }
 
 export function registerPanelHandlers(
@@ -45,22 +60,33 @@ export function registerPanelHandlers(
   const trustedSender = (event: IpcMainInvokeEvent | IpcMainEvent) =>
     event.sender === trustedContents() && event.senderFrame === event.sender.mainFrame
   trustedStopSender = trustedSender
+  const publish = (channel: string, payload: unknown) => {
+    try {
+      trustedContents()?.send(channel, payload)
+    } catch {
+      // 窗口重载期间继续下发实体总停，新窗口通过 getStatus 领取结果。
+    }
+  }
 
   const consoleId = process.env.YZ_PANEL_CONSOLE_ID?.trim() || hostname()
   const entry = path.join(process.env.APP_ROOT, 'dist-electron', 'main', 'hardware-service.js')
   const enabled = process.env.IS_HARDWARE === 'true'
+  const userData = enabled ? app.getPath('userData') : undefined
+  const motion = new PanelJog(getCsocketApiService, message => publish(PANEL_CHANNELS.jogFault, message))
+  jog = motion
+  const allowed = () => enabled && manager.status.state === 'online' && manager.status.keyLocked === false &&
+    !stopControl.diagnostic && !panelMotionFence().blocked && !!trustedContents() &&
+    !!stopControl.scope.project && stopControl.scope.project === getCurrentProjectName()
   const stopControl = new PanelStop(() => {
+    motion.reset()
     broadcastStatus(manager.status)
   })
   function broadcastStatus(status: typeof manager.status) {
+    if (status.state !== 'online' || status.keyLocked !== false) motion.reset()
     const { blocked, generation } = stopControl.fence
-    trustedContents()?.send(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
+    publish(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
   }
   stop = stopControl
-  if (enabled) onCurrentProjectChange(info => {
-    stopControl.changeProject(info)
-    trustedContents()?.send(PANEL_CHANNELS.stopScope, stopControl.scope)
-  })
   const manager: PanelSupervisor = new PanelSupervisor(enabled, consoleId,
     session => utilityProcess.fork(entry, [], {
       serviceName: 'YZ Hardware Panel',
@@ -69,14 +95,33 @@ export function registerPanelHandlers(
     broadcastStatus,
     input => {
       if (manager.status.state !== 'online' || stopControl.diagnostic) {
-        trustedContents()?.send(PANEL_CHANNELS.input, { ...input, diagnosticOnly: true })
+        publish(PANEL_CHANNELS.input, { ...input, diagnosticOnly: true })
         return
       }
+      if (input.control === 'StopAll' && input.type === 'keydown') motion.reset()
       const request = input.control === 'StopAll' && input.type === 'keydown'
         ? stopControl.request() : undefined
-      trustedContents()?.send(PANEL_CHANNELS.input, request ? { ...input, stopRequest: request } : input)
+      publish(PANEL_CHANNELS.input, request ? { ...input, stopRequest: request } : input)
+    },
+    frame => {
+      if (allowed()) motion.frame(frame)
+      else motion.reset()
+      publish(PANEL_CHANNELS.motion, frame)
     },
   )
+  if (enabled) onCurrentProjectChange(info => {
+    motion.reset()
+    stopControl.changeProject(info)
+    publish(PANEL_CHANNELS.stopScope, stopControl.scope)
+  })
+  ipcMain.handle(PANEL_CHANNELS.jog, (event, request: PanelJogRequest) => {
+    if (!enabled || !trustedSender(event)) return false
+    if (request?.type !== 'stop' && !allowed()) {
+      motion.reset()
+      return false
+    }
+    return motion.request(request, stopControl.fence.generation)
+  })
   ipcMain.handle(PANEL_CHANNELS.getStatus, event => {
     if (!trustedSender(event)) throw new Error('仅限控台主窗口')
     const status = manager.status
@@ -97,8 +142,64 @@ export function registerPanelHandlers(
     trustedSender(event) && typeof id === 'string' ? stopControl.result(id) : false)
   ipcMain.on(PANEL_CHANNELS.diagnostic, (event, active: unknown) => {
     const accepted = trustedSender(event) && typeof active === 'boolean'
-    if (accepted) stopControl.diagnostic = active as boolean
+    if (accepted) {
+      motion.reset()
+      stopControl.diagnostic = active as boolean
+      manager.setDiagnostic(active as boolean)
+    }
     event.returnValue = accepted
+  })
+  const maintenanceBlock = (): string | undefined => {
+    if (stopControl.fence.blocked) return '正在总停止'
+    const project = getCurrentProjectName()
+    const ids = project ? stopControl.knownTargets : []
+    if (!ids || (project && stopControl.scope.project !== project)) return '等待当前工程的主控清单'
+    const api = getCsocketApiService()
+    const masters = parseMasterStatusAck(api.getMasterStatusSnapshot()) ?? []
+    const active = masters.some(plc => plc.masterStatus >= 0 && plc.masterStatus !== 2)
+    const missing = ids.length > 0 && (api.getStatus().state !== 'connected' ||
+      ids.some(id => !masters.some(plc => plc.deviceId === id && plc.masterStatus === 2)))
+    if (active || missing) return '请先暂停工程所有主控并停止运行任务'
+    const axes = api.getAxisInfoSnapshot().data
+    if (Array.isArray(axes) && axisMotionDownloadBlock(axes as AxisInfo[])) return '等待运动轴停止'
+  }
+  ipcMain.handle(PANEL_CHANNELS.getDiagnostics, event =>
+    trustedSender(event) && stopControl.diagnostic ? manager.diagnostics(maintenanceBlock()) : null)
+  function registerSetting<T extends object>(config: {
+    file: string
+    get: string
+    set: string
+    parse: (value: unknown) => T | null
+    current: () => T
+    apply: (value: T) => void
+  }) {
+    const file = userData && path.join(userData, config.file)
+    const saved = file && readPanelSetting(file, config.parse)
+    if (saved) config.apply(saved)
+    ipcMain.handle(config.get, event => {
+      if (!enabled || !trustedSender(event)) throw new Error('仅限硬件控台主窗口')
+      return config.current()
+    })
+    ipcMain.handle(config.set, (event, value: unknown) => {
+      if (!file || !trustedSender(event) || !stopControl.diagnostic) return false
+      const next = config.parse(value)
+      if (!next || !savePanelSetting(file, next)) return false
+      config.apply(next)
+      return true
+    })
+  }
+  registerSetting({
+    file: 'panel-sensitivity.json', get: PANEL_CHANNELS.getSensitivity, set: PANEL_CHANNELS.setSensitivity,
+    parse: parsePanelSensitivity, current: () => manager.sensitivity, apply: value => manager.setSensitivity(value),
+  })
+  ipcMain.handle(PANEL_CHANNELS.firmwareUpgrade, async (event, session: unknown) => {
+    if (!trustedSender(event) || typeof session !== 'number' || !stopControl.diagnostic) return false
+    const scope = stopControl.scope
+    const diagnostic = manager.diagnosticGeneration
+    if (!(await mayMaintainPanelFirmware())) return false
+    if (!trustedSender(event) || scope !== stopControl.scope || diagnostic !== manager.diagnosticGeneration ||
+        !stopControl.diagnostic || maintenanceBlock()) return false
+    return manager.startFirmwareUpgrade(session)
   })
   service = manager
   manager.start()
@@ -107,8 +208,13 @@ export function registerPanelHandlers(
 
 /** 主窗口刷新或渲染进程退出后灯光先清空，下一次加载后按新上下文重建。 */
 export function resetPanelRenderer(): void {
+  jog?.reset()
   stop?.resetRenderer()
+  service?.setDiagnostic(false)
   if (service) service.setLights(service.status.session, [])
 }
 
-export function shutdownPanel(): void { service?.stop() }
+export function shutdownPanel(): void {
+  jog?.reset()
+  service?.stop()
+}

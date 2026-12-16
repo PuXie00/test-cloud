@@ -31,7 +31,7 @@ vi.mock("../../hooks/use-project-store", () => ({
   }),
 }));
 
-const renderMenu = (canArray = true) =>
+const renderMenu = (canArray = true, selectionLockReason: string | null = null) =>
   render(
     <DropdownMenu open>
       <DropdownMenuTrigger />
@@ -44,7 +44,8 @@ const renderMenu = (canArray = true) =>
         canCopy
         canPaste
         canDelete
-        contextObjectId={null}
+        selectionLockReason={selectionLockReason}
+        contextObjectId={selection[0] ?? null}
       />
     </DropdownMenu>,
   );
@@ -75,6 +76,15 @@ afterEach(() => {
 });
 
 describe("右键菜单的对齐与均布", () => {
+  it("混选已耦合物体时禁用修改选区的命令，保留复制", () => {
+    selection = ["1", "2", "3"];
+    renderMenu(true, "物体已耦合");
+    for (const name of ["删除", "设置变换中心", "对齐", "均布", "挂载到", "解除挂载"]) {
+      expect(screen.getByRole("menuitem", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+    expect(screen.getByRole("menuitem", { name: "复制" }).getAttribute("aria-disabled")).not.toBe("true");
+  });
+
   it("有编辑权限且选中模型时可打开阵列生成", () => {
     selection = ["1"];
     renderMenu();

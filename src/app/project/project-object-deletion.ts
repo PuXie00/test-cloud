@@ -7,6 +7,8 @@ import {
 } from "./action-sequence/resolve-sequence";
 import { refContentAsSequence } from "./action-sequence/sequence-ref";
 import { remountPose } from "./object-mount";
+import { reconcileChannelTransitions } from "./program-channels";
+import { removeSafetyGroupMembers, type SafetyGroupRemovalImpact } from "./safety-group-members";
 import type {
   ActionSequenceConfig,
   ControlledObjectConfig,
@@ -28,6 +30,7 @@ export type ObjectDeletionImpact = {
   alignmentCount: number;
   sceneGroupCount: number;
   sceneGroupMemberCount: number;
+  safetyGroups?: SafetyGroupRemovalImpact;
   sequenceCount: number;
   trackCount: number;
   blockCount: number;
@@ -39,6 +42,10 @@ const objectKeyMatchesDeletedId = (key: string, deletedIds: Set<number>): boolea
   const numericKey = Number(key);
   return Number.isInteger(numericKey) && deletedIds.has(numericKey);
 };
+
+const hasDeletedTransitionDefaults = (sequence: ActionSequenceConfig, deletedIds: Set<number>) =>
+  sequence.transitionDefaultsByObject !== undefined &&
+  Object.keys(sequence.transitionDefaultsByObject).some((key) => objectKeyMatchesDeletedId(key, deletedIds));
 
 const resolveDeletedIds = (
   document: ProjectDocument,
@@ -100,7 +107,7 @@ export const analyzeObjectDeletion = (
   for (const sequence of document.motion.actionSequences) {
     const referenced = sequenceObjectIds(sequence);
     const removed = [...referenced].filter((objectId) => deletedIds.has(objectId));
-    if (removed.length === 0) continue;
+    if (removed.length === 0 && !hasDeletedTransitionDefaults(sequence, deletedIds)) continue;
     sequenceCount += 1;
     trackCount += removed.length;
     blockCount += sequence.blocks.filter((block) =>
@@ -121,6 +128,7 @@ export const analyzeObjectDeletion = (
     alignmentCount,
     sceneGroupCount,
     sceneGroupMemberCount,
+    safetyGroups: removeSafetyGroupMembers(document.setup.safetyGroup, deletedIds)?.impact,
     sequenceCount,
     trackCount,
     blockCount,
@@ -243,20 +251,27 @@ const stripSequenceObjects = (
   return reconcileStrippedSequence({ ...sequence, blocks });
 };
 
-const stripDroppedSequenceProgramRefs = (
+const stripDeletedProgramReferences = (
   programs: ProgramConfig[],
   droppedSequenceIds: Set<number>,
+  deletedIds: Set<number>,
 ): ProgramConfig[] => {
-  if (droppedSequenceIds.size === 0) return programs;
   let changed = false;
   const nextPrograms = programs.map((program) => {
     let programChanged = false;
     const chapters = program.chapters.map((chapter) => {
-      if (!chapter.items.some((item) => droppedSequenceIds.has(item.refId))) return chapter;
-      const items = chapter.items.filter((item) => !droppedSequenceIds.has(item.refId));
+      const items = droppedSequenceIds.size
+        ? chapter.items.filter((item) => !droppedSequenceIds.has(item.refId))
+        : chapter.items;
+      const next = reconcileChannelTransitions(
+        items.length === chapter.items.length ? chapter : { ...chapter, items },
+        items,
+        deletedIds,
+      );
+      if (next === chapter) return chapter;
       programChanged = true;
       changed = true;
-      return { ...chapter, items };
+      return next;
     });
     return programChanged ? { ...program, chapters } : program;
   });
@@ -305,7 +320,8 @@ const applySetupDeletion = (
     }
   }
 
-  if (!objectsChanged && !motorsChanged && !alignmentChanged && !sceneChanged) {
+  const safetyGroups = removeSafetyGroupMembers(setup.safetyGroup, deletedIds);
+  if (!objectsChanged && !motorsChanged && !alignmentChanged && !sceneChanged && !safetyGroups) {
     return setup;
   }
 
@@ -315,6 +331,7 @@ const applySetupDeletion = (
     motors: motorsChanged ? motors : setup.motors,
     alignment: alignmentChanged ? alignment : setup.alignment,
     ...(sceneChanged ? { scene } : {}),
+    ...(safetyGroups ? { safetyGroup: safetyGroups.groups } : {}),
   };
 };
 
@@ -331,19 +348,26 @@ export const applyObjectDeletion = (
   const droppedSequenceIds = new Set<number>();
   const actionSequences: ActionSequenceConfig[] = [];
   for (const sequence of document.motion.actionSequences) {
-    const next = stripSequenceObjects(sequence, deletedIds);
+    let next = stripSequenceObjects(sequence, deletedIds);
     if (sequenceIsEmpty(next) && next !== sequence) {
       droppedSequenceIds.add(sequence.id);
       sequencesChanged = true;
       continue;
     }
+    if (hasDeletedTransitionDefaults(next, deletedIds)) {
+      const { transitionDefaultsByObject, ...rest } = next;
+      const remaining = { ...transitionDefaultsByObject };
+      for (const id of deletedIds) delete remaining[id];
+      next = Object.keys(remaining).length ? { ...rest, transitionDefaultsByObject: remaining } : rest;
+    }
     if (next !== sequence) sequencesChanged = true;
     actionSequences.push(next);
   }
 
-  const programs = stripDroppedSequenceProgramRefs(
+  const programs = stripDeletedProgramReferences(
     document.motion.programs,
     droppedSequenceIds,
+    deletedIds,
   );
   const programsChanged = programs !== document.motion.programs;
 

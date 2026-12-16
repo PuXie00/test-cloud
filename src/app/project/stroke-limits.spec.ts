@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MOTION_DEFAULTS } from "./configuration-rules";
+import { defaultMotionParamsForControlType, MOTION_DEFAULTS } from "./configuration-rules";
 import { clampStroke, STROKE_LIMITS, strokeLimitsFor } from "./stroke-limits";
 
 describe("stroke limits by object type", () => {
@@ -11,14 +11,11 @@ describe("stroke limits by object type", () => {
     expect(STROKE_LIMITS.singlePointMove.h?.minStroke.min).toBe(0);
     expect(STROKE_LIMITS.singlePointRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
     expect(STROKE_LIMITS.continuousRotation.h).toEqual(STROKE_LIMITS.multiPointSwing.y);
-    expect(STROKE_LIMITS.multiPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
     expect(STROKE_LIMITS.multiPointSwing.y).toEqual({
       minStroke: { min: 0, max: 0 },
       maxStroke: { min: 360, max: 4294967040 },
       maxStrokeMultiple: 360,
     });
-    expect(STROKE_LIMITS.dualTiltFourPointSwing.p?.minStroke).toEqual({ min: -89.9, max: 0 });
-    expect(STROKE_LIMITS.dualTiltFourPointSwing.y?.minStroke).toEqual({ min: -89.9, max: 0 });
     expect(STROKE_LIMITS.railCar).toEqual({});
     expect(STROKE_LIMITS.staticProp).toEqual({});
   });
@@ -28,14 +25,32 @@ describe("stroke limits by object type", () => {
       minStroke: { min: 0, max: 0 },
       maxStroke: { min: 0, max: 200000 },
     });
-    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "y")).toEqual({
-      minStroke: { min: 0, max: 0 },
-      maxStroke: { min: 360, max: 4294967040 },
-      maxStrokeMultiple: 360,
+    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "p")).toEqual({
+      minStroke: { min: -90, max: 0 },
+      maxStroke: { min: 0, max: 90 },
     });
+    expect(strokeLimitsFor(["dualTiltFourPointSwing", "multiPointSwing"], "y")).toBeUndefined();
     expect(strokeLimitsFor(["singlePointRotation", "continuousRotation"], "h"))
       .toEqual(STROKE_LIMITS.singlePointRotation.h);
     expect(strokeLimitsFor(["railCar"], "h")).toBeUndefined();
+  });
+
+  it.each([
+    ["multiPointSwing", "p"],
+    ["dualTiltFourPointSwing", "p"],
+    ["dualTiltFourPointSwing", "y"],
+  ] as const)("%s %s defaults to ±20° and allows up to ±90°", (controlType, axis) => {
+    const defaults = defaultMotionParamsForControlType(controlType)[axis]!;
+    const limits = STROKE_LIMITS[controlType][axis];
+    expect(limits).toEqual({
+      minStroke: { min: -90, max: 0 },
+      maxStroke: { min: 0, max: 90 },
+    });
+    expect(defaults).toMatchObject({ minAngle: -20, maxAngle: 20 });
+    expect(clampStroke(defaults, limits)).toBe(defaults);
+    const atLimits = { ...defaults, minAngle: -90, maxAngle: 90 };
+    expect(clampStroke(atLimits, limits)).toBe(atLimits);
+    expect(clampStroke({ ...defaults, minAngle: -100, maxAngle: 360 }, limits)).toEqual(atLimits);
   });
 
   it.each([

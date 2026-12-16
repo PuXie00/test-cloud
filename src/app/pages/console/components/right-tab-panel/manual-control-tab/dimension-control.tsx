@@ -9,11 +9,11 @@ import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { goEntriesForObjectIds, pendingGoEntries } from "../../../hooks/go-ready";
 import { useGoReady } from "../../../hooks/go-ready-provider";
 import { useProjectStore } from "../../../hooks/use-project-store";
-import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
+import { AXIS_MODE_TABS, virtualAxisLabel, virtualAxisStep, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
 import { formatQuantity } from "../../action-builder/motion-profile/quantity-format";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { VirtualAxisRow } from "../../action-builder/virtual-axis-row";
-import { RelativeAxisRow } from "./relative-axis-row";
+import { RelativeAxisRow } from "../../relative-axis-row";
 import {
   axisInputRange,
   axisUnit,
@@ -43,7 +43,6 @@ type DimensionControlProps = {
 
 /** 绝对模式下尚未提交的轴位置。 */
 type AxisDrafts = Partial<Record<VirtualAxisId, number>>;
-const RELATIVE_STEPS = [0.1, 0.5, 1, 5] as const;
 
 const targetSignature = (target: VirtualAxisValues | undefined): string =>
   target ? `${target.v1 ?? ""},${target.v2 ?? ""},${target.v3 ?? ""}` : "-";
@@ -68,7 +67,6 @@ export const DimensionControl = ({
 
   const [mode, setMode] = useState<AxisEditMode>("abs");
   const [drafts, setDrafts] = useState<AxisDrafts>({});
-  const [step, setStep] = useState<(typeof RELATIVE_STEPS)[number]>(1);
 
   const selectedIds =
     objectIds ??
@@ -79,7 +77,6 @@ export const DimensionControl = ({
   });
   const participants = buildDimensionParticipants(snapshots, objects);
   const axes = unionAxes(participants);
-  const stepUnits = [...new Set(participants.flatMap(item => Object.values(item.unitByAxis)))].join(" / ");
   const armedTargetsByObjectId = Object.fromEntries(
     state.entries.map((entry) => [entry.objectId, entry.target]),
   );
@@ -159,21 +156,6 @@ export const DimensionControl = ({
                 className="h-7 w-44 border-b-0 bg-transparent"
               />
             </div>
-            {mode === "rel" && axes.length > 0 && (
-              <div className="flex items-center gap-2" role="group" aria-label="微调步长">
-                <span className="shrink-0 text-body-sm">微调步长</span>
-                <div className="grid min-w-0 flex-1 grid-cols-4 gap-1">
-                  {RELATIVE_STEPS.map((preset) => (
-                    <button key={preset} type="button" disabled={disabled} aria-pressed={step === preset}
-                      onClick={() => setStep(preset)}
-                      className="h-7 rounded-sm bg-input-background font-mono text-mono-sm hover:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-40">
-                      {preset}
-                    </button>
-                  ))}
-                </div>
-                {stepUnits && <span className="shrink-0 text-body-sm text-muted-foreground">{stepUnits}</span>}
-              </div>
-            )}
             {axes.map((axis) => {
               const range = axisInputRange(participants, axis);
               const shared = sharedAxisValue(participants, axis, armedTargetsByObjectId);
@@ -191,7 +173,7 @@ export const DimensionControl = ({
                       key={`${selectedObjectIds.join(",")}:${display}`}
                       label={label}
                       unit={unit}
-                      step={step}
+                      step={virtualAxisStep(axis)}
                       disabled={disabled}
                       onCommit={(next) => handleCommit(axis, next)}
                     />

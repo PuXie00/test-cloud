@@ -1,4 +1,6 @@
 import type { PanelApi, PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
+import { PANEL_LAMP_CONTROLS, PANEL_LAMP_INDICES } from '@shared/panel/mapping'
+import { panelLampColor } from './panel-lights'
 
 type Details = Record<PanelInput['type'], PanelInput> & {
   connectionchange: PanelStatus
@@ -8,17 +10,19 @@ type Details = Record<PanelInput['type'], PanelInput> & {
 }
 type Listener<K extends keyof Details> = (event: CustomEvent<Details[K]>) => void
 const disabled: PanelStatus = { state: 'disabled', consoleId: '', session: 0 }
+const backlights = new Map(PANEL_LAMP_CONTROLS.map(control => [control, { control, rgb: panelLampColor('unavailable') }]))
 
 export class PanelEvents {
   private readonly target = new EventTarget()
   private status = disabled
+  private statusConfirmed = false
   private api?: PanelApi
   private readonly held = new Map<string, PanelInput>()
   private readonly lamps = new Map<string, PanelLamp>()
   private diagnostic = false
   private keyLocked = false
   private selectInputFocused = false
-  private testedLamp: number | null = null
+  private readonly testLamps = new Map<number, PanelLamp>()
   private pendingLights = false
 
   constructor(private readonly getApi: () => PanelApi | undefined) {}
@@ -49,6 +53,8 @@ export class PanelEvents {
   }
 
   readonly getStatus = () => this.status
+  /** UI 入口等主进程确认 IS_HARDWARE；启动时的临时离线状态仅供业务保护。 */
+  readonly hasConfiguredHardware = () => this.statusConfirmed && this.isHardwareEnabled()
   readonly subscribeStatus = (notify: () => void) => {
     this.addEventListener('connectionchange', notify)
     return () => this.removeEventListener('connectionchange', notify)
@@ -65,6 +71,7 @@ export class PanelEvents {
   }
   isHardwareEnabled() { return this.status.state !== 'disabled' }
   isKeyLocked() { return this.keyLocked }
+  isDiagnostic() { return this.diagnostic }
 
   private emit<K extends keyof Details>(type: K, detail: Details[K]) {
     this.target.dispatchEvent(new CustomEvent(type, { detail }))
@@ -86,11 +93,12 @@ export class PanelEvents {
     const reset = next.state !== this.status.state || next.session !== this.status.session ||
       next.consoleId !== this.status.consoleId
     this.status = next
+    this.statusConfirmed = true
     if (next.state === 'online') this.updateLock(next.keyLocked ?? true)
     if (reset) {
       this.releaseHeld()
       this.lamps.clear()
-      this.testedLamp = null
+      this.testLamps.clear()
     }
     this.emit('connectionchange', next)
     if (reset && next.state === 'online') this.flush()
@@ -126,13 +134,15 @@ export class PanelEvents {
     this.emit(input.type, input)
   }
 
-  /** 每个生产者只更新自己的灯位；桥接层始终收到完整画面。 */
+  /** 每个业务只更新自己的命名灯位。清除覆盖时回到底光，校准另走原始灯号。 */
   setLights(lamps: readonly PanelLamp[]) {
     if (this.status.state !== 'online') return
     let changed = false
     for (const lamp of lamps) {
+      const base = backlights.get(lamp.control)
+      if (!base) continue
       const prev = this.lamps.get(lamp.control)
-      if (lamp.rgb.every(value => value === 0)) {
+      if (lamp.rgb.every(value => value === 0) || lamp.rgb.every((value, i) => value === base.rgb[i])) {
         changed = this.lamps.delete(lamp.control) || changed
       } else if (!prev || prev.rgb.some((value, i) => value !== lamp.rgb[i])) {
         this.lamps.set(lamp.control, lamp)
@@ -153,22 +163,33 @@ export class PanelEvents {
     this.releaseHeld()
     this.diagnostic = active
     this.api?.setDiagnostic(active)
-    this.testedLamp = null
+    this.testLamps.clear()
     this.emit('contextchange', { keyLocked: this.keyLocked, diagnostic: active })
     this.flush()
   }
 
-  testLamp(index: number | null) {
-    if (!this.diagnostic || (index !== null && (!Number.isInteger(index) || index < 0 || index >= 116))) return
-    this.testedLamp = index
+  testLamp(index: number | null, rgb: PanelLamp['rgb'] = [80, 80, 80]) {
+    if (!this.diagnostic || (index !== null && !PANEL_LAMP_INDICES.includes(index))) return
+    if (index === null) this.testLamps.clear()
+    else if (rgb.every(value => value === 0)) this.testLamps.delete(index)
+    else this.testLamps.set(index, { control: 'Light.' + index, rgb })
+    this.flush()
+  }
+
+  testAllLamps(rgb: PanelLamp['rgb']) {
+    if (!this.diagnostic) return
+    this.testLamps.clear()
+    for (const index of PANEL_LAMP_INDICES) {
+      this.testLamps.set(index, { control: 'Light.' + index, rgb })
+    }
     this.flush()
   }
 
   private flush() {
     if (this.status.state !== 'online') return
-    if (!this.diagnostic) { this.api?.setLights([...this.lamps.values()]); return }
-    const number = this.testedLamp
-    this.api?.setLights(number === null ? [] : [{ control: 'Light.' + number, rgb: [80, 80, 80] }])
+    this.api?.setLights(this.diagnostic
+      ? [...this.testLamps.values()]
+      : PANEL_LAMP_CONTROLS.map(control => this.lamps.get(control) ?? backlights.get(control)!))
   }
 }
 

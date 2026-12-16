@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 
 import type {
 
@@ -19,10 +20,12 @@ import type {
 } from "@/app/project/action-sequence/types";
 
 import type { SequenceSelection } from "../sequence-selection";
+import { applyPoseAxisWrite, type PoseAxisWrite } from "../sequence-ops";
 
 import {
 
   SequencePropertiesPanel,
+  ChannelTransitionProperties,
 
   type SequencePropertiesPanelProps,
 
@@ -81,6 +84,8 @@ const { builderState } = vi.hoisted(() => ({
         | undefined,
 
       handleApplyPoseAxisWrite: vi.fn(),
+      getTransitionDefaults: vi.fn(),
+      handleTransitionDefaultsChange: vi.fn(),
       handleSelectionChange: vi.fn(),
       handleExplodePresets: vi.fn(),
       handleRelayoutPreset: vi.fn(),
@@ -189,7 +194,7 @@ const handlers = {
 
 
 
-const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}) => {
+const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}, unit: "mm" | "m" = "mm") => {
 
   const nextSequence = overrides.sequence ?? sequence;
 
@@ -209,7 +214,7 @@ const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}) => {
 
   return render(
 
-    <DisplayLengthUnitProvider initialUnit="mm">
+    <DisplayLengthUnitProvider initialUnit={unit}>
 
       <SequencePropertiesPanel {...props} />
 
@@ -233,6 +238,19 @@ const stepUp = (ariaLabel: string) => {
 
 };
 
+const relativeControls = (axisLabel: string) =>
+  within(screen.getByRole("group", { name: `${axisLabel} 相对控制` }));
+
+const applyRelativePreset = (axisLabel: string, preset: string) =>
+  fireEvent.click(relativeControls(axisLabel).getByRole("button", { name: preset }));
+
+const expectRelativePresets = (axisLabel: string) => {
+  const row = relativeControls(axisLabel);
+  for (const increment of [0.1, 0.2, 0.5, 1, 2, 5]) {
+    expect(row.getByRole("button", { name: `+${increment}` })).not.toBeNull();
+    expect(row.getByRole("button", { name: `−${increment}` })).not.toBeNull();
+  }
+};
 
 
 afterEach(() => {
@@ -241,7 +259,9 @@ afterEach(() => {
 
   builderState.current.getTimelineObject = () => undefined;
 
-  builderState.current.handleApplyPoseAxisWrite.mockClear();
+  builderState.current.handleApplyPoseAxisWrite.mockReset();
+  builderState.current.getTransitionDefaults.mockReset();
+  builderState.current.handleTransitionDefaultsChange.mockReset();
 
   builderState.current.sequenceIssues = [];
 
@@ -254,6 +274,97 @@ afterEach(() => {
 });
 
 
+
+describe("起始位姿的默认过渡", () => {
+  const rates = {
+    defaults: { speed: 50, acceleration: 25 },
+    limits: { speed: 100, acceleration: 80 },
+  };
+  const selection = { kind: "block", blockId: "pose" } as const;
+
+  it("延后开始的首个位姿显示搭建值，按显示单位换算，改速度保留加减速度", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue(rates);
+    renderPanel({ selection }, "m");
+    expect(screen.getByText("未设置")).toBeTruthy();
+    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("0.0500m/s");
+    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("0.0250m/s²");
+    expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "模型 7 应用搭建默认值" }));
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, rates.defaults);
+    stepUp("模型 7 默认过渡速度");
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, { speed: 50.1, acceleration: 25 });
+    expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
+  });
+
+  it("已经设置且搭建上限降低时显示有效值，重置只清本模型的自定义参数", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue(rates);
+    renderPanel({ selection, sequence: {
+      ...sequence, transitionDefaultsByObject: { 7: { speed: 300, acceleration: 90 } },
+    } });
+    expect(screen.getByText("已按上限")).toBeTruthy();
+    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("100.0mm/s");
+    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("80.0mm/s²");
+    stepUp("模型 7 默认过渡速度");
+    expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "模型 7 清除自定义过渡参数" }));
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, undefined);
+  });
+
+  it("不是首帧时不显示，默认值缺失时禁止写入", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue({ ...rates, defaults: { speed: 0, acceleration: 25 } });
+    const view = renderPanel({ selection: { kind: "block", blockId: "later" } });
+    expect(screen.queryByLabelText("默认过渡")).toBeNull();
+    view.unmount();
+    renderPanel({ selection });
+    const group = screen.getByRole("group", { name: "模型 7 默认过渡" });
+    expect(within(group).getByText("运动参数不完整")).toBeTruthy();
+    expect(within(group).queryByRole("button", { name: "增加" })).toBeNull();
+    expect(within(group).getByRole("button", { name: "模型 7 应用搭建默认值" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it.each(["static", "dynamic", "ref"])("按模型分别编辑首帧源自 %s 的参数", (blockId) => {
+    const selected = blockId === "ref"
+      ? { ...sequence, id: 2, blocks: [buildSequenceRefBlock(sequence, { id: "ref", atMs: 500 })] }
+      : sequence;
+    const [a, b] = blockId === "dynamic" ? [10, 11] : [8, 9];
+    builderState.current.getTransitionDefaults.mockImplementation((_, id) => id === a || id === b ? rates : null);
+    renderPanel({
+      sequence: { ...selected, transitionDefaultsByObject: { [a]: { speed: 60, acceleration: 20 } } },
+      selection: { kind: "block", blockId },
+    });
+    expect(screen.getByText("自定义")).toBeTruthy();
+    expect(screen.getByText("未设置")).toBeTruthy();
+    expect(screen.queryByLabelText("模型 7 默认过渡速度")).toBeNull();
+    stepUp(`模型 ${a} 默认过渡加减速度`);
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(a, { speed: 60, acceleration: 20.1 });
+    stepUp(`模型 ${b} 默认过渡加减速度`);
+    expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenLastCalledWith(b, { speed: 50, acceleration: 25.1 });
+  });
+});
+
+describe("通道过渡的运动区间", () => {
+  it("只显示共同轴，首尾只读，保留时长和速度曲线", () => {
+    builderState.current.getTimelineObject = () => ({ enabledAxes: ["v1", "v2", "v3"] });
+    const pair: ActionSequenceConfig = {
+      ...sequence, blocks: [
+        { kind: "pose", id: "from", objectId: 7, atMs: 0, pose: { v1: 20 } },
+        { kind: "pose", id: "to", objectId: 7, atMs: 2000, pose: { v1: 30 } },
+      ], segments: [],
+    };
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <ChannelTransitionProperties sequence={pair} resolved={resolveActionSequence(pair)} objectId={7}
+          onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.getByLabelText("V1 起点").tagName).toBe("SPAN");
+    expect(screen.getByLabelText("V1 终点").tagName).toBe("SPAN");
+    expect(screen.queryByLabelText("看 V2 的曲线")).toBeNull();
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+    expect(screen.getByLabelText("时长")).toBeTruthy();
+    expect(screen.getByLabelText("V1 运动结果")).toBeTruthy();
+  });
+});
 
 describe("SequencePropertiesPanel states", () => {
 
@@ -353,22 +464,34 @@ describe("SequencePropertiesPanel edits", () => {
 
 
 
-  it("adds a relative delta onto the current pose", () => {
-
+  it("applies signed increments directly to a single pose and clamps to its axis range", () => {
+    builderState.current.getTimelineObject = () => ({ rangeByAxis: { v1: { min: 0, max: 1.25 } } });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    expectRelativePresets("虚轴1");
 
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
-
-    stepUp("虚轴1");
-
-    expect(handlers.onReplaceBlock).toHaveBeenCalledWith(
-
-      expect.objectContaining({ pose: { v1: 2, v2: 2, v3: 3 } }),
-
+    applyRelativePreset("虚轴1", "+0.5");
+    expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pose: { v1: 1.25, v2: 2, v3: 3 } }),
     );
+    applyRelativePreset("虚轴1", "−0.5");
+    expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pose: { v1: 0.5, v2: 2, v3: 3 } }),
+    );
+    expect(handlers.onReplaceBlock).toHaveBeenCalledTimes(2);
+  });
 
+  it("clears a custom single-pose increment after it is confirmed", () => {
+    renderPanel({ selection: { kind: "block", blockId: "pose" } });
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    const input = relativeControls("虚轴1").getByRole<HTMLInputElement>("spinbutton");
+    fireEvent.change(input, { target: { value: "0.5" } });
+    expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(handlers.onReplaceBlock).toHaveBeenCalledWith(
+      expect.objectContaining({ pose: { v1: 1.5, v2: 2, v3: 3 } }),
+    );
+    expect(input.valueAsNumber).toBe(0);
   });
 
 
@@ -847,25 +970,51 @@ describe("SequencePropertiesPanel multi-pose", () => {
 
 
   it("resets the relative draft to 0 after a batch write", () => {
-
     renderPanel({ sequence: withOther, selection: { kind: "multi-block", blockIds: ["pose", "other"] } });
-
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
-
-    stepUp("虚轴1");
+    const input = relativeControls("虚轴1").getByRole<HTMLInputElement>("spinbutton");
+    expect(input.valueAsNumber).toBe(0);
+    fireEvent.change(input, { target: { value: "1" } });
+    expect(builderState.current.handleApplyPoseAxisWrite).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
 
     expect(builderState.current.handleApplyPoseAxisWrite).toHaveBeenCalledWith(
-
       ["pose", "other"],
-
       { mode: "rel", axis: "v1", value: 1 },
-
     );
+    expect(input.valueAsNumber).toBe(0);
+  });
 
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("0");
+  it("applies signed increments to selected poses without setting a pass-through axis", () => {
+    let current: ActionSequenceConfig = {
+      ...withOther,
+      blocks: [
+        { id: "pose", kind: "pose", objectId: 7, atMs: 1000, pose: { v1: 1, v2: 2 } },
+        { id: "other", kind: "pose", objectId: 12, atMs: 2500, pose: { v2: 5 } },
+      ],
+      segments: [],
+    };
+    const apply = builderState.current.handleApplyPoseAxisWrite.mockImplementation(
+      (ids: string[], write: PoseAxisWrite) => {
+        const result = applyPoseAxisWrite(current, ids, write);
+        if (result.ok) current = result.sequence;
+        return result.ok;
+      },
+    );
+    renderPanel({ sequence: current, selection: { kind: "multi-block", blockIds: ["pose", "other"] } });
+    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
+    expectRelativePresets("虚轴1");
 
+    applyRelativePreset("虚轴1", "+0.5");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: 0.5 });
+    expect(current.blocks).toMatchObject([
+      { id: "pose", pose: { v1: 1.5, v2: 2 } },
+      { id: "other", pose: { v2: 5 } },
+    ]);
+    expect(current.blocks[1]).not.toHaveProperty("pose.v1");
+    applyRelativePreset("虚轴1", "−0.5");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: -0.5 });
+    expect(current.blocks[0]).toMatchObject({ pose: { v1: 1, v2: 2 } });
   });
 
   it("deletes every selected pose from the multi-pose panel", () => {

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { SEQUENCE_NAME_MAX_LENGTH, normalizeSequenceName } from "@/app/project/action-sequence/sequence-name";
 import {
@@ -182,18 +183,25 @@ export const buildPastedSequence = (
     objectMap,
     (blockId) => blockId,
   );
-  const sequence = finalizeSequenceSegments(
-    {
-      ...structuredClone(clipboard.sequence),
-      id: target.id,
-      name: nextPastedSequenceName(clipboard.sequence.name, target.existingNames),
-      blocks: remapped.clipboard.blocks,
-      segments: remapped.clipboard.segments,
-    },
-    options,
-  );
+  const { transitionDefaultsByObject, ...copy } = structuredClone(clipboard.sequence);
+  const sequence: ActionSequenceConfig = {
+    ...copy,
+    id: target.id,
+    name: nextPastedSequenceName(clipboard.sequence.name, target.existingNames),
+    blocks: remapped.clipboard.blocks,
+    segments: remapped.clipboard.segments,
+  };
+  if (transitionDefaultsByObject) {
+    const retainedIds = sequenceObjectIds(sequence);
+    for (const [sourceId, targetId] of objectMap) {
+      const defaults = transitionDefaultsByObject[sourceId];
+      if (!defaults || !retainedIds.has(targetId)) continue;
+      sequence.transitionDefaultsByObject ??= {};
+      sequence.transitionDefaultsByObject[targetId] = defaults;
+    }
+  }
   return {
-    sequence,
+    sequence: finalizeSequenceSegments(sequence, options),
     droppedBlocks: remapped.droppedBlocks,
     unmatchedObjectNames: clipboard.objects
       .filter((object) => !objectMap.has(object.id))

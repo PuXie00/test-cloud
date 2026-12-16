@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
+import { hydrateSetupFromDocument } from "@/app/project/setup-hydrate";
 import { persistSetupFromWizard, type WizardSetupState } from "@/app/project/setup-persist";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
-import type { ControlledObject } from "../components/right-sidebar/config-wizard/config-wizard-types";
+import { assertProjectDocumentStructure, readStoredProjectDocument } from "@/app/project/project-document-assert";
+import type { ControlledObject, MountLayout } from "../components/right-sidebar/config-wizard/config-wizard-types";
 import { distributeMounts } from "../components/right-sidebar/config-wizard/multi-point-axes/multi-point-axes-distribute";
 import { applyMultiPointAxesConfiguration, changeObjectControlType } from "./setup-operations";
 import { analyzeControlTypeChangeImpact, applyControlTypeChange } from "./control-type-change";
+import { buildModelParamPayload } from "./model-csocket-payload";
 
 const objectOf = (overrides: Partial<ControlledObject>): ControlledObject => ({
   id: 1,
@@ -55,26 +58,31 @@ describe("changeObjectControlType motionParams", () => {
     expect(next.motionParams).toEqual({ h, p: MOTION_DEFAULTS.swingX, y: MOTION_DEFAULTS.swingY });
   });
 
-  it("keeps p and y across swing types, including swingY to yawY", () => {
+  it.each([
+    { from: "multiPointSwing", to: "dualTiltFourPointSwing", oldKind: "yawY", newKind: "swingY", oldMax: 720 },
+    { from: "dualTiltFourPointSwing", to: "multiPointSwing", oldKind: "swingY", newKind: "yawY", oldMax: 9 },
+  ] as const)("resets y when switching from $oldKind to $newKind and keeps h and p", ({
+    from, to, oldKind, newKind, oldMax,
+  }) => {
     const motionParams = {
       h: { ...MOTION_DEFAULTS.move, maxAngle: 8000 },
       p: { ...MOTION_DEFAULTS.swingX, maxAngle: 12, defaultMaxVelocity: 4 },
-      y: { ...MOTION_DEFAULTS.swingY, maxAngle: 9, defaultMaxVelocity: 5 },
+      y: { ...MOTION_DEFAULTS[oldKind], maxAngle: oldMax, defaultMaxVelocity: 5 },
     };
+    const pOverride = { enabled: true, speed: 3 };
     const next = changed(
       objectOf({
-        controlType: "dualTiltFourPointSwing",
+        controlType: from,
         motionParams,
-        motionSpeedControl: { speedRatio: 1, overrides: { y: { enabled: true, speed: 1 } } },
+        motionSpeedControl: { speedRatio: 1, overrides: { p: pOverride, y: { enabled: true, speed: 1 } } },
       }),
-      "multiPointSwing",
+      to,
     );
-    // 多点摆虚轴3 是无极轴，沿用的范围收成 0~360
     expect(next.motionParams).toEqual({
       ...motionParams,
-      y: { ...motionParams.y, minAngle: 0, maxAngle: 360 },
+      y: MOTION_DEFAULTS[newKind],
     });
-    expect(next.motionSpeedControl?.overrides).toEqual({ y: { enabled: true, speed: 1 } });
+    expect(next.motionSpeedControl).toEqual({ speedRatio: 1, overrides: { p: pOverride } });
   });
 
   it("drops axes the new control type does not have", () => {
@@ -115,42 +123,139 @@ describe("changeObjectControlType per-type params", () => {
   });
 });
 
-describe("multi-point swing params", () => {
-  it("switches a four-hoist swing to XY without removing hoists or unbinding motors", () => {
+describe("changeObjectControlType hoists", () => {
+  const boundSwing = () => {
     const object = objectOf({
       controlType: "multiPointSwing",
+      motionParams: {
+        h: { ...MOTION_DEFAULTS.move },
+        p: { ...MOTION_DEFAULTS.swingX },
+        y: { ...MOTION_DEFAULTS.yawY, maxAngle: 720 },
+      },
       mountLayout: { kind: "line", spacings: [200, 200, 200] },
       axes: [-300, -100, 100, 300].map((x, i) => ({
-        key: String(i), custom: false, mount: { x, z: 0 },
+        key: String(i + 3), custom: i === 1, mount: { x, z: 0 },
       })),
     });
     const state = stateOf(object);
+    state.plcs = [{ id: 10, masterTypeId: "AC810_1", ip: "192.168.0.1", status: "offline" }];
     state.motors = object.axes.map((axis, i) => ({
       id: 20 + i, plcId: 10, productModel: "hoist", busNo: 0, axisType: 0,
       nodeAddress: null, selected: true, controlledObjectId: object.id, axisKey: axis.key, params: {},
     }));
     const document = createEmptyDocument({ id: "swing", name: "swing", author: "" });
     document.setup = persistSetupFromWizard(state);
-    const impact = analyzeControlTypeChangeImpact(document, [object.id], "dualTiltFourPointSwing");
-    expect(impact).toMatchObject({ changed: false, removedDriveAxes: 0, unboundMotors: 0 });
-    const next = applyControlTypeChange(document, [object.id], "dualTiltFourPointSwing");
-    expect(next.setup.controlledObjects[0]).toMatchObject({
-      driveAxes: document.setup.controlledObjects[0]!.driveAxes, mountLayout: object.mountLayout,
+    return { document, object };
+  };
+
+  it.each([
+    "dualTiltFourPointSwing", "singlePointMove", "singlePointRotation", "multiLevelHoist", "continuousRotation",
+  ] as const)("keeps all hoists and bindings when switching to %s", (type) => {
+    const { document, object } = boundSwing();
+    const rewrites = type === "continuousRotation";
+    const impact = analyzeControlTypeChangeImpact(document, [object.id], type);
+    expect(impact).toMatchObject({
+      changed: rewrites, removedDriveAxes: 0, unboundMotors: 0, axisTypeChangeMotors: rewrites ? 4 : 0,
     });
-    expect(next.setup.motors).toEqual(document.setup.motors);
+    const next = applyControlTypeChange(document, [object.id], type);
+    expect(() => assertProjectDocumentStructure(next)).not.toThrow();
+    expect(next.setup.controlledObjects[0]!.driveAxes).toEqual(document.setup.controlledObjects[0]!.driveAxes);
+    expect(next.setup.controlledObjects[0]!.mountLayout).toEqual(type === "dualTiltFourPointSwing" ? object.mountLayout : undefined);
+    expect(next.setup.motors).toEqual(
+      document.setup.motors.map((motor) => ({ ...motor, axisType: rewrites ? 1 : 0 })),
+    );
+    if (type === "dualTiltFourPointSwing") {
+      expect(next.setup.controlledObjects[0]!.motionParams?.y).toMatchObject({ minAngle: -20, maxAngle: 20 });
+      const { objects, motors } = hydrateSetupFromDocument(next.setup);
+      expect(buildModelParamPayload(objects[0]!, motors)?.paramCount).toMatchObject({
+        yMinStroke: -20,
+        yMaxStroke: 20,
+      });
+    }
   });
 
-  it("keeps nonconsecutive XY hoist keys and adds only enough for a four-hoist swing", () => {
+  it("previews and deletes a safety group only when its last device becomes a static prop", () => {
+    const { document, object } = boundSwing();
+    document.setup.safetyGroup = [{ groupId: 1, name: "舞台", enable: 1, modelList: [object.id] }];
+    const rail = applyControlTypeChange(document, [object.id], "railCar");
+    expect(rail.setup.safetyGroup).toEqual(document.setup.safetyGroup);
+    expect(analyzeControlTypeChangeImpact(rail, [object.id], "staticProp")).toMatchObject({
+      changed: true,
+      safetyGroups: { updated: [], deleted: ["舞台"] },
+    });
+    const next = applyControlTypeChange(rail, [object.id], "staticProp");
+    expect(next.setup.safetyGroup).toEqual([]);
+    expect(() => assertProjectDocumentStructure(next)).not.toThrow();
+  });
+
+  it.each(["railCar", "staticProp"] as const)("clears hoists and releases bound motors for %s", (type) => {
+    const { document, object } = boundSwing();
+    expect(analyzeControlTypeChangeImpact(document, [object.id], type)).toMatchObject({
+      changed: true, removedDriveAxes: 4, unboundMotors: 4, axisTypeChangeMotors: 0,
+    });
+    const next = applyControlTypeChange(document, [object.id], type);
+    expect(() => assertProjectDocumentStructure(next)).not.toThrow();
+    expect(next.setup.controlledObjects[0]!.driveAxes).toEqual([]);
+    expect(next.setup.motors).toEqual(
+      document.setup.motors.map((motor) => ({ ...motor, controlledObjectId: null, axisKey: null })),
+    );
+
+    const state = stateOf(changed(object, type));
+    const stale = applyMultiPointAxesConfiguration(state, object.id, {
+      axes: object.axes, safetyRadius: 1200, initialTiltDirection: 0, mountLayout: { kind: "custom" },
+      unbindAxisKeys: [], bindAxisMotors: [],
+    });
+    expect(stale.applied).toBe(false);
+    expect(stale.state).toBe(state);
+  });
+
+  it.each(["dualTiltFourPointSwing", "singlePointMove"] as const)("keeps nonconsecutive keys when expanding %s to four hoists", (type) => {
     const axes = [
       { key: "4", custom: true, mount: { x: -300, z: 0 } },
       { key: "1", custom: false, mount: { x: 300, z: 0 } },
     ];
-    const object = objectOf({ controlType: "dualTiltFourPointSwing", axes });
+    const object = objectOf({ controlType: type, axes });
     const next = changed(object, "multiPointSwing");
     expect(next.axes.slice(0, 2)).toEqual(axes);
     expect(next.axes.map(axis => axis.key)).toEqual(["4", "1", "0", "2"]);
   });
+});
 
+describe("continuous rotation hoist configuration", () => {
+  it.each([
+    { layout: { kind: "custom" }, mounts: [{ x: 75, z: -20 }] },
+    { layout: { kind: "line", spacings: [120] }, mounts: [{ x: -60, z: 0 }, { x: 60, z: 0 }] },
+    {
+      layout: { kind: "circle", radius: 50, chordLengths: [60, 80, 60, 80] },
+      mounts: [{ x: -40, z: -30 }, { x: -40, z: 30 }, { x: 40, z: 30 }, { x: 40, z: -30 }],
+    },
+  ] satisfies { layout: MountLayout; mounts: { x: number; z: number }[] }[])(
+    "saves and reopens a $layout.kind layout with its motor binding", ({ layout, mounts }) => {
+      const object = changed(objectOf({}), "continuousRotation");
+      const state = stateOf(object);
+      state.plcs = [{ id: 10, masterTypeId: "AC810_1", ip: "192.168.0.1", status: "offline" }];
+      state.motors = [{
+        id: 20, plcId: 10, productModel: "hoist", busNo: 0, axisType: 1, nodeAddress: null,
+        selected: true, controlledObjectId: null, axisKey: null, params: {},
+      }];
+      const axes = mounts.map((mount, i) => ({ key: String(i), custom: false, mount }));
+      const result = applyMultiPointAxesConfiguration(state, object.id, {
+        axes, mountLayout: layout, safetyRadius: 0, initialTiltDirection: 0,
+        unbindAxisKeys: [], bindAxisMotors: [{ axisKey: "0", motorId: 20 }],
+      });
+      expect(result.applied).toBe(true);
+      const document = createEmptyDocument({ id: "rotation", name: "rotation", author: "" });
+      document.setup = persistSetupFromWizard(result.state);
+      assertProjectDocumentStructure(document);
+      const reopened = readStoredProjectDocument(JSON.parse(JSON.stringify(document)));
+      const restored = hydrateSetupFromDocument(reopened.setup);
+      expect(restored.objects[0]).toMatchObject({ controlType: "continuousRotation", axes, mountLayout: layout });
+      expect(restored.motors[0]).toMatchObject({ controlledObjectId: object.id, axisKey: "0", axisType: 1 });
+    },
+  );
+});
+
+describe("multi-point swing params", () => {
   const dualTilt = () =>
     changed(objectOf({ shapeDimensions: { width: 3000, height: 1000, depth: 3000 }, dimensions: { w: 3000, h: 1000, d: 3000 } }), "dualTiltFourPointSwing");
 

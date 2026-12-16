@@ -1,78 +1,55 @@
-import type { PanelLamp } from "@shared/panel/types";
+import type { PanelLampState } from "@/app/panel/panel-lights";
 import { hasFreshMotionReport, isExecCardInTransition } from "../../hooks/exec-card-run-status";
-import type { FaderSlotPhase } from "../../hooks/use-executor-slots";
+import type { FaderSlotState } from "../../hooks/use-executor-slots";
 import type { ExecCard } from "../../hooks/use-exec-cards";
+import type { channelControls } from "./executors/channel-controls";
 import { FADER_MAX } from "./executors/vertical-fader-math";
 
-export const CHANNEL_CONTROLS = ["A", "C", "B", "D", "Fader"] as const;
-export type ChannelControl = typeof CHANNEL_CONTROLS[number];
-type Rgb = PanelLamp["rgb"];
-const off: Rgb = [0, 0, 0];
-const dim: Rgb = [13, 42, 53];
-const cyan: Rgb = [76, 214, 251];
-const white: Rgb = [205, 245, 255];
-const green: Rgb = [74, 222, 128];
-const amber: Rgb = [255, 183, 125];
+export const CHANNEL_BUTTONS = ["A", "C", "B", "D"] as const;
+type ChannelButton = typeof CHANNEL_BUTTONS[number];
+export type ChannelControl = ChannelButton | "Fader";
 
 type ChannelState = {
-  hasSequence: boolean;
-  allowed: boolean;
-  mayStop: boolean;
-  blocked?: boolean;
-  phase: FaderSlotPhase;
-  busy: boolean;
+  slot: FaderSlotState;
   task?: ExecCard;
-  forced?: boolean;
+  controls: ReturnType<typeof channelControls>;
+  motionAllowed: boolean;
+  transitionAllowed?: boolean;
+  mayStop: boolean;
 };
 
-export function channelFeedback(state: ChannelState, now: number) {
-  const commands: Record<ChannelControl, boolean> = { A: false, C: false, B: false, D: false, Fader: false };
-  const lights: Record<ChannelControl, Rgb> = { A: off, C: off, B: off, D: off, Fader: off };
-  const { task, phase, busy } = state;
-  if (!state.hasSequence) return { commands, lights };
-  if (task && (task.emergencyStopped || task.status === "error")) {
-    if (state.mayStop && hasFreshMotionReport(task, now)) {
-      commands.D = true;
-      lights.D = white;
-      lights.Fader = amber;
-    }
-    return { commands, lights };
-  }
-  if (state.mayStop && (task?.status === "running" || task?.status === "paused")) {
-    commands.D = true;
-    lights.D = white;
-  }
-  if (!state.allowed) return { commands, lights };
-  if (task) {
-    const fresh = hasFreshMotionReport(task, now);
-    if (task.status === "stopping" || task.status === "paused") {
-      lights.Fader = amber;
-    } else if (fresh && task.status === "running") {
-      lights.B = lights.Fader = green;
-      commands.Fader = !state.blocked && !isExecCardInTransition(task);
-    } else if (task.status === "running" && !task.run) {
-      lights.B = dim;
-    }
-  } else if (state.blocked) {
-    commands.C = phase === "ready" && !busy;
-    if (commands.C) lights.C = dim;
-  } else if (busy) {
-    if (phase === "ready") lights.B = amber;
-    else {
-      const intensity = 0.28 + 0.36 * (1 - Math.cos(now * Math.PI / 1000));
-      lights.A = cyan.map((value) => Math.round(value * intensity)) as Rgb;
-    }
-  } else if (phase === "idle") {
-    commands.A = true;
-    lights.A = dim;
-  } else if (phase === "ready") {
-    commands.B = commands.C = true;
-    commands.Fader = !state.forced;
-    lights.A = lights.Fader = cyan;
-    lights.B = white;
-    lights.C = dim;
-  }
-  return { commands, lights };
+export function channelFeedback(state: ChannelState, now: number, stopBlocked = false) {
+  const { slot, task, controls, motionAllowed, mayStop } = state;
+  const { buttons, action, movingTask, transitionNext, transitionPhase } = controls;
+  const current = movingTask ?? task;
+  const fault = current?.emergencyStopped || current?.status === "error";
+  const fresh = !!movingTask && hasFreshMotionReport(movingTask, now);
+  const running = fresh && movingTask.status === "running" && !fault;
+  const launch = motionAllowed && !stopBlocked;
+  const commands: Record<ChannelControl, boolean> = {
+    A: buttons.A && !stopBlocked,
+    C: buttons.C && !stopBlocked && (!transitionNext || (state.transitionAllowed ?? motionAllowed)),
+    B: buttons.B && launch,
+    // 故障后 PLC 仍确认本路在动时保留停止重试。
+    D: mayStop && (buttons.D || (!!fault && fresh)),
+    Fader: launch && !slot.isBusy && (task
+      ? running && movingTask === task && !isExecCardInTransition(task)
+      : slot.phase === "ready" && !movingTask && slot.sequence?.trajectoryMode !== true),
+  };
+  // 独立执行键只能消费当前明确选中的准备结果，不能替代 B 的准备或继续。
+  const go = commands.B && slot.phase === "ready" && action === "go";
+  const lights: Record<ChannelButton, PanelLampState> = {
+    A: commands.A ? "available" : "unavailable",
+    C: commands.C ? (transitionNext ? "active" : "available") : "unavailable",
+    B: "unavailable",
+    D: transitionPhase === "stopping" || movingTask?.status === "stopping" ? "pending" : commands.D ? "available" : "unavailable",
+  };
+  if (transitionPhase) lights.C = transitionPhase === "stopping" ? "pending" : "running";
+  if (fault) lights.B = "warning";
+  else if (running) lights.B = "running";
+  else if (slot.isBusy || (movingTask?.status === "running" && !movingTask.run)) lights.B = "pending";
+  else if (commands.B) lights.B = action === "prepare" ? "available" : "active";
+  return { commands, lights, go };
 }
 
 export type PickupState = { binding: string; last: number; applied: number | null };

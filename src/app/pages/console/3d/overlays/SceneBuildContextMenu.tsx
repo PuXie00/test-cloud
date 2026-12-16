@@ -28,7 +28,7 @@ const menuContentClass =
 const subMenuContentClass =
   "z-[9999] min-w-[8rem] border border-border bg-card p-1 text-foreground shadow-[0_4px_24px_rgba(0,0,0,0.4)]";
 
-const menuItemClass = "text-body-sm";
+const menuItemClass = "text-body-sm data-[disabled]:opacity-50";
 
 const mountListClass = `${subMenuContentClass} max-h-72 overflow-y-auto`;
 
@@ -50,6 +50,7 @@ type SceneBuildContextMenuContentProps = {
   canCopy: boolean;
   canPaste: boolean;
   canDelete: boolean;
+  selectionLockReason: string | null;
   contextObjectId: string | null;
 };
 
@@ -60,6 +61,7 @@ const EditMenuItems = ({
   canCopy,
   canPaste,
   canDelete,
+  selectionLockReason,
 }: SceneBuildContextMenuContentProps) => (
   <>
     <DropdownMenuItem
@@ -79,7 +81,8 @@ const EditMenuItems = ({
     <DropdownMenuItem
       data-guide="console-controlled-object-delete"
       variant="destructive"
-      disabled={!canDelete}
+      disabled={!canDelete || Boolean(selectionLockReason)}
+      title={selectionLockReason ?? undefined}
       className={menuItemClass}
       onSelect={requestDeleteSelection}
     >
@@ -93,6 +96,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
   const engine = useViz3DContext();
   const [mode, setMode] = useState<ToolMode>(() => engine.getMode());
   const [selection, setSelection] = useState(() => engine.getSelection());
+  const locked = Boolean(props.selectionLockReason);
   const canMulti = selection.length >= 2;
   const canDistribute = selection.length >= SCENE_DISTRIBUTE_MIN_COUNT;
   const directions = useAxisScreenDirections();
@@ -155,13 +159,14 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
       {props.contextObjectId ? (
         <>
           <DropdownMenuSub>
-            <DropdownMenuSubTrigger className={menuItemClass}>
+            <DropdownMenuSubTrigger disabled={locked} className={menuItemClass}>
               设置变换中心
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className={subMenuContentClass}>
               {TRANSFORM_CENTER_PRESETS.map(({ label, preset }) => (
                 <DropdownMenuItem
                   key={preset}
+                  disabled={locked}
                   className={menuItemClass}
                   onSelect={() => setTransformCenter(props.contextObjectId!, preset)}
                 >
@@ -170,6 +175,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
               ))}
               <DropdownMenuSeparator className="bg-border" />
               <DropdownMenuItem
+                disabled={locked}
                 className={menuItemClass}
                 onSelect={() => setTransformCenter(props.contextObjectId!, "reset")}
               >
@@ -182,7 +188,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
       ) : null}
 
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger className={menuItemClass}>
+        <DropdownMenuSubTrigger disabled={locked} className={menuItemClass}>
           对齐
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className={subMenuContentClass}>
@@ -190,7 +196,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
             edges.map(({ edge, label, icon: Icon }) => (
               <DropdownMenuItem
                 key={`${axis}-${edge}`}
-                disabled={!canMulti}
+                disabled={locked || !canMulti}
                 className={menuItemClass}
                 onSelect={() => alignSelection(axis, edge)}
               >
@@ -208,13 +214,14 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
       </DropdownMenuSub>
 
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger disabled={!canDistribute} className={menuItemClass}>
+        <DropdownMenuSubTrigger disabled={locked || !canDistribute} className={menuItemClass}>
           {canDistribute ? "均布" : `均布（至少 ${SCENE_DISTRIBUTE_MIN_COUNT} 个物体）`}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className={subMenuContentClass}>
           {SCENE_AXES.map(({ axis, letter, name, colorClass, followsView, distributeIcon: Icon }) => (
             <DropdownMenuItem
               key={axis}
+              disabled={locked}
               className={menuItemClass}
               onSelect={() => distributeSelection(axis)}
             >
@@ -234,7 +241,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
 
       <DropdownMenuSub>
         <DropdownMenuSubTrigger
-          disabled={mountTargets.length === 0}
+          disabled={locked || mountTargets.length === 0}
           className={menuItemClass}
         >
           挂载到
@@ -243,6 +250,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
           {mountTargets.map(({ object, depth }) => (
             <DropdownMenuItem
               key={object.id}
+              disabled={locked}
               className={menuItemClass}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
               onSelect={() => mountObjects(selectedObjectIds, object.id)}
@@ -253,7 +261,7 @@ export const SceneBuildContextMenuContent = (props: SceneBuildContextMenuContent
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuItem
-        disabled={!canUnmount}
+        disabled={locked || !canUnmount}
         className={menuItemClass}
         onSelect={() => mountObjects(selectedObjectIds, null)}
       >

@@ -23,7 +23,7 @@ const boards = [
   {
     name: '默认 SHA-256 原始字节',
     responseLength: 33,
-    env: { YZ_PANEL_AUTH_CHALLENGE: 'digits8' },
+    env: {},
     boardDigest(nonce: Buffer) {
       expect(nonce.toString('latin1')).toMatch(/^\d{8}$/)
       return createHash('sha256').update(nonce).update(fixtureSecret).digest()
@@ -58,17 +58,21 @@ it.each(boards)('$name 回环授权、过滤来源/畸形帧、按键上报及 R
   })
   const wait = (check: () => void) => vi.waitFor(check, { timeout: 3_000, interval: 5 })
   try {
-    await wait(() => expect(packets).toHaveLength(1))
-    const { data: challenge, peer } = packets[0]
+    const challenges = () => packets.filter(p => p.data.toString('ascii', 0, 6) === 'check+')
+    const keyRequests = () => packets.filter(p => p.data.toString() === 'key+request')
+    await wait(() => expect(challenges()).toHaveLength(1))
+    await wait(() => expect(keyRequests()).toHaveLength(1))
+    const { data: challenge, peer } = challenges()[0]
     expect(challenge.subarray(0, 6).toString()).toBe('check+')
     expect(challenge.length).toBe(14)
     const response = Buffer.concat([Buffer.from([0x06]), boardDigest(challenge.subarray(6))])
     expect(response).toHaveLength(responseLength)
     await send(board, response, peer)
-    await wait(() => expect(packets.some(p => p.data.toString() === 'key+request')).toBe(true))
+    await wait(() => expect(keyRequests()).toHaveLength(2))
 
     const snapshot = Buffer.alloc(256)
     snapshot[0] = 2
+    snapshot[253] = 0x11
     await send(board, snapshot, peer)
     await wait(() => expect(messages.some(m => m.type === 'input' && m.input.control === 'Fader12')).toBe(true))
     expect(messages).toContainEqual(expect.objectContaining({ status: expect.objectContaining({ state: 'online' }) }))

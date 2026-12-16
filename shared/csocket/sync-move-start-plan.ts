@@ -31,7 +31,7 @@ export type SyncMoveVirtualAxis = {
  * 5. 倍率：计划按 100% 算。GO 一律按 100% 起步；接入帧之前收到的倍率（包括 GO 前刚下发的推子倍率）
  *    都推迟到接入帧，再按帧表“运行中改倍率”的规则生效。准备 Move 不按倍率缩放：缩放后接入速度对不上，
  *    倍率 > 1 时还会超出设备能力。
- * 6. 准备 Move 按设备真实最大速度、加减速度计算（不是默认速度），可能用到满能力。
+ * 6. 准备 Move 默认按设备最大能力计算。启用序列默认过渡参数的轴按该参数规划，原帧表仍按设备能力校验。
  * 7. transitionSec 为 0：已在接入点（at-start），原地保持的 Move 照发，GO 后直接从 targetFrameMs 开始。
  */
 export type SyncMoveStartPlan = {

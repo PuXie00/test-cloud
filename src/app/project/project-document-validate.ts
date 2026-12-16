@@ -1,5 +1,6 @@
 import { mountAncestorIds } from "./object-mount";
 import { checkProgramChannelFields } from "./program-channels";
+import { assertChannelTransitions, assertSafetyGroups } from "./project-document-assert";
 import type { ProjectDocument } from "./project-document-types";
 
 export type ValidationResult = { ok: boolean; errors: string[] };
@@ -53,11 +54,23 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
     }
   }
 
+  if (doc.setup.safetyGroup !== undefined) {
+    const models = doc.setup.controlledObjects.filter((object) => object.controlType !== 0);
+    try {
+      assertSafetyGroups(doc.setup.safetyGroup, "setup.safetyGroup", new Set(models.map((object) => object.id)));
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   const pushUnknownSequenceObject = (sequenceId: number, objectId: number | string) => {
     errors.push(`sequence ${sequenceId}: unknown object ${objectId}`);
   };
 
   for (const seq of doc.motion.actionSequences) {
+    for (const key of Object.keys(seq.transitionDefaultsByObject ?? {})) {
+      if (!objectById.has(Number(key))) pushUnknownSequenceObject(seq.id, key);
+    }
     for (const block of seq.blocks) {
       if (block.kind === "pose" || block.kind === "instruction") {
         if (!objectById.has(block.objectId)) {
@@ -78,6 +91,14 @@ export const validateProjectDocument = (doc: ProjectDocument): ValidationResult 
       checkProgramChannelFields(chapter.channelNotes, chapter.items, (field, message) =>
         errors.push(`program ${program.id} chapter ${chapter.id} ${field}: ${message}`),
       );
+      try {
+        assertChannelTransitions(
+          chapter.channelTransitions, chapter.items,
+          `program ${program.id} chapter ${chapter.id} channelTransitions`, objectById,
+        );
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
       for (const item of chapter.items) {
         if (!item || item.kind !== "sequence") {
           errors.push(`program ${program.id}: item kind must be sequence`);

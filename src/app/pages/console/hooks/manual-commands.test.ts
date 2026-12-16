@@ -94,7 +94,6 @@ describe("buildHomeMoveTargetItems", () => {
         yVelocity: 0,
         yAcceleration: 0,
         yDeceleration: 0,
-        moveDirection: 0,
       },
       {
         deviceId: 4,
@@ -110,7 +109,6 @@ describe("buildHomeMoveTargetItems", () => {
         yVelocity: 0,
         yAcceleration: 0,
         yDeceleration: 0,
-        moveDirection: 0,
       },
     ]);
   });

@@ -5,16 +5,18 @@ import type {
   MotionSegmentSettings,
   PassSpeedMode,
   TimelineBlock,
+  TransitionDefaults,
 } from "@/app/project/action-sequence/types";
+import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { SequenceIssue } from "@/app/project/action-sequence/validate-sequence";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
 import type { CollisionPreview, CollisionSource } from "./collision-preview";
 import type { ContextSelection } from "./context-bar/selection-context-bar";
 import type { PhaseInputMode } from "./motion-profile/phase-rates";
-import type { TransitionTiming } from "./shape-transition";
 import type { CurveGraph, TimelineViewMode } from "./timeline/curve-data";
 import type { ActionRightTab } from "./right-panel/action-right-panel";
+import type { ChannelTransitionDraft } from "./channel-transition-draft";
 import type {
   PoseAxisWrite,
   ScaleBlocksRequest,
@@ -38,6 +40,13 @@ export type PoseHandleDragTarget = { objectId: number; blockId: string | null; a
 
 /** 3D 手柄拖到的值（绝对值，写入时按行程截断） */
 export type PoseHandleDragUpdate = { objectId: number; values: Partial<Record<VirtualAxisId, number>> };
+
+export type PosePreview = {
+  atMs: number;
+  /** 当前右侧属性在编辑的物体；同一帧的其余试调也会保存在 values 中。 */
+  activeObjectIds?: readonly number[];
+  values: ReadonlyMap<number, VirtualAxisValues>;
+};
 
 /** 全部保存的结果：blocked = 待修复、running = 对应动作正在运行，这些都留着草稿 */
 export type SaveAllResult = { saved: number; blocked: string[]; running: string[] };
@@ -157,7 +166,18 @@ export type ActionBuilderContextValue = {
   handlePoseHandleDrag: (updates: readonly PoseHandleDragUpdate[]) => void;
   /** 松手（commit）或取消（回到拖动前），整次拖动一步撤销 */
   handlePoseHandleDragEnd: (commit: boolean) => void;
+  posePreview: PosePreview | null;
+  handlePosePreviewDragStart: (values: ReadonlyMap<number, VirtualAxisValues>) => boolean;
+  handlePosePreviewDrag: (updates: readonly PoseHandleDragUpdate[]) => void;
+  handlePosePreviewDragEnd: (commit: boolean) => void;
+  handlePreviewPoseAxisWrite: (write: PoseAxisWrite) => void;
+  clearPosePreview: () => void;
   handleResizeDynamicPreset: (blockId: string, startMs: number, endMs: number) => boolean;
+  getTransitionDefaults: (
+    resolved: ResolvedActionSequence,
+    objectId: number,
+  ) => { defaults: TransitionDefaults; limits: TransitionDefaults } | null;
+  handleTransitionDefaultsChange: (objectId: number, value: TransitionDefaults | undefined) => boolean;
   handleUpdateSegmentSettings: (
     fromRef: string,
     toRef: string,
@@ -202,8 +222,16 @@ export type ActionBuilderContextValue = {
   handleSaveShape: (request: CapturedPoseRequest) => void;
   /** 游标处存为造型：序列在游标那一刻的值存成新的单帧动作序列 */
   handleSaveShapeAtCursor: () => void;
-  /** 两个造型之间生成过渡（新建「过渡 N」并打开）：起点取 fromId 结束时的样子，终点取 toId 开始时的样子 */
-  handleCreateTransition: (fromId: number, toId: number, timing: TransitionTiming) => boolean;
+  /** 临时编排仅在时间轴显示，点击生成后才进入序列库。 */
+  transitionDraft: { firstName: string; secondName: string } | null;
+  handleReferencePair: (firstId: number, secondId: number) => boolean;
+  handleGenerateTransition: () => boolean;
+  handleCancelTransition: () => void;
+  channelTransitionDraft: ChannelTransitionDraft | null;
+  handleEditChannelTransitions: (programId: string, chapterId: string, channelIndex: number) => boolean;
+  handleSelectChannelTransition: (index: number, objectId?: number) => void;
+  handleResetChannelTransition: () => void;
+  handleSaveChannelTransitions: () => boolean;
   /** 在游标处（或给定时刻）给这些物体加位姿 */
   handleCreatePose: (objectIds: number[], atMs?: number) => void;
   handleCreateSetEnabled: (objectIds: number[], enabled: boolean) => void;

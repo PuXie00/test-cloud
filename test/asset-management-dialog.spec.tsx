@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssetWriteCommand } from "@shared/asset/commands";
-import type { AssetDetail } from "@shared/asset/types";
+import type { AssetAlarm, AssetDailyStat, AssetDevice, AssetProject, AssetReadAPI, AssetRemark } from "@shared/asset/types";
 import type { CppAckResult } from "@shared/csocket/types";
 import { AssetManagementDialog } from "../src/app/pages/console/components/asset-management/asset-management-dialog";
 
@@ -10,28 +10,61 @@ const id = 65535;
 const device = { deviceId: id, addedAt: 1000, addedBy: "管理员", lastProject: "A 工程" };
 const stat = { day: "2026-10-01", runMs: 12000, actionCount: 3, distanceKm: 0.5, weightAvg: 10, weightMax: 21, loadAvg: 25, loadMax: null, updatedAt: 1000 };
 const alarm = { id: 35, alarmCode: 101, message: "驱动过载", projectName: "A 工程", triggeredAt: 1000, recoveredAt: 2000 };
-function setup(initiallyManaged = true) {
-  let managed = initiallyManaged;
-  const detail: AssetDetail = {
-    device, dailyStats: [stat],
-    projects: [{ projectName: "A 工程", motorId: 9, firstSeenAt: 1000, lastSeenAt: 2000 }],
-    alarms: [alarm], remarks: [],
-  };
+const project = { projectName: "A 工程", motorId: 9, firstSeenAt: 1000, lastSeenAt: 2000 };
+const remark = { id: 61, content: "已处理", alarmId: null, createdAt: 2500, createdBy: "用户", updatedAt: 2500, updatedBy: "用户" };
+
+function pageOf<T>(rows: T[], requestedPage = 1) {
+  const page = Math.max(1, Math.min(requestedPage, Math.ceil(rows.length / 50)));
+  return { rows: rows.slice((page - 1) * 50, page * 50), total: rows.length, page };
+}
+
+type Seed = {
+  devices?: AssetDevice[];
+  candidates?: number[];
+  stats?: AssetDailyStat[];
+  projects?: AssetProject[];
+  alarms?: AssetAlarm[];
+  remarks?: Omit<AssetRemark, "alarm">[];
+};
+
+function setup(initiallyManaged = true, seed: Seed = {}) {
+  const devices = new Map((seed.devices ?? (initiallyManaged ? [device] : [])).map((row) => [row.deviceId, row]));
+  const candidates = new Set(seed.candidates ?? [id]);
+  const stats = seed.stats ?? [stat];
+  const alarms = seed.alarms ?? [alarm];
+  let remarks = seed.remarks ?? [];
   const api = {
-    candidates: vi.fn(async () => managed ? [] : [id]),
-    list: vi.fn(async ({ keyword = "" } = {}) =>
-      managed && (String(id).includes(keyword) || device.lastProject.includes(keyword)) ? [device] : []),
-    detail: vi.fn(async (deviceId) => managed && deviceId === id ? structuredClone(detail) : null),
-  };
+    candidates: vi.fn(async ({ page = 1 } = {}) => pageOf([...candidates].filter((key) => !devices.has(key)), page)),
+    list: vi.fn(async ({ keyword = "", page = 1, focusDeviceId }: { keyword?: string; page?: number; focusDeviceId?: number } = {}) => {
+      const rows = [...devices.values()].filter((row) =>
+        String(row.deviceId).includes(keyword) || row.lastProject?.includes(keyword)).sort((a, b) => a.deviceId - b.deviceId);
+      const focusIndex = rows.findIndex((row) => row.deviceId === focusDeviceId);
+      return pageOf(rows, focusIndex < 0 ? page : Math.floor(focusIndex / 50) + 1);
+    }),
+    detail: vi.fn(async (deviceId: number) => devices.get(deviceId) ?? null),
+    projects: vi.fn(async (_id: number, { page = 1 } = {}) => pageOf(seed.projects ?? [project], page)),
+    dailyStats: vi.fn(async (_id: number, { page = 1, from = "", to = "" } = {}) => {
+      const filtered = stats.filter(({ day }) => (!from || day >= from) && (!to || day <= to));
+      return { ...pageOf(filtered, page), totals: {
+        runMs: filtered.reduce((sum, row) => sum + row.runMs, 0),
+        actions: filtered.reduce((sum, row) => sum + row.actionCount, 0),
+        distance: filtered.reduce((sum, row) => sum + row.distanceKm, 0),
+      } };
+    }),
+    alarms: vi.fn(async (_id: number, { page = 1, state = "" } = {}) =>
+      pageOf(alarms.filter((row) => !state || (row.recoveredAt === null ? "active" : "recovered") === state), page)),
+    remarks: vi.fn(async (_id: number, { page = 1 } = {}) => {
+      const result = pageOf(remarks, page);
+      return { ...result, rows: result.rows.map((row) => ({ ...row, alarm: alarms.find((alarm) => alarm.id === row.alarmId) ?? null })) };
+    }),
+  } satisfies AssetReadAPI;
   const assetWrite = vi.fn(async (command: AssetWriteCommand): Promise<CppAckResult> => {
-    if (command.type === "deviceAdd") managed = true;
-    if (command.type === "deviceEdit") managed = false;
-    if (command.type === "remarkAdd") detail.remarks = [{
-      id: 61, content: command.content, alarmId: command.alarmId ?? null,
-      createdAt: 2500, createdBy: "用户", updatedAt: 2500, updatedBy: "用户",
-    }];
-    if (command.type === "remarkEdit") Object.assign(detail.remarks[0], { content: command.content, alarmId: command.alarmId });
-    if (command.type === "remarkDelete") detail.remarks = [];
+    if (command.type === "deviceAdd") devices.set(command.deviceId, { ...device, deviceId: command.deviceId });
+    if (command.type === "deviceEdit") devices.delete(command.deviceId);
+    if (command.type === "remarkAdd") remarks.unshift({ ...remark, content: command.content, alarmId: command.alarmId ?? null });
+    if (command.type === "remarkEdit") remarks = remarks.map((row) => row.id === command.remarkId
+      ? { ...row, content: command.content, alarmId: command.alarmId ?? null } : row);
+    if (command.type === "remarkDelete") remarks = remarks.filter((row) => row.id !== command.remarkId);
     return { success: true };
   });
   vi.stubGlobal("assetAPI", api);
@@ -42,6 +75,9 @@ function setup(initiallyManaged = true) {
 
 const open = () => render(<AssetManagementDialog open onOpenChange={() => undefined} />);
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name, exact: true }));
+const nextPage = (label: string) => fireEvent.click(
+  within(screen.getByRole("navigation", { name: label + "分页" })).getByRole("button", { name: "下一页" }),
+);
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("设备资产管理", () => {
@@ -80,24 +116,24 @@ describe("设备资产管理", () => {
     expect(screen.queryByText(stat.day)).toBeNull();
     fireEvent.change(filter, { target: { value: "A 工程" } });
     await screen.findByText(stat.day);
-    expect(api.list).toHaveBeenCalledWith({ keyword: "A 工程" });
+    expect(api.list).toHaveBeenCalledWith(expect.objectContaining({ keyword: "A 工程" }));
     fireEvent.change(screen.getByLabelText("起始日期"), { target: { value: "2026-10-02" } });
-    expect(screen.queryByText(stat.day)).toBeNull();
+    expect(await screen.findByText("所选日期内暂无运行统计")).toBeTruthy();
     click("清除日期");
-    expect(screen.getByText(stat.day)).toBeTruthy();
+    expect(await screen.findByText(stat.day)).toBeTruthy();
     click("使用工程");
-    expect(screen.getByText("9")).toBeTruthy();
+    expect(await screen.findByText("9")).toBeTruthy();
     click("报警记录");
     fireEvent.change(screen.getByLabelText("报警状态"), { target: { value: "active" } });
-    expect(screen.queryByText(alarm.message)).toBeNull();
+    expect(await screen.findByText("没有符合条件的报警")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("报警状态"), { target: { value: "recovered" } });
-    expect(screen.getByText(alarm.message)).toBeTruthy();
+    expect(await screen.findByText(alarm.message)).toBeTruthy();
   });
 
   it("从恢复的报警建立备注，写失败保留草稿，保存后可修改、取消关联及删除", async () => {
     const { assetWrite } = setup();
     open(); await screen.findByText(stat.day);
-    click("报警记录"); click("添加备注");
+    click("报警记录"); await screen.findByText(alarm.message); click("添加备注");
     expect((screen.getByLabelText("关联报警") as HTMLSelectElement).value).toBe("35");
     const content = "钢丝绳松弛，重新张紧后复位";
     fireEvent.change(screen.getByLabelText("备注正文"), { target: { value: " " + content + " " } });
@@ -137,5 +173,104 @@ describe("设备资产管理", () => {
     expect(assetWrite).toHaveBeenCalledTimes(1);
     await act(async () => finish({ success: false, message: "连接已断开" }));
     expect(await screen.findByText("连接已断开")).toBeTruthy();
+  });
+
+  it("运行统计只读取当前标签和当前页，日期筛选回第一页，恰好 50 条时隐藏页码", async () => {
+    const stats = Array.from({ length: 51 }, (_, i) => ({
+      ...stat, day: new Date(Date.UTC(2026, 9, 1 - i)).toISOString().slice(0, 10),
+    }));
+    const { api } = setup(true, { stats });
+    open();
+    await screen.findByText(stats[0].day);
+    expect(screen.getAllByRole("row")).toHaveLength(51); // 表头与 50 条记录
+    expect(screen.queryByText(stats[50].day)).toBeNull();
+    const expectAllTotals = () => {
+      expect(screen.getByText("00:10:12")).toBeTruthy();
+      expect(screen.getByText("153")).toBeTruthy();
+      expect(screen.getByText("25.5 km")).toBeTruthy();
+    };
+    expectAllTotals();
+    expect(api.projects).not.toHaveBeenCalled();
+    expect(api.alarms).not.toHaveBeenCalled();
+    expect(api.remarks).not.toHaveBeenCalled();
+    nextPage("运行统计");
+    expect(await screen.findByText(stats[50].day)).toBeTruthy();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(api.dailyStats).toHaveBeenLastCalledWith(id, expect.objectContaining({ page: 2 }));
+    expectAllTotals();
+    fireEvent.change(screen.getByLabelText("起始日期"), { target: { value: stats[49].day } });
+    await screen.findByText(stats[0].day);
+    expect(screen.getAllByRole("row")).toHaveLength(51);
+    expect(screen.queryByRole("navigation", { name: "运行统计分页" })).toBeNull();
+    expect(api.dailyStats).toHaveBeenLastCalledWith(id, expect.objectContaining({ page: 1, from: stats[49].day }));
+    expect(screen.getByText("00:10:00")).toBeTruthy();
+    expect(screen.getByText("150")).toBeTruthy();
+    expect(screen.getByText("25 km")).toBeTruthy();
+  });
+
+  it("使用工程和报警分别按页读取，从第二页的报警创建备注时保留所选关联", async () => {
+    const projects = Array.from({ length: 51 }, (_, i) => ({ ...project, projectName: "使用工程-" + i }));
+    const alarms = Array.from({ length: 51 }, (_, i) => ({ ...alarm, id: i + 1, alarmCode: 100 + i, message: "报警记录-" + i }));
+    const { api, assetWrite } = setup(true, { projects, alarms });
+    open(); await screen.findByText(stat.day);
+    click("使用工程"); await screen.findByText(projects[0].projectName);
+    nextPage("使用工程");
+    expect(await screen.findByText(projects[50].projectName)).toBeTruthy();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(api.projects).toHaveBeenLastCalledWith(id, { page: 2 });
+    click("报警记录"); await screen.findByText(alarms[0].message);
+    expect(screen.queryByText(alarms[50].message)).toBeNull();
+    nextPage("报警记录"); await screen.findByText(alarms[50].message);
+    expect(api.alarms).toHaveBeenLastCalledWith(id, expect.objectContaining({ page: 2 }));
+    click("添加备注");
+    const selector = await screen.findByLabelText("关联报警") as HTMLSelectElement;
+    await waitFor(() => expect(selector.value).toBe(String(alarms[50].id)));
+    fireEvent.change(screen.getByLabelText("备注正文"), { target: { value: "第二页报警已处理" } });
+    click("保存备注");
+    expect(await screen.findByText("第二页报警已处理")).toBeTruthy();
+    expect(assetWrite).toHaveBeenLastCalledWith({
+      type: "remarkAdd", deviceId: id, alarmId: alarms[50].id, content: "第二页报警已处理",
+    });
+    click("编辑");
+    expect((screen.getByLabelText("关联报警") as HTMLSelectElement).value).toBe(String(alarms[50].id));
+  });
+
+  it("删除末页最后一条备注后回到有效页", async () => {
+    const remarks = Array.from({ length: 51 }, (_, i) => ({ ...remark, id: i + 1, content: "设备备注-" + i }));
+    const { assetWrite } = setup(true, { remarks });
+    open(); await screen.findByText(stat.day);
+    click("设备备注"); await screen.findByText(remarks[0].content);
+    expect(screen.getAllByRole("listitem")).toHaveLength(50);
+    nextPage("设备备注"); await screen.findByText(remarks[50].content);
+    click("删除"); click("确认删除备注");
+    await screen.findByText(remarks[0].content);
+    expect(assetWrite).toHaveBeenLastCalledWith({ type: "remarkDelete", remarkId: 51 });
+    expect(screen.queryByRole("navigation", { name: "设备备注分页" })).toBeNull();
+    expect(screen.queryByText(remarks[50].content)).toBeNull();
+  });
+
+  it("已登记列表和候选列表也限制在 50 条，加入后定位到新设备所在的页", async () => {
+    const devices = Array.from({ length: 51 }, (_, i) => ({ ...device, deviceId: i + 1 }));
+    const candidates = Array.from({ length: 51 }, (_, i) => i + 101);
+    const { api, assetWrite } = setup(true, { devices, candidates });
+    open(); await screen.findByText(stat.day);
+    expect(screen.getAllByRole("button", { name: /^查看设备 / })).toHaveLength(50);
+    nextPage("已登记设备"); await screen.findByRole("button", { name: "查看设备 51" });
+    expect(screen.getAllByRole("button", { name: /^查看设备 / })).toHaveLength(1);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "A 工程" } });
+    await screen.findByRole("button", { name: "查看设备 1" });
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, keyword: "A 工程" }));
+    click("添加设备");
+    const select = screen.getByLabelText("有历史记录的未登记设备") as HTMLSelectElement;
+    await waitFor(() => expect(select.options).toHaveLength(51));
+    const candidatePage = within(screen.getByRole("navigation", { name: "候选设备分页" })).getByRole("spinbutton");
+    fireEvent.change(candidatePage, { target: { value: "2" } });
+    fireEvent.keyDown(candidatePage, { key: "Enter" });
+    await waitFor(() => expect([...select.options].map((option) => option.value)).toEqual(["", "151"]));
+    expect(assetWrite).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: "151" } });
+    click("加入资产管理");
+    expect(await screen.findByRole("heading", { name: "设备 151" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看设备 151" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

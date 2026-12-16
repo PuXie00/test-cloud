@@ -15,14 +15,13 @@ import {
   type PoseKinematics,
 } from "./pose-handle-kinematics";
 import { anyPerpendicular, crossVec, dotVec, normalizeVec, rejectVec } from "./pose-handle-math";
-import type { PoseHandleAxisRange, PoseHandleKind } from "./pose-handle-types";
+import type { PoseHandleKind } from "./pose-handle-types";
 
-/** 升降箭头：挂在顶面中心，沿父物体竖直方向；行程两端是 v1 取上下限时顶面中心的位置 */
+/** 升降箭头挂在顶面中心，沿父物体竖直方向 */
 export type LiftHandleModel = {
   kind: "lift";
   anchor: Vec3;
   up: Vec3;
-  travel: { min: Vec3; max: Vec3 } | null;
 };
 
 /**
@@ -68,19 +67,11 @@ const halfExtentAlong = (input: PoseKinematics, direction: Vec3): number => {
 
 const MIN_RADIUS_M = 0.15;
 
-const liftModel = (input: PoseKinematics, range?: PoseHandleAxisRange): LiftHandleModel => {
-  const local = localTopCenter(input.config);
-  const anchorAt = (v1: number) => worldPointOf({ ...input, values: { ...input.values, v1 } }, local);
-  return {
-    kind: "lift",
-    anchor: worldPointOf(input, local),
-    up: parentUpOf(input.parentWorld),
-    travel:
-      range && Number.isFinite(range.min) && Number.isFinite(range.max) && range.max > range.min
-        ? { min: anchorAt(range.min), max: anchorAt(range.max) }
-        : null,
-  };
-};
+const liftModel = (input: PoseKinematics): LiftHandleModel => ({
+  kind: "lift",
+  anchor: worldPointOf(input, localTopCenter(input.config)),
+  up: parentUpOf(input.parentWorld),
+});
 
 const ringModel = (kind: "yaw" | "tiltX" | "tiltY", input: PoseKinematics): RingHandleModel | null => {
   const axis = RING_AXIS[kind];
@@ -142,11 +133,10 @@ const headingModel = (input: PoseKinematics): RingHandleModel | null => {
 export const poseHandleModel = (
   kind: PoseHandleKind,
   input: PoseKinematics,
-  ranges?: Partial<Record<VirtualAxisId, PoseHandleAxisRange>>,
 ): PoseHandleModel | null => {
   switch (kind) {
     case "lift":
-      return liftModel(input, ranges?.v1);
+      return liftModel(input);
     case "heading":
       return headingModel(input);
     default:

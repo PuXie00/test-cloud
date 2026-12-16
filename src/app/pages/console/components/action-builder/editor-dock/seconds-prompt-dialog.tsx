@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
   Dialog,
   DialogContent,
@@ -6,6 +6,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/app/components/ui/dialog";
+import { Input } from "@/app/components/ui/input";
+import { sanitizeNumericDraft } from "@/app/components/ui/input-numeric";
 
 /** 右键菜单里要填一个秒数的操作（统一时长、错峰间隔） */
 export type SecondsPrompt = {
@@ -28,66 +30,67 @@ export const SecondsPromptDialog = ({
 }: {
   prompt: SecondsPrompt | null;
   onClose: () => void;
-}) => {
-  const [draft, setDraft] = useState("");
+}) => (
+  <Dialog open={prompt !== null} onOpenChange={(open) => !open && onClose()}>
+    <DialogContent className="gap-0 border-0 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)] sm:max-w-[360px]">
+      <DialogHeader className="bg-muted px-4 py-3 pr-10 text-left">
+        <DialogTitle className="text-heading-md text-foreground">{prompt?.title}</DialogTitle>
+        <DialogDescription className="text-body-sm text-muted-foreground">{prompt?.description}</DialogDescription>
+      </DialogHeader>
+      {prompt && <SecondsForm key={prompt.title} prompt={prompt} onClose={onClose} />}
+    </DialogContent>
+  </Dialog>
+);
 
-  useEffect(() => {
-    if (prompt) setDraft(String(roundTenth(prompt.initialSeconds)));
-  }, [prompt]);
-
+function SecondsForm({ prompt, onClose }: { prompt: SecondsPrompt; onClose: () => void }) {
+  const [draft, setDraft] = useState(() => String(roundTenth(prompt.initialSeconds)));
   const value = Number(draft);
-  const valid = prompt !== null && draft.trim() !== "" && Number.isFinite(value) && roundTenth(value) >= prompt.min;
+  const valid = draft !== "" && Number.isFinite(value) && value >= prompt.min;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!prompt || !valid) return;
-    prompt.onConfirm(roundTenth(value));
+    if (!valid) return;
+    prompt.onConfirm(value);
     onClose();
   };
 
   return (
-    <Dialog open={prompt !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="gap-0 border-0 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)] sm:max-w-[360px]">
-        <DialogHeader className="bg-muted px-4 py-3 pr-10 text-left">
-          <DialogTitle className="text-heading-md text-foreground">{prompt?.title}</DialogTitle>
-          <DialogDescription className="text-body-sm text-muted-foreground">{prompt?.description}</DialogDescription>
-        </DialogHeader>
-        <form className="bg-background p-4" onSubmit={handleSubmit}>
-          <label className="flex items-center gap-2 text-body-sm text-muted-foreground">
-            <span className="min-w-0 flex-1">{prompt?.label}</span>
-            <input
-              aria-label={prompt?.label}
-              type="number"
-              inputMode="decimal"
-              step={0.1}
-              min={prompt?.min}
-              value={draft}
-              autoFocus
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setDraft(event.target.value)}
-              className="h-10 w-28 rounded-md border border-border/60 bg-input-background px-3 text-right font-mono text-body-md tabular-nums text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-            <span>s</span>
-          </label>
-          {!valid && prompt ? <p className="mt-2 text-body-sm text-warning">至少 {prompt.min} s</p> : null}
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-10 rounded-md border border-border px-3 text-body-sm text-foreground hover:bg-accent"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              disabled={!valid}
-              className="h-10 rounded-md bg-primary px-3 text-body-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
-            >
-              确定
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <form className="bg-background p-4" onSubmit={handleSubmit}>
+      <label className="flex items-center gap-2 text-body-sm text-muted-foreground">
+        <span className="min-w-0 flex-1">{prompt.label}</span>
+        <Input
+          aria-label={prompt.label}
+          aria-invalid={!valid}
+          type="text"
+          inputMode="decimal"
+          min={prompt.min}
+          value={draft}
+          autoFocus
+          onChange={(event) => {
+            const next = sanitizeNumericDraft(event.target.value, 1);
+            if (next !== null) setDraft(next);
+          }}
+          className="h-10 w-28 text-right font-mono tabular-nums"
+        />
+        <span>s</span>
+      </label>
+      {!valid && <p className="mt-2 text-body-sm text-warning">至少 {prompt.min} s</p>}
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-10 rounded-md border border-border px-3 text-body-sm text-foreground hover:bg-accent"
+        >
+          取消
+        </button>
+        <button
+          type="submit"
+          disabled={!valid}
+          className="h-10 rounded-md bg-primary px-3 text-body-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
+        >
+          确定
+        </button>
+      </div>
+    </form>
   );
-};
+}

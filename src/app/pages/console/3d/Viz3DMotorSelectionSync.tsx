@@ -2,11 +2,14 @@ import { useEffect, useRef } from "react";
 import { useBuildDebugOptional } from "@/app/pages/console/components/build-debug/build-debug-context";
 import { useSelection } from "../hooks/use-selection";
 import { useViz3DContext } from "./Viz3DProvider";
+import { useTripleBuildInspection } from "./BuildInspectionSelectionSync";
 
 const sameIdSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((id) => b.includes(id));
 
-export const Viz3DMotorSelectionSync = () => {
+export const Viz3DMotorSelectionSync = () => useTripleBuildInspection() ? null : <MotorSelectionSync />;
+
+const MotorSelectionSync = () => {
   const engine = useViz3DContext();
   const buildDebug = useBuildDebugOptional();
   const { treeFocus, setTreeFocus, replaceSelection } = useSelection();

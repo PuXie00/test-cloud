@@ -19,10 +19,12 @@ import {
 } from "@/app/components/ui/dropdown-menu";
 import { cn } from "@/app/components/ui/utils";
 import { targetWindow } from "@/app/display/target-window";
+import { useViewportEditCommands } from "./use-viewport-edit-commands";
 import { mToMm } from "@/app/project/length-units";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useConfirmedBinding } from "../hooks/use-confirmed-binding";
 import { useSetupEditState } from "../hooks/axis-motion";
+import { useCoupledSetupLock } from "../hooks/coupled-setup-lock";
 import { collectUsedSetupEntityIds, SETUP_ENTITY_ID_MAX, toSetupEntityIdSource } from "../hooks/setup-entity-id";
 import { useProjectStore } from "../hooks/use-project-store";
 import { hasAdditiveSelectionModifier } from "../hooks/selection-range";
@@ -47,6 +49,8 @@ import { SceneBuildContextMenuContent } from "./overlays/SceneBuildContextMenu";
 import { ModelArrayDialog } from "./overlays/ModelArrayDialog";
 import { SequenceContextMenu } from "./overlays/SequenceContextMenu";
 import { MotorTelemetryOverlay } from "../components/build-debug/motor-telemetry-overlay";
+import { useBuildInspection } from "../components/build-debug/use-build-inspection";
+import { useConsoleDisplays } from "@/app/display/console-displays";
 import { ViewportOverlay } from "./overlays/ViewportOverlay";
 import { GoReadyOverlay } from "./overlays/GoReadyOverlay";
 import { useSceneObjectEditActions } from "./use-scene-object-edit-actions";
@@ -126,7 +130,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const setupEditState = useSetupEditState();
   const { confirmBindMotorsFromAxis, confirmDialog: axisTypeConfirmDialog } =
     useConfirmedBinding();
-  const { replaceSelection, setTreeFocus, clearSelection } = useSelection();
+  const { replaceSelection, setTreeFocus, clearSelection, multiSelectedIds } = useSelection();
+  const { reasonFor } = useCoupledSetupLock();
+  const selectionLockReason = setupEditState.reason ?? reasonFor(multiSelectedIds);
+  const { isTriple } = useConsoleDisplays();
+  const inspection = useBuildInspection();
   const buildMode = activeNav === "devices";
   const controlNav = activeNav === "control";
   // 动作页：双击物体跳到它最近的位姿
@@ -149,7 +157,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     requestDeleteSelection,
     canCopy,
     canPaste,
-    canDelete,
+    canDelete: hasDeleteTarget,
     deleteImpact,
     deleteOpen,
     setDeleteOpen,
@@ -158,6 +166,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   } = useSceneObjectEditActions({
     getPasteAnchorXZ: () => lastContextMenuPickMmRef.current,
   });
+  const canDelete = hasDeleteTarget && !selectionLockReason;
+  const deleteLockReason = deleteImpact && (setupEditState.reason ?? reasonFor(deleteImpact.objectIds));
   const [boxRect, setBoxRect] = useState<ScreenRect | null>(null);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextMenuPoint, setContextMenuPoint] = useState({ x: 0, y: 0 });
@@ -289,6 +299,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     };
   }, [currentProject?.id, currentProject?.document?.view, engine]);
 
+  const { targetCell, focusSelection, copyFromCanvas, deleteFromCanvas, cancelMeasurement } = useViewportEditCommands({
+    engine, canvasRef, pointerRef, buildMode, readOnly: setupEditState.readOnly,
+    copySelection, pasteClipboard, requestDeleteSelection, canCopy, canPaste, canDelete,
+  });
+
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
@@ -307,19 +322,13 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       );
     };
 
-    /** 光标所在格，光标不在画布上时为当前格 */
-    const targetCell = (): ViewportCellId | undefined => {
-      const pointer = pointerRef.current;
-      return (pointer && engine.getCellIdAt(pointer.x, pointer.y)) || undefined;
-    };
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditableTarget(event.target)) return;
 
       // `.` 聚焦选中物体：任意模式均可用，且不依赖画布焦点（选择可在树/面板中完成）。
       if (event.key === ".") {
         event.preventDefault();
-        engine.focusSelection(targetCell());
+        focusSelection();
         return;
       }
 
@@ -358,30 +367,15 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
 
       const mod = event.ctrlKey || event.metaKey;
       // 测量工具（同 Blender）：Delete 删选中标尺、Esc 取消拖动 / 取消选中、Ctrl+C 复制长度；不删物体
-      if (engine.getMode() === "measure") {
-        if (event.key === "Delete" || event.key === "Backspace") {
-          event.preventDefault();
-          engine.deleteSelectedMeasurement();
-          return;
-        }
-        if (event.key === "Escape") {
-          event.preventDefault();
-          if (!engine.cancelMeasureDrag()) engine.selectMeasurement(null);
-          return;
-        }
-        const text = mod && event.key.toLowerCase() === "c" ? engine.getSelectedMeasurementText() : null;
-        if (text) {
-          event.preventDefault();
-          void navigator.clipboard
-            ?.writeText(text)
-            .then(() => toast.success(`已复制 ${text}`))
-            .catch(() => toast.error("复制失败"));
-          return;
-        }
+      if (engine.getMode() === "measure" && event.key === "Escape") {
+        if (event.defaultPrevented || (event.target !== el && event.target !== host && event.target !== document)) return;
+        event.preventDefault();
+        cancelMeasurement();
+        return;
       }
       if (mod && event.key.toLowerCase() === "c") {
         event.preventDefault();
-        copySelection();
+        copyFromCanvas();
         return;
       }
       if (mod && event.key.toLowerCase() === "v") {
@@ -391,14 +385,14 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       }
       if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
-        requestDeleteSelection();
+        deleteFromCanvas();
         return;
       }
     };
 
     host.addEventListener("keydown", onKeyDown);
     return () => host.removeEventListener("keydown", onKeyDown);
-  }, [buildMode, controlNav, sequencesNav, copySelection, pasteClipboard, requestDeleteSelection, engine]);
+  }, [buildMode, controlNav, sequencesNav, copyFromCanvas, focusSelection, targetCell, pasteClipboard, deleteFromCanvas, cancelMeasurement, engine]);
 
   // 换页时收起右键菜单（搭建页、动作页各有各的菜单）
   const menuNavRef = useRef(activeNav);
@@ -681,6 +675,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
 
   const bindDroppedMotors = useCallback(
     async (objectId: number, axisKey: string, motorIds: readonly number[]) => {
+      const reason = reasonFor([objectId], motorIds);
+      if (reason) {
+        toast.warning(reason);
+        return;
+      }
       const outcome = await confirmBindMotorsFromAxis(objectId, axisKey, motorIds);
       if (outcome === "cancelled") return;
       if (outcome === "rejected") {
@@ -693,7 +692,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         setTreeFocus({ kind: "motor", id: focusMotorId });
       }
     },
-    [clearSelection, confirmBindMotorsFromAxis, setTreeFocus],
+    [clearSelection, confirmBindMotorsFromAxis, reasonFor, setTreeFocus],
   );
 
   const dropMotors = useCallback((offsetX: number, offsetY: number, motorIds: readonly number[]) => {
@@ -817,6 +816,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     >
       <canvas
         ref={canvasRef}
+        data-panel-edit-scope
         aria-label="3D viewport canvas"
         data-viewport-context-trigger
         tabIndex={0}
@@ -857,8 +857,9 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
               requestModelArray={requestArray}
               canArray={Boolean(currentProject?.document) && !setupEditState.readOnly}
               canCopy={canCopy}
-              canPaste={canPaste}
+              canPaste={canPaste && !setupEditState.readOnly}
               canDelete={canDelete}
+              selectionLockReason={selectionLockReason}
               contextObjectId={contextMenuObjectId}
             />
           </DropdownMenu>
@@ -866,8 +867,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
             objectImpact={deleteImpact}
             open={deleteOpen}
             onOpenChange={setDeleteOpen}
-            onConfirm={confirmDelete}
-            error={deleteError}
+            onConfirm={deleteLockReason ? () => false : confirmDelete}
+            error={deleteLockReason ?? deleteError}
           />
           <ModelArrayDialog prompt={activeArrayPrompt} onClose={closeArray} onGenerate={generateArray} />
         </>
@@ -883,8 +884,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         />
       ) : null}
       <BoxSelectOverlay rect={boxRect} />
-      <MotorTelemetryOverlay />
-      <ViewportOverlay />
+      <MotorTelemetryOverlay inspection={isTriple && buildMode ? inspection : undefined} />
+      <ViewportOverlay transformLockReason={selectionLockReason} />
       <GoReadyOverlay />
     </div>
   );

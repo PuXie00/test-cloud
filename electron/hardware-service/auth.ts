@@ -8,11 +8,14 @@ export interface BoardProfile {
   secret: string
 }
 
+// 厂家 App 端协议常量只供本硬件子进程校验回包。
+const vendorAuthKey = 'yz[2014$&h\\o07#^'
+
 export function readBoardProfile(env: NodeJS.ProcessEnv): BoardProfile | null {
   const algorithm = env.YZ_PANEL_AUTH_ALGORITHM ?? 'sha256'
   const digest = env.YZ_PANEL_AUTH_DIGEST ?? 'binary'
-  const challenge = env.YZ_PANEL_AUTH_CHALLENGE
-  const secret = env.YZ_PANEL_AUTH_SECRET
+  const challenge = env.YZ_PANEL_AUTH_CHALLENGE ?? 'digits8'
+  const secret = env.YZ_PANEL_AUTH_SECRET ?? vendorAuthKey
   if (algorithm !== 'md5' && algorithm !== 'sha256' && algorithm !== 'sha512') return null
   if (digest !== 'binary' && digest !== 'hex') return null
   if (challenge !== 'digits8' && challenge !== 'raw8') return null
@@ -27,6 +30,7 @@ export function createBoardChallenge(profile: BoardProfile) {
   const expected = createHash(profile.algorithm).update(nonce).update(profile.secret, 'utf8').digest()
   return {
     request: Buffer.concat([Buffer.from('check+', 'ascii'), nonce]),
+    responseLength: 1 + expected.length * (profile.digest === 'hex' ? 2 : 1),
     verify(packet: Buffer): boolean {
       if (packet[0] !== 0x06) return false
       const payload = packet.subarray(1)

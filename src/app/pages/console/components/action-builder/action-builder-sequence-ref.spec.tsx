@@ -9,6 +9,8 @@ import {
 } from "@/app/project/install-memory-project-api";
 import { GZ_2025_RECORD } from "@/app/project/test-fixtures";
 import { useProject } from "@/app/project/use-project";
+import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { segmentDurationWrites } from "./right-panel/segment-retime";
 import type { SequenceRefBlock } from "@/app/project/action-sequence/types";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
 import { ProjectStoreProvider } from "@/app/pages/console/hooks/use-project-store";
@@ -98,6 +100,79 @@ describe("referencing another sequence", () => {
     Reflect.deleteProperty(window, "csocketApi");
   });
 
+  it("通道按相邻条目独立编辑，保存和恢复默认只写节目，不写源序列", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const first = createSaved(result, [[0, 100], [4000, 110]]);
+    const second = createSaved(result, [[0, 120]]);
+    const programId = result.current.builder.programs[0]!.id;
+    const chapterId = result.current.builder.programs[0]!.children![0]!.id;
+    const edit = () => result.current.builder.handleEditChannelTransitions(programId, chapterId, 10);
+    const draft = () => result.current.builder.channelTransitionDraft!;
+    const motion = () => result.current.project.currentProject!.document.motion;
+    const saved = () => motion().programs[0]!.chapters[0]!.channelTransitions;
+    for (const refId of [first, second, second]) {
+      act(() => result.current.builder.handleProgramItemInsert(chapterId, { kind: "sequence", refId, channelIndex: 10 }));
+    }
+    const before = motion();
+    act(() => { expect(edit()).toBe(true); });
+    expect(draft().intervals).toHaveLength(2);
+    expect(draft().intervals[1]).toMatchObject({ durationMs: 0, objects: [{ objectId: 7 }] });
+    const { builder } = result.current;
+    const interval = resolveActionSequence(builder.sequence!).segments[0]!;
+    expect(interval).toMatchObject({ objectId: 7, fromPose: { v1: 110 }, toPose: { v1: 120 } });
+    const nextMs = interval.durationMs + 2000;
+    act(() => {
+      expect(builder.handleInsertTimelineBlock({ kind: "pose", id: "extra", objectId: 7, atMs: nextMs, pose: { v1: 130 } })).toBe(false);
+      expect(builder.handleGenerateTransition()).toBe(false);
+      expect(builder.handleRetimeSegmentCurves(segmentDurationWrites(interval, builder.getTimelineObject(7), nextMs))).toBe(true);
+    });
+    expect(draft().intervals[0]!.durationMs).toBe(nextMs);
+    act(() => result.current.builder.handleSelectChannelTransition(1, 7));
+    expect(draft().index).toBe(1);
+    expect(result.current.builder.sequence!.blocks).toHaveLength(1);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(true); });
+    expect(draft().intervals[0]!.config).toBeUndefined();
+    act(() => { expect(result.current.builder.handleRedoEdit()).toBe(true); });
+    expect(draft().index).toBe(0);
+    expect(draft().intervals[0]!.config?.durationMs).toBe(nextMs);
+    expect(motion()).toBe(before);
+    const [a, b] = draft().entries;
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(true); });
+    expect(saved()).toMatchObject([{
+      channelIndex: 10, fromEntryId: a!.entryId, toEntryId: b!.entryId, durationMs: nextMs,
+      profilesByObject: { 7: { v1: { kind: "trapezoid" }, v2: { kind: "idle" }, v3: { kind: "idle" } } },
+    }]);
+    expect(result.current.builder.channelTransitionDraft).toBeNull();
+    expect(result.current.builder.activeRightTab).toBe("program");
+    expect(motion().actionSequences).toEqual(before.actionSequences);
+    act(() => { expect(edit()).toBe(true); });
+    expect(draft().intervals[0]!.durationMs).toBe(nextMs);
+    act(() => result.current.builder.handleResetChannelTransition());
+    expect(draft().intervals[0]!.durationMs).toBe(interval.durationMs);
+    act(() => result.current.builder.handleCancelTransition());
+    expect(saved()).toHaveLength(1);
+    act(() => { expect(edit()).toBe(true); });
+    act(() => result.current.builder.handleResetChannelTransition());
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(true); });
+    expect(saved()).toBeUndefined();
+  });
+
+  it("编辑期间通道条目被删除时拦住旧过渡", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const source = createSaved(result, [[0, 100]]);
+    const program = result.current.builder.programs[0]!;
+    const chapter = program.children![0]!;
+    for (let i = 0; i < 2; i++) {
+      act(() => result.current.builder.handleProgramItemInsert(chapter.id, { kind: "sequence", refId: source, channelIndex: 10 }, 0));
+    }
+    act(() => { expect(result.current.builder.handleEditChannelTransitions(program.id, chapter.id, 10)).toBe(true); });
+    act(() => result.current.builder.handleProgramItemRemove(chapter.id, 0, program.id));
+    act(() => { expect(result.current.builder.handleSaveChannelTransitions()).toBe(false); });
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("重新编辑"));
+  });
+
   it("inserts a reference at the playhead and follows the source when it is saved", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
@@ -146,22 +221,143 @@ describe("referencing another sequence", () => {
     expect(result.current.builder.sequence?.blocks.filter((block) => block.kind === "pose")).toHaveLength(4);
   });
 
-  it("creates the transition between two shapes as a new sequence and opens it", async () => {
+  it("only creates a sequence on Generate and retains the two references and edited interval", async () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
-    const fromId = createSaved(result, [[0, 0]]);
-    const toId = createSaved(result, [[0, 500]]);
-    const count = result.current.builder.sequences.length;
-    act(() => {
-      result.current.builder.handleCreateTransition(fromId, toId, "sync");
+    const firstId = createSaved(result, [[0, 100], [4000, 110]]);
+    const secondId = createSaved(result, [[0, 120], [3000, 130]]);
+    const before = result.current.builder.sequences;
+    const document = result.current.project.currentProject!.document;
+    act(() => { expect(result.current.builder.handleReferencePair(firstId, secondId)).toBe(true); });
+    const builder = result.current.builder;
+    const draft = builder.sequence!;
+    expect(builder.sequences).toBe(before);
+    expect(builder.draftSequenceIds.size).toBe(0);
+    expect(builder.transitionDraft).toMatchObject({
+      firstName: before.find((item) => item.id === firstId)!.name,
+      secondName: before.find((item) => item.id === secondId)!.name,
     });
-    const created = result.current.builder.sequences.at(-1)!;
-    expect(result.current.builder.sequences).toHaveLength(count + 1);
-    expect(created.name).toBe("过渡 1");
-    expect(result.current.builder.selectedSequenceId).toBe(created.id);
-    expect(created.blocks.map((block) => (block.kind === "pose" ? [block.atMs, block.pose.v1] : null))).toEqual([
-      [0, 0],
-      [expect.any(Number), 500],
+    expect(builder.selectedSequenceId).toBeNull();
+    expect(builder.canUndoEdit).toBe(false);
+    expect(draft.blocks).toMatchObject([
+      { kind: "sequence-ref", sequenceId: firstId, atMs: 0, durationMs: 4000 },
+      { kind: "sequence-ref", sequenceId: secondId, durationMs: 3000 },
     ]);
+    const intervals = resolveActionSequence(draft).segments.filter((segment) => segment.configurable);
+    expect(intervals).toHaveLength(1);
+    const join = intervals[0]!;
+    expect(join.startMs).toBe(4000);
+    expect(join.durationMs).toBeGreaterThan(0);
+    expect(builder.cursorMs).toBe(join.startMs);
+    const nextMs = join.durationMs + 2000;
+    const writes = segmentDurationWrites(join, builder.getTimelineObject(7), nextMs);
+    act(() => { expect(builder.handleRetimeSegmentCurves(writes)).toBe(true); });
+    expect(result.current.builder.sequence!.blocks[1]).toMatchObject({ atMs: 4000 + nextMs, durationMs: 3000 });
+    act(() => {
+      result.current.builder.handleSave();
+      expect(result.current.builder.handleSaveAll()).toEqual({ saved: 0, blocked: [], running: [] });
+    });
+    expect(result.current.builder.sequences).toBe(before);
+    expect(result.current.project.currentProject!.document).toBe(document);
+    expect(result.current.builder.draftSequenceIds.size).toBe(0);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(true); });
+    expect(result.current.builder.sequence).toEqual(draft);
+    act(() => { expect(result.current.builder.handleRedoEdit()).toBe(true); });
+    expect(result.current.builder.sequence!.blocks[1]).toMatchObject({ atMs: 4000 + nextMs });
+    act(() => {
+      expect(result.current.builder.handleGenerateTransition()).toBe(true);
+      expect(result.current.builder.handleGenerateTransition()).toBe(false);
+    });
+    expect(result.current.builder.transitionDraft).toBeNull();
+    expect(result.current.builder.sequences).toHaveLength(before.length + 1);
+    expect(result.current.builder.draftSequenceIds.size).toBe(0);
+    const id = result.current.builder.selectedSequenceId!;
+    expect(id).toBeGreaterThan(0);
+    const saved = result.current.project.currentProject!.document.motion.actionSequences.find((item) => item.id === id);
+    expect(saved?.name).toMatch(/^过渡 \d+$/);
+    expect(saved?.blocks).toMatchObject([
+      { kind: "sequence-ref", sequenceId: firstId, atMs: 0 },
+      { kind: "sequence-ref", sequenceId: secondId, atMs: 4000 + nextMs },
+    ]);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(true); });
+    expect(result.current.builder.sequences).toEqual(before);
+    expect(result.current.builder.transitionDraft).toBeNull();
+    act(() => { expect(result.current.builder.handleRedoEdit()).toBe(true); });
+    expect(result.current.builder.sequence?.id).toBe(id);
+  });
+
+  it("does not reuse an empty timeline and returns to it on cancel without touching the project", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const firstId = createSaved(result, [[0, 0]]);
+    const secondId = createSaved(result, [[0, 500]]);
+    act(() => result.current.builder.handleCreateSequence([]));
+    const empty = result.current.builder.selectedSequenceId;
+    const count = result.current.builder.sequences.length;
+    const document = result.current.project.currentProject!.document;
+    act(() => result.current.builder.handleCursorChange(1200));
+    act(() => { expect(result.current.builder.handleReferencePair(firstId, secondId)).toBe(true); });
+    expect(result.current.builder.selectedSequenceId).toBeNull();
+    expect(result.current.builder.sequences).toHaveLength(count);
+    expect(result.current.builder.sequence!.blocks).toMatchObject([
+      { kind: "sequence-ref", sequenceId: firstId },
+      { kind: "sequence-ref", sequenceId: secondId },
+    ]);
+    expect(result.current.builder.sequence!.segments).toHaveLength(1);
+    expect(result.current.builder.canUndoEdit).toBe(false);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(false); });
+    act(() => result.current.builder.handleCancelTransition());
+    expect(result.current.builder.selectedSequenceId).toBe(empty);
+    expect(result.current.builder.cursorMs).toBe(1200);
+    expect(result.current.builder.sequence!.blocks).toEqual([]);
+    expect(result.current.builder.sequences).toHaveLength(count);
+    expect(result.current.builder.canUndoEdit).toBe(true);
+    expect(result.current.project.currentProject!.document).toBe(document);
+    expect(result.current.builder.transitionDraft).toBeNull();
+    act(() => { expect(result.current.builder.handleGenerateTransition()).toBe(false); });
+  });
+
+  it("never commits a partial pair and references the saved version without overwriting source drafts", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const firstId = createSaved(result, [[0, 100]]);
+    act(() => result.current.builder.handleCreateSequence([]));
+    const secondId = result.current.builder.selectedSequenceId!;
+    const count = result.current.builder.sequences.length;
+    act(() => { expect(result.current.builder.handleReferencePair(firstId, secondId)).toBe(false); });
+    expect(result.current.builder.sequences).toHaveLength(count);
+    expect(result.current.builder.sequence!.blocks).toEqual([]);
+    act(() => { result.current.builder.handleInsertTimelineBlock({
+      id: "one", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 200 },
+    }); });
+    act(() => result.current.builder.handleSave());
+    act(() => { result.current.builder.handleInsertTimelineBlock({
+      id: "two", kind: "pose", objectId: 7, atMs: 3000, pose: { v1: 220 },
+    }); });
+    act(() => { expect(result.current.builder.handleReferencePair(firstId, secondId)).toBe(true); });
+    expect(result.current.builder.sequence!.blocks[1]).toMatchObject({ sequenceId: secondId, durationMs: 0 });
+    expect(result.current.builder.draftSequenceIds.has(secondId)).toBe(true);
+    expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining("已保存的版本"));
+    act(() => result.current.builder.handleSequenceSelect(secondId));
+    expect(result.current.builder.transitionDraft).toBeNull();
+    expect(result.current.builder.sequences).toHaveLength(count);
+    expect(result.current.builder.sequences.find((item) => item.id === secondId)?.blocks).toHaveLength(2);
+  });
+
+  it("keeps a failed generation editable, with no empty sequence left in the library", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const firstId = createSaved(result, [[0, 100]]);
+    const secondId = createSaved(result, [[0, 200]]);
+    const before = result.current.builder.sequences;
+    act(() => { expect(result.current.builder.handleReferencePair(firstId, secondId)).toBe(true); });
+    const ref = refIn(result)!;
+    act(() => result.current.builder.handleExplodeSequenceRefs([ref.id]));
+    act(() => { expect(result.current.builder.handleGenerateTransition()).toBe(false); });
+    expect(result.current.builder.transitionDraft).not.toBeNull();
+    expect(result.current.builder.sequences).toBe(before);
+    act(() => { expect(result.current.builder.handleUndoEdit()).toBe(true); });
+    act(() => { expect(result.current.builder.handleGenerateTransition()).toBe(true); });
+    expect(result.current.builder.sequences).toHaveLength(before.length + 1);
   });
 });

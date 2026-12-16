@@ -59,13 +59,14 @@ const originDistances = (object: ControlledObject): { origin_distance1: number; 
     ? { origin_distance1: 0, origin_distance2: object.pulleyDistance }
     : { origin_distance1: object.pulleyDistance, origin_distance2: 0 };
 
-/** 只取该控制类型实际有的运动轴；旋转类物体的 h 不是升降，不给求解器 */
+/** 只取该控制类型实际有的运动轴。无极旋转的 H 是转角，行程在 motionParams.h。 */
 const solverAxisParams = (
   object: ControlledObject,
   id: MotionAxisId,
 ): MotionAxisParams | undefined => {
   const kind = motionKindForAxisId(CONTROL_TYPE_RULES[object.controlType].motionAxes, id);
-  if (kind === undefined || kind === "rotation") return undefined;
+  if (kind === undefined) return undefined;
+  if (kind === "rotation") return id === "h" ? object.motionParams?.h : undefined;
   return object.motionParams?.[id];
 };
 

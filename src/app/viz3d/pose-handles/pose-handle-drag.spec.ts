@@ -83,7 +83,7 @@ describe("lift drag", () => {
     expect(valueOf(frame, "a")!.v1).toBeCloseTo(200 + 50, 1);
   });
 
-  it("snaps to the same bottom height as a neighbour", () => {
+  it("follows small lift increments continuously", () => {
     const { projector, rayAt } = FRONT_VIEW();
     const config = testObject("singlePointMove", { runDirection: 2 });
     const session = createPoseHandleDragSession({
@@ -92,20 +92,12 @@ describe("lift drag", () => {
       projector,
       rayAt,
       start: { x: 400, y: 0 },
-      snapCandidates: [{ objectId: "n", bottom: 2.8 + 0.53, top: 9, center: { x: 4, y: 4, z: 0 } }],
     })!;
-    const frame = session.update({ x: 400, y: -50 }, { fine: false });
-    expect(valueOf(frame, "a")!.v1).toBeCloseTo(530, 1);
-    expect(frame?.snap?.label).toBe("底边同高");
-    const fine = createPoseHandleDragSession({
-      kind: "lift",
-      members: [member("a", config)],
-      projector,
-      rayAt,
-      start: { x: 400, y: 0 },
-      snapCandidates: [{ objectId: "n", bottom: 2.8 + 0.53, top: 9, center: { x: 4, y: 4, z: 0 } }],
-    })!.update({ x: 400, y: -50 }, { fine: true });
-    expect(fine?.snap).toBeNull();
+    for (const distance of [50, 51, 52]) {
+      const frame = session.update({ x: 400, y: -distance }, { fine: false });
+      expect(valueOf(frame, "a")!.v1).toBeCloseTo(distance * 10, 1);
+      expect(frame?.atLevel).toBe(false);
+    }
   });
 
   it("drags by screen height when looking straight down", () => {
@@ -184,7 +176,10 @@ describe("ring drag", () => {
     const step = ARC_DRAG_PX_PER_RAD * ((4.6 * Math.PI) / 180) * Math.sign(toward.x - knob.x);
     const frame = session.update({ x: knob.x + step, y: knob.y }, { fine: false });
     expect(valueOf(frame, "a")!.v2).toBeCloseTo(0, 6);
-    expect(frame?.snap?.label).toBe("水平");
+    expect(frame?.atLevel).toBe(true);
+    const fine = session.update({ x: knob.x + step, y: knob.y }, { fine: true });
+    expect(fine?.atLevel).toBe(false);
+    expect(valueOf(fine, "a")!.v2).toBeCloseTo(0.4, 1);
   });
 });
 

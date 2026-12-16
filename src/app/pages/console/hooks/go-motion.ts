@@ -27,9 +27,6 @@ export type GoObjectInfo = {
   rotation?: { period: number } | null;
 };
 
-/** 下发方向：0 自动（线性轴），1 正转，2 反转（无极旋转没有自动） */
-export type GoDirection = 0 | 1 | 2;
-
 /** 一个轴下发的速度、加速度、减速度；全 0 = 走搭建里的默认值 */
 export type GoAxisVad = { velocity: number; acceleration: number; deceleration: number };
 
@@ -46,24 +43,16 @@ const positive = (value: number | undefined): number | undefined =>
 
 const mod = (value: number, period: number): number => ((value % period) + period) % period;
 
-/** 无极旋转往哪边转：转得少的那边；正好半圈、或不用转时正转 */
-export const shorterRotation = (current: number, target: number, period: number): 1 | 2 => {
-  const delta = mod(target - current, period);
-  return delta <= period / 2 + 1e-9 ? 1 : 2;
-};
-
-/** 一个轴要走的距离：线性轴取差的绝对值；无极旋转的 H 按方向取模，不到一圈 */
+/** 一个轴要走的距离：线性轴取差的绝对值；无极旋转的 H 按转得少的那边算，不超过半圈 */
 export const goAxisTravel = (
   axis: VirtualAxisId,
   current: number,
   target: number,
   rotation: { period: number } | null | undefined,
-  direction: GoDirection,
 ): number => {
   if (axis !== "v1" || !rotation) return Math.abs(target - current);
   const delta = mod(target - current, rotation.period);
-  if (delta < 1e-9 || rotation.period - delta < 1e-9) return 0;
-  return direction === 2 ? rotation.period - delta : delta;
+  return Math.min(delta, rotation.period - delta);
 };
 
 /** 默认速度：速度、加减速度取搭建里的默认值，不超过上限 */
@@ -101,10 +90,9 @@ const scaled = (vad: GoAxisVad, k: number): GoAxisVad => ({
   deceleration: vad.deceleration * k * k,
 });
 
-/** 一个物体这次 GO：方向、各轴下发的 V/A/D、按这个走法要几秒（算不出时 null） */
+/** 一个物体这次 GO：各轴下发的 V/A/D、按这个走法要几秒（算不出时 null） */
 export type GoObjectPlan = {
   objectId: string;
-  direction: GoDirection;
   axes: Partial<Record<VirtualAxisId, GoAxisVad>>;
   /** 按默认速度要几秒；没有要动的轴为 0，没配默认速度为 null */
   defaultSeconds: number | null;
@@ -130,16 +118,12 @@ export type GoPlanEntry = { objectId: string; target: VirtualAxisValues; current
 
 type AxisWork = { axis: VirtualAxisId; travel: number; limits: GoAxisLimits };
 
-const axisWorkOf = (
-  entry: GoPlanEntry,
-  info: GoObjectInfo | null,
-  direction: GoDirection,
-): AxisWork[] =>
+const axisWorkOf = (entry: GoPlanEntry, info: GoObjectInfo | null): AxisWork[] =>
   AXES.flatMap((axis) => {
     const target = entry.target[axis];
     const current = entry.current[axis];
     if (target === undefined || current === undefined) return [];
-    const travel = goAxisTravel(axis, current, target, info?.rotation, direction);
+    const travel = goAxisTravel(axis, current, target, info?.rotation);
     return travel > 1e-9 ? [{ axis, travel, limits: info?.axes[axis] ?? {} }] : [];
   });
 
@@ -147,8 +131,7 @@ const maxOf = (values: ReadonlyArray<number | null>): number | null =>
   values.some((value) => value === null) ? null : Math.max(0, ...(values as number[]));
 
 /**
- * 这次 GO 怎么走：无极旋转选方向（directions 里指定的优先，否则转得少的那边），
- * 各轴按走法算 V/A/D 和用时。
+ * 这次 GO 怎么走：各轴按走法算 V/A/D 和用时。
  * - 各自默认速度：V/A/D 下发 0（C++ 走搭建里的默认值），用时按默认值算；
  * - 同时到达：用时 = 最慢那台的默认用时，各轴把默认曲线等比例拉长到这个时间；
  * - 指定时长：比默认慢就拉长默认曲线，比默认快就拉长上限 95% 的曲线，比最快还短做不到。
@@ -157,19 +140,9 @@ export const planGo = (
   entries: readonly GoPlanEntry[],
   infoOf: (objectId: string) => GoObjectInfo | null,
   timing: GoTiming,
-  directions: Readonly<Record<string, 1 | 2>> = {},
 ): GoPlan => {
   const prepared = entries.map((entry) => {
-    const info = infoOf(entry.objectId);
-    const target = entry.target.v1;
-    const current = entry.current.v1;
-    const direction: GoDirection = info?.rotation
-      ? (directions[entry.objectId] ??
-        (target !== undefined && current !== undefined
-          ? shorterRotation(current, target, info.rotation.period)
-          : 1))
-      : 0;
-    const work = axisWorkOf(entry, info, direction);
+    const work = axisWorkOf(entry, infoOf(entry.objectId));
     const timeOf = (pick: (limits: GoAxisLimits) => GoAxisVad | null) =>
       maxOf(
         work.map((item) => {
@@ -179,7 +152,6 @@ export const planGo = (
       );
     return {
       entry,
-      direction,
       work,
       defaultSeconds: timeOf(defaultVad),
       fastestSeconds: timeOf(fastestVad),
@@ -197,7 +169,6 @@ export const planGo = (
   if (timing.kind === "default") {
     const objects = prepared.map((item) => ({
       objectId: item.entry.objectId,
-      direction: item.direction,
       axes: {},
       defaultSeconds: item.defaultSeconds,
       fastestSeconds: item.fastestSeconds,
@@ -221,7 +192,6 @@ export const planGo = (
   };
   const noMotion = (item: (typeof prepared)[number]) => ({
     objectId: item.entry.objectId,
-    direction: item.direction,
     axes: {},
     defaultSeconds: item.defaultSeconds,
     fastestSeconds: item.fastestSeconds,
@@ -256,7 +226,6 @@ export const planGo = (
     }
     return {
       objectId: item.entry.objectId,
-      direction: item.direction,
       axes,
       defaultSeconds: item.defaultSeconds,
       fastestSeconds: item.fastestSeconds,
@@ -291,7 +260,7 @@ export const goObjectInfoFromSetup = (
     const geometry = rotationGeometryOf(object, motors);
     rotation = geometry ? { period: geometry.period } : null;
   } catch {
-    // 绑定电机工作行程不一致：按一圈 360° 选方向，配置问题在搭建里另有提示
+    // 绑定电机工作行程不一致：按一圈 360° 估算用时，配置问题在搭建里另有提示
     rotation = { period: 360 };
   }
   return { axes, rotation };

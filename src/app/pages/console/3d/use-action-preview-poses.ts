@@ -9,8 +9,8 @@ import { useProjectStore } from "../hooks/use-project-store";
 import { mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "./resolve-live-poses";
 import { resolvePreviewPoses } from "./resolve-preview-poses";
 
-export const useActionPreviewPoses = (): Map<number, ModelPose> => {
-  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision } = useActionBuilder();
+export const useActionPreviewFrame = () => {
+  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision, posePreview } = useActionBuilder();
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
   // 「当前位置」开着（不管在哪个页签）
@@ -66,8 +66,26 @@ export const useActionPreviewPoses = (): Map<number, ModelPose> => {
     return restored;
   }, [previewPoses, uncontrolledByObject, livePoses, inspectionBase, sequence, collisionPreview]);
 
-  return useMemo(
+  const basePoses = useMemo(
     () => mergeHoldPoses(sequencePoses, livePoses, showLivePose),
     [sequencePoses, livePoses, showLivePose],
   );
+  const previewValues = showLivePose ? undefined : posePreview?.values;
+  const poses = useMemo(() => {
+    if (!previewValues?.size) return basePoses;
+    const combined = new Map(basePoses);
+    for (const [id, values] of previewValues) {
+      const base = basePoses.get(id) ?? livePoses.get(id) ?? { v1: 0, v2: 0, v3: 0 };
+      combined.set(id, {
+        v1: values.v1 ?? base.v1,
+        v2: values.v2 ?? base.v2,
+        v3: values.v3 ?? base.v3,
+      });
+    }
+    return combined;
+  }, [basePoses, livePoses, previewValues]);
+
+  return { poses, basePoses, livePoses, previewValues };
 };
+
+export const useActionPreviewPoses = (): Map<number, ModelPose> => useActionPreviewFrame().poses;

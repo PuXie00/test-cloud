@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import {
   followedObjectIds,
@@ -10,6 +11,7 @@ import {
   selectedPosesTimeMs,
   selectedSegmentsOf,
   selectionBlockIds,
+  selectionFromBlockIds,
   toggleBlockSelection,
   toggleMarkerSelection,
   toggleSegmentSelection,
@@ -39,7 +41,7 @@ const sequence: ActionSequenceConfig = {
 };
 const resolved = resolveActionSequence(sequence);
 const segmentFrom = (fromRef: string) => resolved.segments.find((item) => item.fromRef === fromRef)!;
-const keys = (blockIds: string[]) => selectedSegmentsOf(resolved, blockIds).map((item) => item.key);
+const keys = (blockIds: string[]) => selectedSegmentsOf(resolved, selectionFromBlockIds(blockIds)).map((item) => item.key);
 
 describe("segments follow their end blocks", () => {
   it("maps a segment end to the preset block that produced the key point", () => {
@@ -73,6 +75,41 @@ describe("segments follow their end blocks", () => {
     expect(lookup.blocks.map((block) => block.id)).toEqual(["p0", "p1", "q0"]);
     expect(lookup.segments.map((item) => item.key)).toEqual(["p0->p1"]);
     expect(lookup.focus).toBe("segments");
+  });
+});
+
+describe("motion between two shared references", () => {
+  const pair: ActionSequenceConfig = {
+    ...sequence,
+    id: 3,
+    blocks: [
+      buildSequenceRefBlock(sequence, { id: "left", atMs: 0 }),
+      buildSequenceRefBlock({ ...sequence, id: 2 }, { id: "right", atMs: 5000 }),
+    ],
+  };
+  const timeline = resolveActionSequence(pair);
+  const [first, second] = timeline.segments.filter((segment) => segment.configurable);
+  const selected = (selection: SequenceSelection) => selectedSegmentsOf(timeline, selection);
+
+  it("edits only the clicked row, but selecting the reference blocks selects both rows", () => {
+    const selection = segmentSelection(timeline, first!);
+    expect(selectionBlockIds(selection)).toEqual(["left", "right"]);
+    expect(selected(selection)).toEqual([first]);
+    expect(followedObjectIds(pair, selection, "replace", [])).toEqual([first!.objectId]);
+    expect(lookupSequenceSelection(pair, selection, timeline)).toMatchObject({ segments: [first] });
+    const both = selectionFromBlockIds(["left", "right"]);
+    expect(selected(both)).toEqual([first, second]);
+    expect(selected(toggleSegmentSelection(timeline, both, second!))).toEqual([first]);
+  });
+
+  it("toggles rows independently without dropping their shared ends until the last row", () => {
+    const onlyFirst = toggleSegmentSelection(timeline, null, first!);
+    expect(selected(onlyFirst)).toEqual([first]);
+    const both = toggleSegmentSelection(timeline, onlyFirst, second!);
+    expect(selected(both)).toEqual([first, second]);
+    const onlySecond = toggleSegmentSelection(timeline, both, first!);
+    expect(selected(onlySecond)).toEqual([second]);
+    expect(toggleSegmentSelection(timeline, onlySecond, second!)).toBeNull();
   });
 });
 

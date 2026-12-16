@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
 import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
-import { resolveFieldEditKey } from "@/app/components/ui/field-edit";
+import { resolveFieldEditKey, setInputValueAsUser } from "@/app/components/ui/field-edit";
 import { Input } from "@/app/components/ui/input";
 import { roundToInputPrecision } from "@/app/components/ui/input-numeric";
+import { RelativeAdjustmentButtons } from "./relative-adjustment-buttons";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import {
   getDisplayLengthFamilyUnit,
@@ -14,37 +15,54 @@ import {
 } from "@/app/project/display-length-units";
 
 const AXIS_PRECISION = 1;
+const FINE_ADJUSTMENTS = [0.1, 0.2, 0.5, 1, 2, 5] as const;
+const SIGNED_ADJUSTMENTS = [...FINE_ADJUSTMENTS, ...FINE_ADJUSTMENTS.map((value) => -value)];
 
-export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
+export function RelativeAxisRow({ label, unit, step, disabled, resetOnCommit = false, onCommit }: {
   label: string;
   unit?: string;
   step: number;
-  disabled: boolean;
+  disabled?: boolean;
+  resetOnCommit?: boolean;
   onCommit: (offset: number) => void;
 }) {
   const display = useSessionDisplayLengthUnit();
   const readOnly = useReadOnlyScope();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [offset, setOffset] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
   const length = unit !== undefined && isLengthFamilyUnit(unit);
   const precision = length ? resolveDisplayPrecision(AXIS_PRECISION, display) : AXIS_PRECISION;
   const displayOffset = length ? toDisplayLengthValue(offset, display) : offset;
+  const displayStep = length ? toDisplayLengthValue(step, display) : step;
+  const toCanonical = (value: number) => length ? toCanonicalLengthValue(value, display) : value;
+
+  const adjustDraft = (direction: number) => {
+    const input = inputRef.current;
+    if (!input) return;
+    const current = draft === null ? displayOffset : parseNumericInput(draft) ?? 0;
+    const next = roundToInputPrecision(current + direction * displayStep, precision);
+    input.focus();
+    setInputValueAsUser(input, String(next));
+  };
 
   const commit = () => {
     const typed = draft === null ? displayOffset : parseNumericInput(draft);
     setDraft(null);
     if (disabled || readOnly || typed === null) return;
-    const canonical = length ? toCanonicalLengthValue(typed, display) : typed;
-    const next = roundToInputPrecision(canonical, AXIS_PRECISION);
+    const next = roundToInputPrecision(toCanonical(typed), AXIS_PRECISION);
     if (!Number.isFinite(next)) return;
-    setOffset(next);
+    setOffset(resetOnCommit ? 0 : next);
     if (next !== 0) onCommit(next);
   };
 
   return (
-    <div role="group" aria-label={`${label} 相对控制`} className="flex items-center gap-2"
+    <div
+      role="group"
+      aria-label={`${label} 相对控制`}
+      className="grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1"
       onMouseDown={(event) => {
-        // 微调时保留输入焦点，避免失焦提交增量草稿。
+          // 点按钮时保留输入焦点，避免顺带提交手输的增量草稿。
         const ElementType = event.currentTarget.ownerDocument.defaultView?.Element;
         if (event.button === 0 && ElementType && event.target instanceof ElementType && event.target.closest("button")) {
           event.preventDefault();
@@ -53,12 +71,13 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
     >
       <span className="w-12 shrink-0 text-body-sm text-foreground">{label}</span>
       <Input
+        ref={inputRef}
         type="number"
         showStepper
         aria-label={label}
         unit={length ? getDisplayLengthFamilyUnit(unit, display) : unit}
         precision={precision}
-        step={length ? toDisplayLengthValue(step, display) : step}
+        step={displayStep}
         value={draft ?? displayOffset.toFixed(precision)}
         disabled={disabled}
         readOnly={readOnly}
@@ -66,7 +85,7 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
         onBlur={() => {
           if (draft !== null) commit();
         }}
-        onStep={(direction) => onCommit(direction * step)}
+        onStep={adjustDraft}
         onKeyDown={(event) => {
           const key = resolveFieldEditKey(event);
           if (key === "commit") {
@@ -77,6 +96,13 @@ export function RelativeAxisRow({ label, unit, step, disabled, onCommit }: {
           }
         }}
         className="font-mono text-mono-sm tabular-nums"
+      />
+      <RelativeAdjustmentButtons
+        deltas={SIGNED_ADJUSTMENTS}
+        label={`${label} 微调`}
+        disabled={disabled || readOnly}
+        onAdjust={(value) => onCommit(toCanonical(value))}
+        className="col-span-2"
       />
     </div>
   );

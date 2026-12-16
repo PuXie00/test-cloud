@@ -73,6 +73,26 @@ describe('noPlc envelope flag', () => {
 })
 
 describe('CsocketApiService with hot standby hooks', () => {
+  it('同步设备占用时保留 HA|recv 接收名，实轴显式速度和默认速度分别透传', async () => {
+    const { api, sent, push, setStatus } = createApi()
+    const h = hooks()
+    api.setHaHooks(h.value)
+    const interrupt = vi.fn()
+    api.setPanelStatusSource(() => 'disabled', undefined, undefined, interrupt)
+    push('HA|recv', [{ from: '192.168.0.101', payload: { type: 'hello' } }])
+    expect(h.pushes[0].optCmd).toBe('HA|recv')
+    const item = { deviceId: 7, rangeProtectEnable: 1, direction: 1 }
+    await api.jogMotor([{ ...item, velocity: 12.5 }])
+    await api.jogMotor([item])
+    expect(sent[0].input).toMatchObject({ OptCmd: 'Opera|jog', addr: '0x0006', params: [{ ...item, velocity: 12.5 }] })
+    expect(sent[1].input.params).toEqual([{ ...item, velocity: 0, acceleration: 0, deceleration: 0 }])
+    expect(interrupt).not.toHaveBeenCalled()
+    await api.stopMotor([{ deviceId: 7 }])
+    expect(interrupt).toHaveBeenCalledWith([7])
+    setStatus('reconnecting')
+    expect(interrupt).toHaveBeenLastCalledWith()
+  })
+
   it('sends unchanged and reports sent + acked without hooks side effects on the envelope', async () => {
     const { api, sent } = createApi()
     const h = hooks()

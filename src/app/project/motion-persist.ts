@@ -1,5 +1,6 @@
 import type { Program } from "@/app/pages/console/components/program-panel/program-data";
 import type { ProgramNode } from "@/app/pages/console/components/action-builder/timeline/timeline-data";
+import { reconcileChannelTransitions } from "./program-channels";
 import type {
   ActionSequenceConfig,
   ProgramChapterConfig,
@@ -8,12 +9,8 @@ import type {
   ProjectMotion,
 } from "./project-document-types";
 
-const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => ({
-  id: node.id,
-  name: node.name,
-  ...(node.note !== undefined ? { note: node.note } : {}),
-  ...(node.channelNotes ? { channelNotes: [...node.channelNotes] } : {}),
-  items: (node.children ?? []).flatMap((child): ProgramItemRef[] => {
+const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => {
+  const items = (node.children ?? []).flatMap((child): ProgramItemRef[] => {
     if (child.type === "sequence") {
       const refId = Number(child.id);
       if (!Number.isInteger(refId)) return [];
@@ -29,8 +26,16 @@ const programNodeToChapter = (node: ProgramNode): ProgramChapterConfig => ({
       ];
     }
     return [];
-  }),
-});
+  });
+  return reconcileChannelTransitions({
+    id: node.id,
+    name: node.name,
+    ...(node.note !== undefined ? { note: node.note } : {}),
+    ...(node.channelNotes ? { channelNotes: [...node.channelNotes] } : {}),
+    ...(node.channelTransitions ? { channelTransitions: structuredClone(node.channelTransitions) } : {}),
+    items,
+  }, items);
+};
 
 const programNodeToConfig = (node: ProgramNode): ProgramConfig => ({
   id: node.id,
@@ -62,13 +67,14 @@ const programToConfig = (program: Program, existing: ProjectMotion): ProgramConf
         }
       });
     }
-    return {
+    return reconcileChannelTransitions({
       id: ch.id,
       name: ch.name,
       note: ch.note,
       ...(ch.channelNotes ? { channelNotes: [...ch.channelNotes] } : {}),
+      ...(ch.channelTransitions ? { channelTransitions: structuredClone(ch.channelTransitions) } : {}),
       items,
-    };
+    }, items);
   });
   return {
     id: program.id,

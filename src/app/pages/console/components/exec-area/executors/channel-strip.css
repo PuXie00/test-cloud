@@ -44,9 +44,8 @@
   background: var(--card);
   border-radius: 4px;
 }
-.channel-strip[data-phase="ready"] { --phase-color: var(--secondary); }
+.channel-strip:is([data-phase="ready"], [data-phase="stopping"]) { --phase-color: var(--primary); }
 .channel-strip[data-phase="running"] { --phase-color: var(--show); }
-.channel-strip:is([data-phase="stopped"], [data-phase="stopping"], [data-phase="paused"]) { --phase-color: var(--warning); }
 .channel-strip[data-phase="error"] { --phase-color: var(--destructive); }
 .channel-strip[data-drop="true"] { outline: 2px solid var(--primary); outline-offset: -2px; }
 .channel-strip-heading {
@@ -59,7 +58,7 @@
   color: var(--foreground);
 }
 button.channel-strip-heading:hover, button.channel-strip-heading[data-state="open"] { background: var(--accent); }
-.channel-strip-heading:focus-visible, .channel-current-cue:focus-visible, .channel-main-key:focus-visible {
+.channel-strip-heading:focus-visible, .channel-current-cue:focus-visible, .channel-queue-trigger:focus-visible, .channel-main-key:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
@@ -156,6 +155,29 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   background: var(--accent);
 }
 .channel-progress-track > div { height: 100%; background: var(--phase-color); }
+.channel-queue-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 50cqi;
+  height: 18px;
+  padding: 0 2px;
+}
+/* 无任务时让序号键跨动作名和时长两行。有任务时让出整行显示进度和总时长。 */
+.channel-queue-cues {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 20px 20px 2px 16px;
+  column-gap: 2px;
+}
+.channel-queue-cues :is(.channel-current-row, .channel-cue-time) { display: contents; }
+.channel-queue-cues .channel-queue-trigger { grid-area: 1 / 2 / 3 / 3; min-width: 40px; height: 40px; }
+.channel-queue-cues .channel-cue-clock { align-self: center; overflow: hidden; text-overflow: ellipsis; }
+.channel-queue-cues .channel-progress-track, .channel-queue-cues .channel-next-cue {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.channel-queue-cues .channel-progress-track { height: 2px; }
 .channel-strip-instrument {
   display: grid;
   grid-template-columns: minmax(36px, 2fr) minmax(0, 3fr);
@@ -234,8 +256,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   border-radius: 3px;
 }
 .channel-main-key { justify-content: center; gap: 3px; min-width: 0; white-space: nowrap; font-size: 13px; font-weight: 650; }
-.channel-browse-key { background: var(--accent); color: var(--foreground); font-weight: 500; }
-.channel-browse-key:enabled:hover { background: var(--muted); }
+.channel-browse-key { background: var(--accent); color: var(--muted-foreground); font-weight: 500; }
+.channel-browse-key:enabled { background: color-mix(in srgb, var(--primary) 15%, transparent); color: var(--primary); }
+.channel-browse-key:enabled:hover { background: color-mix(in srgb, var(--primary) 25%, transparent); }
 .channel-menu-row { width: 100%; justify-content: space-between; padding: 0 8px; font-size: 13px; }
 .channel-step-button { width: 40px; justify-content: center; }
 .channel-main-key:disabled, .channel-menu-row:disabled, .channel-step-button:disabled { opacity: .45; }
@@ -247,6 +270,9 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 @container (max-width: 122px) {
   .channel-main-key { font-size: 12px; }
   .channel-main-key > svg { display: none; }
+  .channel-queue-cues .channel-queue-trigger { flex-direction: column; padding: 0; }
+  .channel-queue-cues .channel-queue-trigger > span { max-width: 100%; }
+  .channel-queue-cues .channel-cue-clock span { display: none; }
 }
 @container (max-width: 112px) {
   .channel-strip-heading { gap: 3px; }

@@ -56,9 +56,6 @@ export const wrapAngle = (rad: number): number => {
   return (wrapped <= 0 ? wrapped + 2 * Math.PI : wrapped) - Math.PI;
 };
 
-/** 角度（度）收进 (−180, 180] */
-export const wrapDegrees = (deg: number): number => (wrapAngle((deg * Math.PI) / 180) * 180) / Math.PI;
-
 export const pointOnRay = (ray: Ray, t: number): Vec3 => addVec(ray.origin, scaleVec(ray.direction, t));
 
 /** 射线上离 point 最近的参数（可为负） */

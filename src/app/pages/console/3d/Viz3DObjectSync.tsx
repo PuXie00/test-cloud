@@ -8,6 +8,7 @@ import { useProjectStore } from "../hooks/use-project-store";
 import { sceneKinematicsEqual } from "./scene-kinematics";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSelection } from "../hooks/use-selection";
+import { useConsoleDisplays } from "@/app/display/console-displays";
 import { useViz3DContext } from "./Viz3DProvider";
 import { sceneConfigForObject } from "./scene-object-config";
 
@@ -44,19 +45,24 @@ export const Viz3DObjectSync = () => {
   const engine = useViz3DContext();
   const { objects, motors } = useProjectStore();
   const { activeNav } = useConsoleNav();
-  const { treeFocus } = useSelection();
+  const { treeFocus, multiSelectedMotorIds, multiSelectedIds } = useSelection();
+  const { isTriple } = useConsoleDisplays();
   const buildDebug = useBuildDebugOptional();
   const prevConfigsRef = useRef<Map<string, SceneObjectConfig>>(new Map());
 
   const showHoistPoints = activeNav === "devices";
-  const selectedMotorId =
-    buildDebug?.armed && buildDebug.primaryMotorId
+  const inspectBuild = isTriple && showHoistPoints;
+  const inspectedMotor = !multiSelectedIds.length && treeFocus?.kind === "motor" &&
+    (!multiSelectedMotorIds.length || multiSelectedMotorIds.includes(treeFocus.id))
+    ? treeFocus.id : multiSelectedMotorIds.at(-1) ?? null;
+  const selectedMotorId = inspectBuild ? inspectedMotor
+    : buildDebug?.armed && buildDebug.primaryMotorId
       ? buildDebug.primaryMotorId
       : treeFocus?.kind === "motor"
         ? treeFocus.id
         : null;
-  const selectedMotorIds =
-    buildDebug?.armed && buildDebug.selectedMotorIds.size > 0
+  const selectedMotorIds = inspectBuild && multiSelectedMotorIds.length ? multiSelectedMotorIds :
+    !inspectBuild && buildDebug?.armed && buildDebug.selectedMotorIds.size > 0
       ? [...buildDebug.selectedMotorIds]
       : selectedMotorId
         ? [selectedMotorId]

@@ -88,6 +88,10 @@ describe("buildPastedSequence", () => {
     name: "开幕升降",
     trajectoryMode: true,
     loop: false,
+    transitionDefaultsByObject: {
+      7: { speed: 20, acceleration: 40 },
+      8: { speed: 30, acceleration: 60 },
+    },
     blocks: [
       { id: "a", kind: "pose", objectId: 7, atMs: 1000, pose: { v1: 0, v2: 0, v3: 0 } },
       { id: "b", kind: "pose", objectId: 7, atMs: 3000, pose: { v1: 100, v2: 0, v3: 0 } },
@@ -120,6 +124,11 @@ describe("buildPastedSequence", () => {
       objects: [object(3, "主吊杆"), object(4, "侧幕")],
     });
     expect(pasted.sequence).toMatchObject({ id: 42, name: "开幕升降 (2)", trajectoryMode: true });
+    expect(pasted.sequence.transitionDefaultsByObject).toEqual({
+      3: { speed: 20, acceleration: 40 },
+      4: { speed: 30, acceleration: 60 },
+    });
+    expect(pasted.sequence.transitionDefaultsByObject?.[3]).not.toBe(source.transitionDefaultsByObject?.[7]);
     expect(pasted.sequence.blocks.map((block) => (block.kind === "pose" ? block.objectId : 0))).toEqual([
       3, 3, 4,
     ]);
@@ -138,8 +147,14 @@ describe("buildPastedSequence", () => {
     });
     expect(pasted.sequence.name).toBe("开幕升降");
     expect(pasted.sequence.blocks.map((block) => block.id)).toEqual(["a", "b"]);
+    expect(pasted.sequence.transitionDefaultsByObject).toEqual({ 3: { speed: 20, acceleration: 40 } });
     expect(pasted.droppedBlocks).toBe(1);
     expect(pasted.unmatchedObjectNames).toEqual(["侧幕"]);
+  });
+
+  it("omits transition defaults when no configured objects remain", () => {
+    const pasted = buildPastedSequence(clipboard, { id: 42, existingNames: [], objects: [] });
+    expect(pasted.sequence).not.toHaveProperty("transitionDefaultsByObject");
   });
 });
 

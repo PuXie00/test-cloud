@@ -278,6 +278,9 @@ export class CppSocketClient {
       return
     }
     if (envelope.OptCmd === 'HEART') return
+    if (envelope.OptCmd.includes('Opera')) {
+      console.log('Opera', JSON.stringify(envelope))
+    }
 
     const pending = this.pending.get(envelope.messageId)
     if (pending) {

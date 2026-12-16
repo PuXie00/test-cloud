@@ -146,6 +146,9 @@ export type TimelineMarker = {
   name: string;
 };
 
+/** 仅用于从当前位置接入序列，虚轴 1 加速、减速共用一个值。 */
+export type TransitionDefaults = { speed: number; acceleration: number };
+
 export type ActionSequenceConfig = {
   id: number;
   name: string;
@@ -156,4 +159,6 @@ export type ActionSequenceConfig = {
   blocks: TimelineBlock[];
   segments: MotionSegmentConfig[];
   markers?: TimelineMarker[];
+  /** 按物体保存，跟随本序列的起始位姿，不随引用块传递。 */
+  transitionDefaultsByObject?: Record<number, TransitionDefaults>;
 };

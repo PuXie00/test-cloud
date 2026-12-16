@@ -3,7 +3,6 @@ import { isCppAckFailed } from "@shared/csocket/ack";
 import { setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import { DIMENSION_KEY_TO_VIRTUAL_AXIS } from "@/app/project/manual-jog";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import type { GoDirection } from "./go-motion";
 import { buildMoveTargetItem, type MoveTargetItem } from "./go-ready";
 
 const AXIS_TO_TYPE: Record<VirtualAxisId, 0 | 1 | 2> = {
@@ -60,17 +59,9 @@ export const buildResetItems = (deviceIds: readonly number[]) =>
 export const buildStopItems = (deviceIds: readonly number[]) =>
   deviceIds.map((deviceId) => ({ deviceId }));
 
-/** 回原：各轴目标 0、按默认速度；无极旋转要给方向（directionOf），其它物体 0 */
-export const buildHomeMoveTargetItems = (
-  deviceIds: readonly number[],
-  directionOf: (deviceId: number) => GoDirection = () => 0,
-): MoveTargetItem[] =>
-  deviceIds.map((deviceId) =>
-    buildMoveTargetItem(
-      { objectId: String(deviceId), target: {}, current: {} },
-      { direction: directionOf(deviceId), axes: {} },
-    ),
-  );
+/** 回原：各轴目标 0、按默认速度 */
+export const buildHomeMoveTargetItems = (deviceIds: readonly number[]): MoveTargetItem[] =>
+  deviceIds.map((deviceId) => buildMoveTargetItem({ objectId: String(deviceId), target: {}, current: {} }));
 
 export const buildJogModelItems = (args: {
   deviceIds: readonly number[];
@@ -140,11 +131,8 @@ export const sendResetModel = async (deviceIds: readonly number[]): Promise<void
   }
 };
 
-export const sendHomeModel = async (
-  deviceIds: readonly number[],
-  directionOf?: (deviceId: number) => GoDirection,
-): Promise<void> => {
-  const items = buildHomeMoveTargetItems(deviceIds, directionOf);
+export const sendHomeModel = async (deviceIds: readonly number[]): Promise<void> => {
+  const items = buildHomeMoveTargetItems(deviceIds);
   if (items.length === 0) return;
   const api = window.csocketApi;
   if (!api?.moveTargetModel) {

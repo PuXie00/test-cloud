@@ -75,7 +75,7 @@ describe("filtersToQuery", () => {
       {
         ...DEFAULT_LOG_FILTERS,
         timePreset: "15m",
-        categories: ["axisAlarm"],
+        categories: ["alarm"],
         user: "admin",
         logLevel: "error",
       },
@@ -84,7 +84,7 @@ describe("filtersToQuery", () => {
     expect(query).toMatchObject({
       startTime: 1_000_000 - 15 * 60_000,
       endTime: 1_000_000,
-      categories: ["axisAlarm"],
+      categories: ["alarm"],
       users: ["admin"],
       logLevels: ["error"],
     });
@@ -108,7 +108,7 @@ describe("op call results", () => {
     const labels = [
       record({ id: "c", timestamp: 0, opGroup: "config" }),
       record({ id: "d", timestamp: 0, opGroup: "device", result: 1 }),
-      record({ id: "a", timestamp: 0, category: "axisAlarm", level: "error" }),
+      record({ id: "a", timestamp: 0, category: "alarm", level: "error" }),
       record({ id: "s", timestamp: 0, category: "system", level: "info" }),
       record({ id: "w", timestamp: 0, category: "system", level: "warning" }),
       record({ id: "e", timestamp: 0, category: "system", level: "error" }),
@@ -133,7 +133,7 @@ describe("timeline markers", () => {
     expect(markerVisual(failed)).toContain("bg-muted-foreground");
     expect(markerVisual(failed)).not.toContain("bg-destructive");
     expect(markerVisual(record({ id: "w", timestamp: 0, level: "warning" }))).toContain("bg-warning");
-    expect(markerVisual(record({ id: "a", timestamp: 0, category: "axisAlarm", level: "error" }))).toContain("bg-destructive");
+    expect(markerVisual(record({ id: "a", timestamp: 0, category: "alarm", level: "error" }))).toContain("bg-destructive");
     expect(markerVisual(record({ id: "s", timestamp: 0, category: "system", level: "warning" }))).toContain("bg-warning");
   });
 });
@@ -144,7 +144,7 @@ describe("alarm review helpers", () => {
   });
 
   it("draws the motors with the lowest ids by default", () => {
-    const alarm = record({ id: "a", timestamp: 10_000, category: "axisAlarm", level: "error" });
+    const alarm = record({ id: "a", timestamp: 10_000, category: "alarm", level: "error" });
     const series = (deviceId: number) => ({ deviceId, points: [] });
     const review: LogAlarmReview = {
       alarm,

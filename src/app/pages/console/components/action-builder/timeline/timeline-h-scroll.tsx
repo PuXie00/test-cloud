@@ -92,7 +92,7 @@ export const TimelineHScroll = ({
       aria-label="时间视口"
       aria-orientation="horizontal"
       tabIndex={0}
-      className="relative w-full shrink-0 touch-none bg-muted any-pointer-coarse:min-h-6"
+      className="relative w-full shrink-0 touch-none bg-muted any-pointer-coarse:min-h-4"
       style={{ height: TIMELINE_H_SCROLL_HEIGHT_PX }}
       onPointerDown={handlePointerDown}
     >

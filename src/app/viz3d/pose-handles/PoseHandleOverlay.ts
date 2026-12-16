@@ -20,16 +20,15 @@ export type HandleVisualState = "idle" | "hover" | "active" | "blocked";
 export type OverlayHandle = {
   layout: HandleLayout;
   state: HandleVisualState;
-  /** 拖到行程头上：这一端的短横和手柄变色 */
+  /** 拖到行程端点时，手柄变色 */
   atLimit: "min" | "max" | null;
 };
 
 export type OverlayDrag = {
   /** 拖到行程限位时的提示 */
   limitLabel: { at: Pt; text: string } | null;
-  /** 吸附参考线（画布坐标）和说明 */
-  snapLines: Pt[][];
-  snapLabel: { at: Pt; text: string } | null;
+  /** 摆动轴吸附到水平时的提示 */
+  levelLabel: { at: Pt; text: string } | null;
   /** 转过的扇形 */
   sweep: Pt[] | null;
 };
@@ -56,12 +55,9 @@ export type OverlayCell = {
 
 type HandleElements = {
   group: SVGGElement;
-  guide: SVGPathElement;
   outline: SVGPathElement;
   stroke: SVGPathElement;
   fill: SVGPathElement;
-  limitMin: SVGPathElement;
-  limitMax: SVGPathElement;
 };
 
 type CellLayer = {
@@ -69,10 +65,9 @@ type CellLayer = {
   svg: SVGSVGElement;
   issueOutline: SVGPathElement;
   sweep: SVGPathElement;
-  snap: SVGPathElement;
   handles: Map<string, HandleElements>;
   limitLabel: HTMLDivElement;
-  snapLabel: HTMLDivElement;
+  levelLabel: HTMLDivElement;
   switcher: HTMLDivElement;
 };
 
@@ -161,9 +156,8 @@ export class PoseHandleOverlay implements Disposable {
 
     const drag = cell.drag;
     setAttr(layer.sweep, "d", drag?.sweep ? polylinePath(drag.sweep, offset, true) : "");
-    setAttr(layer.snap, "d", drag ? drag.snapLines.map((line) => polylinePath(line, offset)).join(" ") : "");
     this.renderLabel(layer.limitLabel, drag?.limitLabel ?? null, offset, cell.rect);
-    this.renderLabel(layer.snapLabel, drag?.snapLabel ?? null, offset, cell.rect);
+    this.renderLabel(layer.levelLabel, drag?.levelLabel ?? null, offset, cell.rect);
   }
 
   /** 手柄旁的虚轴切换：一格一个 div，按下标复用 */
@@ -227,8 +221,6 @@ export class PoseHandleOverlay implements Disposable {
       ...layout.fills.map((points) => polylinePath(points, offset, true)),
       ...layout.knobs.map((knob) => circlePath(knob, knob.r, offset)),
     ].join(" ");
-    setAttr(elements.guide, "d", layout.guides.map((points) => polylinePath(points, offset)).join(" "));
-    setAttr(elements.guide, "stroke", color);
     setAttr(elements.outline, "d", `${strokes} ${fills}`.trim());
     setAttr(elements.outline, "stroke-width", num(width + 3));
     setAttr(elements.stroke, "d", strokes);
@@ -237,12 +229,6 @@ export class PoseHandleOverlay implements Disposable {
     setAttr(elements.stroke, "stroke-dasharray", blocked ? "5 4" : "none");
     setAttr(elements.fill, "d", fills);
     setAttr(elements.fill, "fill", color);
-    for (const end of ["min", "max"] as const) {
-      const tick = layout.limits.find((limit) => limit.end === end);
-      const path = end === "min" ? elements.limitMin : elements.limitMax;
-      setAttr(path, "d", tick ? polylinePath(tick.points, offset) : "");
-      setAttr(path, "stroke", atLimit === end ? "var(--warning)" : color);
-    }
     const opacity = blocked ? "0.75" : state === "idle" ? "0.92" : "1";
     if (elements.group.getAttribute("opacity") !== opacity) elements.group.setAttribute("opacity", opacity);
     elements.group.dataset.kind = layout.kind;
@@ -264,29 +250,24 @@ export class PoseHandleOverlay implements Disposable {
     sweep.setAttribute("stroke", "var(--primary)");
     sweep.setAttribute("stroke-opacity", "0.5");
     sweep.setAttribute("stroke-width", "1");
-    const snap = document.createElementNS(SVG_NS, "path");
-    snap.setAttribute("fill", "none");
-    snap.setAttribute("stroke", "var(--warning)");
-    snap.setAttribute("stroke-width", "1.5");
-    snap.setAttribute("stroke-dasharray", "6 4");
     const issueOutline = svgPath({ fill: "none", stroke: "var(--destructive)", "stroke-width": "1.6" });
     issueOutline.dataset.testid = "action-issue-outline";
-    svg.append(issueOutline, sweep, snap);
+    svg.append(issueOutline, sweep);
 
     const labelStyle = { ...LABEL_STYLE, background: "var(--muted)", color: "var(--warning)", display: "none" };
     const limitLabel = document.createElement("div");
     Object.assign(limitLabel.style, labelStyle);
     limitLabel.dataset.testid = "pose-handle-limit";
-    const snapLabel = document.createElement("div");
-    Object.assign(snapLabel.style, labelStyle);
-    snapLabel.dataset.testid = "pose-handle-snap";
+    const levelLabel = document.createElement("div");
+    Object.assign(levelLabel.style, labelStyle);
+    levelLabel.dataset.testid = "pose-handle-level";
 
     const switcher = document.createElement("div");
     switcher.dataset.testid = "pose-handle-switcher";
 
-    root.append(svg, limitLabel, snapLabel, switcher);
+    root.append(svg, limitLabel, levelLabel, switcher);
     this.root.appendChild(root);
-    const layer: CellLayer = { root, svg, issueOutline, sweep, snap, handles: new Map(), limitLabel, snapLabel, switcher };
+    const layer: CellLayer = { root, svg, issueOutline, sweep, handles: new Map(), limitLabel, levelLabel, switcher };
     this.cells.set(id, layer);
     return layer;
   }
@@ -297,7 +278,6 @@ export class PoseHandleOverlay implements Disposable {
     const group = document.createElementNS(SVG_NS, "g");
     group.dataset.handle = key;
     const path = svgPath;
-    const guide = path({ fill: "none", "stroke-width": "1.2", "stroke-dasharray": "3 4", "stroke-opacity": "0.7" });
     // 深色描边：浅色模型、网格上都看得清
     const outline = path({
       fill: "var(--background)",
@@ -309,11 +289,9 @@ export class PoseHandleOverlay implements Disposable {
     });
     const stroke = path({ fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round" });
     const fill = path({ stroke: "none" });
-    const limitMin = path({ fill: "none", "stroke-width": "2", "stroke-linecap": "round" });
-    const limitMax = path({ fill: "none", "stroke-width": "2", "stroke-linecap": "round" });
-    group.append(guide, limitMin, limitMax, outline, stroke, fill);
-    layer.svg.insertBefore(group, layer.snap);
-    const elements: HandleElements = { group, guide, outline, stroke, fill, limitMin, limitMax };
+    group.append(outline, stroke, fill);
+    layer.svg.appendChild(group);
+    const elements: HandleElements = { group, outline, stroke, fill };
     layer.handles.set(key, elements);
     return elements;
   }

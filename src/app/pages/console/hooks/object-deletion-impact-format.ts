@@ -39,6 +39,9 @@ export const formatObjectDeletionImpact = (
       `将从 ${impact.sceneGroupCount} 个场景组移除 ${impact.sceneGroupMemberCount} 个成员。`,
     );
   }
+  if (impact.safetyGroups?.updated.length) {
+    detailLines.push(`将从安全组${formatQuotedNames(impact.safetyGroups.updated)}中移除所选模型。`);
+  }
   if (impact.sequenceCount > 0) {
     detailLines.push(
       `将影响 ${impact.sequenceCount} 个动作序列（${impact.trackCount} 条轨道、${impact.blockCount} 个动作块）。`,
@@ -54,8 +57,13 @@ export const formatObjectDeletionImpact = (
       ? [`${warningParts.join("、")}将保留并标记为待修复。`]
       : [];
 
+  const deletedGroups = impact.safetyGroups?.deleted;
+  if (deletedGroups?.length) {
+    warningLines.push(`安全组${formatQuotedNames(deletedGroups)}将失去所有成员，组也将被删除。`);
+  }
+
   return {
-    confirmLabel: "删除",
+    confirmLabel: deletedGroups?.length ? "删除模型及空安全组" : "删除",
     summary,
     detailLines,
     warningLines,

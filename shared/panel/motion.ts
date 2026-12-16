@@ -1,0 +1,124 @@
+import { getPanelEncoderPositions, getPanelJoystick } from './mapping'
+import { PANEL_JOG_LEASE_MS, PANEL_JOYSTICK_DEADBAND } from './jog'
+import { DEFAULT_PANEL_SENSITIVITY, parsePanelSensitivity, type PanelSensitivity } from './sensitivity'
+
+/** 同一份已验证的 256 字节输入块，三个维度的顺序均为 P、R、Y。 */
+export type PanelMotionFrame = {
+  consoleId: string
+  session: number
+  seq: number
+  at: number // 输入到达时的 UTC 毫秒
+  values: [number, number, number] // P 行程，R/Y 松开时为转速、按住时为点动幅度，均为 −100～100
+  deltas: [number, number] // 本次 R、Y 的有向脉冲增量，不积分速度
+  sensitivity?: PanelSensitivity // 同帧灵敏度。values 已换算，deltas 保留原始计数。
+  invalid?: boolean // 按住期间计数异常或手势中断，不能作为正常过零处理。
+  enabled: [boolean, boolean, boolean]
+  stops: [boolean, boolean, boolean]
+}
+
+// 松开时只显示最近一段的转速。100% 灵敏度下按住的每个计数调 5 个百分点。
+export const PANEL_ENCODER_FULL_SCALE_CPS = 200
+const JOG_STEP_PERCENT = 5
+const WINDOW_MS = 100
+const FULL_SCALE_COUNTS = PANEL_ENCODER_FULL_SCALE_CPS * WINDOW_MS / 1000
+// 保留小数累计，避免低灵敏度时向正向或反向舍入不对称。
+const percent = (value: number) => Math.min(100, Math.max(-100, value))
+
+function joystickPercent(raw: number, sensitivity: number) {
+  // 仅缩放中位死区外的有效行程，轻推到 ±6 时任何灵敏度都能响应。
+  const travel = Math.abs(percent(raw)) - PANEL_JOYSTICK_DEADBAND
+  if (travel <= 0) return raw
+  return Math.sign(raw) * (PANEL_JOYSTICK_DEADBAND + travel * sensitivity / 100)
+}
+
+class PanelEncoder {
+  private previous?: number
+  private lastAt = 0
+  private pressed = false
+  private level = 0
+  private suspended = false
+  private samples: { time: number; delta: number }[] = []
+
+  get invalid() { return this.pressed && this.suspended }
+
+  resetLevel() {
+    this.samples.length = 0
+    this.level = 0
+    this.suspended = this.pressed
+  }
+
+  read(position: number, now: number, pressed: boolean, blocked: boolean, sensitivity: number) {
+    const previous = this.previous
+    const gap = now - this.lastAt
+    this.previous = position
+    this.lastAt = now
+    if (previous === undefined || pressed !== this.pressed) {
+      // 按下时以当前计数为零点，松开当帧不把最后一格送给影子。
+      this.pressed = pressed
+      this.samples.length = 0
+      this.level = 0
+      this.suspended = pressed && (previous === undefined || blocked)
+      return { delta: 0, value: 0 }
+    }
+    // 大端无符号累计值的最短有向增量，包含 65535 ↔ 0 回绕。
+    const distance = (position - previous + 65536) % 65536
+    const delta = distance > 32768 ? distance - 65536 : distance
+    // 半圈歧义、计数器重置等异常跳变不参与点动或影子，下一帧从新读数开始。
+    if (Math.abs(delta) > FULL_SCALE_COUNTS * 2) {
+      this.resetLevel()
+      return { delta: 0, value: 0 }
+    }
+    if (pressed) {
+      if (blocked || gap >= PANEL_JOG_LEASE_MS || gap < 0) this.resetLevel()
+      const next = percent(this.level + delta * JOG_STEP_PERCENT * sensitivity / 100)
+      // 正常过零必须上报一次零幅度，舍弃本帧跨过零点的余量。再拧才反向。
+      this.level = this.suspended || this.level * next < 0 ? 0 : next
+      return { delta, value: this.level }
+    }
+    // 只使用本方向最近 100 ms 内真实增加的计数，反转立即丢弃旧方向的余量。
+    while (this.samples.length && now - this.samples[0].time >= WINDOW_MS) this.samples.shift()
+    if (delta) {
+      if (this.samples.length && delta * this.samples[0].delta < 0) this.samples.length = 0
+      this.samples.push({ time: now, delta })
+    }
+    const counts = this.samples.reduce((sum, sample) => sum + sample.delta, 0)
+    return { delta, value: percent(counts * sensitivity / FULL_SCALE_COUNTS) }
+  }
+}
+
+/** 由子进程按实际收包读取。速率使用单调时钟，跨进程新鲜度使用 UTC 毫秒。 */
+export class PanelMotionSampler {
+  private seq = 0
+  private sensitivity = DEFAULT_PANEL_SENSITIVITY
+  private readonly r = new PanelEncoder()
+  private readonly y = new PanelEncoder()
+
+  constructor(private readonly consoleId: string, private readonly session: number) {}
+
+  setSensitivity(value: PanelSensitivity) {
+    const next = parsePanelSensitivity(value)
+    const { p, r, y } = this.sensitivity
+    if (!next || (p === next.p && r === next.r && y === next.y)) return
+    this.sensitivity = next
+    this.r.resetLevel()
+    this.y.resetLevel()
+  }
+
+  read(input: Uint8Array, now: number): PanelMotionFrame {
+    const [p] = getPanelJoystick(input)
+    const [rPosition, yPosition] = getPanelEncoderPositions(input)
+    const enabled: PanelMotionFrame['enabled'] = [!!input[70], !!input[74], !!input[77]]
+    const stops: PanelMotionFrame['stops'] = [!!input[52], !!input[75], !!input[78]]
+    const blocked = stops.some(Boolean) || enabled.filter(Boolean).length > 1
+    const sensitivity = this.sensitivity
+    const r = this.r.read(rPosition, now, enabled[1], blocked, sensitivity.r)
+    const y = this.y.read(yPosition, now, enabled[2], blocked, sensitivity.y)
+    return {
+      consoleId: this.consoleId, session: this.session, seq: ++this.seq, at: Date.now(),
+      values: [joystickPercent(p, sensitivity.p), r.value, y.value],
+      deltas: [r.delta, y.delta],
+      invalid: this.r.invalid || this.y.invalid,
+      enabled, stops, sensitivity,
+    }
+  }
+}

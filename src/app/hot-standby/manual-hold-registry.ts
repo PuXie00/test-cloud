@@ -1,5 +1,5 @@
 /**
- * 本机正在手动驱动的设备（点动按住期间），主备热备发给另一台作「在用」（方案 6.4）。
+ * 本机正在手动驱动的设备（点动按住、通道过渡期间），主备热备发给另一台作「在用」（方案 6.4）。
  * 点动从按下到松开都在发送函数里记，组件卸载时松开也会走到这里。
  */
 type Listener = () => void;
@@ -26,6 +26,14 @@ export const setManualHold = (key: string, ids: readonly number[] | null): void 
 };
 
 export const getManualHoldIds = (): readonly number[] => snapshot;
+
+/** 过渡过程中反复核对，排除本次过渡自己登记的占用。 */
+export const hasOtherManualHold = (key: string, ids: ReadonlySet<number>): boolean => {
+  for (const [source, held] of holds) {
+    if (source !== key && held.some((id) => ids.has(id))) return true;
+  }
+  return false;
+};
 
 export const subscribeManualHolds = (listener: Listener): (() => void) => {
   listeners.add(listener);

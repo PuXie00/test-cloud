@@ -9,6 +9,7 @@ import type {
   LogWriteParams,
 } from '../../../shared/csocket/operation-log'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
+import { isSafetyGroupWrite } from '../../../shared/csocket/safety-group'
 import type { LicenseActivateItem } from '../../../shared/csocket/license'
 import type {
   CppAckResult,
@@ -17,6 +18,7 @@ import type {
 } from '../../../shared/csocket/types'
 import { getProjectDir } from '../project/paths'
 import { getCurrentProjectName } from '../project/service'
+import { rendererStopGeneration } from '../panel/motion-access'
 import type { CsocketApiService } from './api'
 import { exportProjectLog } from './operation-log-export'
 
@@ -63,15 +65,16 @@ type OptionalItemsHandler = (
 ) => Promise<CppAckResult>
 
 const handleItems = (channel: string, fn: ItemsHandler) => {
-  ipcMain.handle(channel, async (_e, items: unknown[], opts?: CsocketSendOpts) =>
-    fn(items, opts),
+  ipcMain.handle(channel, async (_e, items: unknown[], opts?: CsocketSendOpts, generation = 0) =>
+    rendererStopGeneration.run(generation, fn, items, opts),
   )
 }
 
 const handleOptionalItems = (channel: string, fn: OptionalItemsHandler) => {
   ipcMain.handle(
     channel,
-    async (_e, items?: unknown[], opts?: CsocketSendOpts) => fn(items, opts),
+    async (_e, items?: unknown[], opts?: CsocketSendOpts, generation = 0) =>
+      rendererStopGeneration.run(generation, fn, items, opts),
   )
 }
 
@@ -242,7 +245,7 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   )
   ipcMain.handle(CSOCKET_CHANNELS.allStopPlc, (event, items, opts) => {
     const send = () => api.allStopPlc(items, opts)
-    return observeStop && opts?.waitAck !== false ? observeStop(event, items, send) : send()
+    return observeStop ? observeStop(event, items, send) : send()
   })
   handleItems(CSOCKET_CHANNELS.busResetPlc, (items, opts) =>
     api.busResetPlc(items as Parameters<CsocketApiService['busResetPlc']>[0], opts),
@@ -313,6 +316,12 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   handleItems(CSOCKET_CHANNELS.disconnectMotionConfigPlc, (items, opts) =>
     api.disconnectMotionConfigPlc(items as { motionFlag: number }[], opts),
   )
+  handleItems(CSOCKET_CHANNELS.writeSafetyGroupPlc, async (items, opts) => {
+    if (!isSafetyGroupWrite(items)) {
+      return { success: false, code: 'INVALID_SAFETY_GROUP', message: '安全组编号、启用状态或成员无效' }
+    }
+    return api.writeSafetyGroupPlc(items, opts)
+  })
 
   // PLC 读取 / 状态查询
   handleOptionalItems(CSOCKET_CHANNELS.projectVerifyPlc, (items, opts) =>

@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -102,6 +103,7 @@ import {
   syncMotorsByDiff,
 } from "./motor-csocket-payload";
 import { syncModelsByDiff, type ModelSyncState } from "./model-csocket-payload";
+import { SafetyGroupSyncContext, SafetyGroupWriter } from "./safety-group-sync";
 import {
   applyMultiPointAxesConfiguration as applyMultiPointAxesConfigurationToState,
   changeObjectControlType as changeObjectControlTypeInState,
@@ -225,6 +227,31 @@ const defaultMotorParams = (productModel: string) => {
 
 const canManageDriveAxes = (object: ControlledObject) =>
   !controlTypeHasNoDriveAxes(object.controlType);
+
+const applyObjectPatches = (
+  state: WizardSetupState,
+  patches: ReadonlyMap<number, Partial<ControlledObject>>,
+): WizardSetupState => {
+  let next = state;
+  for (const [id, { controlType }] of patches) {
+    if (controlType === undefined) continue;
+    const object = state.objects.find((item) => item.id === id);
+    if (object && controlType !== object.controlType) {
+      next = changeObjectControlTypeInState(next, id, controlType);
+    }
+  }
+  let matched = false;
+  const objects = next.objects.map((object) => {
+    const patch = patches.get(object.id);
+    if (!patch) return object;
+    matched = true;
+    const updated = { ...object, ...patch };
+    return updated.axes.length > 0 && !canManageDriveAxes(updated)
+      ? { ...updated, axes: [] }
+      : updated;
+  });
+  return matched ? { ...next, objects } : state;
+};
 
 const EMPTY_SETUP: WizardSetupState = { objects: [], plcs: [], motors: [] };
 
@@ -400,6 +427,13 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
   const modelsAtTrackedEditStartRef = useRef<ModelSyncState | null>(null);
 
   const { objects, plcs, motors } = setup;
+  const projectId = currentProject?.document ? currentProject.id : undefined;
+  const safetyWriter = useMemo(() => projectId ? new SafetyGroupWriter(projectId) : null, [projectId]);
+  useLayoutEffect(() => safetyWriter?.reset, [safetyWriter]);
+  const syncModels = useCallback((...args: Parameters<typeof syncModelsByDiff>) => {
+    const batch = syncModelsByDiff(...args);
+    safetyWriter?.waitForModels(batch);
+  }, [safetyWriter]);
 
   const patchSetup = useCallback(
     (label: string, updater: (previous: WizardSetupState) => WizardSetupState) => {
@@ -420,7 +454,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
           }
           return {
             ...document,
-            setup: persistSetupFromWizard(next, document.setup),
+            setup: persistSetupFromWizard(next, document.setup, baseline),
           };
         },
         "setup",
@@ -434,7 +468,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       if (previousLocal && nextLocal) {
         syncMotorAxisTypesByDiff(previousLocal.motors, nextLocal.motors);
-        syncModelsByDiff(
+        syncModels(
           { objects: previousLocal.objects, motors: previousLocal.motors },
           { objects: nextLocal.objects, motors: nextLocal.motors },
           isTrackedEditActive ? "tracked-preview" : "explicit",
@@ -442,7 +476,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       return result;
     },
-    [isTrackedEditActive, runTrackedDocumentUpdate],
+    [isTrackedEditActive, runTrackedDocumentUpdate, syncModels],
   );
 
   useEffect(() => {
@@ -480,13 +514,22 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     if (documentRevision.origin === "history" || documentRevision.origin === "remote") {
       syncPlcDevicesByDiff(prevPlcs, hydrated.plcs);
       syncMotorsByDiff(prevMotors, hydrated.motors);
-      syncModelsByDiff(
+      syncModels(
         prevModelState,
         { objects: hydrated.objects, motors: hydrated.motors },
         "history",
       );
     }
-  }, [currentProject?.id, currentProject?.document, documentRevision]);
+  }, [currentProject?.id, currentProject?.document, documentRevision, syncModels]);
+
+  // 独立观察已提交的工程配置，覆盖直接编辑、模型联动、撤销/重做和主备同步。
+  const safetyGroups = currentProject?.document?.setup.safetyGroup;
+  const reopenRevision = documentRevision.origin === "version-restore" ? documentRevision.value : undefined;
+  useEffect(() => {
+    if (!safetyWriter || isTrackedEditActive) return;
+    if (reopenRevision !== undefined) safetyWriter.reset();
+    safetyWriter.observe(safetyGroups ?? []);
+  }, [safetyWriter, safetyGroups, reopenRevision, isTrackedEditActive]);
 
   /** tracked edit：begin 快照；commit（非 history）时 flush 驱动参与模型连续字段 */
   useEffect(() => {
@@ -497,7 +540,9 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     if (!isTrackedEditActive && wasTrackedEditActiveRef.current) {
       const start = motorsAtTrackedEditStartRef.current;
       motorsAtTrackedEditStartRef.current = null;
-      if (documentRevisionRef.current.origin !== "history" && start) {
+      const { origin } = documentRevisionRef.current;
+      const committed = origin !== "history" && origin !== "coupled-rollback";
+      if (committed && start) {
         const startById = new Map(start.map((motor) => [motor.id, motor]));
         const changed = setupRef.current.motors.filter((motor) => {
           const before = startById.get(motor.id);
@@ -513,8 +558,8 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
       const modelStart = modelsAtTrackedEditStartRef.current;
       modelsAtTrackedEditStartRef.current = null;
-      if (modelStart && documentRevisionRef.current.origin !== "history") {
-        syncModelsByDiff(
+      if (committed && modelStart) {
+        syncModels(
           modelStart,
           {
             objects: setupRef.current.objects,
@@ -525,7 +570,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       }
     }
     wasTrackedEditActiveRef.current = isTrackedEditActive;
-  }, [isTrackedEditActive]);
+  }, [isTrackedEditActive, syncModels]);
 
   const addObjectFromShape = useCallback(
     (
@@ -636,11 +681,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         "project-command",
       );
       if (result.ok && result.changed && after) {
-        syncModelsByDiff(before, after, "explicit");
+        syncModels(before, after, "explicit");
       }
       return result;
     },
-    [runTrackedDocumentUpdate],
+    [runTrackedDocumentUpdate, syncModels],
   );
 
   const removeObject = useCallback(
@@ -668,40 +713,17 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         "project-command",
       );
       if (result.ok && result.changed && after) {
-        syncModelsByDiff(before, after, "explicit");
+        syncMotorAxisTypesByDiff(before.motors, after.motors);
+        syncModels(before, after, "explicit");
       }
       return result;
     },
-    [runTrackedDocumentUpdate],
+    [runTrackedDocumentUpdate, syncModels],
   );
 
   const updateObject = useCallback(
     (id: number, patch: Partial<ControlledObject>) => {
-      patchSetup("修改受控物体", (prev) => {
-        const current = prev.objects.find((object) => object.id === id);
-        if (!current) return prev;
-
-        if (patch.controlType !== undefined && patch.controlType !== current.controlType) {
-          const { controlType, ...rest } = patch;
-          let next = changeObjectControlTypeInState(prev, id, controlType);
-          if (Object.keys(rest).length > 0) {
-            next = {
-              ...next,
-              objects: next.objects.map((object) =>
-                object.id === id ? { ...object, ...rest } : object,
-              ),
-            };
-          }
-          return next;
-        }
-
-        return {
-          ...prev,
-          objects: prev.objects.map((object) =>
-            object.id === id ? { ...object, ...patch } : object,
-          ),
-        };
-      });
+      patchSetup("修改受控物体", (prev) => applyObjectPatches(prev, new Map([[id, patch]])));
     },
     [patchSetup],
   );
@@ -712,23 +734,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
       patchSetup("批量修改受控物体", (prev) => {
         const patchById = new Map(updates.map(({ id, patch }) => [id, patch]));
-
-        const objects = prev.objects.map((object) => {
-          const patch = patchById.get(object.id);
-          if (!patch) return object;
-
-          if (patch.controlType !== undefined && patch.controlType !== object.controlType) {
-            return (
-              changeObjectControlTypeInState(prev, object.id, patch.controlType).objects.find(
-                (item) => item.id === object.id,
-              ) ?? object
-            );
-          }
-
-          return { ...object, ...patch };
-        });
-
-        return { ...prev, objects };
+        return applyObjectPatches(prev, patchById);
       });
     },
     [patchSetup],
@@ -737,13 +743,13 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
   const mountObjects = useCallback(
     (objectIds: readonly number[], parentId: number | null): boolean => {
       let changed = false;
-      patchSetup(parentId == null ? "解除挂载" : "挂载物体", (prev) => {
+      const result = patchSetup(parentId == null ? "解除挂载" : "挂载物体", (prev) => {
         const objects = applyObjectMount(prev.objects, objectIds, parentId);
         if (objects === prev.objects) return prev;
         changed = true;
         return { ...prev, objects: [...objects] };
       });
-      return changed;
+      return result.ok && changed;
     },
     [patchSetup],
   );
@@ -1305,14 +1311,16 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
   const bindAxis = useCallback(
     (objectId: number, axisKey: string, motorId: number | null): boolean => {
-      if (motorId && !canBindMotorToObject(objectId, motorId, objects, motors)) {
-        return false;
-      }
-
+      let applied = false;
       const label = motorId ? "绑定吊点" : "解绑吊点";
       const result = patchSetup(label, (prev) => {
         const targetObject = prev.objects.find((item) => item.id === objectId);
         if (!targetObject) return prev;
+        if (motorId !== null && (
+          !targetObject.axes.some((axis) => axis.key === axisKey) ||
+          !canBindMotorToObject(objectId, motorId, prev.objects, prev.motors)
+        )) return prev;
+        applied = true;
         const nextMotors = prev.motors.map((m) => {
           if (motorId && m.id === motorId) {
             return bindMotorToAxis(m, objectId, axisKey, targetObject.controlType);
@@ -1325,9 +1333,9 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
         return withClampedObjectsForMotors(prev, nextMotors);
       });
-      return result.ok;
+      return result.ok && applied;
     },
-    [patchSetup, motors, objects],
+    [patchSetup],
   );
 
   const bindMotorsFromAxis = useCallback(
@@ -1576,7 +1584,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     ],
   );
 
-  return <ProjectStoreContext.Provider value={value}>{children}</ProjectStoreContext.Provider>;
+  return (
+    <ProjectStoreContext.Provider value={value}>
+      <SafetyGroupSyncContext.Provider value={safetyWriter}>{children}</SafetyGroupSyncContext.Provider>
+    </ProjectStoreContext.Provider>
+  );
 };
 
 export const useProjectStore = () => {

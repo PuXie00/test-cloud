@@ -1,14 +1,7 @@
 import { createDefaultAxisProfile } from "@/app/project/action-sequence/motion-profile";
 import { isAxisSet } from "@/app/project/action-sequence/keyframe-pose";
-import type {
-  ActionSequenceConfig,
-  AxisMotionProfiles,
-  KeyframePose,
-  MotionProfile,
-  TimelineBlock,
-} from "@/app/project/action-sequence/types";
+import type { KeyframePose, MotionProfile } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { nextId } from "./action-builder-ops";
 import { resolveEnabledAxes } from "./motion-profile/motion-profile-status";
 import { referencePlan, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
@@ -16,11 +9,6 @@ import { TIME_STEP_MS, snapTimeMs, type ControlledObject } from "./timeline/time
 
 /** 两个造型之间怎么走：同时到达（最慢那台走最快，其它台等比放慢）、各自最快 */
 export type TransitionTiming = "sync" | "each";
-
-export const TRANSITION_TIMINGS: ReadonlyArray<{ id: TransitionTiming; label: string }> = [
-  { id: "sync", label: "同时到达" },
-  { id: "each", label: "各自最快" },
-];
 
 /** 没配速度上限也没配默认速度、算不出来的物体，先按这个时长走，生成后再改 */
 export const FALLBACK_TRANSITION_MS = 3000;
@@ -147,39 +135,4 @@ export const planShapeTransition = (input: {
           return { ...object, durationMs: totalMs, profiles };
         });
   return { objects: timed, totalMs, slowestObjectId: slowest?.objectId ?? null, onlyFrom, onlyTo };
-};
-
-const IDLE: MotionProfile = { kind: "idle" };
-
-/**
- * 过渡生成一条序列：每台 0 s 是起点造型，到它的时长是终点造型；不动的只放 0 s 那一帧。
- * 区间曲线用过渡算好的（没动的轴留给区间同步成空闲）
- */
-export const buildTransitionSequence = (
-  plan: ShapeTransitionPlan,
-  input: { id: number; name: string },
-): ActionSequenceConfig | null => {
-  const blocks: TimelineBlock[] = [];
-  const segments: ActionSequenceConfig["segments"] = [];
-  for (const object of plan.objects) {
-    const startId = nextId("blk");
-    blocks.push({ id: startId, kind: "pose", objectId: object.objectId, atMs: 0, pose: { ...object.from } });
-    if (object.durationMs <= 0) continue;
-    const endId = nextId("blk");
-    blocks.push({
-      id: endId,
-      kind: "pose",
-      objectId: object.objectId,
-      atMs: object.durationMs,
-      pose: { ...object.to },
-    });
-    const profiles: AxisMotionProfiles = {
-      v1: object.profiles.v1 ?? IDLE,
-      v2: object.profiles.v2 ?? IDLE,
-      v3: object.profiles.v3 ?? IDLE,
-    };
-    segments.push({ fromRef: startId, toRef: endId, settings: { profiles } });
-  }
-  if (blocks.length === 0) return null;
-  return { id: input.id, name: input.name, trajectoryMode: false, loop: false, blocks, segments };
 };

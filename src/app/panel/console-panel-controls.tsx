@@ -13,9 +13,10 @@ import { goTargetSummary, pendingGoEntries } from '@/app/pages/console/hooks/go-
 import { usePhysicalPlcSession } from '@/app/pages/console/hooks/plc-runtime-provider'
 import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/console-login-context'
 import { panel } from './panel-events'
-import { readPanelFocus, subscribePanelFocus, trackPanelSelectFocus, usePanelWindows } from './panel-focus'
-import { editPanelField } from './panel-keypad'
-import { PanelDiagnostics, statusText } from './panel-diagnostics'
+import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
+import { usePanelFunctionKeys } from './panel-function-keys'
+import { usePanelMotionInput } from './panel-motion'
+import { statusText } from './panel-diagnostics'
 
 interface Props {
   onStop: (alreadySent?: Promise<boolean>) => void
@@ -23,9 +24,12 @@ interface Props {
   onUndo: () => void
   onRedo: () => void
   onSave: () => void
+  onOpenCalibration: () => void
+  calibrationOpen: boolean
   canUndo: boolean
   canRedo: boolean
   canSave: boolean
+  saving?: boolean
 }
 
 export function ConsolePanelControls(props: Props) {
@@ -34,8 +38,10 @@ export function ConsolePanelControls(props: Props) {
   return <ActivePanelControls {...props} status={status} />
 }
 
-function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, canRedo, canSave, status }: Props & { status: PanelStatus }) {
-  const [diagnostic, setDiagnostic] = useState(false)
+function ActivePanelControls({
+  onStop, onShow, onUndo, onRedo, onSave, onOpenCalibration,
+  calibrationOpen, canUndo, canRedo, canSave, saving, status,
+}: Props & { status: PanelStatus }) {
   const { isAuthenticated } = useAuth()
   const { currentProject } = useProject()
   const { switchUserOpen } = useConsoleLogin()
@@ -50,137 +56,89 @@ function ActivePanelControls({ onStop, onShow, onUndo, onRedo, onSave, canUndo, 
   const windows = usePanelWindows()
   const { program, currentChapterId, setCurrentChapter } = useProgram()
   const available = isAuthenticated && !isLocked && !switchUserOpen
+  usePanelMotionInput(windows, available && !calibrationOpen && mode !== 'show' && status.state === 'online' &&
+    !status.stopBlocked, physicalSession, [currentProject?.id, mode, activeNav, status.session, status.stopGeneration].join('/'))
   useEffect(() => {
     if (available) return trackPanelSelectFocus(windows, focused => panel.setSelectInputFocused(focused))
   }, [available, windows])
   const consumedStops = useRef(new Set<string>())
   const projectName = currentProject?.name
   const receiveStop = useCallback((request: NonNullable<PanelInput['stopRequest']>) => {
-    if (consumedStops.current.has(request.id)) return
+    if (request.project !== projectName || consumedStops.current.has(request.id)) return
     if (consumedStops.current.size >= 64) {
       const oldest = consumedStops.current.values().next().value
       if (oldest) consumedStops.current.delete(oldest)
     }
     consumedStops.current.add(request.id)
     const result = window.panelApi?.getStopResult(request.id) ?? Promise.resolve(false)
-    const confirmation = result.catch(() => false)
-    if (request.project === projectName) {
-      onStop(confirmation.then(confirmed => {
-        if (!confirmed) toast.error('总停止未得到主控确认')
-        return confirmed
-      }))
-    }
+    onStop(result)
   }, [onStop, projectName])
   useEffect(() => {
     if (!projectName) return
-    if (status.pendingStop) {
+    if (status.pendingStop?.project === projectName) {
       receiveStop(status.pendingStop)
       return
     }
-    if (!status.stopBlocked) return
+    // 窗口装载前主控就可能已应答，按停令代次恢复本次结果。
     let active = true
     void window.panelApi?.getStatus().then(snapshot => {
       if (active && snapshot.pendingStop) receiveStop(snapshot.pendingStop)
     }).catch(() => {})
     return () => { active = false }
-  }, [status.pendingStop, status.stopBlocked, status.session, projectName, receiveStop])
+  }, [status.pendingStop, status.stopGeneration, status.session, projectName, receiveStop])
   const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
     !plan.error && manualPending.length > 0 && status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
-  const openDiagnostic = () => {
-    if (!available) return
-    panel.setDiagnostic(true)
-    setDiagnostic(true)
+
+  const index = program.chapters.findIndex(chapter => chapter.id === currentChapterId)
+  const chapterCommand = (offset: number) => {
+    const chapter = index >= 0 && program.chapters[index + offset]
+    if (chapter && activeNav === 'control' && can('control.run')) return { run: () => setCurrentChapter(chapter.id) }
   }
-
-  useEffect(() => {
-    if (!available) setDiagnostic(false)
-  }, [available])
-
-  useEffect(() => {
-    const enabled = available && !status.keyLocked && status.state === 'online'
-    const controls: [string, boolean][] = [
-      ['Info', enabled], ['Undo', enabled && canUndo], ['Redo', enabled && canRedo], ['Save', enabled && canSave],
-      ['Control', enabled && activeNav === 'control'], ['Build', enabled && activeNav === 'devices'],
-      ['Program', enabled && activeNav === 'sequences'], ['Show', enabled && mode === 'show'],
-    ]
-    panel.setLights(controls.map(([control, on]) => ({ control, rgb: on ? [35, 105, 125] : [0, 0, 0] })))
-    return () => panel.setLights(controls.map(([control]) => ({ control, rgb: [0, 0, 0] })))
-  }, [available, status.state, status.session, status.keyLocked, canUndo, canRedo, canSave, activeNav, mode])
-
-  useEffect(() => {
-    if (manual.phase === 'idle') return
-    const draw = () => {
-      const focus = readPanelFocus(windows)
-      const focused = !!focus.document && !focus.hasModal &&
-        !focus.activeElement?.closest('input, textarea, select, [contenteditable=true], [data-panel-go-target]')
-      panel.setLights([{ control: 'Go', rgb: manualReady && focused && !manualSending.current ? [205,245,255] : [0,0,0] }])
-    }
-    draw()
-    const unsubscribe = subscribePanelFocus(windows, draw)
-    return () => {
-      unsubscribe()
-      panel.setLights([{ control: 'Go', rgb: [0,0,0] }])
-    }
-  }, [manual.phase, manualReady, diagnostic, status.session, sending, windows])
+  const previous = chapterCommand(-1)
+  const next = chapterCommand(1)
+  const sendManual = () => {
+    if (manualSending.current) return
+    manualSending.current = true
+    setSending(true)
+    void go().catch(() => toast.error('手动目标执行失败')).finally(() => {
+      manualSending.current = false
+      setSending(false)
+    })
+  }
+  usePanelFunctionKeys(windows, { available, plcOnline: !!physicalSession, status, calibrationOpen, commands: {
+    // 有手动目标时独占 GO。目标不可执行时仍需保留灯位，防止误指向通道。
+    Go: manual.phase === 'idle' ? undefined : sending ? { state: 'pending' } : manualReady ? { state: 'active', run: sendManual } : {},
+    Info: { run: onOpenCalibration },
+    Save: saving ? { state: 'pending' } : canSave ? { run: onSave } : undefined,
+    Undo: canUndo ? { run: onUndo } : undefined,
+    Redo: canRedo ? { run: onRedo } : undefined,
+    Show: { run: onShow, state: mode === 'show' ? 'active' : undefined },
+    Control: { run: () => navigate('control'), state: activeNav === 'control' ? 'active' : undefined },
+    Build: mode !== 'show' && can('build.view') ? { run: () => navigate('devices'), state: activeNav === 'devices' ? 'active' : undefined } : undefined,
+    Program: mode !== 'show' && can('action.view') ? { run: () => navigate('sequences'), state: activeNav === 'sequences' ? 'active' : undefined } : undefined,
+    PrevPage: previous, PrevChapter: previous, NextPage: next, NextChapter: next,
+  } })
 
   useEffect(() => {
     const keydown = ({ detail }: CustomEvent<PanelInput>) => {
-      const key = detail.control
-      if (key === 'StopAll') {
-        const request = detail.stopRequest
-        if (!request) onStop()
-        else receiveStop(request)
-        return
-      }
-      if (!available) return
-      const focus = readPanelFocus(windows)
-      if (!focus.document) return
-      if (focus.canEditField && editPanelField(key, focus.document)) return
-      if (focus.hasModal || focus.editing || focus.activeElement?.matches('input')) return
-      switch (key) {
-        case 'Go':
-          if (manualReady && !manualSending.current && !focus.activeElement?.closest('[data-panel-go-target]')) {
-            manualSending.current = true
-            setSending(true)
-            panel.setLights([{ control:'Go', rgb:[0,0,0] }])
-            void go().catch(() => toast.error('手动目标执行失败')).finally(() => {
-              manualSending.current = false
-              setSending(false)
-            })
-          }
-          return
-        case 'Info': openDiagnostic(); return
-        case 'Show': onShow(); return
-        case 'Control': navigate('control'); return
-        case 'Build': if (mode !== 'show' && can('build.view')) navigate('devices'); return
-        case 'Program': if (mode !== 'show' && can('action.view')) navigate('sequences'); return
-        case 'Save': if (canSave) onSave(); return
-        case 'Undo': onUndo(); return
-        case 'Redo': onRedo(); return
-      }
-      if (activeNav !== 'control' || !can('control.run')) return
-      if (key === 'PrevChapter' || key === 'NextChapter' || key === 'PrevPage' || key === 'NextPage') {
-        const index = program.chapters.findIndex(chapter => chapter.id === currentChapterId)
-        if (index < 0) return
-        const chapter = program.chapters[index + (key === 'PrevChapter' || key === 'PrevPage' ? -1 : 1)]
-        if (chapter) setCurrentChapter(chapter.id)
-      }
+      if (detail.control !== 'StopAll') return
+      if (detail.stopRequest) receiveStop(detail.stopRequest)
+      else onStop()
     }
     panel.addEventListener('keydown', keydown)
     return () => panel.removeEventListener('keydown', keydown)
-  })
+  }, [onStop, receiveStop])
 
-  const label = status.stopBlocked ? '总停待确认' :
+  const label = status.stopBlocked ? '正在总停止' :
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
   return <>
-    {manualTarget && !diagnostic && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
-    <button type="button" aria-label={'实体面板诊断 · ' + label} title={status.detail ?? label}
-      disabled={!available} onClick={openDiagnostic}
+    {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
+    <button type="button" aria-label={'控台配置 · ' + label} title={status.detail ?? '打开控台配置'}
+      disabled={!available} onClick={onOpenCalibration}
       className={'inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-body-sm hover:bg-muted ' +
         (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>
       <Keyboard className="size-4" aria-hidden />{label}
     </button>
-    {diagnostic && available && <PanelDiagnostics status={status} onClose={() => setDiagnostic(false)} />}
   </>
 }

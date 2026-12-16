@@ -34,6 +34,7 @@ export type TimelineTrackProps = {
   dynamicPresets: DynamicPresetBlock[];
   /** 这一行用到的引用（引用的另一条序列） */
   sequenceRefs?: SequenceRefBlock[];
+  readOnlyRefs?: boolean;
   /** 被引用序列现在的名字；删了的为 undefined */
   sequenceNameOf?: (sequenceId: number) => string | undefined;
   /** 双击引用：打开被引用的序列 */
@@ -82,6 +83,7 @@ export const TimelineTrack = ({
   staticPresets,
   dynamicPresets,
   sequenceRefs = [],
+  readOnlyRefs = false,
   sequenceNameOf,
   onOpenSequence,
   resolvedInitialPose,
@@ -165,9 +167,9 @@ export const TimelineTrack = ({
             viewStartMs={viewStartMs}
             pxPerSecond={pxPerSecond}
             onSelect={(additive) => onBlockSelect(block.id, additive)}
-            onMove={(nextAtMs) => onPresetMove(block.id, nextAtMs)}
+            onMove={readOnlyRefs ? undefined : (nextAtMs) => onPresetMove(block.id, nextAtMs)}
             onMoveEnd={onBlockMoveEnd}
-            onOpen={onOpenSequence && current !== undefined ? () => onOpenSequence(block.sequenceId) : undefined}
+            onOpen={!readOnlyRefs && onOpenSequence && current !== undefined ? () => onOpenSequence(block.sequenceId) : undefined}
           />
         );
       })}

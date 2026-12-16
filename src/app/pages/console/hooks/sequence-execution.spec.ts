@@ -270,6 +270,14 @@ describe("downloadSequence", () => {
 });
 
 describe("readySequence", () => {
+  it("过渡速度或加减速度变更后，旧的准备指纹失效", () => {
+    const fingerprint = (speed: number, acceleration: number) =>
+      sequenceReadyFingerprint({ ...validSequence, transitionDefaultsByObject: { 7: { speed, acceleration } } });
+    expect(fingerprint(20, 30)).not.toBe(sequenceReadyFingerprint(validSequence));
+    expect(fingerprint(20, 30)).not.toBe(fingerprint(10, 30));
+    expect(fingerprint(20, 30)).not.toBe(fingerprint(20, 10));
+  });
+
   it("saves without syncing and returns a content fingerprint", async () => {
     const transport = createTransport();
     const readied = await readySequence({

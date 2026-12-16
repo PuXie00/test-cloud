@@ -1,0 +1,133 @@
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
+import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import type { ChannelTransitionConfig } from "@/app/project/program-channels";
+import { planChannelTransition, type ChannelTransitionPlan } from "./channel-transition-plan";
+import { uniformDurationWrites } from "./right-panel/segment-retime";
+import type { SegmentRetimeWrite } from "./sequence-ops";
+import { VIRTUAL_AXIS_IDS, type ControlledObject, type ProgramNode } from "./timeline/timeline-data";
+
+type ChannelKey = { programId: string; chapterId: string; channelIndex: number };
+type ObjectOf = (objectId: number) => ControlledObject | undefined;
+type ChannelEntry = { entryId: string; source: ActionSequenceConfig; reverse: boolean };
+type Interval = ChannelTransitionPlan & { config?: ChannelTransitionConfig };
+
+export type ChannelTransitionDraft = ChannelKey & {
+  chapterName: string;
+  entries: ChannelEntry[];
+  saved: ChannelTransitionConfig[];
+  intervals: Interval[];
+  index: number;
+  objectId?: number;
+};
+
+export function channelInputs(
+  { programId, chapterId, channelIndex }: ChannelKey,
+  motion: { programs: ProgramNode[]; sequences: ActionSequenceConfig[] },
+) {
+  const chapter = motion.programs.find((node) => node.id === programId)?.children
+    ?.find((node) => node.id === chapterId && node.type === "chapter");
+  if (!chapter) return null;
+  const sources = new Map(motion.sequences.map((source) => [source.id, source]));
+  const entries: ChannelEntry[] = [];
+  for (const node of chapter.children ?? []) {
+    if (node.type !== "sequence" || node.channelIndex !== channelIndex) continue;
+    const source = sources.get(Number(node.id));
+    if (!source) return null;
+    entries.push({ entryId: node.entryId, source, reverse: Boolean(node.runOptions?.reverse) });
+  }
+  const saved = chapter.channelTransitions?.filter((item) => item.channelIndex === channelIndex) ?? [];
+  return { chapter, entries, saved };
+}
+
+// 每对相邻条目独立展开。若 A、C 有同一物体而 B 没有，不能让 A 的终点越过 B 连到 C。
+function planInterval(
+  entries: ChannelEntry[], index: number, objectOf: ObjectOf,
+  config?: ChannelTransitionConfig, validation?: SequenceValidationContext,
+): Interval {
+  const from = entries[index]!;
+  const to = entries[index + 1]!;
+  return {
+    ...planChannelTransition({
+      from: from.source, to: to.source, fromReverse: from.reverse, toReverse: to.reverse,
+      objectOf, config, validation,
+    }),
+    config,
+  };
+}
+
+export function createChannelTransitionDraft(
+  key: ChannelKey, { entries, saved, chapter }: NonNullable<ReturnType<typeof channelInputs>>,
+  objectOf: ObjectOf,
+): ChannelTransitionDraft {
+  const byFrom = new Map(saved.map((item) => [item.fromEntryId, item]));
+  const intervals = entries.slice(1).map((entry, index) => {
+    const config = byFrom.get(entries[index]!.entryId);
+    return planInterval(entries, index, objectOf, config?.toEntryId === entry.entryId ? config : undefined);
+  });
+  return selectChannelInterval({ ...key, chapterName: chapter.name, entries, saved, intervals, index: 0 }, 0);
+}
+
+export function selectChannelInterval(channel: ChannelTransitionDraft, index: number, objectId?: number) {
+  const { objects } = channel.intervals[index]!;
+  const focus = objects.find((item) => item.objectId === objectId)
+    ?? objects.find(({ from, to }) => VIRTUAL_AXIS_IDS.some((axis) => from[axis] !== to[axis]))
+    ?? objects[0];
+  return { ...channel, index, objectId: focus?.objectId };
+}
+
+/** 一对条目只有一个总时长，改一行时，其他行也按原有的统一时长规则调整曲线。 */
+export function channelDurationWrites(
+  sequence: ActionSequenceConfig, writes: readonly SegmentRetimeWrite[], objectOf: ObjectOf,
+) {
+  const nextMs = writes[0]?.durationMs;
+  if (!nextMs) return writes;
+  const { segments } = resolveActionSequence(sequence);
+  return [
+    ...writes,
+    ...uniformDurationWrites(segments, objectOf, nextMs).filter((row) =>
+      !writes.some((write) => row.objectId === write.objectId && row.axis === write.axis)),
+  ];
+}
+
+/** 只保存时长与曲线，不把端点位姿或临时序列写进工程。 */
+export function editChannelInterval(channel: ChannelTransitionDraft, sequence: ActionSequenceConfig) {
+  const { entries, index, channelIndex } = channel;
+  const interval = channel.intervals[index]!;
+  const { segments, totalMs: durationMs } = resolveActionSequence(sequence);
+  const profilesByObject: ChannelTransitionConfig["profilesByObject"] = {};
+  const objects = interval.objects.map((item) => {
+    const segment = segments.find((row) => row.objectId === item.objectId);
+    const profiles = { ...(segment?.settings.profiles ?? item.profiles) };
+    for (const axis of VIRTUAL_AXIS_IDS) {
+      if (item.from[axis] === item.to[axis]) profiles[axis] = { kind: "idle" };
+    }
+    profilesByObject[item.objectId] = profiles;
+    return { ...item, profiles };
+  });
+  const config = {
+    channelIndex, fromEntryId: entries[index]!.entryId, toEntryId: entries[index + 1]!.entryId,
+    durationMs, profilesByObject,
+  };
+  const intervals = channel.intervals.slice();
+  intervals[index] = { ...interval, sequence, durationMs, objects, config, issues: [] };
+  return { ...channel, intervals };
+}
+
+export function resetChannelInterval(channel: ChannelTransitionDraft, objectOf: ObjectOf) {
+  const intervals = channel.intervals.slice();
+  intervals[channel.index] = planInterval(channel.entries, channel.index, objectOf);
+  return selectChannelInterval({ ...channel, intervals }, channel.index, channel.objectId);
+}
+
+export function validateChannelIntervals(
+  channel: ChannelTransitionDraft, objectOf: ObjectOf, validation: SequenceValidationContext,
+) {
+  const configs: ChannelTransitionConfig[] = [];
+  for (const [index, { config }] of channel.intervals.entries()) {
+    const plan = planInterval(channel.entries, index, objectOf, config, validation);
+    if (plan.issues.length) return { error: plan.issues[0], index };
+    if (config && plan.durationMs > 0) configs.push(config);
+  }
+  return { configs };
+}

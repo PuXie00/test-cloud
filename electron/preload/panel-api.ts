@@ -1,5 +1,11 @@
 import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { PanelJogRequest } from '../../shared/panel/jog'
+import type { PanelMotionFrame } from '../../shared/panel/motion'
 import { PANEL_CHANNELS, type PanelApi, type PanelInput, type PanelStatus, type PanelStopScope } from '../../shared/panel/types'
+
+// Each preload instance records the stop most recently observed by its own window.
+let stopGeneration = 0
+export const getObservedStopGeneration = () => stopGeneration
 
 export function createPanelApi(): PanelApi {
   let latest: PanelStatus | null = null
@@ -14,6 +20,7 @@ export function createPanelApi(): PanelApi {
   const subscribers = new Set<(status: PanelStatus) => void>()
   ipcRenderer.on(PANEL_CHANNELS.status, (_event: IpcRendererEvent, status: PanelStatus) => {
     latest = status
+    stopGeneration = status.stopGeneration ?? 0
     for (const listener of subscribers) listener(status)
   })
   return {
@@ -22,7 +29,8 @@ export function createPanelApi(): PanelApi {
       const status = await ipcRenderer.invoke(PANEL_CHANNELS.getStatus) as PanelStatus
       if (!latest || latest === before) {
         latest = status
-      } else if (status.pendingStop && latest.stopBlocked && latest.stopGeneration === status.stopGeneration &&
+        stopGeneration = status.stopGeneration ?? 0
+      } else if (status.pendingStop && latest.stopGeneration === status.stopGeneration &&
           latest.session === status.session && latest.consoleId === status.consoleId) {
         latest = { ...latest, pendingStop: status.pendingStop }
       }
@@ -36,6 +44,17 @@ export function createPanelApi(): PanelApi {
       const dispatch = (_event: IpcRendererEvent, input: PanelInput) => listener(input)
       ipcRenderer.on(PANEL_CHANNELS.input, dispatch)
       return () => { ipcRenderer.removeListener(PANEL_CHANNELS.input, dispatch) }
+    },
+    onMotion(listener) {
+      const dispatch = (_event: IpcRendererEvent, frame: PanelMotionFrame) => listener(frame)
+      ipcRenderer.on(PANEL_CHANNELS.motion, dispatch)
+      return () => { ipcRenderer.removeListener(PANEL_CHANNELS.motion, dispatch) }
+    },
+    jog: (request: PanelJogRequest) => ipcRenderer.invoke(PANEL_CHANNELS.jog, request),
+    onJogFault(listener) {
+      const dispatch = (_event: IpcRendererEvent, message: string) => listener(message)
+      ipcRenderer.on(PANEL_CHANNELS.jogFault, dispatch)
+      return () => { ipcRenderer.removeListener(PANEL_CHANNELS.jogFault, dispatch) }
     },
     setLights(lamps) {
       if (latest?.state === 'online') ipcRenderer.send(PANEL_CHANNELS.lights, latest.session, lamps)
@@ -57,5 +76,9 @@ export function createPanelApi(): PanelApi {
     getStopResult: id => ipcRenderer.invoke(PANEL_CHANNELS.stopResult, id),
     // 进入诊断的按钮呈现之前，确认主进程已停止该窗口的业务分派。
     setDiagnostic: active => { ipcRenderer.sendSync(PANEL_CHANNELS.diagnostic, active) },
+    getSensitivity: () => ipcRenderer.invoke(PANEL_CHANNELS.getSensitivity),
+    setSensitivity: value => ipcRenderer.invoke(PANEL_CHANNELS.setSensitivity, value),
+    getDiagnostics: () => ipcRenderer.invoke(PANEL_CHANNELS.getDiagnostics),
+    startFirmwareUpgrade: session => ipcRenderer.invoke(PANEL_CHANNELS.firmwareUpgrade, session),
   }
 }

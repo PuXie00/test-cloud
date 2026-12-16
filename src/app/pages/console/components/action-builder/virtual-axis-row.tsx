@@ -24,7 +24,7 @@ export const VirtualAxisRow = ({
   max?: number;
   disabled?: boolean;
   onChange: (value: number) => void;
-  onCommit: (value: number) => void;
+  onCommit?: (value: number) => void;
 }) => {
   const axisLabel = virtualAxisLabel(axis);
   return (

@@ -1844,6 +1844,30 @@
       "display": true,
       "confirmationLevel": "none",
       "preconditions": []
+    },
+    {
+      "id": "writeSafetyGroup",
+      "label": "写安全组",
+      "transport": "tcp",
+      "type": "formButton",
+      "group": "basic",
+      "addr": "0x1041",
+      "param": [
+        { "id": "groupId", "label": "安全组号", "dataType": "uint8", "byteLength": 1, "DefaultValue": 1, "min": 1, "max": 127, "scale": 1 },
+        { "id": "enable", "label": "开启标志（开启时至少一个成员）", "dataType": "enum", "byteLength": 1, "DefaultValue": 1, "min": 0, "max": 1, "scale": 1, "values": [[0, "关闭"], [1, "开启"]] },
+        { "id": "modelCount", "label": "模型数量（关闭且数量为0时删除组）", "dataType": "uint16", "byteLength": 2, "DefaultValue": 1, "min": 0, "max": 256, "scale": 1 },
+        { "id": "modelList", "label": "本机模型成员", "dataType": "array", "countRef": "modelCount", "items": [
+          { "id": "modelId", "label": "模型设备ID", "dataType": "uint16", "byteLength": 2, "min": 1, "max": 65535, "scale": 1 }
+        ]}
+      ],
+      "response": [
+        { "id": "deviceId" },
+        { "id": "errorCount", "items": [{ "id": "errorCode" }] }
+      ],
+      "display": true,
+      "confirmationLevel": "none",
+      "preconditions": [],
+      "description": "目标数量填1。写入组号、是否启用、成员数量及模型ID列表。成功返回PLC ID及0个错误。"
     }
   ],
   "Information": [

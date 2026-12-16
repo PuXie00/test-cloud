@@ -297,6 +297,22 @@ describe("SequencePreviewProvider", () => {
     expect(result.current.sequenceId).toBeNull();
   });
 
+  it("推子预览只在就近开启时按动作序列的默认参数计算过渡", () => {
+    const sequence = projectState.current.currentProject!.document.motion.actionSequences[3]!;
+    sequence.trajectoryMode = true;
+    sequence.transitionDefaultsByObject = { 1: { speed: 4, acceleration: 8 } };
+    const { result } = renderHook(() => useSequencePreview(), { wrapper: SequencePreviewProvider });
+
+    act(() => result.current.startPreview(4, { nearest: true }));
+    const planned = result.current.timeline!;
+    expect(planned.plan?.members[0]?.axes[0]).toMatchObject({
+      axis: "v1", velocity: 4, acceleration: 8, deceleration: 8,
+    });
+    expect(planned.transitionMs).toBeCloseTo(20500);
+    act(() => result.current.startPreview(4, { nearest: false }));
+    expect(result.current.timeline!.transitionMs).toBeLessThan(planned.transitionMs);
+  });
+
   it("prepends a return-to-start transition when the member is off the start pose", () => {
     const { result } = renderHook(() => useSequencePreview(), { wrapper: SequencePreviewProvider });
 

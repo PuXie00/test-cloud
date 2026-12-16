@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assertProjectDocumentStructure } from "../project-document-assert";
 import { createEmptyDocument } from "../project-document-empty";
 import { hydrateDocument, toDocumentLike } from "../project-ipc";
+import { sequenceRefContentOf } from "./sequence-ref";
 import type { ActionSequenceConfig } from "./types";
 
 const sequence: ActionSequenceConfig = {
@@ -33,6 +34,27 @@ describe("action sequence project structure", () => {
     const document = createEmptyDocument({ id: "p", name: "P", author: "tester" });
     document.motion.actionSequences = [sequence];
     expect(() => assertProjectDocumentStructure(document)).not.toThrow();
+  });
+
+  it("round-trips object transition defaults without copying them into sequence references", () => {
+    const document = createEmptyDocument({ id: "p", name: "P", author: "tester" });
+    const transitionDefaultsByObject = { 7: { speed: 20.5, acceleration: 30 } };
+    document.motion.actionSequences = [{ ...sequence, transitionDefaultsByObject }];
+    const restored = hydrateDocument(toDocumentLike(document)).motion.actionSequences[0]!;
+    expect(restored.transitionDefaultsByObject).toEqual(transitionDefaultsByObject);
+    expect(sequenceRefContentOf(restored)).not.toHaveProperty("transitionDefaultsByObject");
+  });
+
+  it.each([
+    { 0: { speed: 1, acceleration: 2 } },
+    { 7: { speed: 0, acceleration: 2 } },
+    { 7: { speed: 1, acceleration: -1 } },
+    { 7: { speed: Infinity, acceleration: 2 } },
+    { 7: { speed: 1 } },
+  ])("rejects malformed object transition defaults %j", (transitionDefaultsByObject) => {
+    const document = createEmptyDocument({ id: "p", name: "P", author: "tester" });
+    document.motion.actionSequences = [{ ...sequence, transitionDefaultsByObject } as ActionSequenceConfig];
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/transitionDefaultsByObject/);
   });
 
   it("rejects old per-axis tracks", () => {

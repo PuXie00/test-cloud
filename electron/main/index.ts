@@ -18,7 +18,7 @@ import { shutdownAiAgent, startAiAgent } from './ai-agent'
 import { startRendererServer, stopRendererServer } from './renderer-server'
 import { registerUpdateHandlers, reportLastInstallOnStartup } from './update/index'
 import { registerHaHandlers, shutdownHa } from './ha'
-import { observePanelFallbackStop, panelMotionFence, resetPanelRenderer, registerPanelHandlers, shutdownPanel } from './panel'
+import { interruptPanelJog, observePanelStop, panelMotionFence, panelStopGeneration, resetPanelRenderer, registerPanelHandlers, shutdownPanel } from './panel'
 import { attachDisplayWindows } from './display-windows'
 
 const require = createRequire(import.meta.url)
@@ -160,8 +160,8 @@ app.whenReady().then(async () => {
   registerProjectHandlers()
   registerAssetHandlers()
   const panel = registerPanelHandlers(() => win, () => rendererUrl, panelWorkerEnv)
-  getCsocketApiService().setPanelStatusSource(() => panel.status.state, panelMotionFence)
-  registerCppSocketHandlers(observePanelFallbackStop)
+  getCsocketApiService().setPanelStatusSource(() => panel.status.state, panelMotionFence, panelStopGeneration, interruptPanelJog)
+  registerCppSocketHandlers(observePanelStop)
   // 主备热备：接进本机 C++ 的指令收发；每次启动都是关的，在主备页手动开启
   registerHaHandlers(getCsocketApiService())
   registerKinematicsHandlers()

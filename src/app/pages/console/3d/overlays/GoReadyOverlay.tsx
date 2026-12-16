@@ -13,25 +13,17 @@ const TIMINGS: ReadonlyArray<{ id: GoTiming["kind"]; label: string }> = [
   { id: "duration", label: "指定时长" },
 ];
 
-const DIRECTIONS: ReadonlyArray<{ id: 1 | 2; label: string }> = [
-  { id: 1, label: "正转" },
-  { id: 2, label: "反转" },
-];
-
-const seconds = (value: number | null | undefined): string =>
-  value === null || value === undefined ? "—" : `${value.toFixed(1)} s`;
-
 const segmentClass = (pressed: boolean) =>
   `h-7 shrink-0 px-2 text-body-sm [@media(pointer:coarse)]:h-10 ${
     pressed ? "bg-accent font-semibold text-primary" : "text-foreground hover:bg-accent"
   }`;
 
 /**
- * GO 条：设了目标就出现。显示要多久和最慢的是哪台（不列出每台），无极旋转的物体单独一行改正转 / 反转；
+ * GO 条：设了目标就出现。显示要多久和最慢的是哪台（不列出每台）；
  * 走法三选一：各自默认速度、同时到达、指定时长。用时只在目标变化时算，按 GO 时按最新位置再算一次。
  */
 export const GoReadyOverlay = () => {
-  const { state, go, cancel, clear, timing, setTiming, setDirection, plan } = useGoReady();
+  const { state, go, cancel, clear, timing, setTiming, plan } = useGoReady();
   const { activeNav } = useConsoleNav();
   const { objects } = useProjectStore();
   const { sequence, selection, liveMode, handleSelectionChange } = useActionBuilder();
@@ -47,14 +39,6 @@ export const GoReadyOverlay = () => {
   const canGoAll = pendingCount > 0;
   const nameOf = (objectId: string) =>
     objects.find((object) => String(object.id) === objectId)?.name ?? `物体 ${objectId}`;
-  // 只单独列要选转向的无极旋转物体（按工程里的物体顺序），别的物体不逐台列出
-  const orderOf = (objectId: string) => {
-    const index = objects.findIndex((object) => String(object.id) === objectId);
-    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
-  };
-  const turning = plan.objects
-    .filter((item) => item.direction !== 0)
-    .sort((a, b) => orderOf(a.objectId) - orderOf(b.objectId));
   const slowestName =
     plan.slowestId !== undefined && plan.objects.length > 1 ? nameOf(plan.slowestId) : null;
   const handleGoAll = () => {
@@ -81,35 +65,6 @@ export const GoReadyOverlay = () => {
   return (
     <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 -translate-x-1/2">
       <div className="flex flex-col gap-2 rounded-md bg-card px-3 py-2 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
-        {canGoAll && turning.length > 0 ? (
-          <ul aria-label="无极旋转转向" className="flex flex-col gap-1">
-            {turning.map((item) => (
-              <li key={item.objectId} className="flex items-center gap-2 text-body-sm">
-                <span className="min-w-0 flex-1 truncate text-foreground">{nameOf(item.objectId)}</span>
-                <span className="w-14 shrink-0 text-right font-mono tabular-nums text-muted-foreground">
-                  {seconds(item.seconds)}
-                </span>
-                <span
-                  role="group"
-                  aria-label={`${nameOf(item.objectId)} 转向`}
-                  className="flex shrink-0 overflow-hidden rounded-md bg-input-background"
-                >
-                  {DIRECTIONS.map((direction) => (
-                    <button
-                      key={direction.id}
-                      type="button"
-                      aria-pressed={item.direction === direction.id}
-                      onClick={() => setDirection(item.objectId, direction.id)}
-                      className={segmentClass(item.direction === direction.id)}
-                    >
-                      {direction.label}
-                    </button>
-                  ))}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-2 text-body-sm text-foreground">
             <span className="inline-block size-2 rounded-full bg-show" aria-hidden />

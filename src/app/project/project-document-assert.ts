@@ -1,5 +1,6 @@
 import {
   CONTROL_TYPE_RULES,
+  clearUnsupportedDriveAxes,
   controlTypeHasMultiPointSwingParams,
   maxDriveAxesForControlType,
   SHAPE_DIMENSION_KEYS,
@@ -12,7 +13,7 @@ import {
   type ControlTypeCode,
 } from "./control-type-code";
 import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from "./project-document-types";
-import { checkProgramChannelFields } from "./program-channels";
+import { channelTransitionMatcher, checkProgramChannelFields, isProgramChannelIndex } from "./program-channels";
 import { VIEW_PRESETS } from "../viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
@@ -44,6 +45,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 class StructuralAssertions {
+  constructor(readonly allowLegacyDriveAxes = false) {}
+
   private invalid(path: string, expected: string): never {
     throw new Error(
       `Invalid ${PROJECT_SCHEMA_VERSION} project document at ${path}: ${expected}`,
@@ -451,7 +454,8 @@ const validateCurrentObject = (value: unknown, path: string, a: StructuralAssert
     a.fail(`${path}.driveAxes`, `expected at least ${minimumDriveAxes} drive axes`);
   }
   const maximumDriveAxes = maxDriveAxesForControlType(controlType);
-  if (maximumDriveAxes !== undefined && driveAxes.length > maximumDriveAxes) {
+  const legacyZeroAxisObject = a.allowLegacyDriveAxes && maximumDriveAxes === 0;
+  if (!legacyZeroAxisObject && maximumDriveAxes !== undefined && driveAxes.length > maximumDriveAxes) {
     a.fail(`${path}.driveAxes`, `expected at most ${maximumDriveAxes} drive axes`);
   }
   const pulleyDistance = a.finite(object.pulleyDistance, `${path}.pulleyDistance`);
@@ -474,12 +478,11 @@ const validateCurrentObject = (value: unknown, path: string, a: StructuralAssert
     if (initialTiltDirection < 0 || initialTiltDirection > 360) {
       a.fail(`${path}.initialTiltDirection`, "expected a number in [0, 360]");
     }
-    validateMountLayout(object.mountLayout, `${path}.mountLayout`, driveAxes.length, a);
-  } else {
-    if (object.mountLayout !== undefined) {
-      a.fail(`${path}.mountLayout`, "expected mountLayout only for multi-point swing and dual tilt");
-    }
   }
+  if (maximumDriveAxes === 0 && object.mountLayout !== undefined) {
+    a.fail(`${path}.mountLayout`, "expected no mount layout for a control type without drive axes");
+  }
+  validateMountLayout(object.mountLayout, `${path}.mountLayout`, driveAxes.length, a);
   validateMultiLevel(object.multiLevel, controlType, `${path}.multiLevel`, a);
   validateVector(object.rotation, `${path}.rotation`, a);
   const rotation = a.record(object.rotation, `${path}.rotation`);
@@ -529,6 +532,44 @@ const validateScene = (value: unknown, path: string, a: StructuralAssertions): v
   });
 };
 
+/** 工程文件（包括快照）和编辑时共用，允许同一设备属于多个安全组。 */
+export const assertSafetyGroups = (
+  value: unknown,
+  path: string,
+  modelIds: ReadonlySet<number>,
+): void => {
+  if (value === undefined) return;
+  const a = new StructuralAssertions();
+  const groupIds = new Set<number>();
+  const names = new Set<string>();
+  a.array(value, path).forEach((item, index) => {
+    const groupPath = indexedPath(path, index);
+    const group = a.record(item, groupPath);
+    const id = a.nonNegativeInteger(group.groupId, `${groupPath}.groupId`);
+    if (!Number.isSafeInteger(id) || id < 1 || groupIds.has(id)) {
+      a.fail(`${groupPath}.groupId`, "安全组编号必须是唯一的正整数");
+    }
+    groupIds.add(id);
+    const name = a.string(group.name, `${groupPath}.name`).trim();
+    if (!name || names.has(name)) a.fail(`${groupPath}.name`, "安全组名称不能为空或重复");
+    names.add(name);
+    if (group.enable !== 0 && group.enable !== 1) {
+      a.fail(`${groupPath}.enable`, "expected 0 or 1");
+    }
+    const memberPath = `${groupPath}.modelList`;
+    const members = a.array(group.modelList, memberPath);
+    if (!members.length) a.fail(memberPath, "安全组至少需要一个模型");
+    const seen = new Set<number>();
+    members.forEach((member, memberIndex) => {
+      const itemPath = indexedPath(memberPath, memberIndex);
+      const modelId = validateSetupEntityId(member, itemPath, a);
+      if (!modelIds.has(modelId)) a.fail(itemPath, `安全组「${name}」引用了无效的模型设备 ${modelId}`);
+      if (seen.has(modelId)) a.fail(itemPath, `安全组「${name}」中模型设备 ${modelId} 重复`);
+      seen.add(modelId);
+    });
+  });
+};
+
 const validateSetup = (value: unknown, path: string, a: StructuralAssertions): void => {
   const setup = a.record(value, path);
   a.array(setup.plcs, `${path}.plcs`).forEach((plc, index) =>
@@ -563,19 +604,17 @@ const validateSetup = (value: unknown, path: string, a: StructuralAssertions): v
       indexedPath(`${path}.motors`, index) + ".id",
     );
   });
+  const modelIds = new Set<number>();
   a.array(setup.controlledObjects, `${path}.controlledObjects`).forEach((item, index) => {
     const object = a.record(item, indexedPath(`${path}.controlledObjects`, index));
-    claim(
-      validateSetupEntityId(
-        object.id,
-        indexedPath(`${path}.controlledObjects`, index) + ".id",
-        a,
-      ),
-      indexedPath(`${path}.controlledObjects`, index) + ".id",
-    );
+    const idPath = indexedPath(`${path}.controlledObjects`, index) + ".id";
+    const id = validateSetupEntityId(object.id, idPath, a);
+    claim(id, idPath);
+    if (object.controlType !== 0) modelIds.add(id);
   });
   validateAlignment(setup.alignment, `${path}.alignment`, a);
   validateScene(setup.scene, `${path}.scene`, a);
+  assertSafetyGroups(setup.safetyGroup, `${path}.safetyGroup`, modelIds);
 };
 
 const TIMELINE_BLOCK_KINDS = ["pose", "instruction", "static-preset", "dynamic-preset", "sequence-ref"] as const;
@@ -741,6 +780,22 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
   a.optionalString(sequence.note, `${path}.note`);
   a.boolean(sequence.trajectoryMode, `${path}.trajectoryMode`);
   a.optionalBoolean(sequence.loop, `${path}.loop`);
+  if (sequence.transitionDefaultsByObject !== undefined) {
+    const defaultsPath = `${path}.transitionDefaultsByObject`;
+    const defaults = a.record(sequence.transitionDefaultsByObject, defaultsPath);
+    for (const [key, value] of Object.entries(defaults)) {
+      const itemPath = keyedPath(defaultsPath, key);
+      const id = validateSetupEntityId(Number(key), itemPath, a);
+      if (String(id) !== key) a.fail(itemPath, "expected a numeric object id");
+      const settings = a.record(value, itemPath);
+      for (const field of ["speed", "acceleration"]) {
+        const fieldPath = `${itemPath}.${field}`;
+        if (a.finite(settings[field], fieldPath) <= 0) {
+          a.fail(fieldPath, "expected a positive finite number");
+        }
+      }
+    }
+  }
   if (sequence.initialPoses !== undefined) {
     a.fail(`${path}.initialPoses`, "legacy initialPoses are not accepted");
   }
@@ -759,6 +814,41 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
   }
 };
 
+/** 工程导入和节目编辑共用。序列内容和运行方向的变化单独做运动校验。 */
+export const assertChannelTransitions = (
+  value: unknown,
+  items: readonly unknown[],
+  path: string,
+  objects?: ReadonlyMap<number, unknown>,
+): void => {
+  if (value === undefined) return;
+  const a = new StructuralAssertions();
+  const matches = channelTransitionMatcher(items);
+  const seen = new Set<string>();
+  a.array(value, path).forEach((raw, index) => {
+    const itemPath = indexedPath(path, index);
+    const transition = a.record(raw, itemPath);
+    const channel = a.nonNegativeInteger(transition.channelIndex, `${itemPath}.channelIndex`);
+    const from = a.string(transition.fromEntryId, `${itemPath}.fromEntryId`);
+    const to = a.string(transition.toEntryId, `${itemPath}.toEntryId`);
+    if (!isProgramChannelIndex(channel) || !matches(channel, from, to)) {
+      a.fail(itemPath, "expected consecutive entries in the same channel");
+    }
+    if (seen.has(from)) a.fail(itemPath, "duplicate channel transition");
+    seen.add(from);
+    a.nonNegativeFinite(transition.durationMs, `${itemPath}.durationMs`);
+    const profilesPath = `${itemPath}.profilesByObject`;
+    const profiles = a.record(transition.profilesByObject, profilesPath);
+    for (const [key, axes] of Object.entries(profiles)) {
+      const objectPath = keyedPath(profilesPath, key);
+      const id = validateSetupEntityId(Number(key), objectPath, a);
+      if (String(id) !== key) a.fail(objectPath, "expected a numeric object id");
+      if (objects && !objects.has(id)) a.fail(objectPath, `unknown object ${id}`);
+      validateAxisMotionProfiles(axes, objectPath, a);
+    }
+  });
+};
+
 const validateProgram = (value: unknown, path: string, a: StructuralAssertions): void => {
   const program = a.record(value, path);
   a.string(program.id, `${path}.id`);
@@ -774,6 +864,7 @@ const validateProgram = (value: unknown, path: string, a: StructuralAssertions):
     checkProgramChannelFields(chapter.channelNotes, items, (field, message) =>
       a.fail(`${chapterPath}.${field}`, message),
     );
+    assertChannelTransitions(chapter.channelTransitions, items, `${chapterPath}.channelTransitions`);
     items.forEach((chapterItem, itemIndex) => {
       const itemPath = indexedPath(`${chapterPath}.items`, itemIndex);
       const reference = a.record(chapterItem, itemPath);
@@ -907,8 +998,8 @@ const validateSnapshots = (value: unknown, path: string, a: StructuralAssertions
   });
 };
 
-const validateDocument = (input: unknown): void => {
-  const a = new StructuralAssertions();
+function validateDocument(input: unknown, allowLegacyDriveAxes = false): asserts input is ProjectDocument {
+  const a = new StructuralAssertions(allowLegacyDriveAxes);
   const document = a.record(input, "$");
   a.enum(document.schemaVersion, [PROJECT_SCHEMA_VERSION], "schemaVersion");
   validateMeta(document.meta, CURRENT_WIZARD_STEPS, "meta", a);
@@ -917,10 +1008,18 @@ const validateDocument = (input: unknown): void => {
   validateRules(document.rules, "rules", a);
   validateSavedView(document.view, "view", a);
   validateSnapshots(document.snapshots, "snapshots", a);
-};
+}
 
 export function assertProjectDocumentStructure(input: unknown): asserts input is ProjectDocument {
   validateDocument(input);
+}
+
+/** 输入是磁盘数据解析后的对象或 IPC 副本。旧版本可为无驱动类型保存吊点。 */
+export function readStoredProjectDocument(input: unknown): ProjectDocument {
+  validateDocument(input, true);
+  clearUnsupportedDriveAxes(input.setup);
+  for (const snapshot of input.snapshots) clearUnsupportedDriveAxes(snapshot.payload.setup);
+  return input;
 }
 
 /** 单条动作序列的结构，与工程文件里 motion.actionSequences[] 的要求一致 */

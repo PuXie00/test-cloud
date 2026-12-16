@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useSelection } from "../hooks/use-selection";
 import { useViz3DContext } from "./Viz3DProvider";
+import { BuildInspectionSelectionSync, useTripleBuildInspection } from "./BuildInspectionSelectionSync";
 import {
   resolveMonitorObjectIds,
   sameIdList,
@@ -8,7 +9,9 @@ import {
   toProjectObjectIds,
 } from "./viz3d-selection-sync";
 
-export const Viz3DSelectionSync = () => {
+export const Viz3DSelectionSync = () => useTripleBuildInspection() ? <BuildInspectionSelectionSync /> : <ObjectSelectionSync />;
+
+const ObjectSelectionSync = () => {
   const engine = useViz3DContext();
   const { selectedId, multiSelectedIds, replaceSelection, touchObjectSelection, treeFocus } =
     useSelection();

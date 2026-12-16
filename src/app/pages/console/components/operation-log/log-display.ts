@@ -12,7 +12,7 @@ import {
 export const CATEGORY_LABEL: Record<LogCategory, string> = {
   optCall: "下发指令",
   optRet: "操作",
-  axisAlarm: "报警",
+  alarm: "报警",
   system: "系统",
 };
 
@@ -46,7 +46,7 @@ export const LEVEL_MARKER: Record<LogLevel, string> = {
   error: "bg-destructive",
 };
 
-export const isAlarm = (record: LogRecord): boolean => record.category === "axisAlarm";
+export const isAlarm = (record: LogRecord): boolean => record.category === "alarm";
 
 /** 徽标：文字按类别（操作 / 报警 / 系统），颜色按日志级别 */
 export const logBadge = (record: LogRecord): { label: string; className: string } => ({

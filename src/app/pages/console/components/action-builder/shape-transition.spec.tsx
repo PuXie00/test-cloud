@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { ContentLibraryPanel } from "./content-library/content-library-panel";
-import { buildTransitionSequence, FALLBACK_TRANSITION_MS, planShapeTransition } from "./shape-transition";
+import { FALLBACK_TRANSITION_MS, planShapeTransition } from "./shape-transition";
 import type { ControlledObject } from "./timeline/timeline-data";
 
 const { builderState } = vi.hoisted(() => ({ builderState: { current: {} as Record<string, unknown> } }));
@@ -84,22 +84,9 @@ describe("planShapeTransition", () => {
     expect(plan.objects[1]?.durationMs).toBe(FALLBACK_TRANSITION_MS);
   });
 
-  it("builds a sequence from the start shape at 0 s to the end shape", () => {
-    const plan = planShapeTransition({ from, to, objectOf, timing: "each" });
-    const sequence = buildTransitionSequence(plan, { id: 9, name: "过渡 1" });
-    expect(sequence?.name).toBe("过渡 1");
-    const poses = sequence?.blocks.map((block) => (block.kind === "pose" ? [block.objectId, block.atMs, block.pose.v1] : null));
-    expect(poses).toEqual([
-      [1, 0, 0],
-      [1, 1600, 1000],
-      [2, 0, 0],
-      [2, 1100, 500],
-    ]);
-    expect(sequence?.segments).toHaveLength(2);
-  });
 });
 
-describe("transition in the sequence library", () => {
+describe("sequence references in the library", () => {
   const single = (id: number, name: string, v1: number): ActionSequenceConfig => ({
     id,
     name,
@@ -111,35 +98,49 @@ describe("transition in the sequence library", () => {
 
   afterEach(cleanup);
 
-  it.each(["Ctrl-click", "touch"])("pairs two sequences with %s, shows the fastest time and creates the transition", (input) => {
-    const handleCreateTransition = vi.fn(() => true);
+  const setup = (selectedSequenceId: number | null = null) => {
+    const handleReferencePair = vi.fn(() => true);
     const handleSequenceSelect = vi.fn();
     builderState.current = {
       sequences: shapes,
       draftSequenceIds: new Set<number>(),
-      dockMode: "sequence",
-      selectedSequenceId: input === "touch" ? 2 : null,
+      dockMode: selectedSequenceId === null ? "empty" : "sequence",
+      selectedSequenceId,
       programs: [],
       selectedObjectIds: [],
       handleSequenceSelect,
-      handleCreateSequence: () => {},
-      handleProgramItemInsert: () => {},
-      getTimelineObject: objectOf,
-      handleCreateTransition,
+      handleReferencePair,
     };
     render(<ContentLibraryPanel />);
-    if (input === "touch") fireEvent.click(screen.getByRole("button", { name: "选择过渡序列" }));
-    fireEvent.click(screen.getByText("造型 1"), { ctrlKey: input === "Ctrl-click" });
-    expect(screen.getByText(/点选终点序列/)).toBeTruthy();
+    return { handleSequenceSelect, handleReferencePair };
+  };
+
+  it.each(["Ctrl-click", "touch"])("opens both references immediately in selection order with %s", (input) => {
+    const { handleSequenceSelect, handleReferencePair } = setup(input === "touch" ? 1 : null);
+    if (input === "touch") fireEvent.click(screen.getByRole("button", { name: "引用两个序列" }));
     fireEvent.click(screen.getByText("造型 2"), { ctrlKey: input === "Ctrl-click" });
+    expect(screen.getByRole("status").textContent).toContain("选择第二条序列");
+    expect(handleReferencePair).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("造型 1"), { ctrlKey: input === "Ctrl-click" });
     expect(handleSequenceSelect).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("最快一起到达 1.6 s · 最慢：升降-1");
-    fireEvent.click(screen.getByRole("button", { name: "各自最快" }));
-    expect(screen.getByRole("status").textContent).toBe("各自最快，最晚 1.6 s 到（升降-1）");
-    fireEvent.click(screen.getByRole("button", { name: "调换先后" }));
-    fireEvent.click(screen.getByRole("button", { name: "生成过渡" }));
-    expect(handleCreateTransition).toHaveBeenCalledWith(2, 1, "each");
-    // 生成后收起
+    expect(handleReferencePair).toHaveBeenCalledTimes(1);
+    expect(handleReferencePair).toHaveBeenCalledWith(2, 1);
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("button", { name: "生成过渡" })).toBeNull();
+  });
+
+  it("uses the open sequence on Ctrl-click and keeps the first choice when cancelled or rejected", () => {
+    const { handleReferencePair, handleSequenceSelect } = setup(1);
+    fireEvent.click(screen.getByText("造型 2"), { ctrlKey: true });
+    expect(handleReferencePair).toHaveBeenCalledWith(1, 2);
+    fireEvent.click(screen.getByRole("button", { name: "引用两个序列" }));
+    fireEvent.click(screen.getByText("造型 2"));
+    handleReferencePair.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByText("造型 1"));
+    expect(screen.getByRole("status").textContent).toContain("造型 2");
+    fireEvent.click(screen.getByRole("button", { name: "取消引用" }));
+    fireEvent.click(screen.getByText("造型 2"));
+    expect(handleSequenceSelect).toHaveBeenCalledWith(2);
+    expect(handleReferencePair).toHaveBeenCalledTimes(2);
   });
 });

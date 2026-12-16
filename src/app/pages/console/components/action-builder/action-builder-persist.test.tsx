@@ -8,6 +8,7 @@ import {
   uninstallMemoryProjectAPI,
 } from "@/app/project/install-memory-project-api";
 import { nextNewSequenceName } from "@/app/project/action-sequence/sequence-name";
+import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { GZ_2025_RECORD } from "@/app/project/test-fixtures";
 import { ActionBuilderProvider } from "./action-builder-context";
 import { useActionBuilder } from "./use-action-builder";
@@ -158,6 +159,43 @@ describe("ActionBuilderProvider / ProgramProvider document persist", () => {
         .find((item) => item.id === sequenceId)
         ?.blocks.filter((block) => block.kind === "pose").length,
     ).toBe(poseCountBefore + 1);
+  });
+
+  it("默认过渡只修改序列草稿，支持撤销、重做、保存和清除自定义参数", async () => {
+    const { result } = renderBuilderProjectAndStore();
+    await openFixtureProject(result);
+    const objectId = referencedObjectNumericId;
+    act(() => result.current.builder.handleCreateSequence([]));
+    act(() => result.current.builder.handleCreatePose([objectId]));
+    const id = result.current.builder.sequence!.id;
+    const document = () => result.current.project.currentProject!.document!;
+    const saved = () => document().motion.actionSequences.find((entry) => entry.id === id)!;
+    const setupBefore = structuredClone(document().setup);
+    const current = () => result.current.builder.sequence!.transitionDefaultsByObject?.[objectId];
+    const resolved = resolveActionSequence(result.current.builder.sequence!);
+    const rates = result.current.builder.getTransitionDefaults(resolved, objectId)!;
+    expect(rates.defaults).toMatchObject({ speed: 50, acceleration: 25 });
+    const value = { speed: 35, acceleration: 18 };
+    const change = (next?: typeof value) => result.current.builder.handleTransitionDefaultsChange(objectId, next);
+    act(() => {
+      expect(change({ ...value, speed: 0 })).toBe(false);
+      expect(change({ ...value, acceleration: rates.limits.acceleration + 1 })).toBe(false);
+      expect(change(value)).toBe(true);
+    });
+    expect(current()).toEqual(value);
+    expect(saved().transitionDefaultsByObject).toBeUndefined();
+    act(() => { result.current.builder.handleUndoEdit(); });
+    expect(current()).toBeUndefined();
+    act(() => { result.current.builder.handleRedoEdit(); });
+    expect(current()).toEqual(value);
+    act(() => result.current.builder.handleSave());
+    expect(saved().transitionDefaultsByObject?.[objectId]).toEqual(value);
+    act(() => { change(); });
+    expect(current()).toBeUndefined();
+    expect(saved().transitionDefaultsByObject?.[objectId]).toEqual(value);
+    act(() => result.current.builder.handleSave());
+    expect(saved().transitionDefaultsByObject).toBeUndefined();
+    expect(document().setup).toEqual(setupBefore);
   });
 
   it("clears setup history after an independent sequence edit", async () => {

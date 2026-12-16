@@ -157,6 +157,8 @@ export type TimelineEditorProps = {
   onScaleSelectionEnd?: () => void;
   /** 动作序列库里序列现在的名字（引用的横条上显示）；引用的序列删了时查不到 */
   sequenceNames?: ReadonlyMap<number, string>;
+  /** 通道过渡中的来源只供点选，不能拖动、打开或框选。 */
+  readOnlyRefs?: boolean;
   /** 双击引用的横条：打开被引用的序列 */
   onOpenSequence?: (sequenceId: number) => void;
   /** 从动作序列库拖一条序列到轨道上：在落点引用它（吸附开着时对齐） */
@@ -236,7 +238,7 @@ export const TimelineEditor = ({
   onScrubbingChange,
   onPoseMove,
   onPresetMove,
-  onBlocksShift,
+  onBlocksShift: shiftBlocks,
   onBlocksShiftEnd,
   onDynamicPresetResize,
   onTimelinePxPerSecondChange,
@@ -260,9 +262,11 @@ export const TimelineEditor = ({
   onScaleSelection,
   onScaleSelectionEnd,
   sequenceNames,
+  readOnlyRefs = false,
   onOpenSequence,
   onDropSequence,
 }: TimelineEditorProps) => {
+  const onBlocksShift = readOnlyRefs ? undefined : shiftBlocks;
   const view = useDisplayDocument().defaultView ?? window;
   const viewportRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -524,13 +528,13 @@ export const TimelineEditor = ({
   );
 
   const selectedSegmentKeys = useMemo(() => {
-    const segments = selectedSegmentsOf(resolved, selectionBlockIds(selection));
+    const segments = selectedSegmentsOf(resolved, selection);
     return new Set(segments.map((segment) => segment.key));
   }, [resolved, selection]);
 
   // 选中两段以上运动区间：选区外框（最早到最晚、选中物体所在的行），右边拖柄整体缩放
   const scaleFrame = useMemo(() => {
-    if (curveMode || !onScaleSelection || selectedSegmentKeys.size < 2) return null;
+    if (readOnlyRefs || curveMode || !onScaleSelection || selectedSegmentKeys.size < 2) return null;
     const ids = new Set(selectionBlockIds(selection));
     const blocks = sequence.blocks.filter((block) => ids.has(block.id));
     if (blocks.length === 0) return null;
@@ -542,7 +546,7 @@ export const TimelineEditor = ({
       .filter((index) => index >= 0);
     if (endMs <= startMs || rowIndices.length === 0) return null;
     return { startMs, endMs, firstRow: Math.min(...rowIndices), lastRow: Math.max(...rowIndices) };
-  }, [curveMode, onScaleSelection, selectedSegmentKeys, selection, sequence, objectIdsInRowOrder]);
+  }, [readOnlyRefs, curveMode, onScaleSelection, selectedSegmentKeys, selection, sequence, objectIdsInRowOrder]);
   const [scaleDrag, setScaleDrag] = useState<{ originDurationMs: number } | null>(null);
 
   /** follow 为 null 时只改块的选中，物体不跟 */
@@ -721,7 +725,7 @@ export const TimelineEditor = ({
     if (event.button !== 0) return;
     event.preventDefault();
     const frame = rulerFrame(event.currentTarget);
-    if (event.shiftKey || panel.isSelectHeld()) {
+    if (!readOnlyRefs && (event.shiftKey || panel.isSelectHeld())) {
       startRangeSelect(frame, event, isAdditiveClick(event));
       return;
     }
@@ -933,6 +937,13 @@ export const TimelineEditor = ({
   const handleTracksPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const button = event.target instanceof view.Element ? event.target.closest("button") : null;
+    // 只读引用和区间由自己的 click 选中。空白处直接定位或拖动游标，不启动框选。
+    if (readOnlyRefs) {
+      if (button) return;
+      onCursorChange(snapCursor(clientToMs(event.clientX)));
+      handlePlayheadDrag(event);
+      return;
+    }
     // 运动区间上按住 Shift 拖也是框选（直接拖是平移，由区间自己处理）；位姿、预设等块有自己的拖动
     if (button && !button.hasAttribute("data-marquee-start")) return;
     const startedOnBand = button !== null;
@@ -1100,8 +1111,8 @@ export const TimelineEditor = ({
       const endpoints = segmentEndpointBlockIds(resolved, segment);
       if (endpoints.length === 0) return;
       const ids = selectionBlockIds(selection);
-      const selected = endpoints.every((id) => ids.includes(id));
-      if (!selected) onSelectionChange(selectionFromBlockIds(endpoints, "segments"), "replace");
+      const selected = selectedSegmentKeys.has(segment.key);
+      if (!selected) onSelectionChange(segmentSelection(resolved, segment), "replace");
       drag = { blockIds: selected ? ids : endpoints, originStartMs: segment.startMs };
       segmentDragRef.current = drag;
     }
@@ -1302,7 +1313,7 @@ export const TimelineEditor = ({
           </div>
         ) : null}
         <div
-          className="shrink-0 bg-muted any-pointer-coarse:min-h-6"
+          className="shrink-0 bg-muted any-pointer-coarse:min-h-4"
           style={{ height: TIMELINE_H_SCROLL_HEIGHT_PX }}
           aria-hidden
         />
@@ -1394,7 +1405,7 @@ export const TimelineEditor = ({
               <div
                 ref={tracksRef}
                 data-testid="timeline-tracks"
-                className={cn("relative min-h-0 flex-1 [&_button]:touch-none", marqueeKeyDown || panelSelectHeld ? "touch-none" : "touch-pan-y")}
+                className={cn("relative min-h-0 flex-1 [&_button]:touch-none", !readOnlyRefs && (marqueeKeyDown || panelSelectHeld) ? "touch-none" : "touch-pan-y")}
                 style={{ width: canvasWidth }}
                 onPointerDown={handleTracksPointerDown}
                 onDoubleClick={handleTracksDoubleClick}
@@ -1491,6 +1502,7 @@ export const TimelineEditor = ({
                       dynamicPresets={row.dynamicPresets}
                       sequenceRefs={row.sequenceRefs}
                       sequenceNameOf={sequenceNames ? (id) => sequenceNames.get(id) : undefined}
+                      readOnlyRefs={readOnlyRefs}
                       onOpenSequence={onOpenSequence}
                       resolvedInitialPose={row.resolvedInitialPose}
                       generatedTicksByPreset={row.generatedTicksByPreset}

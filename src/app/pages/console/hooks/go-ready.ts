@@ -72,7 +72,6 @@ export type MoveTargetItem = {
   yVelocity: number;
   yAcceleration: number;
   yDeceleration: number;
-  moveDirection: number;
 };
 
 const AXES = ["v1", "v2", "v3"] as const;
@@ -157,15 +156,14 @@ export const isArrived = (
 
 /** 目标里没写的轴按设目标时的当前位置下发（不动），连当前位置也没有才是 0 */
 /**
- * 一条目标位置运动。plan 给出各轴下发的速度、加速度、减速度（没给的轴填 0，C++ 走搭建里的默认值）
- * 和方向：无极旋转只有正转 1 / 反转 2，其它物体 0（自动）。
+ * 一条目标位置运动。plan 给出各轴下发的速度、加速度、减速度（没给的轴填 0，C++ 走搭建里的默认值）。
  */
 /** 去掉浮点尾数（110.00000000000001 → 110）；按有效数字取，很小的加速度也不会变成 0（0 = 走默认） */
 const cleanRate = (value: number): number => (Number.isFinite(value) ? Number(value.toPrecision(6)) : value);
 
 export const buildMoveTargetItem = (
   entry: GoReadyEntry,
-  plan?: Pick<GoObjectPlan, "direction" | "axes">,
+  plan?: Pick<GoObjectPlan, "axes">,
 ): MoveTargetItem => {
   const vad = (axis: VirtualAxisId) => {
     const rates = plan?.axes[axis] ?? ZERO_GO_VAD;
@@ -189,7 +187,6 @@ export const buildMoveTargetItem = (
     yVelocity: vad("v3").velocity,
     yAcceleration: vad("v3").acceleration,
     yDeceleration: vad("v3").deceleration,
-    moveDirection: plan?.direction ?? 0,
   };
 };
 

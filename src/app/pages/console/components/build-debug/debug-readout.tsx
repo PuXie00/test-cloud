@@ -69,19 +69,21 @@ export const formatDebugSpeedReadout = (
 type DebugReadoutProps = {
   meta: DebugReadoutMeta;
   value: string;
+  /** 三屏的固定列已有表头。 */
+  valueOnly?: boolean;
   /** 数值的色调（告警等）；前缀始终弱化 */
   valueClassName?: string;
   className?: string;
 };
 
 /** 「p: 123.4」：前缀弱化紧贴数值，不换行 */
-export const DebugReadout = ({ meta, value, valueClassName, className }: DebugReadoutProps) => (
+export const DebugReadout = ({ meta, value, valueOnly, valueClassName, className }: DebugReadoutProps) => (
   <span
     className={cn("whitespace-nowrap font-mono text-mono-sm tabular-nums", className)}
     title={meta.label}
     data-readout={meta.prefix}
   >
-    <span className="text-muted-foreground">{meta.prefix}:</span>{" "}
+    {!valueOnly && <><span className="text-muted-foreground">{meta.prefix}:</span>{" "}</>}
     <span className={valueClassName}>{value}</span>
   </span>
 );

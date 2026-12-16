@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CollapsePanel } from "@/app/components/ics/collapse-panel";
+import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
+import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { Form } from "@/app/components/ui/forms";
 import { Input } from "@/app/components/ui/input";
@@ -60,6 +62,8 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
   const { findMotor, findObject, findPlc, updateMotor, objects, motors, plcs, bindAxis } =
     useProjectStore();
   const { confirmBindAxis, confirmDialog } = useConfirmedBinding();
+  const { objectIds, motorIds } = useCoupledSetupLock();
+  const readOnly = useReadOnlyScope() || motorIds.has(motorId);
   const motor = findMotor(motorId);
   const modelType = motor?.productModel;
   const [modelConfig, setModelConfig] = useState<MotorModelConfig | null>(null);
@@ -102,15 +106,16 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
           const value = `${obj.id}:${axis.key}`;
           const occupant = getMotorIdForAxis(obj.id, axis.key, motors);
           const taken = Boolean(occupant && occupant !== motor?.id);
+          const coupled = objectIds.has(obj.id);
           return {
-            label: `${obj.name} · ${formatAxisLabel(axisIndex)}${taken ? " (已占用)" : ""}`,
+            label: `${obj.name} · ${formatAxisLabel(axisIndex)}${coupled ? " (已耦合)" : taken ? " (已占用)" : ""}`,
             value,
-            disabled: taken,
+            disabled: taken || coupled,
           };
         }),
       ),
     ],
-    [objects, motors, motor?.id],
+    [objects, motors, motor?.id, objectIds],
   );
 
   if (!motor) return null;
@@ -128,7 +133,7 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
     }
     const [objectIdRaw, axisKey] = raw.split(":");
     const objectId = Number(objectIdRaw);
-    if (!Number.isFinite(objectId)) return;
+    if (!Number.isFinite(objectId) || objectIds.has(objectId)) return;
     const outcome = await confirmBindAxis(objectId, axisKey, motorId);
     if (outcome === "bound") return;
     setFormRevision((revision) => revision + 1);
@@ -163,6 +168,7 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
   };
 
   const handleValuesChange = (changed: Partial<MotorFormValues>, all: MotorFormValues) => {
+    if (readOnly) return;
     if ("bindTarget" in changed) {
       void handleBindChange(String(changed.bindTarget ?? ""));
       return;
@@ -371,7 +377,7 @@ export const MotorForm = ({ motorId }: MotorFormProps) => {
             </Form.Item>
             <div data-guide="console-real-axis-bind">
               <Form.Item label="绑定吊点" name="bindTarget">
-                <Select options={bindOptions} placeholder="选择绑定" aria-label="绑定吊点" />
+                <Select disabled={readOnly} options={bindOptions} placeholder="选择绑定" aria-label="绑定吊点" />
               </Form.Item>
             </div>
           </div>

@@ -205,7 +205,7 @@ describe("inserting blocks at an occupied time", () => {
 
     expect(result.current.builder.sequence!.blocks).toHaveLength(before);
     expect(toastWarning).toHaveBeenCalledWith(
-      "升降灯架-01、升降摆动架-01 在 1.0s 已有其他动作，未插入位姿",
+      "升降灯架-01、升降摆动架-01在 1.0s，当前时刻由预设控制，请先拆开预设再添加位姿",
     );
   });
 

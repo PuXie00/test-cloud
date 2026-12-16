@@ -752,7 +752,7 @@ const markReferencedPoints = (
 
 export const resolveActionSequence = (authored: ActionSequenceConfig): ResolvedActionSequence => {
   // 引用另一条序列的块先展开成里面的块，照常解析，最后再归到引用块
-  const { sequence, ownerOf } = expandSequenceRefs(authored);
+  const { sequence, ownerOf } = expandSequenceRefs(authored, resolveActionSequence);
   const timed: ResolvedPosePoint[] = [];
   const commands: InstructionBlock[] = [];
   let totalMs = 0;

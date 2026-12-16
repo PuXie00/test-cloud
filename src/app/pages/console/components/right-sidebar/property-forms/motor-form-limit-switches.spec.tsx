@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
+import { coupledSetupLock, CoupledSetupLockContext } from "../../../hooks/coupled-setup-lock";
 import type { Motor } from "../config-wizard/config-wizard-types";
 import { MotorForm } from "./motor-form";
 
@@ -14,7 +15,8 @@ const motor: Motor = {
 const updateMotor = vi.fn((_id: number, patch: Partial<Motor>) => Object.assign(motor, patch));
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
   useProjectStore: () => ({
-    findMotor: () => motor, findPlc: () => undefined, objects: [], motors: [motor], plcs: [], updateMotor,
+    findMotor: () => motor, findPlc: () => undefined, motors: [motor], plcs: [], updateMotor,
+    objects: [{ id: 20, name: "舞台", axes: [{ key: "a" }] }, { id: 21, name: "灯架", axes: [{ key: "b" }] }],
   }),
 }));
 vi.mock("@/app/pages/console/hooks/use-confirmed-binding", () => ({ useConfirmedBinding: () => ({}) }));
@@ -49,6 +51,19 @@ async function openDriveParameters(readOnly = false) {
   });
   fireEvent.click(screen.getByRole("button", { name: "驱动参数" }));
 }
+
+it("未绑定电机不能改绑到已耦合物体的空吊点，其他物体仍可选", async () => {
+  await act(async () => {
+    render(
+      <CoupledSetupLockContext.Provider value={coupledSetupLock(new Set([20]), [motor])}>
+        <MotorForm motorId={motor.id} />
+      </CoupledSetupLockContext.Provider>,
+    );
+  });
+  const target = (id: string) => document.querySelector<HTMLOptionElement>(`option[value="${id}"]`);
+  expect(target("20:a")?.disabled).toBe(true);
+  expect(target("21:b")?.disabled).toBe(false);
+});
 
 it("shows legacy missing limits as enabled and stores both switch values as numeric drive parameters", async () => {
   await openDriveParameters();

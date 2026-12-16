@@ -20,7 +20,7 @@ const makeHost = () => {
     getCells: () => [{ id: "main" as const, rect: { left: 0, top: -400, width: 800, height: 1200 }, projector, rayAt }],
     getConfig: (id: string) => configs.get(id),
     getParentWorld: () => null,
-    getSnapCandidates: () => [],
+    getFormationReferenceBox: vi.fn(() => null),
     setOrbitEnabled: vi.fn(),
     setCursor: vi.fn(),
     onDragStart: vi.fn(),
@@ -150,6 +150,7 @@ describe("PoseHandleController", () => {
     expect(drag.updates.map((update: { objectId: string }) => update.objectId)).toEqual(["a", "b"]);
     expect(drag.updates[0].values.v1).toBeCloseTo(300, 0);
     expect(drag.updates[1].values.v1).toBeCloseTo(500, 0);
+    expect(host.getFormationReferenceBox).not.toHaveBeenCalled();
 
     controller.render();
     expect(slot.querySelector('[data-testid="pose-handle-value"]')).toBeNull();
@@ -192,8 +193,18 @@ describe("PoseHandleController", () => {
     expect(host.onDragStart).not.toHaveBeenCalled();
   });
 
-  it("marks the handle when the drag runs past the travel limit", () => {
-    const { controller, arrow } = setup([target("a", { ranges: { v1: { min: 0, max: 200 } } })]);
+  it("draws the same lift arrow with a travel range and shows the limit when dragging past it", () => {
+    const { controller, arrow } = setup([target("a")]);
+    const liftPaths = () => [...slot.querySelectorAll('[data-handle="a:lift"] path')];
+    const geometry = () => liftPaths().map((path) => path.getAttribute("d")).filter(Boolean);
+    const arrowGeometry = geometry();
+    expect(arrowGeometry.length).toBeGreaterThan(0);
+
+    controller.setTargets([target("a", { ranges: { v1: { min: 0, max: 200 } } })]);
+    controller.render();
+    expect(geometry()).toEqual(arrowGeometry);
+    expect(liftPaths().some((path) => path.matches('[stroke-dasharray]:not([stroke-dasharray="none"])'))).toBe(false);
+
     controller.pointerDown(arrow, 1);
     controller.pointerMove({ x: arrow.x, y: arrow.y - 30 }, 1, false);
     controller.render();

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ModelPose } from "@/app/project/action-sequence/types";
+import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import type { ProgramItemRunOptions } from "@/app/project/project-document-types";
 import type { ChapterItem, Program } from "../components/program-panel/program-data";
 
@@ -8,6 +9,7 @@ export type PageItems = {
   startIndex: number;
   sequences: ChapterItem[];
   channelNotes?: readonly string[];
+  channelTransitions?: readonly ChannelTransitionConfig[];
   selectedEntries?: Readonly<Record<number, string>>;
 };
 

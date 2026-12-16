@@ -8,12 +8,13 @@ import { snapTimeMs } from "./timeline/timeline-data";
 export const POSE_HANDLE_PRESET_HINT = "游标在预设里，这一刻的位置由预设决定：先拆开预设再拖";
 export const POSE_HANDLE_REF_HINT = "游标在引用的序列里：先展开引用再拖";
 export const POSE_HANDLE_CONFLICT_HINT = "同一物体选了几个时刻的位姿：只选一个再拖";
-export const POSE_HANDLE_OFF_CURSOR_HINT = "选中的位姿不在游标处：把游标移到位姿上再拖";
+export const POSE_HANDLE_PRESET_COMMIT_HINT = "当前时刻由预设控制，请先拆开预设再添加位姿";
+export const POSE_HANDLE_REF_COMMIT_HINT = "当前时刻由引用序列控制，请先展开引用再添加位姿";
 
-/** 3D 手柄改的是哪个位姿 */
+/** 3D 手柄对应的物体和时刻 */
 export type PoseHandleEditTarget = {
   objectId: number;
-  /** 改这个位姿块；null 表示拖动时在 atMs 给它加一个位姿（像自动关键帧） */
+  /** 这个时刻已有的位姿块；联机时对应选中的位姿 */
   blockId: string | null;
   atMs: number;
   kinds: PoseHandleKind[];
@@ -66,24 +67,42 @@ export const nearestPoseBlock = (
 };
 
 /**
- * 这一刻这台物体的位置由预设或引用的序列决定（3D 里拖不了，要先拆开 / 展开）；
- * 范围两端也算（那一刻是它们的关键点）。
+ * 这个物体在当前时刻是否由预设或引用序列控制，区间含两端。
  */
+const poseHandleBlockSource = (
+  sequence: Pick<ActionSequenceConfig, "blocks">,
+  objectId: number,
+  atMs: number,
+): "preset" | "reference" | null => {
+  for (const block of sequence.blocks) {
+    if (block.kind === "pose" || block.kind === "instruction") continue;
+    if (!block.orderedObjectIds.includes(objectId)) continue;
+    if (block.kind === "static-preset" && block.atMs === atMs) return "preset";
+    if (block.kind === "dynamic-preset" && block.startMs <= atMs && atMs <= block.endMs) return "preset";
+    if (block.kind === "sequence-ref" && block.atMs <= atMs && atMs <= block.atMs + block.durationMs) {
+      return "reference";
+    }
+  }
+  return null;
+};
+
 export const poseHandleBlockReason = (
   sequence: Pick<ActionSequenceConfig, "blocks">,
   objectId: number,
   atMs: number,
 ): string | null => {
-  for (const block of sequence.blocks) {
-    if (block.kind === "pose" || block.kind === "instruction") continue;
-    if (!block.orderedObjectIds.includes(objectId)) continue;
-    if (block.kind === "static-preset" && block.atMs === atMs) return POSE_HANDLE_PRESET_HINT;
-    if (block.kind === "dynamic-preset" && block.startMs <= atMs && atMs <= block.endMs) return POSE_HANDLE_PRESET_HINT;
-    if (block.kind === "sequence-ref" && block.atMs <= atMs && atMs <= block.atMs + block.durationMs) {
-      return POSE_HANDLE_REF_HINT;
-    }
-  }
-  return null;
+  const source = poseHandleBlockSource(sequence, objectId, atMs);
+  return source === "preset" ? POSE_HANDLE_PRESET_HINT : source === "reference" ? POSE_HANDLE_REF_HINT : null;
+};
+
+/** 试调可以预览预设和引用控制的帧，添加位姿时再提示拆开或展开。 */
+export const poseHandleCommitBlockReason = (
+  sequence: Pick<ActionSequenceConfig, "blocks">,
+  objectId: number,
+  atMs: number,
+): string | null => {
+  const source = poseHandleBlockSource(sequence, objectId, atMs);
+  return source === "preset" ? POSE_HANDLE_PRESET_COMMIT_HINT : source === "reference" ? POSE_HANDLE_REF_COMMIT_HINT : null;
 };
 
 export type PoseHandleTargetInput = {
@@ -97,8 +116,8 @@ export type PoseHandleTargetInput = {
 };
 
 /**
- * 3D 里哪些物体出手柄、各改哪个位姿：选中的物体和选中位姿的物体；
- * 选了这台的位姿就改那个位姿，没选就改游标处的位姿（没有就拖的时候加）。
+ * 已选物体和选中位姿对应的物体都出手柄。普通编程时始终试调游标帧；
+ * 联机时已选位姿的手柄仍挂在该位姿的 GO 影子上。
  */
 export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): PoseHandleEditTarget[] => {
   const { sequence, selection, selectedObjectIds, cursorMs, liveMode, objectInfo } = input;
@@ -115,27 +134,30 @@ export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): Pose
     if (!info?.controlType) return [];
     const kinds = poseHandleKindsFor(info.controlType, info.enabledAxes);
     if (kinds.length === 0) return [];
+    const atCursor = poseBlockAt(sequence, objectId, at);
+    if (!liveMode) {
+      return [{ objectId, blockId: atCursor?.id ?? null, atMs: at, kinds, blockedReason: null }];
+    }
     const poses = selectedPoses.get(objectId) ?? [];
     if (poses.length > 1) {
       return [{ objectId, blockId: null, atMs: at, kinds, blockedReason: POSE_HANDLE_CONFLICT_HINT }];
     }
     const selected = poses[0];
     if (selected) {
-      const offCursor = !liveMode && selected.atMs !== at;
       return [
         {
           objectId,
           blockId: selected.id,
           atMs: selected.atMs,
           kinds,
-          blockedReason: offCursor ? POSE_HANDLE_OFF_CURSOR_HINT : null,
+          blockedReason: null,
         },
       ];
     }
     return [
       {
         objectId,
-        blockId: poseBlockAt(sequence, objectId, at)?.id ?? null,
+        blockId: atCursor?.id ?? null,
         atMs: at,
         kinds,
         blockedReason: poseHandleBlockReason(sequence, objectId, at),
@@ -156,32 +178,33 @@ const definedAxes = (pose: KeyframePose | undefined): KeyframePose => {
 };
 
 export type PoseHandleStartInput = {
-  /** 改的位姿（没有就是拖的时候加） */
+  /** 联机时选中的位姿 */
   block: PoseBlock | undefined;
   liveMode: boolean;
   /** 联机时这台物体的 GO 影子目标 */
   shadow: VirtualAxisValues | undefined;
   /** 3D 里这台物体正在显示的样子（不联机时就是游标处） */
   shown: ModelPose | undefined;
-  /** 序列在这个位姿那一刻的样子 */
+  /** 序列在手柄对应时刻的姿态 */
   evaluated: ModelPose | undefined;
   /** 实时位置 */
   live: ModelPose | null;
 };
 
 /**
- * 手柄从哪里起拖：联机时挂在影子上（影子就是 GO 会去的地方）；
- * 否则取 3D 正在显示的样子，位姿里设定了的轴以位姿为准。
+ * 普通编程从序列在游标处的姿态起拖。联机时以 GO 影子为准。
  */
 export const poseHandleStartValues = (input: PoseHandleStartInput): { values: ModelPose; onShadow: boolean } => {
-  if (input.liveMode && input.shadow) {
+  if (!input.liveMode) {
+    const base = input.shown ?? input.evaluated ?? input.live ?? ZERO_POSE;
+    return { values: { ...ZERO_POSE, ...definedAxes(base) }, onShadow: false };
+  }
+  if (input.shadow) {
     return {
       values: { ...ZERO_POSE, ...definedAxes(input.evaluated), ...definedAxes(input.block?.pose), ...definedAxes(input.shadow) },
       onShadow: true,
     };
   }
-  const base = input.liveMode
-    ? (input.evaluated ?? input.live ?? ZERO_POSE)
-    : (input.shown ?? input.live ?? ZERO_POSE);
+  const base = input.evaluated ?? input.live ?? ZERO_POSE;
   return { values: { ...ZERO_POSE, ...definedAxes(base), ...definedAxes(input.block?.pose) }, onShadow: false };
 };

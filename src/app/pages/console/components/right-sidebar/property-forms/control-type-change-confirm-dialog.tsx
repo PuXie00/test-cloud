@@ -45,7 +45,7 @@ export const ControlTypeChangeConfirmDialog = ({
         <div className="rounded-md bg-background px-4 py-2">
           {impact.removedDriveAxes > 0 && (
             <SummaryRow
-              label="删除驱动轴"
+              label="移除吊点"
               value={`${impact.removedDriveAxes} 个（解绑 ${impact.unboundMotors} 台电机）`}
             />
           )}
@@ -58,6 +58,16 @@ export const ControlTypeChangeConfirmDialog = ({
               value={`${impact.affectedSequenceTracks} 条轨道 / ${impact.affectedBlocks} 个片段`}
             />
           )}
+          {impact.safetyGroups?.updated.length ? (
+            <p className="break-words py-1 text-body-sm">
+              将从安全组「{impact.safetyGroups.updated.join("」、「")}」中移除所选模型。
+            </p>
+          ) : null}
+          {impact.safetyGroups?.deleted.length ? (
+            <p className="break-words py-1 text-body-sm text-warning">
+              安全组「{impact.safetyGroups.deleted.join("」、「")}」将失去所有成员，组也将被删除。
+            </p>
+          ) : null}
           {!hasAny && (
             <SummaryRow label="无需要确认的变更" value="—" />
           )}

@@ -6,23 +6,19 @@ import {
   localTopCenter,
   parentUpOf,
   pointRateOf,
-  poseWorldBox,
   worldPointOf,
   type PoseKinematics,
 } from "./pose-handle-kinematics";
 import {
-  addVec,
   closestLineParamToRay,
   crossVec,
   distancePt,
   distanceVec,
   dotVec,
   intersectRayPlane,
-  rotateVec,
   scaleVec,
   subVec,
   wrapAngle,
-  wrapDegrees,
   type Pt,
   type Ray,
 } from "./pose-handle-math";
@@ -32,13 +28,9 @@ import { POSE_HANDLE_AXES, type PoseHandleAxisRange, type PoseHandleKind, type P
 
 /** 按住 Shift 细调：指针移动按这个比例算 */
 export const FINE_DRAG_FACTOR = 0.1;
-/** 离别的物体同高、同角度在这么多像素以内就吸过去 */
-export const SNAP_PX = 8;
-const TILT_SNAP_DEG = 1;
+const LEVEL_SNAP_DEG = 1;
 /** 摆动弧沿弧拖多少像素转 1 弧度（约 2.6 px / 度，±20° 约拖 50 px） */
 export const ARC_DRAG_PX_PER_RAD = 150;
-/** 偏转（倾斜方向）离别的物体同方向这么多度以内就吸过去 */
-const HEADING_SNAP_DEG = 2;
 
 /** 一起拖的一台物体：拖动开始时的运动学 */
 export type DragMember = {
@@ -47,28 +39,12 @@ export type DragMember = {
   ranges?: Partial<Record<VirtualAxisId, PoseHandleAxisRange>>;
 };
 
-/** 吸附候选：不在这次拖动里的物体 */
-export type SnapCandidate = {
-  objectId: string;
-  /** 世界包围盒的底、顶（米） */
-  bottom: number;
-  top: number;
-  center: Vec3;
-  /** 朝前方向（旋转类同角度） */
-  front?: Vec3 | null;
-  /** 正在显示的虚轴值（倾斜同角度） */
-  values?: { v1: number; v2: number; v3: number } | null;
-  kinds?: readonly PoseHandleKind[];
-};
-
-export type SnapGuide = { label: string; lines: Array<[Vec3, Vec3]> };
-
 /** 旋转、倾斜转过的扇形（世界） */
 export type DragSweep = { center: Vec3; axis: Vec3; ref: Vec3; radius: number; angle: number };
 
 export type DragFrame = {
   updates: PoseHandleUpdate[];
-  snap: SnapGuide | null;
+  atLevel: boolean;
   sweep: DragSweep | null;
 };
 
@@ -80,7 +56,6 @@ export type DragContext = {
   rayAt: (point: Pt) => Ray | null;
   /** 按下的位置（画布坐标） */
   start: Pt;
-  snapCandidates?: readonly SnapCandidate[];
 };
 
 export type PoseHandleDragSession = {
@@ -114,37 +89,8 @@ const createLiftSession = (context: DragContext): PoseHandleDragSession => {
   const startParam = startRay ? closestLineParamToRay(startRay, anchor, up) : null;
   const endOn = startParam === null || Math.abs(dotVec(projector.viewDirection(anchor), up)) > 0.985;
   const rates = members.map((member) => pointRateOf(member.input, "v1", localTopCenter(member.input.config)));
-  const leadBox = poseWorldBox(lead.input);
   const pointer = virtualPointer(start);
   let lastLift = 0;
-
-  const snapLift = (lift: number): { lift: number; snap: SnapGuide } | null => {
-    if (Math.abs(up.y) < 0.3) return null;
-    const tolerance = SNAP_PX * mpp;
-    let best: { gap: number; height: number; candidate: SnapCandidate; edge: "bottom" | "top" } | null = null;
-    for (const candidate of context.snapCandidates ?? []) {
-      for (const edge of ["bottom", "top"] as const) {
-        const gap = candidate[edge] - (leadBox[edge] + lift * up.y);
-        if (Math.abs(gap) > tolerance) continue;
-        if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { gap, height: candidate[edge], candidate, edge };
-      }
-    }
-    if (!best) return null;
-    const snapped = lift + best.gap / up.y;
-    const mine = addVec(leadBox.center, scaleVec(up, snapped));
-    return {
-      lift: snapped,
-      snap: {
-        label: best.edge === "bottom" ? "底边同高" : "顶边同高",
-        lines: [
-          [
-            { x: mine.x, y: best.height, z: mine.z },
-            { x: best.candidate.center.x, y: best.height, z: best.candidate.center.z },
-          ],
-        ],
-      },
-    };
-  };
 
   return {
     kind: "lift",
@@ -159,14 +105,6 @@ const createLiftSession = (context: DragContext): PoseHandleDragSession => {
         if (param !== null && startParam !== null) lift = param - startParam;
       }
       lastLift = lift;
-      let snap: SnapGuide | null = null;
-      if (!fine) {
-        const snapped = snapLift(lift);
-        if (snapped) {
-          lift = snapped.lift;
-          snap = snapped.snap;
-        }
-      }
       const displacement = scaleVec(up, lift);
       const updates = members.flatMap((member, index) => {
         const rate = rates[index]!;
@@ -179,7 +117,7 @@ const createLiftSession = (context: DragContext): PoseHandleDragSession => {
           Math.abs(along) >= 0.5 * Math.sqrt(rateSq) ? lift / along : dotVec(displacement, rate) / rateSq;
         return [{ objectId: member.objectId, values: { v1: member.input.values.v1 + delta } }];
       });
-      return { updates, snap, sweep: null };
+      return { updates, atLevel: false, sweep: null };
     },
   };
 };
@@ -251,54 +189,8 @@ const createRingSession = (context: DragContext): PoseHandleDragSession | null =
   const leadRate = rates[0];
   if (!leadRate) return null;
 
-  const snapRing = (angle: number): { angle: number; snap: SnapGuide } | null => {
-    if (kind === "yaw") {
-      const tolerance = (SNAP_PX / Math.max(radius * projector.pixelsPerMeter(center), 1)) * 1.5;
-      let best: { delta: number; candidate: SnapCandidate } | null = null;
-      for (const candidate of context.snapCandidates ?? []) {
-        if (!candidate.front || !candidate.kinds?.includes("yaw")) continue;
-        const heading = Math.atan2(dotVec(candidate.front, e2), dotVec(candidate.front, e1));
-        const delta = wrapAngle(heading - angle);
-        if (Math.abs(delta) > tolerance) continue;
-        if (!best || Math.abs(delta) < Math.abs(best.delta)) best = { delta, candidate };
-      }
-      if (!best) return null;
-      const snapped = angle + best.delta;
-      const reach = radius * 1.25;
-      const direction = rotateVec(e1, rotationAxis, snapped);
-      return {
-        angle: snapped,
-        snap: {
-          label: "同角度",
-          lines: [
-            [center, addVec(center, scaleVec(direction, reach))],
-            [best.candidate.center, addVec(best.candidate.center, scaleVec(direction, reach))],
-          ],
-        },
-      };
-    }
-    const startValue = lead.input.values[axis];
-    const value = startValue + angle / leadRate;
-    // 摆动：吸到水平、别的物体同角度；偏转：吸到别的物体同方向（方向角按整圈比）
-    const heading = kind === "heading";
-    const targets: Array<{ value: number; label: string }> = heading ? [] : [{ value: 0, label: "水平" }];
-    for (const candidate of context.snapCandidates ?? []) {
-      if (candidate.values && candidate.kinds?.includes(kind)) {
-        const other = candidate.values[axis];
-        targets.push({
-          value: heading ? value + wrapDegrees(other - value) : other,
-          label: heading ? "同方向" : "同角度",
-        });
-      }
-    }
-    const tolerance = heading ? HEADING_SNAP_DEG : TILT_SNAP_DEG;
-    let best: { value: number; label: string } | null = null;
-    for (const target of targets) {
-      if (Math.abs(target.value - value) > tolerance) continue;
-      if (!best || Math.abs(target.value - value) < Math.abs(best.value - value)) best = target;
-    }
-    return best ? { angle: (best.value - startValue) * leadRate, snap: { label: best.label, lines: [] } } : null;
-  };
+  const isTilt = kind === "tiltX" || kind === "tiltY";
+  const startValue = lead.input.values[axis];
 
   const pointer = virtualPointer(start);
   let accumulated = 0;
@@ -318,15 +210,8 @@ const createRingSession = (context: DragContext): PoseHandleDragSession | null =
           previous = angle;
         }
       }
-      let angle = accumulated;
-      let snap: SnapGuide | null = null;
-      if (!fine) {
-        const snapped = snapRing(angle);
-        if (snapped) {
-          angle = snapped.angle;
-          snap = snapped.snap;
-        }
-      }
+      const atLevel = isTilt && !fine && Math.abs(startValue + accumulated / leadRate) <= LEVEL_SNAP_DEG;
+      const angle = atLevel ? -startValue * leadRate : accumulated;
       const updates = members.flatMap((member, index) => {
         const rate = rates[index];
         if (!rate) return [];
@@ -339,7 +224,7 @@ const createRingSession = (context: DragContext): PoseHandleDragSession | null =
           },
         ];
       });
-      return { updates, snap, sweep: { center, axis: rotationAxis, ref: e1, radius, angle } };
+      return { updates, atLevel, sweep: { center, axis: rotationAxis, ref: e1, radius, angle } };
     },
   };
 };

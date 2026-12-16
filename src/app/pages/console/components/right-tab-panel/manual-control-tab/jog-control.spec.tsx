@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
-import { JOG_START_INTERVAL_MS } from "../../../hooks/jog-start-throttle";
+import { usePanelMotionTarget } from "@/app/panel/panel-motion";
+import { GoReadyProvider, useGoReady } from "../../../hooks/go-ready-provider";
+import { endPanelJog, JOG_START_INTERVAL_MS, tryStartPanelJog } from "../../../hooks/jog-start-throttle";
 import { unionDimensions } from "./shared-dimensions";
 import { JogControl } from "./jog-control";
 
@@ -16,8 +18,12 @@ const { hookState } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/project/use-project", () => ({
-  useProject: () => ({ persistManualJog: vi.fn() }),
+  useProject: () => ({ currentProject: { id: "stage" }, persistManualJog: vi.fn() }),
 }));
+vi.mock("@/app/panel/panel-motion", () => ({ usePanelMotionTarget: vi.fn() }));
+vi.mock("../../../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: "control" }) }));
+vi.mock("../../../hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: "edit" }) }));
+vi.mock("../../../hooks/plc-runtime-provider", () => ({ usePhysicalPlcSession: () => null }));
 vi.mock("@/app/project/use-project-document", () => ({
   useProjectDocument: () => undefined,
 }));
@@ -96,6 +102,19 @@ afterEach(() => {
 });
 
 describe("JogControl 虚轴并集", () => {
+  it("面板读数和点动操作在同一组，按标题、读数、虚轴的顺序显示", () => {
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <JogControl dimensions={select([LIFT])} motionDisplay={<section aria-label="运动输入" />} />
+      </DisplayLengthUnitProvider>,
+    );
+    const jog = screen.getByRole("group", { name: "点动控制" });
+    const input = screen.getByRole("region", { name: "运动输入" });
+    expect(jog.contains(input)).toBe(true);
+    expect(screen.getByText("默认速度").compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input.compareDocumentPosition(jogButton("正向点动", 0)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("单选只显示该物体有的虚轴", () => {
     renderJog(select([LIFT]));
     expect(screen.getByText("虚轴1 升降")).not.toBeNull();
@@ -117,6 +136,54 @@ describe("JogControl 虚轴并集", () => {
 });
 
 describe("JogControl 点动指令", () => {
+  it("P 松杆后转 R 保留原影子，切到位姿时不写入，禁用后不再注册目标", () => {
+    const dimensions = select([SWING]);
+    Object.assign(hookState.snapshots.get(SWING.id)!, {
+      positions: { h: 200, p: 3, y: -1 }, live: true, modelStatus: 16,
+    });
+    const Shadow = () => <output>{JSON.stringify(useGoReady().state.entries[0]?.target)}</output>;
+    const panel = (editingPose = false, disabled = false) => (
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <GoReadyProvider>
+          <JogControl dimensions={dimensions} editingPose={editingPose} disabled={disabled} />
+          <Shadow />
+        </GoReadyProvider>
+      </DisplayLengthUnitProvider>
+    );
+    const target = () => vi.mocked(usePanelMotionTarget).mock.lastCall?.[0];
+    const view = render(panel());
+    expect(target()?.axes[0]?.maxSpeed).toBe(20);
+    act(() => target()?.axes[0]?.preview?.(12));
+    act(() => target()?.axes[1]?.preview?.(-0.5));
+    expect(screen.getByRole("status").textContent).toBe(JSON.stringify({ v1: 212, v2: 2.5, v3: -1 }));
+    expect(hookState.sendJogModel).not.toHaveBeenCalled();
+    view.rerender(panel(true));
+    expect(target()?.axes[0]?.preview).toBeUndefined();
+    view.rerender(panel(false, true));
+    expect(target()).toBeNull();
+  });
+
+  it("实体与屏幕共用点动所有权，松开后才允许另一端起动", () => {
+    renderJog(select([LIFT]));
+    const button = jogButton("正向点动", 0);
+    expect(tryStartPanelJog()).toBe(true);
+    try {
+      now += JOG_START_INTERVAL_MS;
+      fireEvent.pointerDown(button);
+      fireEvent.pointerUp(button);
+      expect(hookState.sendJogModel).not.toHaveBeenCalled();
+      endPanelJog();
+      fireEvent.pointerDown(button);
+      expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+      now += JOG_START_INTERVAL_MS;
+      expect(tryStartPanelJog()).toBe(false);
+      fireEvent.pointerUp(button);
+      expect(tryStartPanelJog()).toBe(true);
+    } finally {
+      endPanelJog();
+    }
+  });
+
   it("点动某根虚轴只发给有这根虚轴的物体，松开时同样只停这些物体", () => {
     renderJog(select([LIFT, SWING]));
     fireEvent.pointerDown(jogButton("正向点动", 1));

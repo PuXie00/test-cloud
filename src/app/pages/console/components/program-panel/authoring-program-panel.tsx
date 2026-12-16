@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type DragEvent } from "react";
 import { usePermissions } from "@/app/auth/permissions";
-import { ChevronDown, ChevronRight, NotebookPen, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, NotebookPen, Plus, Spline } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
 import { Button } from "@/app/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
@@ -42,6 +42,7 @@ type AuthoredChapterSectionProps = {
   chapter: ProgramNode;
   onRename: (name: string) => boolean;
   onSaveChannelNote: (channel: number, text: string) => boolean;
+  onEditChannelTransitions: (channel: number) => void;
   onSaveItemNote: (index: number, sequenceId: number, text: string, entryId: string) => boolean;
   itemMetaById: Map<string, ItemMeta>;
   onInsert: (chapterId: string, item: ProgramItemInput, index?: number, programId?: string) => void;
@@ -54,7 +55,7 @@ type AuthoredChapterSectionProps = {
 };
 
 const AuthoredChapterSection = ({
-  programId, chapter, onRename, onSaveChannelNote, onSaveItemNote, itemMetaById,
+  programId, chapter, onRename, onSaveChannelNote, onEditChannelTransitions, onSaveItemNote, itemMetaById,
   onInsert, onRemove, onMove, previewSequenceId, onPreview, onPreviewHoldStart, onPreviewHoldEnd,
 }: AuthoredChapterSectionProps) => {
   const [expanded, setExpanded] = useState(true);
@@ -71,6 +72,7 @@ const AuthoredChapterSection = ({
   const channels = groupProgramIndices(items);
   const indices = channels[channel]!;
   const note = chapter.channelNotes?.[channel] ?? "";
+  const customized = chapter.channelTransitions?.some((item) => item.channelIndex === channel);
   const location = `${chapter.name} · F${channel + 1}`;
   const actionIndex = items.findIndex(item => item.entryId === itemAction?.entryId);
   const actionItem = items[actionIndex];
@@ -123,6 +125,15 @@ const AuthoredChapterSection = ({
             onClick={() => setNoteDraft({ channel, original: note })}
             className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent">
             <NotebookPen className="size-3.5" aria-hidden />
+          </button>}
+          {canEdit && <button type="button" aria-label={`编辑通道内过渡 ${location}`}
+            title={indices.length < 2 ? "通道内至少需要两个动作" : "编辑通道内过渡"}
+            disabled={indices.length < 2} onClick={() => onEditChannelTransitions(channel)}
+            className={cn(
+              "inline-flex size-7 shrink-0 items-center justify-center rounded-sm enabled:hover:bg-accent disabled:opacity-40",
+              customized ? "text-primary" : "text-muted-foreground",
+            )}>
+            <Spline className="size-3.5" aria-hidden />
           </button>}
         </div>
         {indices.map((index, position) => {
@@ -193,14 +204,15 @@ const AuthoredChapterSection = ({
   );
 };
 
-type AuthoringProgramPanelProps = { className?: string };
+type AuthoringProgramPanelProps = { className?: string; title?: string };
 
-export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps) => {
+export const AuthoringProgramPanel = ({ className, title = "节目管理" }: AuthoringProgramPanelProps) => {
   const {
     programs,
     sequences,
     handleProgramItemNoteChange,
     handleChannelNoteChange,
+    handleEditChannelTransitions,
     handleChapterAdd,
     handleChapterRename,
     handleProgramItemInsert,
@@ -241,7 +253,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
       className={cn("flex min-h-0 flex-1 flex-col", className)}
     >
       <PanelHeader
-        title="节目管理"
+        title={title}
         extra={
           canEdit ? (
             <button
@@ -305,6 +317,7 @@ export const AuthoringProgramPanel = ({ className }: AuthoringProgramPanelProps)
                     chapter={chapter}
                     onRename={(name) => handleChapterRename(program.id, chapter.id, name)}
                     onSaveChannelNote={(channel, text) => handleChannelNoteChange(program.id, chapter.id, channel, text)}
+                    onEditChannelTransitions={(channel) => handleEditChannelTransitions(program.id, chapter.id, channel)}
                     onSaveItemNote={(index, sequenceId, text, entryId) =>
                       handleProgramItemNoteChange(program.id, chapter.id, index, sequenceId, text, entryId)
                     }

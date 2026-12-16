@@ -14,7 +14,7 @@ import { programToMotion } from "@/app/project/motion-persist";
 import { useProject } from "@/app/project/use-project";
 import { motionProgramToProgram, resolveProgramChapterItems } from "../components/program-panel/resolve-program-motion";
 import { isControlProgramEmpty } from "../components/program-panel/program-utils";
-import { createProgramEntryId, PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
+import { createProgramEntryId, PROGRAM_CHANNEL_COUNT, reconcileChannelTransitions } from "@/app/project/program-channels";
 import type { Program } from "../components/program-panel/program-data";
 import { ProgramContext, type ProgramContextValue } from "./program-context";
 
@@ -116,6 +116,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       startIndex: 0,
       sequences: currentChapter?.items ?? [],
       channelNotes: currentChapter?.channelNotes,
+      channelTransitions: currentChapter?.channelTransitions,
       selectedEntries: currentChapter && chapterCursors[currentChapter.id],
     }),
     [currentChapter, chapterCursors]
@@ -237,7 +238,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
           chapter.id !== fromChapterId || index !== row.sourceIndex,
         );
         if (chapter.id === toChapterId) items.push(moved);
-        return { ...chapter, items };
+        return reconcileChannelTransitions({ ...chapter, items }, items);
       });
       return { ...program, chapters };
     });
@@ -441,7 +442,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
           if (chapter.id !== chapterId) return chapter;
           const items = chapter.items.slice();
           items.splice(index, 1);
-          return { ...chapter, items };
+          return reconcileChannelTransitions({ ...chapter, items }, items);
         }),
       }));
     },

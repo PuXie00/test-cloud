@@ -141,16 +141,15 @@ import type {
   PoseFormationInfo,
   PoseFormationRequest,
 } from "../pose-handles/pose-formation";
-import type { SnapCandidate } from "../pose-handles/pose-handle-drag";
+import type { PoseWorldBox } from "../pose-handles/pose-handle-kinematics";
 import type { CellProjector } from "../pose-handles/pose-handle-layout";
 import { normalizeVec, subVec, type Pt, type Ray as PoseRay } from "../pose-handles/pose-handle-math";
-import {
-  poseHandleKindsFor,
-  type PoseHandleBlockedEvent,
-  type PoseHandleDragEndEvent,
-  type PoseHandleDragEvent,
-  type PoseHandleDragStartEvent,
-  type PoseHandleTarget,
+import type {
+  PoseHandleBlockedEvent,
+  PoseHandleDragEndEvent,
+  PoseHandleDragEvent,
+  PoseHandleDragStartEvent,
+  PoseHandleTarget,
 } from "../pose-handles/pose-handle-types";
 
 export type { CaptureObjectTopViewOptions, ObjectTopViewCapture } from "./capture-object-top-view";
@@ -164,7 +163,7 @@ export type Viz3DEventMap = {
   selectionChange: string[];
   motorSelectionChange: string[];
   objectClick: { id: string | null; mode: SelectionMode };
-  pickClick: { target: PickTarget | null; mode: SelectionMode };
+  pickClick: { target: PickTarget | null; mode: SelectionMode; clearOnMiss: boolean };
   viewChange: ViewPreset;
   gridSizeChange: GridSizeM;
   layoutChange: ViewportLayout;
@@ -227,8 +226,6 @@ export class Viz3DEngine implements Disposable {
   private poseHandleTargets: PoseHandleTarget[] = [];
   private actionIssueOutlines: readonly ActionIssueOutline[] = [];
   private setupMotionRangePreview: readonly SetupMotionRangePreview[] = [];
-  /** 按虚轴摆的姿态（吸附同角度用） */
-  private readonly appliedAxisValues = new Map<string, VirtualAxisValues>();
   /** 动作页成员标识：非成员 visibility 0.7；跨 unmount 保留，dispose 时清空 */
   private readonly dimmedObjects = new DimmedObjects();
   /** 搭建调试吊点位置（key = motorId）；跨 setObjects 保留，新建的吊点也立即显示 */
@@ -1294,7 +1291,6 @@ export class Viz3DEngine implements Disposable {
     if (!handle) return;
     const config = handle.getConfig();
     if (!config.kinematics) return;
-    this.appliedAxisValues.set(objectId, { ...values });
     handle.applyRuntimeTransform(resolveVirtualAxisTransform(config, values));
   }
 
@@ -1562,7 +1558,7 @@ export class Viz3DEngine implements Disposable {
         const node = (onShadow ? this.goShadowController?.attachmentPivotOf(parent.id) : undefined) ?? parent.attachmentPivot;
         return node.computeWorldMatrix(true).clone();
       },
-      getSnapCandidates: (moving) => this.poseSnapCandidates(moving),
+      getFormationReferenceBox: (referenceId, moving) => this.getFormationReferenceBox(referenceId, moving),
       setOrbitEnabled: (enabled) => this.setOrbitEnabled(enabled),
       setCursor: (cursor) => this.setPoseHandleCursor(cursor),
       onDragStart: (event) => this.events.emit("poseHandleDragStart", event),
@@ -1573,38 +1569,16 @@ export class Viz3DEngine implements Disposable {
     };
   }
 
-  /** 吸附参照：不在这次拖动里的物体（被拖物体的挂载子物体跟着动，也不算） */
-  private poseSnapCandidates(moving: ReadonlySet<string>): SnapCandidate[] {
+  /** 队形高度对齐的参照物自身和挂载祖先都必须处于本次移动集合以外。 */
+  private getFormationReferenceBox(referenceId: string, moving: ReadonlySet<string>): PoseWorldBox | null {
     const registry = this.objectRegistry;
-    if (!registry) return [];
-    const movesWithDrag = (id: string): boolean => {
-      const seen = new Set<string>();
-      let current: string | undefined = id;
-      while (current && !seen.has(current)) {
-        if (moving.has(current)) return true;
-        seen.add(current);
-        current = registry.getMountParent(current)?.id;
-      }
-      return false;
-    };
-    return registry.list().flatMap((handle): SnapCandidate[] => {
-      if (movesWithDrag(handle.id)) return [];
-      const bounds = readObjectBounds(handle);
-      const config = handle.getConfig();
-      const front = Vector3.TransformNormal(new Vector3(0, 0, 1), handle.attachmentPivot.computeWorldMatrix(true));
-      const values = this.appliedAxisValues.get(handle.id);
-      return [
-        {
-          objectId: handle.id,
-          bottom: bounds.min.y,
-          top: bounds.max.y,
-          center: worldBoundsCenter(bounds),
-          front: normalizeVec({ x: front.x, y: front.y, z: front.z }),
-          values: values ? { v1: values.v1 ?? 0, v2: values.v2 ?? 0, v3: values.v3 ?? 0 } : null,
-          kinds: config.kinematics ? poseHandleKindsFor(config.kinematics.controlType) : [],
-        },
-      ];
-    });
+    const handle = registry?.get(referenceId);
+    if (!registry || !handle) return null;
+    for (let current: SceneObjectHandle | undefined = handle; current; current = registry.getMountParent(current.id)) {
+      if (moving.has(current.id)) return null;
+    }
+    const bounds = readObjectBounds(handle);
+    return { bottom: bounds.min.y, top: bounds.max.y, center: worldBoundsCenter(bounds) };
   }
 
   getMeasureState(): MeasureState {
@@ -1829,7 +1803,7 @@ export class Viz3DEngine implements Disposable {
       this.clearMotorSelection();
     }
 
-    this.events.emit("pickClick", { target: pickTarget, mode });
+    this.events.emit("pickClick", { target: pickTarget, mode, clearOnMiss });
     const hitId =
       pickTarget?.kind === "object"
         ? pickTarget.id
@@ -1872,7 +1846,7 @@ export class Viz3DEngine implements Disposable {
       this.clearMotorSelection();
     }
 
-    this.events.emit("pickClick", { target: pickTarget, mode });
+    this.events.emit("pickClick", { target: pickTarget, mode, clearOnMiss });
     return pickTarget;
   }
 

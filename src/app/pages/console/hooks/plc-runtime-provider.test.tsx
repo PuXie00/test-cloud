@@ -65,10 +65,10 @@ const installMasterStatusMocks = () => {
 };
 
 describe("PlcRuntimeProvider master status", () => {
-  it("invalidates physical Ready when the authenticated desk reconnects while the PLC remains live", async () => {
+  it("keeps physical Ready whatever the desk does while the PLC remains live, and invalidates it after a physical stop or a simulation switch", async () => {
     let publish!: (status: PanelStatus) => void;
     const setStopTargets = vi.fn();
-    const desk: PanelStatus = { state: "online", session: 7, consoleId: "desk" };
+    const desk: PanelStatus = { state: "offline", session: 7, consoleId: "desk" };
     window.panelApi = {
       onStatus: (cb) => { publish = cb; return () => {}; }, onInput: () => () => {},
       getStatus: async () => desk, setLights: () => {}, setStopTargets,
@@ -79,19 +79,30 @@ describe("PlcRuntimeProvider master status", () => {
     await waitFor(() => expect(result.current.project.loading).toBe(false));
     expect(setStopTargets).not.toHaveBeenCalled();
     await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
-    await act(async () => plc.applyPolling({ success: true, data: result.current.plc.runtimes.map(({ plcId }) => ({
-      deviceId: plcId, plcModel: 1, masterStatus: 1, simulationStatus: 0, busStatus: 0,
-    })) }));
+    const applyMasters = (simulating: (plcId: number) => boolean) => act(async () => plc.applyPolling({
+      success: true,
+      data: result.current.plc.runtimes.map(({ plcId }) => ({
+        deviceId: plcId, plcModel: 1, masterStatus: 1, simulationStatus: simulating(plcId) ? 1 : 0, busStatus: 0,
+      })),
+    }));
+    await applyMasters(() => true);
+    const simulated = result.current.plc.physicalSession;
+    expect(typeof simulated).toBe("symbol");
+    await applyMasters((plcId) => plcId === 14);
+    const partlySimulated = result.current.plc.physicalSession;
+    expect(typeof partlySimulated).toBe("symbol");
+    expect(partlySimulated).not.toBe(simulated);
+    await applyMasters(() => false);
     const token = result.current.plc.physicalSession;
+    expect(token).not.toBe(partlySimulated);
     expect(typeof token).toBe("symbol");
-    act(() => publish({ ...desk, stopBlocked: true }));
+    act(() => publish({ ...desk, state: "online", session: 8 }));
+    expect(result.current.plc.physicalSession).toBe(token);
+    act(() => publish({ ...desk, state: "unverified", session: 9 }));
+    expect(result.current.plc.physicalSession).toBe(token);
+    act(() => publish({ ...desk, state: "online", session: 9, stopBlocked: true }));
     expect(result.current.plc.physicalSession).toBeNull();
-    act(() => publish({ ...desk, stopBlocked: false }));
-    expect(typeof result.current.plc.physicalSession).toBe("symbol");
-    expect(result.current.plc.physicalSession).not.toBe(token);
-    act(() => publish({ ...desk, state: "offline" }));
-    expect(result.current.plc.physicalSession).toBeNull();
-    act(() => publish({ ...desk, session: 8 }));
+    act(() => publish({ ...desk, state: "online", session: 9, stopBlocked: false }));
     expect(typeof result.current.plc.physicalSession).toBe("symbol");
     expect(result.current.plc.physicalSession).not.toBe(token);
     expect(setStopTargets).toHaveBeenLastCalledWith(GZ_2025_RECORD.name, [14, 1]);

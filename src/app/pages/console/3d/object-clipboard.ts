@@ -11,8 +11,16 @@ type ClipboardState = {
 
 let state: ClipboardState = { snapshots: [], pasteCount: 0 };
 
+// 画布和三屏下屏都能复制物体，另一处的粘贴按钮需要随剪贴板更新。
+const listeners = new Set<() => void>();
+export const subscribeObjectClipboard = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
 export const clearObjectClipboard = (): void => {
   state = { snapshots: [], pasteCount: 0 };
+  listeners.forEach(listener => listener());
 };
 
 export const setObjectClipboard = (objects: readonly ControlledObject[]): void => {
@@ -20,6 +28,7 @@ export const setObjectClipboard = (objects: readonly ControlledObject[]): void =
     snapshots: structuredClone(objects) as ControlledObject[],
     pasteCount: 0,
   };
+  listeners.forEach(listener => listener());
 };
 
 export const hasObjectClipboard = (): boolean => state.snapshots.length > 0;

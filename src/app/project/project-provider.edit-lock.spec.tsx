@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectDocument } from "./project-document-types";
+import { COUPLED_SETUP_REASON } from "./coupled-setup-lock";
 import {
   installMemoryProjectAPI,
   uninstallMemoryProjectAPI,
@@ -16,6 +17,16 @@ const toast = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.
 vi.mock("sonner", () => ({ toast }));
 
 const LOCK = "2 个轴运动中，搭建暂时只读";
+const coupledFailure = { ok: false, changed: false, reason: COUPLED_SETUP_REASON };
+const renameObjects = (...ids: number[]) => (document: ProjectDocument): ProjectDocument => ({
+  ...document,
+  setup: {
+    ...document.setup,
+    controlledObjects: document.setup.controlledObjects.map((object) =>
+      ids.includes(object.id) ? { ...object, name: `新名称${object.id}` } : object,
+    ),
+  },
+});
 
 const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(ProjectProvider, null, children);
@@ -133,6 +144,71 @@ describe("ProjectProvider edit lock", () => {
     });
     expect(undone).toEqual({ ok: false, changed: false, reason: LOCK });
     expect(result.current.currentProject!.document!.setup).toBe(changed);
+  });
+
+  it("blocks a mixed batch atomically and lets other devices, groups and motion edits through", async () => {
+    const { result } = await renderProject();
+    const before = result.current.getCurrentDocument()!;
+    act(() => {
+      result.current.setCoupledObjectIds(new Set([7]));
+      expect(result.current.runTrackedDocumentUpdate("批量修改", renameObjects(7, 8), "project-command")).toEqual(coupledFailure);
+      expect(result.current.getCurrentDocument()).toBe(before);
+      expect(result.current.runTrackedDocumentUpdate("修改其他物体", renameObjects(8))).toEqual({ ok: true, changed: true });
+      expect(result.current.runTrackedDocumentUpdate("分组", withGroup("组")).ok).toBe(true);
+      expect(result.current.updateCurrentDocument(withSequence(9001), "motion").ok).toBe(true);
+      result.current.setCoupledObjectIds(new Set());
+      expect(result.current.runTrackedDocumentUpdate("解耦后", renameObjects(7)).ok).toBe(true);
+    });
+  });
+
+  it("rolls back a preview immediately when the device couples, including a late commit", async () => {
+    const { result } = await renderProject();
+    const before = result.current.getCurrentDocument()!;
+    act(() => {
+      expect(result.current.beginTrackedEdit("drag", "移动")).toBe(true);
+      expect(result.current.runTrackedDocumentUpdate("移动", renameObjects(7)).ok).toBe(true);
+      result.current.setCoupledObjectIds(new Set([7]));
+    });
+    expect(result.current.getCurrentDocument()!.setup).toBe(before.setup);
+    expect(result.current.isTrackedEditActive).toBe(false);
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.documentRevision.origin).toBe("coupled-rollback");
+    act(() => {
+      expect(result.current.commitTrackedEdit("drag")).toEqual(coupledFailure);
+      expect(result.current.beginTrackedEdit("drag", "移动")).toBe(true);
+      expect(result.current.runTrackedDocumentUpdate("已耦合", renameObjects(7))).toEqual(coupledFailure);
+      expect(result.current.runTrackedDocumentUpdate("其他物体", renameObjects(8)).ok).toBe(true);
+      result.current.setCoupledObjectIds(new Set([7, 9]));
+      expect(result.current.commitTrackedEdit("drag")).toEqual({ ok: true, changed: true });
+    });
+  });
+
+  it("does not consume history entries when only the target of undo or redo is coupled", async () => {
+    const { result } = await renderProject();
+    act(() => {
+      result.current.runTrackedDocumentUpdate("改名", renameObjects(7));
+      result.current.setCoupledObjectIds(new Set([7]));
+      result.current.runTrackedDocumentUpdate("其他", renameObjects(8));
+      expect(result.current.undoProjectConfiguration()).toMatchObject({ ok: true, label: "其他" });
+      expect(result.current.undoProjectConfiguration()).toEqual(coupledFailure);
+      result.current.setCoupledObjectIds(new Set());
+      expect(result.current.undoProjectConfiguration()).toMatchObject({ ok: true, label: "改名" });
+      result.current.setCoupledObjectIds(new Set([7]));
+      expect(result.current.redoProjectConfiguration()).toEqual(coupledFailure);
+      result.current.setCoupledObjectIds(new Set());
+      expect(result.current.redoProjectConfiguration()).toMatchObject({ ok: true, label: "改名" });
+    });
+  });
+
+  it("checks standby edits on the primary without a local toast and keeps authoritative replay available", async () => {
+    const { result } = await renderProject();
+    act(() => {
+      result.current.setCoupledObjectIds(new Set([7]));
+      expect(result.current.applyRemoteDocument(renameObjects(7), { check: true })).toEqual(coupledFailure);
+      expect(toast.warning).not.toHaveBeenCalled();
+      expect(result.current.applyRemoteDocument(renameObjects(8), { check: true }).ok).toBe(true);
+      expect(result.current.applyRemoteDocument(renameObjects(7), { check: false }).ok).toBe(true);
+    });
   });
 
   it("refuses to change or delete a running action's sequence, and only that one", async () => {

@@ -218,6 +218,25 @@ const cascadeDocument = (): ProjectDocument => {
 };
 
 describe("analyzeObjectDeletion / applyObjectDeletion", () => {
+  it("previews affected safety groups, removes shared members and drops only newly emptied groups", () => {
+    const document = cascadeDocument();
+    document.setup.safetyGroup = [
+      { groupId: 4, name: "全场", enable: 0, modelList: [OBJECT_A, OBJECT_B] },
+      { groupId: 1, name: "左侧", enable: 1, modelList: [OBJECT_A] },
+      { groupId: 2, name: "右侧", enable: 1, modelList: [OBJECT_B] },
+    ];
+    const impact = analyzeObjectDeletion(document, [OBJECT_A], "s1");
+    expect(impact.safetyGroups).toEqual({ updated: ["全场"], deleted: ["左侧"] });
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    expect(next.setup.safetyGroup).toEqual([
+      { groupId: 4, name: "全场", enable: 0, modelList: [OBJECT_B] },
+      document.setup.safetyGroup[2],
+    ]);
+    expect(document.setup.safetyGroup[0]!.modelList).toEqual([OBJECT_A, OBJECT_B]);
+    expect(validateProjectDocument(next).ok).toBe(true);
+    expect(applyObjectDeletion(document, [OBJECT_A, OBJECT_B]).setup.safetyGroup).toEqual([]);
+  });
+
   it("analyzes cascade impact and atomically deletes with structural sharing", () => {
     const document = cascadeDocument();
     const impact = analyzeObjectDeletion(document, [OBJECT_A], "state-7");
@@ -274,6 +293,46 @@ describe("analyzeObjectDeletion / applyObjectDeletion", () => {
     );
     expect(validateProjectDocument(next).ok).toBe(true);
     expect(document.setup.controlledObjects.some((o) => o.id === OBJECT_A)).toBe(true);
+  });
+
+  it("clears deleted object transition defaults even when its track was removed earlier", () => {
+    const document = cascadeDocument();
+    const defaultsA = { speed: 10, acceleration: 20 };
+    const defaultsB = { speed: 30, acceleration: 40 };
+    document.motion.actionSequences[0]!.transitionDefaultsByObject = { [OBJECT_A]: defaultsA };
+    document.motion.actionSequences[2]!.transitionDefaultsByObject = {
+      [OBJECT_A]: defaultsA,
+      [OBJECT_B]: defaultsB,
+    };
+    expect(analyzeObjectDeletion(document, [OBJECT_A], "state")).toMatchObject({
+      sequenceCount: 3, trackCount: 2, emptySequenceIds: [12],
+    });
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    const [onlyB, mixed] = next.motion.actionSequences;
+    expect(onlyB).not.toHaveProperty("transitionDefaultsByObject");
+    expect(mixed?.transitionDefaultsByObject).toEqual({ [OBJECT_B]: defaultsB });
+    expect(document.motion.actionSequences[0]!.transitionDefaultsByObject?.[OBJECT_A]).toEqual(defaultsA);
+    expect(validateProjectDocument(next).ok).toBe(true);
+  });
+
+  it("cleans channel transitions when objects or entire program entries disappear", () => {
+    const document = cascadeDocument();
+    const chapter = document.motion.programs[0]!.chapters[0]!;
+    chapter.items.push({ kind: "sequence", refId: 13, channelIndex: 0, entryId: "reprise" });
+    const idle = { v1: { kind: "idle" }, v2: { kind: "idle" }, v3: { kind: "idle" } } as const;
+    chapter.channelTransitions = [
+      { channelIndex: 0, fromEntryId: "ref-12", toEntryId: "ref-13", durationMs: 0,
+        profilesByObject: { [OBJECT_A]: idle } },
+      { channelIndex: 0, fromEntryId: "ref-13", toEntryId: "reprise", durationMs: 0,
+        profilesByObject: { [OBJECT_A]: idle, [OBJECT_B]: idle } },
+    ];
+    expect(validateProjectDocument(document).ok).toBe(true);
+    const next = applyObjectDeletion(document, [OBJECT_A]);
+    expect(next.motion.programs[0]!.chapters[0]!.channelTransitions).toEqual([
+      { ...chapter.channelTransitions[1], profilesByObject: { [OBJECT_B]: idle } },
+    ]);
+    expect(chapter.channelTransitions[1]!.profilesByObject[OBJECT_A]).toEqual(idle);
+    expect(validateProjectDocument(next).ok).toBe(true);
   });
 
   it("dedupes ids and ignores missing ids for names and counts", () => {
@@ -562,6 +621,14 @@ describe("validateProjectDocument reference consistency (deletion-related)", () 
     const result = validateProjectDocument(document);
     expect(result.ok).toBe(false);
     expect(result.errors.some((e) => e.includes("998"))).toBe(true);
+  });
+
+  it("reports unknown objects in sequence transition defaults", () => {
+    const document = cascadeDocument();
+    document.motion.actionSequences[0]!.transitionDefaultsByObject = {
+      998: { speed: 20, acceleration: 30 },
+    };
+    expect(validateProjectDocument(document).errors).toContain("sequence 11: unknown object 998");
   });
 
   it("reports unknown objects in authored sequence poses", () => {

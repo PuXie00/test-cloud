@@ -1047,7 +1047,7 @@ class Device {
       throw new InvalidInput(`${label}的prepare_axes只能是H/P/Y`);
     }
     this.active = AXIS_NAMES.map((name) => axesRaw.includes(name));
-    // 准备统一按真实最大能力
+    // 原帧表和设备能力校验始终取真实上限。
     // 与 Python 相同写成 floor(v / 0.1) * 0.1（末位可能与 floor(v*10)/10 不同）
     const step = 0.1;
     const floored = (values: number[]) =>
@@ -1081,10 +1081,19 @@ class Device {
       this.current[0] = rotationCoordinate(this.current[0]!, this.positionPeriodH, this.rotationOriginH);
     }
     const quantized = settings.entry_quantize_protocol;
+    // 仅准备 Move 可改用本次接入的默认 V/A/D，保留原来的量化和设备上限。
+    const prepareRates = (field: string, maximum: number[]) => {
+      if (settings.entry_acceleration_source !== "default") return maximum;
+      const defaults = floored(tripleOf(model[field], `${label} ${field}`, true));
+      return maximum.map((limit, index) => Math.min(limit, defaults[index]!));
+    };
+    const velocityCaps = prepareRates("default_velocity_HPY", this.repositionVelocity);
+    const accelerationCaps = prepareRates("default_acceleration_HPY", this.repositionAcceleration);
+    const decelerationCaps = prepareRates("default_deceleration_HPY", this.repositionDeceleration);
     this.prepareCaps = AXES.map((index): [number, number, number] => [
-      floorRate(this.repositionVelocity[index]!, quantized),
-      floorAcceleration(this.repositionAcceleration[index]!, quantized),
-      floorAcceleration(this.repositionDeceleration[index]!, quantized),
+      floorRate(velocityCaps[index]!, quantized),
+      floorAcceleration(accelerationCaps[index]!, quantized),
+      floorAcceleration(decelerationCaps[index]!, quantized),
     ]);
     this.axisLabels = AXIS_NAMES.map((axis) => `模型${this.modelId} ${axis}`);
     this.currentInRange = AXES.map((index) =>

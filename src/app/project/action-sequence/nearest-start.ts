@@ -17,12 +17,13 @@ import {
   type NonforcedPlannedResult,
 } from "./nonforced-entry";
 import type { ResolvedActionSequence } from "./resolve-sequence";
-import type { ModelPose } from "./types";
+import { canSetTransitionDefaults, transitionLimits } from "./transition-defaults";
+import type { ActionSequenceConfig, ModelPose } from "./types";
 
 /**
  * 启动接入：选出接入帧，并算出各成员的准备 Move 与共同准备时间。
- * - 强制：python/强制就近算法 的停稳同步准备（nearest-entry），准备速度上限用物体默认速度
- *   （算法读 max_velocity_HPY，只在传入前替换）。传入前改成算法类型：2 单点、3 多级升降、4 无极旋转、
+ * - 强制：python/强制就近算法 的停稳同步准备（nearest-entry），准备参数按 modelForStart 取值。
+ *   传入前改成算法类型：2 单点、3 多级升降、4 无极旋转、
  *   7 多点摆、9 XY 多点。
  * - 非强制：python/非强制就近接入.py（nonforced-entry，五模型实轴核对）。每台设备 H/P/Y 各一条准备 Move，
  *   GO 时一起下发，接入帧时位置和速度都接上帧表。模型类型与强制相同。
@@ -38,6 +39,8 @@ export type NearestStartInput = {
   telemetryByObjectId: ReadonlyMap<number, HpyPose>;
   forced: boolean;
   nearest: boolean;
+  /** 由接入入口决定是否使用，开了就近后手动从头开始也可以传入。 */
+  transitionDefaultsByObject?: ActionSequenceConfig["transitionDefaultsByObject"];
   reverse: boolean;
   /** PLC 循环配置：0 一直循环，1 播一次 */
   loopCount: number;
@@ -111,7 +114,7 @@ const livePositionsOf = (runtime: readonly RuntimeModelState[]): Map<number, Hpy
   new Map(runtime.map((state) => [state.model_id, state.position_HPY]));
 
 /** 周期上离 from 最近的像（算法的 _rotation_delta：正好半周期时取正向） */
-const nearestImage = (from: number, value: number, period: number): number => {
+export const nearestImage = (from: number, value: number, period: number): number => {
   let delta = pythonMod(value - from, period);
   if (delta > period / 2) delta -= period;
   return from + delta;
@@ -334,6 +337,44 @@ const toNonforcedStartPlan = (
   };
 };
 
+/**
+ * 只构造本次准备的参数副本。强制准备用 max_* 作为规划参数，非强制准备读 default_*，
+ * 仍以 max_* 核对原帧表。未配置的模型沿用原来的准备参数（强制默认速度，其余最大值）。
+ */
+const modelForStart = (model: AlgorithmModel, input: NearestStartInput): AlgorithmModel => {
+  const configured = input.transitionDefaultsByObject?.[model.model_id];
+  const object = configured && input.objects.find((item) => item.id === model.model_id);
+  if (!configured || !object || !canSetTransitionDefaults(input.resolved, object)) {
+    if (input.forced) return { ...model, max_velocity_HPY: model.default_velocity_HPY };
+    if (!input.transitionDefaultsByObject) return model;
+    return {
+      ...model,
+      default_velocity_HPY: model.max_velocity_HPY,
+      default_acceleration_HPY: model.max_acceleration_HPY,
+      default_deceleration_HPY: model.max_deceleration_HPY,
+    };
+  }
+  // 搭建参数可能在序列保存之后调低，接入时按当前能力取值。
+  const limits = transitionLimits(model.max_velocity_HPY[0], model.max_acceleration_HPY[0]);
+  const speed = Math.min(configured.speed, limits.speed);
+  const acceleration = Math.min(configured.acceleration, limits.acceleration);
+  const withH = (values: Hpy, h: number): Hpy => [h, values[1], values[2]];
+  const velocity = withH(input.forced ? model.default_velocity_HPY : model.max_velocity_HPY, speed);
+  const accel = withH(model.max_acceleration_HPY, acceleration);
+  const decel = withH(model.max_deceleration_HPY, acceleration);
+  return {
+    ...model,
+    default_velocity_HPY: velocity,
+    default_acceleration_HPY: accel,
+    default_deceleration_HPY: decel,
+    ...(input.forced && {
+      max_velocity_HPY: velocity,
+      max_acceleration_HPY: accel,
+      max_deceleration_HPY: decel,
+    }),
+  };
+};
+
 const planNonforcedStart = (
   input: NearestStartInput,
   models: AlgorithmModel[],
@@ -351,7 +392,9 @@ const planNonforcedStart = (
         input.referenceFrameMs === undefined ? null : referenceFrameIn(models, input.referenceFrameMs),
       loop_count: input.loopCount,
     },
-    settings: ALGORITHM_SETTINGS,
+    settings: input.transitionDefaultsByObject
+      ? { ...ALGORITHM_SETTINGS, entry_acceleration_source: "default" }
+      : ALGORITHM_SETTINGS,
     models: models.map((model) =>
       withAlgorithmModelType(
         withStroke(model, input.objects, runtime.find((state) => state.model_id === model.model_id)!.position_HPY),
@@ -385,14 +428,11 @@ export const planNearestStart = (input: NearestStartInput): NearestStartPlan => 
       members: [],
     };
   }
+  const startModels = models.map((model) => modelForStart(model, input));
   let plan: NearestStartPlan;
   if (!input.forced) {
-    plan = planNonforcedStart(input, models, runtime);
+    plan = planNonforcedStart(input, startModels, runtime);
   } else {
-    const modelsAtDefaultSpeed = models.map((model) => {
-      const [h, p, y] = model.default_velocity_HPY;
-      return { ...model, max_velocity_HPY: [h, p, y] satisfies Hpy };
-    });
     const specified = input.specifiedFrameMs;
     const result = calculateNearestEntry({
       command: {
@@ -406,7 +446,7 @@ export const planNearestStart = (input: NearestStartInput): NearestStartPlan => 
         loop_count: input.loopCount,
       },
       settings: ALGORITHM_SETTINGS,
-      models: modelsAtDefaultSpeed.map((model) => withAlgorithmModelType(model, input.objects)),
+      models: startModels.map((model) => withAlgorithmModelType(model, input.objects)),
       runtime: { models: runtime },
     });
     plan = toNearestStartPlan(result, {

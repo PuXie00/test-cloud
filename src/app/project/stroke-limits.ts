@@ -18,11 +18,12 @@ const NON_NEGATIVE: StrokeLimits = {
   maxStroke: { min: 0, max: UNBOUNDED },
 };
 
-/** 摆动 / 倾斜角：最小行程在 [下限, 0]，最大行程不小于 0 */
-const angleLimits = (minStrokeFloor: number): StrokeLimits => ({
-  minStroke: { min: minStrokeFloor, max: 0 },
-  maxStroke: { min: 0, max: UNBOUNDED },
-});
+export const SWING_STROKE_MAX_DEG = 90;
+
+const SWING_STROKE: StrokeLimits = {
+  minStroke: { min: -SWING_STROKE_MAX_DEG, max: 0 },
+  maxStroke: { min: 0, max: SWING_STROKE_MAX_DEG },
+};
 
 const FULL_TURN_DEGREES = 360;
 
@@ -50,8 +51,8 @@ export const STROKE_LIMITS: Record<ControlType, Partial<Record<MotionAxisId, Str
       maxStroke: { min: 0, max: 200000 },
     },
   },
-  multiPointSwing: { h: NON_NEGATIVE, p: angleLimits(-89.9), y: WHOLE_TURN_STROKE },
-  dualTiltFourPointSwing: { h: NON_NEGATIVE, p: angleLimits(-89.9), y: angleLimits(-89.9) },
+  multiPointSwing: { h: NON_NEGATIVE, p: SWING_STROKE, y: WHOLE_TURN_STROKE },
+  dualTiltFourPointSwing: { h: NON_NEGATIVE, p: SWING_STROKE, y: SWING_STROKE },
   railCar: {},
   staticProp: {},
 };
@@ -61,7 +62,7 @@ const intersect = (a: StrokeBound, b: StrokeBound): StrokeBound => ({
   max: Math.min(a.max, b.max),
 });
 
-/** 几种物体一起改（批量）时取各自范围的交集；都没有这根轴的限制时为 undefined */
+/** 取批量编辑的共同范围；没有限制或交集为空时返回 undefined */
 export const strokeLimitsFor = (
   controlTypes: Iterable<ControlType>,
   axisId: MotionAxisId,
@@ -74,10 +75,13 @@ export const strokeLimitsFor = (
       result = limits;
       continue;
     }
+    const minStroke = intersect(result.minStroke, limits.minStroke);
+    const maxStroke = intersect(result.maxStroke, limits.maxStroke);
+    if (minStroke.min > minStroke.max || maxStroke.min > maxStroke.max) return undefined;
     const maxStrokeMultiple = result.maxStrokeMultiple ?? limits.maxStrokeMultiple;
     result = {
-      minStroke: intersect(result.minStroke, limits.minStroke),
-      maxStroke: intersect(result.maxStroke, limits.maxStroke),
+      minStroke,
+      maxStroke,
       ...(maxStrokeMultiple ? { maxStrokeMultiple } : {}),
     };
   }

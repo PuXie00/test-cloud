@@ -85,18 +85,33 @@ export const mergeDebugMotionParams = (
   return shared;
 };
 
-/** 读取在线电机调试运行参数，items 为全部在线电机 deviceId。 */
-export const fetchAllDebugMotionParams = async (
-  deviceIds: readonly number[],
-): Promise<Map<number, DebugMotionParams>> => {
-  if (deviceIds.length === 0) return new Map();
+const readDebugParams = async (deviceIds: readonly number[]): Promise<unknown[]> => {
   const api = window.csocketApi;
-  if (!api?.readAxisRunParamMotor) return new Map();
+  if (!deviceIds.length || !api?.readAxisRunParamMotor) return [];
   const result = await api.readAxisRunParamMotor(
     deviceIds.map((deviceId) => ({ deviceId })),
   );
-  if (!isCppAckOk(result)) return new Map();
-  return parseAxisRunParamRecords(result.data);
+  return isCppAckOk(result) && Array.isArray(result.data) ? result.data : [];
+};
+
+/** 读取在线电机调试运行参数，items 为全部在线电机 deviceId。 */
+export const fetchAllDebugMotionParams = async (deviceIds: readonly number[]) =>
+  parseAxisRunParamRecords(await readDebugParams(deviceIds));
+
+/** 面板点动禁止沿用调参表单的占位值，要求每台目标唯一回报正速度。 */
+export const fetchDebugPanelSpeed = async (deviceIds: readonly number[]): Promise<number | null> => {
+  const targets = new Set(deviceIds);
+  const speeds = new Map<number, number>();
+  for (const item of await readDebugParams(deviceIds)) {
+    if (!item || typeof item !== "object") continue;
+    const row = flattenRecord(item as AxisRunParamRecord);
+    const id = Number(row.deviceId ?? row.deviceID);
+    if (!targets.has(id)) continue;
+    const speed = row.defaultVelocity;
+    if (speeds.has(id) || typeof speed !== "number" || !Number.isFinite(speed) || speed <= 0) return null;
+    speeds.set(id, speed);
+  }
+  return speeds.size && speeds.size === deviceIds.length ? Math.min(...speeds.values()) : null;
 };
 
 /** 将调试运行参数下发到选中电机。 */
