@@ -116,6 +116,7 @@ export function openPanelWorker(options: Options) {
   return {
     handle(message: PanelMainMessage) {
       if (message?.type === 'lights' && !upgrading) session.lights(message.lamps)
+      else if (message?.type === 'sensitivity') session.setSensitivity(message.value)
       else if (message?.type === 'diagnostic') diagnostics.subscribe(message.active)
       else if (message?.type === 'firmware-upgrade') {
         if (!online || upgrading || closing || sourcePort === undefined) return

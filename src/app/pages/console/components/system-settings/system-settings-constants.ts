@@ -3,11 +3,11 @@ import { Bell, Gamepad2, Globe, Info, Palette, PackageCheck, UserRound } from "l
 import type { PermissionId } from "@shared/auth/permissions";
 import type { SettingsNavId, SettingsNavItem } from "./system-settings-types";
 
-/** 控台校准按硬件配置开放；会修改本机配置的分类需要系统设置权限。 */
+/** 控台配置仅在硬件模式下开放。其他分类按各自的权限显示。 */
 export const SETTINGS_NAV_ITEMS: (SettingsNavItem & { icon: LucideIcon; permission?: PermissionId })[] = [
   { id: "user", label: "用户", icon: UserRound },
   { id: "interface", label: "界面设置", icon: Palette, permission: "system.settings" },
-  { id: "calibration", label: "控台校准", icon: Gamepad2 },
+  { id: "calibration", label: "控台配置", icon: Gamepad2 },
   { id: "network", label: "网络配置", icon: Globe, permission: "system.settings" },
   { id: "notifications", label: "通知与声音", icon: Bell, permission: "system.settings" },
   { id: "update", label: "软件更新", icon: PackageCheck, permission: "system.settings" },

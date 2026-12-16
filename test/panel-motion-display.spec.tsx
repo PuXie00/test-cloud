@@ -33,6 +33,17 @@ it.each(['compact', 'workspace', 'debug'] as const)('collapses %s before hardwar
   expect(usePanelMotion).not.toHaveBeenCalled()
 })
 
+it('keeps the first reverse tick visible even at minimum sensitivity', () => {
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [52.5, -0.5, 0.5].map(value => ({
+    value, enabled: false, running: false, label: '',
+  })) })
+  render(<PanelMotionDisplay variant="compact" />)
+  expect(screen.getByText('+52.5%')).toBeTruthy()
+  expect(screen.getByText('−0.5%')).toBeTruthy()
+  expect(screen.getByText('+0.5%')).toBeTruthy()
+  expect(screen.getByRole('meter', { name: 'R 旋钮' }).getAttribute('aria-valuetext')).toContain('反向 / 下')
+})
+
 it('shows signed displacement and both dial directions without claiming movement from the enable key', () => {
   render(<PanelMotionDisplay variant="compact" />)
   const axes = screen.getAllByRole('meter')

@@ -134,7 +134,7 @@ function ActivePanelControls({
     status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
   return <>
     {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
-    <button type="button" aria-label={'控台校准 · ' + label} title={status.detail ?? '打开控台校准'}
+    <button type="button" aria-label={'控台配置 · ' + label} title={status.detail ?? '打开控台配置'}
       disabled={!available} onClick={onOpenCalibration}
       className={'inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-body-sm hover:bg-muted ' +
         (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>

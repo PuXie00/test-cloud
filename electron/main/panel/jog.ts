@@ -1,17 +1,32 @@
 import { motionAxes, motionRatio, PANEL_JOG_LEASE_MS, PanelGesture, type PanelJogRequest } from '../../../shared/panel/jog'
 import type { PanelMotionFrame } from '../../../shared/panel/motion'
-import { isCppAckOk } from '../../../shared/csocket/ack'
+import { isCppAckFailed, isCppAckOk } from '../../../shared/csocket/ack'
+import type { CppAckResult } from '../../../shared/csocket/types'
 import type { CsocketApiService } from '../cSocket/api'
 import { rendererStopGeneration } from './motion-access'
 
 type Start = Extract<PanelJogRequest, { type: 'start' }>
 type JogApi = Pick<CsocketApiService, 'jogMotor' | 'jogModel'>
+const UPDATE_INTERVAL_MS = 200
+const JOG_ACK_TIMEOUT_MS = 1000
+const DIAL_LOW_SPEED = 1
 type Hold = {
   start: Start
   seq: number
-  ratio: number
+  velocity: number // 上次发送的有符号速度
   sentAt: number
   pending: boolean
+  reportedError?: string
+}
+
+function requestedVelocity(hold: Hold, ratio: number) {
+  const { axis, maxSpeed } = hold.start
+  if (axis === 0) return ratio * maxSpeed
+  // 旋钮过零保持原方向低速。快速过零时也必须先完成这一档调速才能反向。
+  const low = Math.min(DIAL_LOW_SPEED, maxSpeed)
+  const previous = hold.velocity
+  if (!ratio || (previous * ratio < 0 && Math.abs(previous) > low)) return Math.sign(previous) * low
+  return Math.sign(ratio) * (low + (maxSpeed - low) * Math.abs(ratio))
 }
 
 function valid(start: Start) {
@@ -46,8 +61,7 @@ export class PanelJog {
     const axis = held.start.axis
     const ratio = motionRatio(axis, frame.values[axis])
     // 不等渲染进程、节流窗口或上一条指令应答。
-    if (this.gesture.armed !== axis || !ratio || ratio * held.ratio < 0) {
-      if (ratio * held.ratio < 0) this.gesture.reset()
+    if (this.gesture.armed !== axis || (axis === 0 && !ratio)) {
       void this.stop()
     }
   }
@@ -78,13 +92,13 @@ export class PanelJog {
     const at = this.seen.get(req.seq)
     const axis = this.gesture.armed
     if (this.stopping || !frame || axis === undefined || at === undefined ||
-        now - at >= PANEL_JOG_LEASE_MS || req.seq <= this.gesture.neutralSeq) return false
+        now - at >= PANEL_JOG_LEASE_MS) return false
     const ratio = motionRatio(axis, frame.values[axis])
-    if (!ratio) return false
     if (req.type === 'start') {
-      if (current || req.session !== frame.session || req.generation !== generation ||
+      if (!ratio || req.seq <= this.gesture.neutralSeq || current ||
+          req.session !== frame.session || req.generation !== generation ||
           req.axis !== axis || !valid(req)) return false
-      this.hold = { start: req, seq: req.seq, ratio, sentAt: 0, pending: false }
+      this.hold = { start: req, seq: req.seq, velocity: 0, sentAt: 0, pending: false }
     } else if (req.type === 'update' && current && current.start.token === req.token &&
         req.seq > current.seq && current.start.generation === generation) {
       current.seq = req.seq
@@ -96,21 +110,20 @@ export class PanelJog {
       this.reset()
       this.fault('运动输入超时，已请求停止')
     }, PANEL_JOG_LEASE_MS - (now - at))
-    if (req.type === 'update') {
-      if (hold.pending && now - hold.sentAt >= PANEL_JOG_LEASE_MS) {
-        this.reset()
-        return false
-      }
-      if (hold.pending || ratio === hold.ratio || now - hold.sentAt < 50) return true
-    }
+    // 每一帧只负责续期，主控应答使用独立时限。只取最新速度，不排队重放中间值。
+    const velocity = requestedVelocity(hold, ratio)
+    if (req.type === 'update' && (hold.pending || velocity === hold.velocity ||
+        now - hold.sentAt < UPDATE_INTERVAL_MS || (ratio && req.seq <= this.gesture.neutralSeq))) return true
     hold.pending = true
     hold.sentAt = now
-    hold.ratio = ratio
-    const ok = await this.send(hold.start, ratio)
+    hold.velocity = velocity
+    const result = await this.send(hold.start, velocity)
     if (hold !== this.hold) return false
     hold.pending = false
-    if (!ok) this.reset()
-    return ok
+    if (isCppAckOk(result)) return true
+    this.reset()
+    this.reportError(hold, result)
+    return false
   }
 
   private stop() {
@@ -118,33 +131,42 @@ export class PanelJog {
     const hold = this.hold
     if (!hold) return this.stopping ?? Promise.resolve(true)
     this.hold = undefined
-    this.stopping = this.send(hold.start, 0).then(ok => {
+    this.stopping = this.send(hold.start, 0).then(result => {
       this.stopping = undefined
-      if (!ok) this.fault('主控未确认点动停止，请立即核查设备状态')
-      return ok
+      this.reportError(hold, result)
+      return isCppAckOk(result)
     })
     return this.stopping
   }
 
-  private async send(target: Start, ratio: number) {
-    const direction = ratio > 0 ? 1 : ratio < 0 ? 2 : 0
-    const velocity = Math.abs(ratio) * target.maxSpeed
+  private reportError(hold: Hold, result: unknown) {
+    if (!isCppAckFailed(result)) return
+    const message = String(result.message || '点动指令失败')
+    // 起动或调速失败后的保护停令可能返回同一个错误。
+    if (hold.reportedError === message) return
+    hold.reportedError = message
+    this.fault(message)
+  }
+
+  private async send(target: Start, signedVelocity: number): Promise<CppAckResult> {
+    const direction = signedVelocity > 0 ? 1 : signedVelocity < 0 ? 2 : 0
+    const velocity = Math.abs(signedVelocity)
     const acceleration = target.accelSeconds ? velocity / target.accelSeconds : 0
-    if (!Number.isFinite(acceleration) || (direction && !velocity)) return false
+    if (!Number.isFinite(acceleration) || (direction && !velocity)) return { success: false }
     const speed = { direction, velocity, acceleration, deceleration: acceleration }
     try {
       const api = this.api()
-      const result = await rendererStopGeneration.run(target.generation, () =>
+      const options = direction ? [{ timeoutMs: JOG_ACK_TIMEOUT_MS }] : []
+      return await rendererStopGeneration.run(target.generation, () =>
         target.kind === 'motor'
           ? api.jogMotor(target.ids.map(deviceId => ({
             deviceId, rangeProtectEnable: Number(target.rangeProtect), ...speed,
-          })))
+          })), ...options)
           : api.jogModel(target.ids.map(deviceId => ({
             deviceId, virtualAxisType: target.axis, ...speed,
-          }))))
-      return isCppAckOk(result)
-    } catch {
-      return false
+          })), ...options))
+    } catch (error) {
+      return { success: false, message: error instanceof Error ? error.message : undefined }
     }
   }
 }

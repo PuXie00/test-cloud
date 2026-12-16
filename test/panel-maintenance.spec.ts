@@ -31,6 +31,8 @@ it('区分中间层的发送和监听端口，合并 DMX、固件版本和输入
   const wrote = (text: string) => packets.filter(p => p.data.toString() === text)
   try {
     worker.handle({ type: 'diagnostic', active: true })
+    const sensitivity = { p: 100, r: 35, y: 70 }
+    worker.handle({ type: 'sensitivity', value: sensitivity })
     await wait(() => expect(packets.some(p => p.data.subarray(0, 6).toString() === 'check+')).toBe(true))
     const challenge = packets.find(p => p.data.subarray(0, 6).toString() === 'check+')!
     const emit = (data: Buffer, socket = reports) => new Promise<void>((resolve, reject) => {
@@ -46,6 +48,7 @@ it('区分中间层的发送和监听端口，合并 DMX、固件版本和输入
     input[253] = 17
     await emit(input)
     await wait(() => expect(messages).toContainEqual(expect.objectContaining({ status: expect.objectContaining({ state: 'online' }) })))
+    expect(messages.find(m => m.type === 'motion')?.frame).toMatchObject({ values: [-45, 0, 0], sensitivity })
     const dmx = Buffer.alloc(513)
     dmx[0] = 0xcc
     dmx[512] = 0xae

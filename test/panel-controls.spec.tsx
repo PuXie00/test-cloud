@@ -52,10 +52,10 @@ beforeEach(()=>{
 })
 afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren()})
 
-it('routes the hardware status button and Info key to calibration, including from another settings page', () => {
+it('routes the hardware status button and Info key to panel configuration, including from another settings page', () => {
   context.permitted = false
   render(<ConsolePanelControls {...props} />)
-  fireEvent.click(screen.getByRole('button', { name: /控台校准/ }))
+  fireEvent.click(screen.getByRole('button', { name: /控台配置/ }))
   key('Info')
   const settings = document.createElement('div')
   settings.setAttribute('role', 'dialog')
@@ -79,12 +79,13 @@ it('routes the hardware status button and Info key to calibration, including fro
 it('hides hardware shortcuts when disabled and keeps the status button available offline', () => {
   context.status = { state: 'disabled', session: 0, consoleId: '' }
   const view = render(<ConsolePanelControls {...props} />)
-  expect(screen.queryByRole('button', { name: /控台校准/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /控台配置/ })).toBeNull()
   key('Info')
   expect(props.onOpenCalibration).not.toHaveBeenCalled()
   context.status = { state: 'offline', session: 0, consoleId: 'desk' }
   view.rerender(<ConsolePanelControls {...props} />)
-  const button = screen.getByRole('button', { name: /控台校准/ })
+  const button = screen.getByRole('button', { name: /控台配置/ })
+  expect(button.getAttribute('title')).toBe('打开控台配置')
   fireEvent.click(button)
   expect(props.onOpenCalibration).toHaveBeenCalledOnce()
   context.switchUser = true

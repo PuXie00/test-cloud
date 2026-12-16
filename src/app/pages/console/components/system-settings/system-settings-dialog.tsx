@@ -73,7 +73,7 @@ export const SystemSettingsDialog = ({
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
             "data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95",
             "fixed top-[50%] left-[50%] z-50 flex w-[calc(100%-1rem)] max-h-[calc(100dvh-2rem)]",
-            visibleNav === "calibration" ? "h-[900px] max-w-[1200px]" : "h-[680px] max-w-[920px]",
+            "h-[680px] max-w-[920px]",
             "-translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg",
             "shadow-[0_4px_24px_rgba(0,0,0,0.4)] duration-200 outline-none",
           )}

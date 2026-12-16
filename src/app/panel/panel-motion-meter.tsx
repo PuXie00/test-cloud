@@ -45,12 +45,14 @@ function Dial({ value, enabled }: { value?: number; enabled: boolean }) {
 
 /** 只读的实体输入幅度。校准复用图形，不接入业务控制。 */
 export function PanelMotionMeter({ control, value, enabled = false, running = false, label, detail }: Props) {
-  const percent = value !== undefined && Number.isFinite(value) ? Math.round(Math.max(-100, Math.min(100, value))) : undefined
+  const percent = value !== undefined && Number.isFinite(value)
+    ? Math.sign(value) * Math.round(Math.min(100, Math.abs(value)) * 10) / 10 : undefined
   const missing = percent === undefined
   const signed = missing ? '—' : (percent > 0 ? '+' : percent < 0 ? '−' : '') + Math.abs(percent) + '%'
   const state = missing ? '无数据' : running ? '点动中' : enabled ? '使能按住' : '未按使能'
   const name = control + (control === 'P' ? ' 摇杆' : ' 旋钮')
-  const description = [label, signed, state, detail].filter(Boolean).join(' · ')
+  const direction = percent ? percent > 0 ? '正向 / 上' : '反向 / 下' : undefined
+  const description = [label, signed, direction, state, detail].filter(Boolean).join(' · ')
   return <div className="panel-motion-meter" data-control={control} data-held={!missing && enabled}
     data-signal={missing ? 'missing' : running ? 'running' : 'input'}
     role={missing ? 'img' : 'meter'} aria-label={name} aria-valuemin={missing ? undefined : -100}

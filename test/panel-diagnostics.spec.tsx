@@ -1,59 +1,115 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { PanelDiagnostics } from '../src/app/panel/panel-diagnostics'
 import { panel } from '../src/app/panel/panel-events'
-import type { PanelApi, PanelDiagnosticsSnapshot } from '../shared/panel/types'
+import type { PanelApi, PanelInput, PanelDiagnosticsSnapshot, PanelStatus } from '../shared/panel/types'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete window.panelApi })
-it('offers the lamps in the physical keypad, command and navigation positions', () => {
-  const testLamp = vi.spyOn(panel, 'testLamp')
-  render(<PanelDiagnostics status={{state: 'online', session: 1, consoleId: '台 1'}} />)
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.getByText('台 1')).toBeTruthy()
-  const keypad = within(screen.getByRole('group', { name: '数字键区' }))
-  expect(keypad.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
-    '1', '2', '3', '退格', '4', '5', '6', '−/+', '7', '8', '9', '删除', '.', '0', '返回', '确定',
-  ])
-  const checkLamp = (name: string, address: number) => {
-    const key = screen.getByLabelText(name, { selector: 'button', exact: true })
-    expect(key.title).toBe(name + ' · 灯 ' + address)
-    fireEvent.click(key)
-    expect(testLamp).toHaveBeenLastCalledWith(address, [255,0,0])
+const online: PanelStatus = { state: 'online', consoleId: '台 1', session: 1 }
+const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+
+function openKeys() {
+  const on = vi.spyOn(panel, 'addEventListener')
+  const view = render(<PanelDiagnostics status={online} />)
+  const emit = (control: string, type: PanelInput['type'], changes: Partial<PanelInput> = {}) => {
+    const listener = on.mock.calls.filter(([name]) => name === 'diagnosticinput').at(-1)?.[1]
+    const input: PanelInput = { consoleId: '台 1', session: 1, control, type, value: type === 'keydown' ? 1 : 0, ...changes }
+    act(() => listener!(new CustomEvent('diagnosticinput', { detail: input })))
   }
-  checkLamp('执行', 52)
-  checkLamp('搭建', 60)
-  checkLamp('1', 23)
-  checkLamp('7', 21)
-  checkLamp('上一章', 48)
-  checkLamp('下一页', 51)
-  checkLamp('R 左下', 74)
-  checkLamp('Y 右下', 77)
-  checkLamp('键盘锁', 57)
-  expect(screen.getByRole('img', { name: 'USB' })).toBeTruthy()
+  return { ...view, emit }
+}
+
+it('只统计完整按下与松开，忽略保留位、入页前按住的键、模拟量和旧会话', () => {
+  const { emit } = openKeys()
+  expect(screen.getByText('未测试 97')).toBeTruthy()
+  emit('Info', 'keyup')
+  emit('Key.43', 'keydown')
+  emit('Fader1', 'faderchange')
+  emit('A7', 'keydown', { session: 0 })
+  emit('A7', 'keydown', { consoleId: '其他控台' })
+  expect(screen.getByText('请按下任意实体按键')).toBeTruthy()
+  emit('A7', 'keydown')
+  emit('A7', 'keydown')
+  expect(screen.getByText('按住中')).toBeTruthy()
+  expect(screen.getByText('已通过 0')).toBeTruthy()
+  emit('Select', 'keydown')
+  expect(screen.getByText(/同时按住.*A7、选择/)).toBeTruthy()
+  emit('Select', 'keyup')
+  emit('A7', 'keyup')
+  expect(screen.getByText('已通过 2')).toBeTruthy()
+  expect(screen.getByText('未测试 95')).toBeTruthy()
+  expect(screen.getByText('按下并松开')).toBeTruthy()
+  tab('摇杆与推子')
+  tab('按键测试')
+  expect(screen.getByText('已通过 2')).toBeTruthy()
+  fireEvent.click(button('重新测试'))
+  expect(screen.getByText('未测试 97')).toBeTruthy()
 })
-it('displays all twelve faders as read-only positions and skips their unused addresses during lamp tests', () => {
-  const testLamp = vi.spyOn(panel,'testLamp')
-  const diagnostic = vi.spyOn(panel,'setDiagnostic')
-  const view = render(<PanelDiagnostics status={{ state:'online', session:1, consoleId:'台 1' }} />)
-  expect(diagnostic).toHaveBeenCalledWith(true)
-  expect(screen.getByRole('button',{name:'1'}).nextElementSibling?.textContent).toBe('2')
-  const faders = screen.getAllByRole('group', {name: /^推子 F\d+ 位置$/})
-  expect(faders).toHaveLength(12)
-  expect(screen.queryByRole('button', { name: /^F\d+$/ })).toBeNull()
-  for (const fader of faders) {
-    expect(fader.tabIndex).toBe(-1)
-    expect(within(fader).getByText('—')).toBeTruthy()
-    fireEvent.click(fader)
+
+it('定向复测显示错键，未按不自动失败，操作者可标记异常并重新验证', () => {
+  const { emit } = openKeys()
+  fireEvent.click(screen.getByText('通道 A'))
+  fireEvent.click(button('复测 A7'))
+  expect(screen.getByText('异常 0')).toBeTruthy()
+  emit('A8', 'keydown')
+  emit('A8', 'keyup')
+  expect(screen.getByText('实际收到 A8')).toBeTruthy()
+  fireEvent.click(button('标记错键'))
+  expect(within(screen.getByRole('group', { name: '异常按键' })).getByText('触发了 A8')).toBeTruthy()
+  expect(screen.getByText('已通过 0')).toBeTruthy()
+  fireEvent.click(button('复测 A7'))
+  emit('A7', 'keydown')
+  emit('A7', 'keyup')
+  expect(screen.getByText('异常 0')).toBeTruthy()
+  expect(screen.getByText('已通过 1')).toBeTruthy()
+  fireEvent.click(button('复测 A8'))
+  fireEvent.click(button('标记无响应'))
+  expect(screen.getByText('无响应')).toBeTruthy()
+  emit('C3', 'keydown')
+  fireEvent.click(button('标记未松开'))
+  expect(screen.getByText('异常 2')).toBeTruthy()
+  emit('C3', 'keyup')
+  expect(screen.getByText('异常 2')).toBeTruthy()
+})
+
+it('断线或切换控台不继承按住状态和复测结果', () => {
+  const { emit, rerender } = openKeys()
+  emit('A1', 'keydown')
+  emit('A1', 'keyup')
+  emit('V2Enable', 'keydown')
+  expect(screen.getByText('按住中')).toBeTruthy()
+  rerender(<PanelDiagnostics status={{ ...online, state: 'offline' }} />)
+  expect(screen.getByText('等待面板连接')).toBeTruthy()
+  expect(screen.queryByText('按住中')).toBeNull()
+  rerender(<PanelDiagnostics status={{ ...online, session: 2 }} />)
+  emit('V2Enable', 'keyup', { session: 2 })
+  expect(screen.getByText('已通过 0')).toBeTruthy()
+})
+
+it('灯光仅有五种整板状态，离开页签或断线后清除试灯', () => {
+  const all = vi.spyOn(panel, 'testAllLamps')
+  const single = vi.spyOn(panel, 'testLamp')
+  const view = render(<PanelDiagnostics status={online} />)
+  tab('灯光测试')
+  expect(screen.getAllByRole('button').map(node => node.textContent)).toEqual(['全白','全红','全绿','全蓝','全灭'])
+  for (const [name, rgb] of [['全白',[255,255,255]], ['全红',[255,0,0]], ['全绿',[0,255,0]],
+    ['全蓝',[0,0,255]], ['全灭',[0,0,0]]] as const) {
+    fireEvent.click(button(name))
+    expect(all).toHaveBeenLastCalledWith(rgb)
+    expect(button(name).getAttribute('aria-pressed')).toBe('true')
   }
-  expect(testLamp).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: 'Y 左下' }))
-  fireEvent.click(screen.getByRole('button', { name: '下一个灯位' }))
-  fireEvent.click(screen.getByRole('button', { name: '上一个灯位' }))
-  expect(testLamp.mock.calls.map(([index]) => index)).toEqual([78, 91, 78])
-  view.unmount()
-  expect(diagnostic).toHaveBeenLastCalledWith(false)
+  fireEvent.click(button('全蓝'))
+  tab('按键测试')
+  expect(all).toHaveBeenLastCalledWith([0,0,0])
+  tab('灯光测试')
+  fireEvent.click(button('全红'))
+  view.rerender(<PanelDiagnostics status={{ ...online, state: 'offline' }} />)
+  expect(button('全白').disabled).toBe(true)
+  expect(all).toHaveBeenLastCalledWith([0,0,0])
+  expect(single).not.toHaveBeenCalled()
 })
 
 it('shows current-session wire data and sends a firmware request only after explicit confirmation', async () => {
@@ -67,15 +123,15 @@ it('shows current-session wire data and sends a firmware request only after expl
   const startFirmwareUpgrade = vi.fn().mockResolvedValue(true)
   window.panelApi = { getDiagnostics: vi.fn().mockResolvedValue(snapshot), startFirmwareUpgrade } as unknown as PanelApi
   render(<PanelDiagnostics status={{state:'online', session:1, consoleId:'台 1'}} allowMaintenance />)
+  expect(screen.queryByText(/DMX512/)).toBeNull()
+  tab('摇杆与推子')
+  const r = await screen.findByRole('meter', { name: 'R 旋钮' })
+  expect(r.getAttribute('aria-valuetext')).toContain('幅度')
+  expect(r.getAttribute('aria-valuenow')).toBe('32')
+  expect(screen.queryByText('校准')).toBeNull()
+  tab('通信与升级')
   expect(await screen.findByText('CH512=145')).toBeTruthy()
   expect(screen.getByText(/起始码 0x17/)).toBeTruthy()
-  expect(screen.getByText(/按住.*A1、C1/)).toBeTruthy()
-  const controls = within(screen.getByRole('group', { name: '运动输入校准' }))
-  expect(controls.getAllByRole('meter').map(meter => meter.getAttribute('aria-valuenow'))).toEqual(['-100', '32', '0'])
-  expect(controls.getByRole('meter', { name: 'R 旋钮' }).getAttribute('aria-valuetext')).toContain('使能按住')
-  expect(controls.queryByRole('button')).toBeNull()
-  expect(within(screen.getByRole('group', {name:'推子 F1 位置'})).getByText('0')).toBeTruthy()
-  expect(within(screen.getByRole('group', {name:'推子 F12 位置'})).getByText('255')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', {name:'升级按键板固件'}))
   const prompt = screen.getByRole('alertdialog')
   expect(startFirmwareUpgrade).not.toHaveBeenCalled()
@@ -100,10 +156,13 @@ it('starts only for enabled hardware and tears down the live subscription when d
 
   view.rerender(<PanelDiagnostics status={{ state: 'offline', consoleId: '台 2', session: 2, detail: '通讯中断' }} />)
   expect(screen.getByText('面板离线')).toBeTruthy()
-  expect(within(screen.getByRole('group', { name: '运动输入校准' })).queryByRole('meter')).toBeNull()
+  tab('灯光测试')
   expect(screen.getByText('通讯中断')).toBeTruthy()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: '全部点亮' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '全白' }).disabled).toBe(true)
   expect(getDiagnostics).toHaveBeenCalledTimes(1)
+  view.rerender(<PanelDiagnostics status={online} />)
+  expect(subscribe.mock.calls.some(([type]) => type === 'diagnosticinput')).toBe(false)
+  tab('按键测试')
   const listener = subscribe.mock.calls.find(([type]) => type === 'diagnosticinput')?.[1]
   expect(listener).toBeTypeOf('function')
 

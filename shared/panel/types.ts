@@ -1,3 +1,4 @@
+import type { PanelSensitivity } from './sensitivity'
 import type { PanelJogRequest } from './jog'
 import type { PanelMotionFrame } from './motion'
 
@@ -63,6 +64,8 @@ export interface PanelApi {
   setStopTargets(project: string, plcIds: number[]): void
   getStopResult(id: string): Promise<boolean>
   setDiagnostic(active: boolean): void
+  getSensitivity?(): Promise<PanelSensitivity>
+  setSensitivity?(value: PanelSensitivity): Promise<boolean>
   getDiagnostics(): Promise<PanelDiagnosticsSnapshot | null>
   startFirmwareUpgrade(session: number): Promise<boolean>
 }
@@ -70,6 +73,7 @@ export interface PanelApi {
 export interface PanelStopScope { project: string; generation: number }
 
 export type PanelMainMessage = { type: 'lights'; lamps: PanelLamp[] } | { type: 'shutdown' }
+  | { type: 'sensitivity'; value: PanelSensitivity }
   | { type: 'diagnostic'; active: boolean } | { type: 'firmware-upgrade' }
 export type PanelWorkerMessage =
   | { type: 'status'; status: PanelStatus }
@@ -93,6 +97,8 @@ export const PANEL_CHANNELS = {
   stopTargets: 'panel:stop-targets',
   stopResult: 'panel:stop-result',
   diagnostic: 'panel:diagnostic',
+  getSensitivity: 'panel:get-sensitivity',
+  setSensitivity: 'panel:set-sensitivity',
   getDiagnostics: 'panel:get-diagnostics',
   firmwareUpgrade: 'panel:firmware-upgrade',
 } as const

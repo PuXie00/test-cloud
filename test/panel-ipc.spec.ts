@@ -7,6 +7,17 @@ const ipc = vi.hoisted(() => ({ invoke: vi.fn(), send: vi.fn(), sendSync: vi.fn(
 const renderer = new EventEmitter()
 vi.mock('electron', () => ({ ipcRenderer: Object.assign(renderer, ipc) }))
 
+it('通过独立 IPC 读取和提交本机灵敏度', async () => {
+  const { createPanelApi } = await import('../electron/preload/panel-api')
+  const api = createPanelApi()
+  const value = { p: 20, r: 45, y: 60 }
+  ipc.invoke.mockResolvedValueOnce(value).mockResolvedValueOnce(true)
+  expect(await api.getSensitivity!()).toEqual(value)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.getSensitivity)
+  expect(await api.setSensitivity!(value)).toBe(true)
+  expect(ipc.invoke).toHaveBeenLastCalledWith(PANEL_CHANNELS.setSensitivity, value)
+})
+
 it('运动帧可独立订阅及解除，点动请求只走专用 IPC 通道', async () => {
   const { createPanelApi } = await import('../electron/preload/panel-api')
   const api = createPanelApi()

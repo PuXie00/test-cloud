@@ -2,7 +2,7 @@ import type { PanelMotionFrame } from './motion'
 
 export type PanelJogAxis = 0 | 1 | 2
 
-/** 单次按住期间只认原来的目标与方向，后续报文仅续期和更新速度。 */
+/** 每次点动锁定目标，R/Y 按住过零后可在同一次手势中换向。 */
 export type PanelJogRequest =
   | { type: 'stop'; token: string }
   | { type: 'update'; token: string; seq: number }
@@ -14,10 +14,11 @@ export type PanelJogRequest =
 
 export const motionAxes = [0, 1, 2] as const
 export const PANEL_JOG_LEASE_MS = 250
+export const PANEL_JOYSTICK_DEADBAND = 5
 
-/** P 有机械中位偏差。编码器停转后由实际采样归零，小幅转动仍能调速。 */
+/** P 有机械中位偏差。R/Y 使用按住期间的有符号调节幅度。 */
 export function motionRatio(axis: PanelJogAxis, value: number) {
-  const deadband = axis === 0 ? 5 : 0
+  const deadband = axis === 0 ? PANEL_JOYSTICK_DEADBAND : 0
   const u = Math.min(1, Math.max(0, (Math.abs(value) - deadband) / (100 - deadband)))
   return Math.sign(value) * (0.25 * u + 0.75 * u * u)
 }
@@ -53,13 +54,17 @@ export class PanelGesture {
     const neutral = (i: PanelJogAxis) => motionRatio(i, frame.values[i]) === 0
     if (held.length || frame.stops.some(Boolean)) this.previewReady.fill(false)
     else for (const i of motionAxes) if (neutral(i)) this.previewReady[i] = true
-    if (axis === undefined || frame.stops.some(Boolean)) this.armed = undefined
+    // 按住中调整灵敏度，旧手势不能套用新倍率继续运动。
+    const changed = prev?.enabled.some(Boolean) && (prev.sensitivity?.p !== frame.sensitivity?.p ||
+      prev.sensitivity?.r !== frame.sensitivity?.r || prev.sensitivity?.y !== frame.sensitivity?.y)
+    if (axis === undefined || frame.invalid || frame.stops.some(Boolean) || changed) this.armed = undefined
     else if (prev && !prev.enabled.some(Boolean) && !prev.stops.some(Boolean) && neutral(axis) &&
-      motionRatio(axis, prev.values[axis]) === 0) this.armed = axis
+      (axis !== 0 || motionRatio(axis, prev.values[axis]) === 0)) this.armed = axis
     else if (this.armed !== axis || (prev && motionRatio(axis, prev.values[axis]) * motionRatio(axis, frame.values[axis]) < 0)) {
       // 起动 IPC 还在排队期间也可能反转，不能按新方向执行旧请求。
       this.armed = undefined
     }
+    // 正常回零只作废旧的起动请求，保留本次手势，后续可继续反向。
     if (axis === undefined || neutral(axis)) this.neutralSeq = frame.seq
     return true
   }

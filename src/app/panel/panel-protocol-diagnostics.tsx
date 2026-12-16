@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@/app/components/ui/button'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -63,29 +64,41 @@ export function PanelProtocolDiagnostics({ data, online, allowMaintenance }: {
   const upgradeText = upgrade?.state === 'error' ? resultText[upgrade.code ?? -1] ?? '升级失败' :
     upgrade?.state === 'pending' ? '等待按键板应答' : upgrade?.state === 'timeout' ? '升级应答超时' :
     upgrade?.state === 'interrupted' ? '通讯中断，升级结果待核对' : upgrade?.state === 'success' ? '升级成功' : ''
-  return <section aria-label="中间层通讯" className="grid gap-2 rounded-md bg-muted p-3 text-xs">
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono">
-      <span>硬件 {input && !input.cached ? hex(input.hardware) : '—'}</span>
-      <span>固件 {firmware ? `${firmware.major}.${firmware.minor}` : versionUnset ? '板端未填' : '—'}</span>
-      <span>旋钮 R / Y　{input && !input.cached ? input.encoders.join(' / ') : '—'}</span>
-      <span>摇杆 X / Y / Z　{input && !input.cached ? input.joystick.join(' / ') : '—'}</span>
-      {input?.cached && <span className="text-warning">等待 MCU 首帧</span>}
+  return <section aria-label="中间层通讯" className="grid min-w-0 gap-3 text-body-sm">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted p-4">
+      <div className="grid min-w-0 gap-1">
+        <h3 className="break-words text-body-md font-medium">按键板　{data?.consoleId}</h3>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+          <span>硬件 {input && !input.cached ? hex(input.hardware) : '—'}</span>
+          <span>固件 {firmware ? `${firmware.major}.${firmware.minor}` : versionUnset ? '板端未填' : '—'}</span>
+        </div>
+      </div>
+      {allowMaintenance && <Button variant="secondary" disabled={!enabled}
+        onClick={() => setConfirm(true)}>升级按键板固件</Button>}
+      {allowMaintenance && (failure || upgradeText || data?.upgradeBlock) &&
+        <span role="status" className="w-full text-muted-foreground">
+          {failure || upgradeText || data?.upgradeBlock}
+        </span>}
     </div>
-    <details>
-      <summary className="cursor-pointer py-1">
-        DMX512　{dmx ? `第 ${dmx.sequence} 帧 · 起始码 ${hex(dmx.startCode)} · ${activeChannels.length} 个非零通道` : '等待上报'}
-      </summary>
-      {dmx && <div className="max-h-28 overflow-y-auto bg-input-background p-2 font-mono">
-        <p>接收时间 {new Date(dmx.receivedAt).toLocaleTimeString()}</p>
-        <p className="break-words">{activeChannels.join('　') || '512 个通道均为 0'}</p>
-      </div>}
-    </details>
-    {input && <p className="text-muted-foreground">辅助推杆 27 / 28（协议值）　{input.fader27} / {input.fader28}</p>}
-    {allowMaintenance && <div className="flex flex-wrap items-center gap-2">
-      <button type="button" className="rounded bg-accent px-2 py-1 disabled:opacity-50" disabled={!enabled}
-        onClick={() => setConfirm(true)}>升级按键板固件</button>
-      <span role="status">{failure || upgradeText}</span>
-      {data?.upgradeBlock && upgrade?.state !== 'pending' && <span className="text-muted-foreground">{data.upgradeBlock}</span>}
+    <div className="grid min-w-0 gap-3 rounded-md bg-muted p-4">
+      <h3 className="text-body-md font-medium">通信数据</h3>
+      {input?.cached && <span className="text-warning">等待 MCU 首帧</span>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 [&_dd]:font-mono [&_dt]:text-muted-foreground">
+        <dt>旋钮 R / Y</dt><dd>{input && !input.cached ? input.encoders.join(' / ') : '—'}</dd>
+        <dt>摇杆 X / Y / Z</dt><dd>{input && !input.cached ? input.joystick.join(' / ') : '—'}</dd>
+        <dt>辅助推杆 27 / 28</dt><dd>{input && !input.cached ? input.fader27 + ' / ' + input.fader28 : '—'}</dd>
+      </dl>
+      <details>
+        <summary className="cursor-pointer py-1">
+          DMX512　{dmx ? `第 ${dmx.sequence} 帧 · 起始码 ${hex(dmx.startCode)} · ${activeChannels.length} 个非零通道` : '等待上报'}
+        </summary>
+        {dmx && <div className="mt-2 max-h-44 overflow-y-auto rounded-sm bg-input-background p-3 font-mono">
+          <p>接收时间 {new Date(dmx.receivedAt).toLocaleTimeString()}</p>
+          <p className="break-words">{activeChannels.join('　') || '512 个通道均为 0'}</p>
+        </div>}
+      </details>
+    </div>
+    {allowMaintenance &&
       <AlertDialog open={confirm && enabled} onOpenChange={setConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -100,7 +113,6 @@ export function PanelProtocolDiagnostics({ data, online, allowMaintenance }: {
             <AlertDialogAction onClick={() => { setConfirm(false); void start() }}>开始升级</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
-      </AlertDialog>
-    </div>}
+      </AlertDialog>}
   </section>
 }

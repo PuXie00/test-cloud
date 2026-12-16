@@ -95,18 +95,18 @@ it('keeps Show pending until the operator decides and lets Return cancel the act
 it('uses the confirmed hardware switch for the toolbar, settings category and physical Info shortcut', () => {
   render(<TopBar onStop={vi.fn()} />)
   const toolbar = within(screen.getByRole('banner'))
-  expect(toolbar.queryByRole('button', { name: /控台校准/ })).toBeNull()
+  expect(toolbar.queryByRole('button', { name: /控台配置/ })).toBeNull()
   openSettings()
   expect(screen.getByRole('button', { name: '网络配置' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: '控台校准' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '控台配置' })).toBeNull()
   status('offline')
-  fireEvent.click(screen.getByRole('button', { name: '控台校准' }))
-  expect(screen.getByRole('group', { name: '数字键区' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '控台配置' }))
+  expect(screen.getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
 
-  fireEvent.click(toolbar.getByRole('button', { name: /控台校准 · 面板离线/ }))
+  fireEvent.click(toolbar.getByRole('button', { name: /控台配置 · 面板离线/ }))
   expect(screen.getByRole('dialog', { name: '系统设置' })).toBeTruthy()
-  expect(screen.getByRole('group', { name: '数字键区' })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
   status('online')
   openSettings()
@@ -114,14 +114,14 @@ it('uses the confirmed hardware switch for the toolbar, settings category and ph
   expect(within(settings).getByRole('heading', { name: '当前用户' })).toBeTruthy()
   act(() => receiveInput({ type: 'keydown', control: 'Info', value: 1, ...scope }))
   expect(screen.getAllByRole('dialog')).toEqual([settings])
-  expect(within(settings).getByRole('group', { name: '数字键区' })).toBeTruthy()
+  expect(within(settings).getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
   expect(setDiagnostic.mock.calls).toEqual([[true], [false], [true], [false], [true]])
 })
 
-it.each(['lock', 'logout'] as const)('releases calibration on %s and leaves it closed when the operator returns', reason => {
+it.each(['lock', 'logout'] as const)('releases panel configuration on %s and leaves it closed when the operator returns', reason => {
   status('offline')
   const view = render(<TopBar onStop={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: /控台校准 · 面板离线/ }))
+  fireEvent.click(screen.getByRole('button', { name: /控台配置 · 面板离线/ }))
   expect(setDiagnostic).toHaveBeenLastCalledWith(true)
   operator.locked = reason === 'lock'
   operator.authenticated = reason !== 'logout'

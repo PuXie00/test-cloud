@@ -1,5 +1,6 @@
 import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mapping'
 import { PanelMotionSampler } from '../../shared/panel/motion'
+import type { PanelSensitivity } from '../../shared/panel/sensitivity'
 import { motionRatio } from '../../shared/panel/jog'
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
@@ -167,6 +168,10 @@ export class PanelSession {
       this.io.send(this.lightsFrame)
       this.lastLightRefresh = now
     }
+  }
+
+  setSensitivity(value: PanelSensitivity) {
+    this.motion.setSensitivity(value)
   }
 
   lights(lamps: readonly PanelLamp[]) {

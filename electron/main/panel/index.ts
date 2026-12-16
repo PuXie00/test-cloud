@@ -1,7 +1,9 @@
 import path from 'node:path'
 import { hostname } from 'node:os'
-import { ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { parsePanelSensitivity } from '../../../shared/panel/sensitivity'
 import { PANEL_CHANNELS, type PanelLamp, type PanelStopScope } from '../../../shared/panel/types'
+import { readPanelSetting, savePanelSetting } from './settings'
 import { PanelSupervisor } from './supervisor'
 import { PanelStop } from './stop'
 import { PanelJog } from './jog'
@@ -69,6 +71,7 @@ export function registerPanelHandlers(
   const consoleId = process.env.YZ_PANEL_CONSOLE_ID?.trim() || hostname()
   const entry = path.join(process.env.APP_ROOT, 'dist-electron', 'main', 'hardware-service.js')
   const enabled = process.env.IS_HARDWARE === 'true'
+  const userData = enabled ? app.getPath('userData') : undefined
   const motion = new PanelJog(getCsocketApiService, message => publish(PANEL_CHANNELS.jogFault, message))
   jog = motion
   const allowed = () => enabled && manager.status.state === 'online' && manager.status.keyLocked === false &&
@@ -162,6 +165,33 @@ export function registerPanelHandlers(
   }
   ipcMain.handle(PANEL_CHANNELS.getDiagnostics, event =>
     trustedSender(event) && stopControl.diagnostic ? manager.diagnostics(maintenanceBlock()) : null)
+  function registerSetting<T extends object>(config: {
+    file: string
+    get: string
+    set: string
+    parse: (value: unknown) => T | null
+    current: () => T
+    apply: (value: T) => void
+  }) {
+    const file = userData && path.join(userData, config.file)
+    const saved = file && readPanelSetting(file, config.parse)
+    if (saved) config.apply(saved)
+    ipcMain.handle(config.get, event => {
+      if (!enabled || !trustedSender(event)) throw new Error('仅限硬件控台主窗口')
+      return config.current()
+    })
+    ipcMain.handle(config.set, (event, value: unknown) => {
+      if (!file || !trustedSender(event) || !stopControl.diagnostic) return false
+      const next = config.parse(value)
+      if (!next || !savePanelSetting(file, next)) return false
+      config.apply(next)
+      return true
+    })
+  }
+  registerSetting({
+    file: 'panel-sensitivity.json', get: PANEL_CHANNELS.getSensitivity, set: PANEL_CHANNELS.setSensitivity,
+    parse: parsePanelSensitivity, current: () => manager.sensitivity, apply: value => manager.setSensitivity(value),
+  })
   ipcMain.handle(PANEL_CHANNELS.firmwareUpgrade, async (event, session: unknown) => {
     if (!trustedSender(event) || typeof session !== 'number' || !stopControl.diagnostic) return false
     const scope = stopControl.scope

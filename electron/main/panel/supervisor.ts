@@ -1,4 +1,5 @@
 import type { PanelMotionFrame } from '../../../shared/panel/motion'
+import { DEFAULT_PANEL_SENSITIVITY, type PanelSensitivity } from '../../../shared/panel/sensitivity'
 import type { PanelDiagnosticsSnapshot, PanelInput, PanelLamp, PanelMainMessage, PanelStatus, PanelWireSnapshot, PanelWorkerMessage } from '../../../shared/panel/types'
 
 interface PanelChild {
@@ -24,6 +25,7 @@ export class PanelSupervisor {
   private startedAt = 0
   private pressed = new Map<string, PanelInput>()
   private diagnostic = false
+  private savedSensitivity?: PanelSensitivity
   private wire: PanelWireSnapshot = {}
   private version?: PanelDiagnosticsSnapshot['version']
   private versionSession?: number
@@ -62,6 +64,7 @@ export class PanelSupervisor {
       const child = this.fork(session)
       this.child = child
       this.wire = {}
+      if (this.savedSensitivity) child.postMessage({ type: 'sensitivity', value: this.savedSensitivity })
       if (this.diagnostic) child.postMessage({ type: 'diagnostic', active: true })
       child.on('message', message => {
         if (child !== this.child || this.stopped) return
@@ -131,8 +134,8 @@ export class PanelSupervisor {
         this.retryLater()
       })
     } catch {
-      this.child = null
-      this.retryLater()
+      if (this.child) this.dropChild()
+      else this.retryLater()
     }
   }
 
@@ -196,6 +199,14 @@ export class PanelSupervisor {
     } catch {
       this.dropChild()
     }
+  }
+
+  get sensitivity(): PanelSensitivity { return this.savedSensitivity ?? DEFAULT_PANEL_SENSITIVITY }
+
+  setSensitivity(value: PanelSensitivity): void {
+    this.savedSensitivity = value
+    try { this.child?.postMessage({ type: 'sensitivity', value }) }
+    catch { this.dropChild() }
   }
 
   setDiagnostic(active: boolean): void {

@@ -28,10 +28,13 @@ export type PanelMotionTarget = {
 
 type DisplayAxis = Pick<PanelMotionAxis, 'label' | 'detail' | 'running'> & { enabled: boolean; value: number }
 type Snapshot = { axes: DisplayAxis[]; notice?: string }
-type Hold = { axis: PanelJogAxis; token: string; direction: number; confirmed: boolean; moving: boolean }
+type Hold = { axis: PanelJogAxis; token: string; confirmed: boolean; moving: boolean }
 const controls = ['P', 'R', 'Y']
 const corners = ['TopRight', 'BottomRight', 'BottomLeft', 'TopLeft']
 const holdId = 'panel-jog'
+const showJogError = (error: unknown) => {
+  toast.error((error instanceof Error && error.message) || '点动指令失败')
+}
 const listeners = new Set<() => void>()
 let display: Snapshot = { axes: [] }
 function publish(snapshot: Snapshot) {
@@ -114,10 +117,12 @@ class MotionInput {
       const active = this.hold?.axis === i && this.hold
       const running = !!active && active.confirmed && !!axis?.running
       const detail = running ? '点动中' : active ? '等待运动反馈' : frame.enabled[i] ?
-        this.gesture.armed === i ? '使能按住' : '松开并回中' : axis?.preview ? '影子' : axis?.detail
+        this.gesture.armed === i ? '使能按住' : i === 0 ? '松开并回中' : '请松开旋钮' : axis?.preview ? '影子' : axis?.detail
       return { label: axis?.label ?? '', detail, enabled: frame.enabled[i], running, value: frame.values[i] }
     }) : []
-    publish({ axes, notice: this.notice })
+    const axis = this.hold?.axis
+    const low = axis !== undefined && axis !== 0 && frame?.values[axis] === 0
+    publish({ axes, notice: low ? controls[axis] + ' 零位低速，松开停止' : this.notice })
     if (target || this.usedLights) updateLamps(axes, target, frame)
     this.usedLights = !!target
   }
@@ -126,8 +131,7 @@ class MotionInput {
     const hold = this.hold
     if (!hold) return
     this.hold = undefined
-    void window.panelApi?.jog?.({ type: 'stop', token: hold.token }).catch(() =>
-      toast.error('无法确认点动停止，请核查设备状态'))
+    void window.panelApi?.jog?.({ type: 'stop', token: hold.token }).catch(showJogError)
     setManualHold(holdId, null)
     endPanelJog()
   }
@@ -152,7 +156,7 @@ class MotionInput {
     }
   }
 
-  private async jog(frame: PanelMotionFrame, axis: PanelJogAxis, ratio: number) {
+  private async jog(frame: PanelMotionFrame, axis: PanelJogAxis) {
     const target = this.target!
     const spec = target.axes[axis]
     const send = window.panelApi?.jog
@@ -166,7 +170,7 @@ class MotionInput {
       this.cancel('请松开使能，稍后重试')
       return
     }
-    const hold = current ?? { axis, token: crypto.randomUUID(), direction: Math.sign(ratio), confirmed: false, moving: false }
+    const hold = current ?? { axis, token: crypto.randomUUID(), confirmed: false, moving: false }
     this.hold = hold
     if (!current) setManualHold(holdId, spec.ids)
     const { seq, session } = frame
@@ -177,9 +181,12 @@ class MotionInput {
         axis, kind: target.kind, rangeProtect: !!target.rangeProtect,
         ids: [...spec.ids], maxSpeed: spec.maxSpeed, accelSeconds: spec.accelSeconds,
       })
-    } catch { /* IPC 中断也必须撤销占用并请求停动。 */ }
+    } catch (error) {
+      if (this.hold === hold) showJogError(error)
+    }
     if (this.hold !== hold) return
-    if (!ok) this.cancel('点动未获确认，请松开使能')
+    // 主控返回的失败原因由 onJogFault 统一提示，布尔结果只负责撤销占用。
+    if (!ok) this.cancel('请松开使能')
     else if (!current) {
       hold.confirmed = true
       spec.onJogStart?.()
@@ -204,12 +211,16 @@ class MotionInput {
     if (!target || !this.allowed() || frame.stops.some(Boolean)) {
       this.cancel(!target && frame.enabled.some(Boolean) ? '当前无可点动目标' : undefined)
     } else if (frame.enabled.some(Boolean)) {
-      if (axis === undefined) this.cancel(frame.enabled.filter(Boolean).length > 1 ? '请只按一路使能' : this.notice ?? '松开使能并回中')
+      if (axis === undefined) {
+        const release = frame.enabled[0] ? '松开使能并回中' : '请松开旋钮后重新按下'
+        this.cancel(frame.enabled.filter(Boolean).length > 1 ? '请只按一路使能' : this.notice ?? release)
+      }
       else {
-        const ratio = motionRatio(axis, frame.values[axis])
-        if (!ratio) this.release()
-        else if (this.hold && (this.hold.axis !== axis || ratio * this.hold.direction < 0)) this.cancel('换向请先回中')
-        else void this.jog(frame, axis, ratio)
+        const neutral = !motionRatio(axis, frame.values[axis])
+        // 初按不动。只有已起动的旋钮在零位继续续期，P 回中仍立即停。
+        if (neutral && (axis === 0 || !this.hold)) this.release()
+        else if (this.hold && this.hold.axis !== axis) this.cancel('请松开使能')
+        else void this.jog(frame, axis)
       }
     } else {
       this.release()
@@ -220,7 +231,8 @@ class MotionInput {
           if (!this.gesture.canPreview(i) || !spec?.preview || spec.running) continue
           // P 连续积分，旋钮只累加新到的计数，停转后的速率尾段不移动影子。
           const delta = i === 0 ? motionRatio(i, frame.values[i]) * spec.maxSpeed *
-            Math.min(100, frame.at - prev.at) / 1000 : frame.deltas[i - 1] * 0.1
+            Math.min(100, frame.at - prev.at) / 1000 :
+            frame.deltas[i - 1] * 0.1 * ((frame.sensitivity?.[i === 1 ? 'r' : 'y'] ?? 100) / 100)
           if (delta) spec.preview(delta)
         }
       }

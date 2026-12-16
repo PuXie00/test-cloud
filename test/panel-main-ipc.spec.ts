@@ -1,10 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { hostname } from 'node:os'
-import { afterEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { PANEL_CHANNELS } from '../shared/panel/types'
+import { DEFAULT_PANEL_SENSITIVITY } from '../shared/panel/sensitivity'
 
-const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn() }))
-vi.mock('electron', () => ({ ipcMain: electron, utilityProcess: { fork: electron.fork } }))
+const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn(), getPath: vi.fn() }))
+vi.mock('electron', () => ({ app: { getPath: electron.getPath }, ipcMain: electron, utilityProcess: { fork: electron.fork } }))
 const project = vi.hoisted(() => ({ listen: vi.fn(), name: vi.fn(), read: vi.fn() }))
 const allStopPlc = vi.hoisted(() => vi.fn())
 const jogModel = vi.hoisted(() => vi.fn())
@@ -17,7 +20,18 @@ vi.mock('../electron/main/cSocket', () => ({ getCsocketApiService: () => ({
   allStopPlc, jogModel, getStatus: () => ({ state: 'connected' }), getMasterStatusSnapshot: maintenance.masters, getAxisInfoSnapshot: maintenance.axes,
 }) }))
 
-afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); vi.resetModules(); vi.clearAllMocks() })
+const userData = mkdtempSync(path.join(tmpdir(), 'test-panel-'))
+electron.getPath.mockReturnValue(userData)
+const sensitivityFile = path.join(userData, 'panel-sensitivity.json')
+afterAll(() => rmdirSync(userData))
+
+afterEach(() => {
+  rmSync(sensitivityFile, { force: true })
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
+  vi.resetModules()
+  vi.clearAllMocks()
+})
 
 it('主进程按当前窗口、权限、工程主控和轴状态决定升级，升级期间拦截运动且不消费总停', async () => {
   vi.useFakeTimers()
@@ -94,10 +108,10 @@ it('仅由主控台页面收发事件，灯光输入须通过本机 IPC 类型/�
   manager.stop()
 })
 
-async function setupStopPanel() {
+async function setupStopPanel(enabled = true) {
   vi.useFakeTimers()
   vi.stubEnv('APP_ROOT', 'test')
-  vi.stubEnv('IS_HARDWARE', 'true')
+  vi.stubEnv('IS_HARDWARE', String(enabled))
   const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() })
   electron.fork.mockReturnValue(child)
   allStopPlc.mockResolvedValue({ success: true })
@@ -133,6 +147,58 @@ async function setupStopPanel() {
 
 const drainReplies = () => vi.advanceTimersByTimeAsync(0)
 
+it('本机离线也可校准灵敏度，仅接受当前主窗口在校准中提交的合法值', async () => {
+  writeFileSync(sensitivityFile, 'invalid')
+  const { event, child, channel, setStatus, resetPanelRenderer } = await setupStopPanel()
+  const read = channel('getSensitivity')
+  const write = channel('setSensitivity')
+  const other = { ...event, senderFrame: {} }
+  const value = { p: 10, r: 75, y: 100 }
+  expect(electron.getPath).toHaveBeenCalledWith('userData')
+  expect(read(event)).toEqual(DEFAULT_PANEL_SENSITIVITY)
+  expect(() => read(other)).toThrow()
+  expect(write(event, value)).toBe(false)
+  setStatus('offline')
+  channel('diagnostic', true)(event, true)
+  expect(write(other, value)).toBe(false)
+  for (const bad of [null, {}, { ...value, p: 0 }, { ...value, r: 56 }, { ...value, y: 105 }]) {
+    expect(write(event, bad)).toBe(false)
+  }
+  expect(readFileSync(sensitivityFile, 'utf8')).toBe('invalid')
+  expect(write(event, value)).toBe(true)
+  expect(read(event)).toEqual(value)
+  expect(JSON.parse(readFileSync(sensitivityFile, 'utf8'))).toEqual(value)
+  expect(child.postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value })
+  resetPanelRenderer()
+  expect(write(event, DEFAULT_PANEL_SENSITIVITY)).toBe(false)
+})
+
+it('启动时恢复本机灵敏度并转交首个硬件子进程', async () => {
+  const value = { p: 15, r: 45, y: 70 }
+  writeFileSync(sensitivityFile, JSON.stringify(value))
+  const { event, channel, child } = await setupStopPanel()
+  expect(channel('getSensitivity')(event)).toEqual(value)
+  expect(child.postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value })
+})
+
+it('本机配置目录不可写时保留原采样倍率', async () => {
+  writeFileSync(sensitivityFile, 'not a directory')
+  electron.getPath.mockReturnValueOnce(sensitivityFile)
+  const { event, channel, child } = await setupStopPanel()
+  channel('diagnostic', true)(event, true)
+  expect(channel('setSensitivity')(event, { p: 25, r: 40, y: 55 })).toBe(false)
+  expect(channel('getSensitivity')(event)).toEqual(DEFAULT_PANEL_SENSITIVITY)
+  expect(child.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'sensitivity' }))
+})
+
+it('非硬件模式不读取本机配置也不能提交灵敏度', async () => {
+  const { event, channel } = await setupStopPanel(false)
+  channel('diagnostic', true)(event, true)
+  expect(() => channel('getSensitivity')(event)).toThrow()
+  expect(channel('setSensitivity')(event, DEFAULT_PANEL_SENSITIVITY)).toBe(false)
+  expect(electron.getPath).not.toHaveBeenCalled()
+})
+
 it.each(['锁定', '总停', '校准', '面板离线', '页面重载', '工程切换'])('%s 即中断当前实体点动并拒绝旧令牌', async reason => {
   const panel = await setupStopPanel()
   const { event, child, channel, session, consoleId } = panel
@@ -155,7 +221,7 @@ it.each(['锁定', '总停', '校准', '面板离线', '页面重载', '工程�
   expect(await send({ ...event, senderFrame: {} }, start)).toBe(false)
   expect(await send(event, { ...start, session: 0 })).toBe(false)
   expect(await send(event, start)).toBe(true)
-  expect(jogModel).toHaveBeenCalledWith([expect.objectContaining({ deviceId: 42, direction: 1, velocity: 30 })])
+  expect(jogModel).toHaveBeenCalledWith([expect.objectContaining({ deviceId: 42, direction: 1, velocity: 30 })], { timeoutMs: 1000 })
   if (reason === '锁定') lock(1)
   if (reason === '校准') channel('diagnostic', true)(event, true)
   if (reason === '面板离线') panel.setStatus('offline')

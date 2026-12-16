@@ -25,6 +25,24 @@ const setup = (enabled: boolean) => {
 
 afterEach(() => vi.useRealTimers())
 
+it('重连前离线调整的灵敏度优先下发到新进程', () => {
+  vi.useFakeTimers()
+  const { manager, children } = setup(true)
+  manager.setDiagnostic(true)
+  const initial = { p: 85, r: 80, y: 50 }
+  manager.setSensitivity(initial)
+  expect(children[0].postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value: initial })
+  children[0].emit('exit', 0)
+  const latest = { p: 40, r: 60, y: 30 }
+  manager.setSensitivity(latest)
+  vi.advanceTimersByTime(500)
+  expect(children[1].postMessage.mock.calls).toEqual([
+    [{ type: 'sensitivity', value: latest }],
+    [{ type: 'diagnostic', active: true }],
+  ])
+  manager.stop()
+})
+
 it('运动帧只分派给当前在线会话，隔离校准与过期序号，重连重置计数', () => {
   vi.useFakeTimers()
   const { manager, children, motion, consoleId } = setup(true)
