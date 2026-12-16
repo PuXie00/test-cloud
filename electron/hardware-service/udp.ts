@@ -1,6 +1,6 @@
 import { createSocket } from 'node:dgram'
 import { performance } from 'node:perf_hooks'
-import type { PanelMainMessage, PanelWorkerMessage } from '../../shared/panel/types'
+import { PANEL_FIRMWARE_FILE, type PanelMainMessage, type PanelWorkerMessage } from '../../shared/panel/types'
 import type { BoardProfile } from './auth'
 import { PanelSession } from './session'
 import { PanelWireDiagnostics } from './wire-diagnostics'
@@ -122,7 +122,7 @@ export function openPanelWorker(options: Options) {
         if (!online || upgrading || closing || sourcePort === undefined) return
         upgrading = true
         versionSeen = false
-        send(Buffer.from('update+key+/opt/keyupdate.bin', 'ascii'))
+        send(Buffer.from('update+key+' + PANEL_FIRMWARE_FILE, 'ascii'))
       } else if (message?.type === 'shutdown') session.shutdown()
     },
   }

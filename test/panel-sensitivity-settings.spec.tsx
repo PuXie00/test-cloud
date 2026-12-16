@@ -16,7 +16,7 @@ async function openSettings(setSensitivity = vi.fn().mockResolvedValue(true)) {
   const getSensitivity = vi.fn().mockResolvedValue({ p: 25, r: 50, y: 80 })
   window.panelApi = { getDiagnostics: vi.fn().mockResolvedValue(null), getSensitivity, setSensitivity } as unknown as PanelApi
   const view = render(<PanelDiagnostics status={{ state: 'offline', session: 0, consoleId: '' }} />)
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '摇杆与推子' }), { button: 0 })
+  fireEvent.click(screen.getByRole('button', { name: /高级/ }))
   const settings = within(await screen.findByRole('group', { name: '本机运动灵敏度' }))
   const slider = (axis: string) => settings.getByRole('slider', { name: axis + ' 灵敏度' })
   return { view, settings, slider, getSensitivity, setSensitivity }

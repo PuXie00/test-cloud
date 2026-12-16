@@ -43,6 +43,12 @@ export interface PanelWireSnapshot {
   dmx?: { sequence: number; receivedAt: number; startCode: number; channels: number[] }
 }
 
+/** 中间层只接受这一路径的升级包，主进程与中间层在同一台工控机上。 */
+export const PANEL_FIRMWARE_FILE = '/opt/keyupdate.bin'
+
+/** 升级包就位情况。无法读取时不拦截升级，由中间层应答为准。 */
+export type PanelFirmwarePackage = { state: 'found'; modifiedAt: number } | { state: 'missing' | 'unknown' }
+
 export interface PanelDiagnosticsSnapshot extends PanelWireSnapshot {
   consoleId: string
   session: number
@@ -50,6 +56,7 @@ export interface PanelDiagnosticsSnapshot extends PanelWireSnapshot {
   upgrade: { state: 'idle' | 'pending' | 'success' | 'error' | 'timeout' | 'interrupted'; code?: number }
   canUpgrade: boolean
   upgradeBlock?: string
+  firmwarePackage?: PanelFirmwarePackage
 }
 
 export interface PanelApi {

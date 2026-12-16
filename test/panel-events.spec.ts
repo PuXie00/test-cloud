@@ -228,6 +228,16 @@ describe('console panel input and feedback', () => {
     expect(frame.at(-1)).toEqual({control:'Light.115',rgb:[0,0,255]})
     bus.testLamp(null)
     expect(api.setLights).toHaveBeenLastCalledWith([])
+    vi.mocked(api.setLights).mockClear()
+    bus.showTestLamps([[57, [255,0,0]], [80, [0,255,0]], [91, [0,0,0]], [115, [0,0,255]]])
+    expect(api.setLights).toHaveBeenCalledOnce()
+    expect(api.setLights).toHaveBeenLastCalledWith([
+      {control:'Light.57',rgb:[255,0,0]}, {control:'Light.115',rgb:[0,0,255]},
+    ])
+    bus.setDiagnostic(false)
+    vi.mocked(api.setLights).mockClear()
+    bus.showTestLamps([[3, [255,0,0]]])
+    expect(api.setLights).not.toHaveBeenCalled()
   })
   it('exposes unverified input only to diagnostics, and never plays a held action after disconnect', () => {
     const {bus,status,key} = setup()

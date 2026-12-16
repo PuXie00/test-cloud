@@ -101,12 +101,12 @@ it('uses the confirmed hardware switch for the toolbar, settings category and ph
   expect(screen.queryByRole('button', { name: '控台配置' })).toBeNull()
   status('offline')
   fireEvent.click(screen.getByRole('button', { name: '控台配置' }))
-  expect(screen.getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
+  expect(screen.getByRole('region', { name: '自检' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
 
   fireEvent.click(toolbar.getByRole('button', { name: /控台配置 · 面板离线/ }))
   expect(screen.getByRole('dialog', { name: '系统设置' })).toBeTruthy()
-  expect(screen.getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
+  expect(screen.getByRole('region', { name: '自检' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
   status('online')
   openSettings()
@@ -114,7 +114,7 @@ it('uses the confirmed hardware switch for the toolbar, settings category and ph
   expect(within(settings).getByRole('heading', { name: '当前用户' })).toBeTruthy()
   act(() => receiveInput({ type: 'keydown', control: 'Info', value: 1, ...scope }))
   expect(screen.getAllByRole('dialog')).toEqual([settings])
-  expect(within(settings).getByRole('tab', { name: '按键测试', selected: true })).toBeTruthy()
+  expect(within(settings).getByRole('region', { name: '自检' })).toBeTruthy()
   expect(setDiagnostic.mock.calls).toEqual([[true], [false], [true], [false], [true]])
 })
 
