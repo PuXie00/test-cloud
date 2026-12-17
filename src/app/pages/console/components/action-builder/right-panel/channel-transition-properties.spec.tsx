@@ -107,9 +107,13 @@ describe("通道过渡属性", () => {
   it("总览按模型列出行程和峰值，标出瓶颈；点一行看它的曲线", () => {
     const { handleSelectChannelTransition, handleObjectsFollow } = setup();
     const overview = screen.getByRole("region", { name: "模型总览" });
-    expect(within(overview).getByRole("button", { name: "看 主吊杆 的曲线，决定最短时长", pressed: true })).toBeTruthy();
+    const main = within(overview).getByRole("button", { name: "看 主吊杆 的曲线，决定最短时长", pressed: true });
+    // 沙漏在最右的状态列（代替勾），不占名称列
+    expect(main.firstElementChild!.querySelector("svg")).toBeNull();
+    expect(main.lastElementChild!.getAttribute("class")).toContain("lucide-hourglass");
     const side = within(overview).getByRole("button", { name: "看 侧吊杆 的曲线" });
     expect(side.textContent).toContain("20 mm");
+    expect(side.lastElementChild!.getAttribute("class")).toContain("lucide-check");
     expect(within(overview).getByRole("button", { name: "看 转台 的曲线，首尾同位" }).textContent).toContain("同位");
     expect(within(overview).getByText("车台").parentElement!.textContent).toBe("车台接入按实位");
     fireEvent.click(side);

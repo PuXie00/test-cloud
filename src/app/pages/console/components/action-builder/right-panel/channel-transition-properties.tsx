@@ -29,8 +29,9 @@ const entryName = (entry: ChannelTransitionDraft["entries"][number] | undefined)
   entry ? (entry.reverse ? `${entry.source.name} · 反向` : entry.source.name) : "";
 
 // 列宽：模型名自适应，行程、峰值 / 上限用等宽数字右对齐，最后是状态图标。
+// 状态列依次显示超限、决定最短时长（沙漏）、正常，沙漏不占名称列，「升降摆动架-01」这类名字能完整显示。
 // 字号和文字颜色不要一起交给 cn：tailwind-merge 会把自定义的 text-body-sm 当成颜色类合并掉。
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4.5rem_6.5rem_1rem] items-center gap-1";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4rem_6.5rem_1rem] items-center gap-1";
 
 const ReferenceButton = ({ label, ms, pressed, onClick }: {
   label: string; ms: number; pressed: boolean; onClick: () => void;
@@ -166,13 +167,14 @@ export const ChannelTransitionProperties = ({
                     {row.axis && row.movingAxes.length > 1 && (
                       <span className="shrink-0 font-mono text-mono-sm text-muted-foreground">{row.axis.toUpperCase()}</span>
                     )}
-                    {row.bottleneck && <Hourglass className="size-3.5 shrink-0 text-primary" aria-hidden />}
                   </span>
                   <span className="truncate text-right font-mono text-mono-sm tabular-nums">{travel}</span>
                   <span className={`truncate text-right font-mono text-mono-sm tabular-nums ${row.warning ? "text-warning" : ""}`}>{peak}</span>
                   {!row.axis ? <span aria-hidden /> : row.warning
                     ? <AlertTriangle className="size-3.5 text-warning" aria-hidden />
-                    : <Check className="size-3.5 text-show" aria-hidden />}
+                    : row.bottleneck
+                      ? <Hourglass className="size-3.5 text-primary" aria-hidden />
+                      : <Check className="size-3.5 text-show" aria-hidden />}
                 </>
               );
               const rowClass = cn(COLUMNS, "w-full rounded-sm px-1.5 py-1 text-left [@media(pointer:coarse)]:min-h-10");

@@ -70,7 +70,7 @@ describe("通道过渡摘要", () => {
       }],
     }];
     const issues = getProgramTransitionIssues(document, "show");
-    expect(issues).toEqual([{ message: "开场 · F1 第 1→2 条过渡：模型 1 的过渡端点已变化，请重设区间" }]);
+    expect(issues).toEqual([{ message: "开场 · F1 第 1→2 条过渡：「单点」的过渡端点已变化，请重设区间" }]);
     expect(getProgramTransitionIssues(document, "show")).toBe(issues);
     expect(getProgramTransitionIssues({ ...document, motion: { ...document.motion, programs: [] } }, "show")).toEqual([]);
   });

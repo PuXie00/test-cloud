@@ -258,7 +258,7 @@ describe("通道内过渡", () => {
   it("自定义过渡失效时节目标出待修复，通道按钮打开第一段待修复的过渡", () => {
     transitionProject("idle");
     renderAuthoring();
-    expect(screen.getByLabelText("开场 · F1 第 1→2 条过渡：模型 1 的过渡端点已变化，请重设区间")).toBeTruthy();
+    expect(screen.getByLabelText("开场 · F1 第 1→2 条过渡：「单点」的过渡端点已变化，请重设区间")).toBeTruthy();
     const row = screen.getByRole("button", { name: /^编辑第 1→2 条过渡：.*过渡端点已变化/ });
     expect(row.textContent).toBe("5.0 s待修复");
     const edit = screen.getByRole("button", { name: "编辑通道内过渡 开场 · F1" });

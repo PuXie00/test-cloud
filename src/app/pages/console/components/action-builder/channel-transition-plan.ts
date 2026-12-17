@@ -44,13 +44,20 @@ type PlanOptions = {
 
 type Ramp = SegmentRampAxis & { axis: VirtualAxisId; object: TransitionObject };
 
+/** 提示里按模型名称呼，与总览、时间轴一致；没有名字时才用编号。 */
+const modelSubject = (model: ControlledObject | undefined, objectId: number) =>
+  model?.name ? `「${model.name}」` : `模型 ${objectId} `;
+
 // 用现有「默认速度」参考时长和区间编辑器的变速时间取整规则。多个模型共享最晚到达时刻。
-const defaultProfiles = (ramps: Ramp[], issues: string[], minimumMs: number): number => {
+const defaultProfiles = (
+  ramps: Ramp[], issues: string[], minimumMs: number, objectOf: PlanOptions["objectOf"],
+): number => {
   let durationMs = minimumMs;
   for (const ramp of ramps) {
     const reference = referencePlan([ramp], "default");
     if (!reference) {
-      issues.push(`模型 ${ramp.object.objectId} 缺少可用的默认速度或加减速度`);
+      const { objectId } = ramp.object;
+      issues.push(`${modelSubject(objectOf(objectId), objectId)}缺少可用的默认速度或加减速度`);
       return 0;
     }
     durationMs = Math.max(durationMs, reference.durationMs);
@@ -143,7 +150,7 @@ export const planChannelPoses = (input: PlanOptions & {
       if (axis === "v1" && model.controlType === "continuousRotation" && !input.literalRotation) {
         const period = model.rotationPeriod;
         if (!period) {
-          issues.push(`模型 ${objectId} 的旋转周期无效`);
+          issues.push(`${modelSubject(model, objectId)}的旋转周期无效`);
           continue;
         }
         const range = model.rangeByAxis?.v1;
@@ -151,9 +158,9 @@ export const planChannelPoses = (input: PlanOptions & {
         from = min + pythonMod(from - min, period);
         const image = nearestImage(from, to, period);
         if (range && (to < range.min || to > range.max || from > range.max)) {
-          issues.push(`模型 ${objectId} 的过渡端点超出旋转行程`);
+          issues.push(`${modelSubject(model, objectId)}的过渡端点超出旋转行程`);
         } else if (range && (image < range.min || image > range.max)) {
-          if (range.max - range.min < period) issues.push(`模型 ${objectId} 的过渡会越过旋转行程`);
+          if (range.max - range.min < period) issues.push(`${modelSubject(model, objectId)}的过渡会越过旋转行程`);
           else wrappedObjects.add(objectId);
         }
         to = image;
@@ -171,14 +178,15 @@ export const planChannelPoses = (input: PlanOptions & {
   const programmed = input.programmedStart ?? start;
   const automatic = ramps.filter(({ object, axis }) => !config || programmed.get(object.objectId)?.[axis] === undefined);
   const minimumMs = config && automatic.length < ramps.length ? config.durationMs : 0;
-  const durationMs = automatic.length ? defaultProfiles(automatic, issues, minimumMs) : minimumMs;
+  const durationMs = automatic.length ? defaultProfiles(automatic, issues, minimumMs, objectOf) : minimumMs;
   if (config) {
     for (const ramp of ramps) {
       if (automatic.includes(ramp)) continue;
       const { object, axis, distance, limits } = ramp;
+      const subject = modelSubject(objectOf(object.objectId), object.objectId);
       const profile = config.profilesByObject[object.objectId]?.[axis];
       if (profile?.kind !== "trapezoid") {
-        issues.push(`模型 ${object.objectId} 的过渡端点已变化，请重设区间`);
+        issues.push(`${subject}的过渡端点已变化，请重设区间`);
         continue;
       }
       object.profiles[axis] = profile;
@@ -190,7 +198,7 @@ export const planChannelPoses = (input: PlanOptions & {
       if (!rates || profile.params.accelMs + profile.params.decelMs >= config.durationMs ||
           rates.cruiseSpeed > (limits.maxSpeed ?? 0) + 1e-8 ||
           Math.max(rates.acceleration, rates.deceleration) > (limits.maxAccel ?? 0) + 1e-8) {
-        issues.push(`模型 ${object.objectId} 的过渡时长或速度超出可用范围`);
+        issues.push(`${subject}的过渡时长或速度超出可用范围`);
       }
     }
   }

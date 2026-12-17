@@ -484,7 +484,7 @@ describe("editor dock sequence editor", () => {
     mockBuilder({ channelTransitionDraft: channel, handleSaveChannelTransitions: vi.fn(), handleSelectChannelTransition: vi.fn() });
     const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
     render(<ProjectContext.Provider value={project}><TransitionFooter /></ProjectContext.Provider>);
-    expect(screen.getByRole("alert").textContent).toContain("超出可用范围");
+    expect(screen.getByRole("alert").textContent).toContain("「单点」的过渡时长或速度超出可用范围");
     expect((screen.getByRole("button", { name: "保存通道过渡" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.pointerDown(screen.getByRole("button", { name: "选择过渡区间" }), { button: 0, ctrlKey: false });
     expect(screen.getByRole("menuitemradio").textContent).toContain("待修复");
