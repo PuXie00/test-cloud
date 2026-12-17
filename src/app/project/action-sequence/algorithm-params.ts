@@ -63,7 +63,7 @@ export type AlgorithmModel = {
   /** 吊点 [x,y] 或 [x,y,z] */
   point_init_pos?: Array<[number, number] | Hpy>;
   betainit?: number;
-  /** 无极旋转（4）的真实正周期，所有绑定实轴相同；周期 360 时单位为 °，H 软行程须在 [0, workingStroke] 内 */
+  /** 无极旋转（4）的 H 姿态周期。控台按角度传 360，软行程另传 min/max_position_HPY。 */
   workingStroke?: number;
 };
 

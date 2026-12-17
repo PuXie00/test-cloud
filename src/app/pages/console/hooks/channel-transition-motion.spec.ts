@@ -22,8 +22,24 @@ const setup = () => {
   });
   const from = sequence(1, { v1: 300 }, { v1: 100 });
   const to = sequence(2, { v1: 500 }, { v1: 900 });
-  const objectOf = (id: number) => setupObjectToTimelineObject(document.setup.controlledObjects.find((o) => o.id === id)!);
+  const objectOf = (id: number) =>
+    setupObjectToTimelineObject(document.setup.controlledObjects.find((o) => o.id === id)!, document.setup.motors);
   return { document, objectOf, from, to, fromReverse: false, toReverse: false, snapshots: [at(100)] };
+};
+
+const rotationSetup = (from: number, to: number, maxAngle = 360) => {
+  const input = setup();
+  input.document.setup.controlledObjects = [{
+    ...singlePointFixture(), controlType: 4, motionParams: { h: { ...MOTION_DEFAULTS.rotation, maxAngle } },
+  }];
+  input.document.setup.motors = [{
+    id: 3, productModel: "M", plcId: 1, busNo: 0, axisType: 1, nodeAddress: null,
+    controlledObjectId: 1, axisKey: "0", params: { workingStroke: 253, maxAxisVelocity: 100 },
+  }];
+  input.from.blocks = [{ kind: "pose", id: "a", objectId: 1, atMs: 0, pose: { v1: from } }];
+  input.to.blocks = [{ kind: "pose", id: "b", objectId: 1, atMs: 0, pose: { v1: to } }];
+  input.snapshots = [at(from)];
+  return input;
 };
 
 const at = (h: number, id = 1, p?: number, y?: number) => ({
@@ -150,21 +166,35 @@ describe("通道相邻动作过渡", () => {
     ]);
   });
 
+  it.each([[0, 178], [178, 253], [178, 0]])("电机工作行程为 253 时，通道按 %i° → %i° 计算角度和速度", (from, to) => {
+    const input = rotationSetup(from, to);
+    expect(planChannelTransition(input).objects[0]).toMatchObject({ from: { v1: from }, to: { v1: to } });
+    const move = buildChannelMove({ ...input, config });
+    expect(move.items[0]).toMatchObject({ hTargetPosition: to, hVelocity: Math.abs(to - from) / 4 });
+    expect(channelMoveArrived(move.destinations, [at(to - 253)])).toBe(false);
+    expect(channelMoveArrived(move.destinations, [at(to + 360)])).toBe(true);
+  });
+
+  it("用模型软行程校验目标，允许多圈时仍按 360° 判断偏离和同位", () => {
+    const limited = rotationSetup(0, 370);
+    expect(planChannelTransition(limited).issues[0]).toMatch(/超出旋转行程/);
+    expect(() => buildChannelMove(limited)).toThrow(/超出旋转行程/);
+    const input = rotationSetup(0, 370, 720);
+    expect(planChannelTransition(input).objects[0]!.to.v1).toBe(10);
+    expect(buildChannelMove({ ...input, snapshots: [at(360)] }).deviated).toBe(false);
+    expect(buildChannelMove({ ...input, snapshots: [at(253)] }).deviated).toBe(true);
+    expect(buildChannelMove({ ...input, snapshots: [at(10)] }).items).toEqual([]);
+  });
+
   it("无极旋转预览、速度和下发目标共用短弧，整圈等价角度原地保持", () => {
-    const input = setup();
-    const object = { ...singlePointFixture(), controlType: 4 as const, motionParams: { h: { ...MOTION_DEFAULTS.rotation } } };
-    input.document.setup.controlledObjects = [object];
-    input.from.blocks = [{ kind: "pose", id: "a", objectId: 1, atMs: 0, pose: { v1: 350 } }];
-    input.to.blocks = [{ kind: "pose", id: "b", objectId: 1, atMs: 0, pose: { v1: 10 } }];
-    input.snapshots = [at(350)];
+    const input = rotationSetup(350, 10);
     const plan = planChannelTransition({ ...input, config });
     expect(plan.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 370 } });
     const move = buildChannelMove({ ...input, config });
     expect(move.items[0]).toMatchObject({ hTargetPosition: 10, hVelocity: 5, hAcceleration: 5 });
     expect(channelMoveArrived(move.destinations, [at(370)])).toBe(true);
-    input.from.blocks = [{ kind: "pose", id: "a", objectId: 1, atMs: 0, pose: { v1: 360 } }];
-    input.to.blocks = [{ kind: "pose", id: "b", objectId: 1, atMs: 0, pose: { v1: 0 } }];
-    expect(planChannelTransition(input).durationMs).toBe(0);
-    expect(buildChannelMove({ ...input, snapshots: [at(360)] }).items).toEqual([]);
+    const fullTurn = rotationSetup(360, 0);
+    expect(planChannelTransition(fullTurn).durationMs).toBe(0);
+    expect(buildChannelMove(fullTurn).items).toEqual([]);
   });
 });

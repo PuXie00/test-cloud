@@ -80,7 +80,7 @@ export const buildChannelMove = (input: {
     const object = controlledObjects.find((item) => item.id === objectId);
     if (!object) throw new Error(`找不到模型 ${objectId}`);
     const { current } = readLive(snapshots.find((s) => s.descriptor.id === objectId), objectId, false);
-    const rotation = rotationGeometryOf(object, motors);
+    const rotation = rotationGeometryOf(object);
     for (const axis of object.enabledVirtualAxes) {
       const expected = pose[axis];
       if (expected === undefined) continue;
@@ -92,7 +92,7 @@ export const buildChannelMove = (input: {
     const object = controlledObjects.find((item) => item.id === objectId);
     if (!object) throw new Error(`找不到模型 ${objectId}`);
     const { current } = readLive(snapshots.find((s) => s.descriptor.id === objectId), objectId, false);
-    const rotation = rotationGeometryOf(object, motors);
+    const rotation = rotationGeometryOf(object);
     const origin: KeyframePose = {};
     const wanted: KeyframePose = {};
     for (const axis of object.enabledVirtualAxes) {

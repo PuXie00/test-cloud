@@ -143,7 +143,7 @@ describe("通道过渡属性", () => {
 
   it("双选两条序列：标题不带序号，「默认」按双选的规划，转台按原角度走", () => {
     const turntable = (id: number): ControlledObject => ({
-      ...objectOf(id), controlType: "continuousRotation", rotationPeriod: 360, rangeByAxis: { v1: { min: 0, max: 360 } },
+      ...objectOf(id), controlType: "continuousRotation", rangeByAxis: { v1: { min: 0, max: 360 } },
     });
     const pair = createPairTransitionDraft(action(1, { 9: { v1: 350 } }), action(2, { 9: { v1: 10 } }), turntable);
     builderState.current = {

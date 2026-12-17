@@ -15,7 +15,6 @@ import type { MotionAxisKind } from "./configuration-types";
 import { decodeControlType } from "./control-type-code";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
 import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
-import { rotationGeometryOf } from "./action-sequence/algorithm-models";
 
 export const motionToProgramNodes = (motion: ProjectMotion): ProgramNode[] => {
   const seqById = new Map(motion.actionSequences.map((s) => [s.id, s]));
@@ -74,14 +73,6 @@ export const setupObjectToTimelineObject = (
     }
   }
   const primaryIsRotation = motionAxesFor(object.controlType).includes("rotation");
-  let rotationPeriod: number | null | undefined;
-  if (decodeControlType(object.controlType) === "continuousRotation") {
-    try {
-      rotationPeriod = rotationGeometryOf(object, motors)?.period;
-    } catch {
-      rotationPeriod = null;
-    }
-  }
   return {
     id: object.id,
     name: object.name,
@@ -96,7 +87,6 @@ export const setupObjectToTimelineObject = (
     defaultSpeedByAxis,
     defaultAccelByAxis,
     controlType: decodeControlType(object.controlType),
-    ...(rotationPeriod !== undefined ? { rotationPeriod } : {}),
   };
 };
 

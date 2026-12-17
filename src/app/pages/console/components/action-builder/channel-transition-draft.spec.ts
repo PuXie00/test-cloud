@@ -99,7 +99,7 @@ describe("双选两条序列", () => {
 
   it("生成为序列时转台按原角度规划，通道里运行时才走短弧", () => {
     const turntable = (id: number): ControlledObject => ({
-      ...objectOf(id), controlType: "continuousRotation", rotationPeriod: 360, rangeByAxis: { v1: { min: 0, max: 360 } },
+      ...objectOf(id), controlType: "continuousRotation", rangeByAxis: { v1: { min: 0, max: 360 } },
     });
     const first = action(1, { 5: { v1: 350 } });
     const second = action(2, { 5: { v1: 10 } });

@@ -70,12 +70,12 @@ describe("buildAlgorithmModels", () => {
     });
   });
 
-  it("maps a continuous rotation to model 4 with the motors' working stroke as its period", () => {
+  it("uses a 360° period and model soft limits regardless of the motors' working strokes", () => {
     const turntable = {
       ...singlePointFixture(),
       id: 7,
       controlType: 4 as const,
-      motionParams: { h: { ...MOTION_DEFAULTS.rotation, minAngle: 0, maxAngle: 360 } },
+      motionParams: { h: { ...MOTION_DEFAULTS.rotation, minAngle: 0, maxAngle: 720 } },
     };
     const motor = (id: number, workingStroke: number): MotorConfig => ({
       id,
@@ -96,16 +96,15 @@ describe("buildAlgorithmModels", () => {
         motors,
         telemetryByObjectId: new Map(),
       }).models;
-    expect(modelsWith([motor(1, 360), motor(2, 360)])[0]).toMatchObject({
+    expect(modelsWith([motor(1, 253)])[0]).toMatchObject({
       model_type: 4,
       motor_num: 1,
       workingStroke: 360,
       min_position_HPY: [0, -214748364.7, -214748364.7],
-      max_position_HPY: [360, 214748364.7, 214748364.7],
+      max_position_HPY: [720, 214748364.7, 214748364.7],
     });
-    // 没绑电机（未接 PLC）时按一圈
     expect(modelsWith([])[0]!.workingStroke).toBe(360);
-    expect(() => modelsWith([motor(1, 360), motor(2, 720)])).toThrow("无极旋转物体7的绑定电机工作行程须相同");
+    expect(modelsWith([motor(1, 253), motor(2, 720)])[0]!.workingStroke).toBe(360);
   });
 
   it("takes max velocity/acceleration from the virtual axis max velocity, never the running speed", () => {

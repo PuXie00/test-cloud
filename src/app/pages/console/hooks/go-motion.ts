@@ -255,13 +255,5 @@ export const goObjectInfoFromSetup = (
           : undefined,
     };
   }
-  let rotation: { period: number } | null = null;
-  try {
-    const geometry = rotationGeometryOf(object, motors);
-    rotation = geometry ? { period: geometry.period } : null;
-  } catch {
-    // 绑定电机工作行程不一致：按一圈 360° 估算用时，配置问题在搭建里另有提示
-    rotation = { period: 360 };
-  }
-  return { axes, rotation };
+  return { axes, rotation: rotationGeometryOf(object) };
 };

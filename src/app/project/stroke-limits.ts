@@ -25,7 +25,7 @@ const SWING_STROKE: StrokeLimits = {
   maxStroke: { min: 0, max: SWING_STROKE_MAX_DEG },
 };
 
-const FULL_TURN_DEGREES = 360;
+export const FULL_TURN_DEGREES = 360;
 
 /** 旋转虚轴 1 和多点摆偏转角：下限固定 0，上限按整圈设置。 */
 const WHOLE_TURN_STROKE: StrokeLimits = {

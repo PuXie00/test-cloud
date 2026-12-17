@@ -28,8 +28,6 @@ export type ControlledObject = {
   defaultSpeedByAxis?: Partial<Record<VirtualAxisId, number>>;
   defaultAccelByAxis?: Partial<Record<VirtualAxisId, number>>;
   controlType?: ControlType;
-  /** 无极旋转虚轴 1 的一圈行程，null 表示电机工作行程配置不一致。 */
-  rotationPeriod?: number | null;
 };
 
 export type ProgramNode = (

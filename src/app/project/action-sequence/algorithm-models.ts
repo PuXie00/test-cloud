@@ -6,6 +6,7 @@ import type {
   MotorConfig,
   VirtualAxisId,
 } from "@/app/project/project-document-types";
+import { FULL_TURN_DEGREES } from "@/app/project/stroke-limits";
 import {
   motionAxisIdForVirtualAxis,
   motionParamsOfKind,
@@ -89,51 +90,16 @@ const motorCountOf = (_modelType: BusinessModelType, object: ControlledObjectCon
 /** 协议能表示的位置范围（int32 × 0.1）：无极旋转的 P/Y 没有行程，用它占位 */
 const PROTOCOL_POSITION_LIMIT = 214748364.7;
 
-/** 没有绑定电机（未接 PLC）时按一圈 360° */
-const UNBOUND_ROTATION_PERIOD = 360;
-
-/**
- * 无极旋转的周期 = 绑定电机的工作行程（PLC 的 workingStroke），所有电机必须相同；
- * 不能用物体的软行程宽度代替。还没绑定电机时按一圈 360°
- */
-const rotationPeriodFor = (object: ControlledObjectConfig, motors: readonly MotorConfig[]): number => {
-  const strokes = motors
-    .filter((motor) => motor.controlledObjectId === object.id)
-    .map((motor) => motor.params.workingStroke);
-  if (strokes.length === 0) return UNBOUND_ROTATION_PERIOD;
-  if (!strokes.every((value): value is number => typeof value === "number" && Number.isFinite(value) && value > 0)) {
-    throw new Error(`无极旋转物体${object.id}的绑定电机工作行程须为正数`);
-  }
-  if (strokes.some((value) => value !== strokes[0])) {
-    throw new Error(`无极旋转物体${object.id}的绑定电机工作行程须相同`);
-  }
-  return strokes[0]!;
-};
-
-/** 无极旋转的 H 软行程 = 旋转运动参数的最小 / 最大位置；没有参数时取整圈 */
-const rotationStrokeFor = (object: ControlledObjectConfig, period: number): [number, number] => {
-  const params = motionParamsOfKind(
-    CONTROL_TYPE_RULES[decodeControlType(object.controlType)].motionAxes,
-    object.motionParams,
-    "rotation",
-  );
-  return params && Number.isFinite(params.minAngle) && Number.isFinite(params.maxAngle)
-    ? [params.minAngle, params.maxAngle]
-    : [0, period];
-};
-
-/**
- * 无极旋转物体（模型 4）的周期和 H 软行程，GO 选方向、算转角用；其它物体为 null。
- * 绑定电机的工作行程不一致时抛错（和生成算法模型时一样）。
- */
+/** 无极旋转的 H 用角度表示。周期固定为一圈，软行程取模型的旋转上下限。 */
 export const rotationGeometryOf = (
   object: ControlledObjectConfig,
-  motors: readonly MotorConfig[],
 ): { period: number; min: number; max: number } | null => {
   if (decodeControlType(object.controlType) !== "continuousRotation") return null;
-  const period = rotationPeriodFor(object, motors);
-  const [min, max] = rotationStrokeFor(object, period);
-  return { period, min, max };
+  const params = object.motionParams.h;
+  const period = FULL_TURN_DEGREES;
+  return params && Number.isFinite(params.minAngle) && Number.isFinite(params.maxAngle)
+    ? { period, min: params.minAngle, max: params.maxAngle }
+    : { period, min: 0, max: period };
 };
 
 const paramsFor = (object: ControlledObjectConfig, axis: VirtualAxisId) =>
@@ -463,11 +429,10 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
       });
       model.betainit = object.initialTiltDirection ?? 0;
     } else if (modelType === 4) {
-      const period = rotationPeriodFor(object, motors);
-      const [minAngle, maxAngle] = rotationStrokeFor(object, period);
+      const { period, min, max } = rotationGeometryOf(object)!;
       model.workingStroke = period;
-      model.min_position_HPY = [minAngle, -PROTOCOL_POSITION_LIMIT, -PROTOCOL_POSITION_LIMIT];
-      model.max_position_HPY = [maxAngle, PROTOCOL_POSITION_LIMIT, PROTOCOL_POSITION_LIMIT];
+      model.min_position_HPY = [min, -PROTOCOL_POSITION_LIMIT, -PROTOCOL_POSITION_LIMIT];
+      model.max_position_HPY = [max, PROTOCOL_POSITION_LIMIT, PROTOCOL_POSITION_LIMIT];
     }
     models.push(model);
     runtime.push({

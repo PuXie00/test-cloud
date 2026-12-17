@@ -7,6 +7,7 @@ import type { ActionSequenceConfig, AxisMotionProfiles, KeyframePose } from "@/a
 import { validateActionSequence, type SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { FULL_TURN_DEGREES } from "@/app/project/stroke-limits";
 import { profileFromRates, trapezoidRatesOf } from "./motion-profile/phase-rates";
 import { referencePlan, referenceRates, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
@@ -148,11 +149,7 @@ export const planChannelPoses = (input: PlanOptions & {
         continue;
       }
       if (axis === "v1" && model.controlType === "continuousRotation" && !input.literalRotation) {
-        const period = model.rotationPeriod;
-        if (!period) {
-          issues.push(`${modelSubject(model, objectId)}的旋转周期无效`);
-          continue;
-        }
+        const period = FULL_TURN_DEGREES;
         const range = model.rangeByAxis?.v1;
         const min = range?.min ?? 0;
         from = min + pythonMod(from - min, period);
