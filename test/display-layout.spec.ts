@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConsoleDisplay } from '../shared/console-displays'
-import { isDisplayAssignment, resolveDisplayAssignment, simulateDisplayBounds, singleDisplayId } from '../electron/main/display-layout'
+import { initialMainWindowLayout, isDisplayAssignment, resolveDisplayAssignment, simulateDisplayBounds, singleDisplayId } from '../electron/main/display-layout'
 
 const monitor = (id: number, x: number, y: number, width: number, height: number, scaleFactor = 1): ConsoleDisplay =>
   ({ id, label: String(id), bounds: { x, y, width, height }, scaleFactor })
@@ -9,6 +9,26 @@ const displays = [
   monitor(4, -1920, 0, 1920, 1080),
   monitor(9, -240, 1080, 480, 1080),
 ]
+
+describe('主窗口启动布局', () => {
+  it.each([[1920, 1080], [1280, 720]])('Linux 单屏安装版按主屏 %d×%d 全屏启动', (width, height) => {
+    const primary = { x: -width, y: 30, width, height }
+    expect(initialMainWindowLayout(primary, {
+      platform: 'linux', isPackaged: true, isThreeScreenBuild: false,
+    })).toEqual({ ...primary, fullscreen: true })
+  })
+
+  it.each([
+    { platform: 'linux', isPackaged: false, isThreeScreenBuild: false },
+    { platform: 'linux', isPackaged: true, isThreeScreenBuild: true },
+    { platform: 'win32', isPackaged: true, isThreeScreenBuild: false },
+    { platform: 'darwin', isPackaged: true, isThreeScreenBuild: false },
+  ] as const)('开发态、三屏版和其他平台保留原始窗口尺寸 %o', build => {
+    expect(initialMainWindowLayout(displays[0].bounds, build)).toEqual({
+      width: 1440, height: 900, minWidth: 1440, minHeight: 900,
+    })
+  })
+})
 
 describe('三屏工作台的窗口分配', () => {
   it('按宽高比认窄屏，桌面坐标区分两个大屏，兼容负坐标和不同缩放', () => {

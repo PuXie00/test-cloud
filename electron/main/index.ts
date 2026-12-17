@@ -1,5 +1,5 @@
 import { panelWorkerEnv } from './app-env'
-import { app, BrowserWindow, Menu } from 'electron'
+import { app, BrowserWindow, Menu, screen } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
@@ -19,6 +19,8 @@ import { startRendererServer, stopRendererServer } from './renderer-server'
 import { registerUpdateHandlers, reportLastInstallOnStartup } from './update/index'
 import { registerHaHandlers, shutdownHa } from './ha'
 import { interruptPanelJog, observePanelStop, panelMotionFence, panelStopGeneration, resetPanelRenderer, registerPanelHandlers, shutdownPanel } from './panel'
+import { isThreeScreenBuild } from './display-build'
+import { initialMainWindowLayout } from './display-layout'
 import { attachDisplayWindows } from './display-windows'
 
 const require = createRequire(import.meta.url)
@@ -82,10 +84,9 @@ async function createWindow() {
 
   win = new BrowserWindow({
     title: '租赁舞台控制系统',
-    width: 1440,
-    height: 900,
-    minWidth: 1440,
-    minHeight: 900,
+    ...initialMainWindowLayout(screen.getPrimaryDisplay().bounds, {
+      platform: process.platform, isPackaged: app.isPackaged, isThreeScreenBuild,
+    }),
     show: false,
     autoHideMenuBar: true,
     icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
