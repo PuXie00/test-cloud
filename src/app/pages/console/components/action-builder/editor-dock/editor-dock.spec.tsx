@@ -13,7 +13,7 @@ import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { ProjectContext } from "@/app/project/project-provider";
-import { createChannelTransitionDraft, selectChannelInterval } from "../channel-transition-draft";
+import { createChannelTransitionDraft, createPairTransitionDraft, selectChannelInterval } from "../channel-transition-draft";
 import { channelTransitionTimeline, transitionMarkerId } from "../channel-transition-timeline";
 import { EditorDock } from "./editor-dock";
 import { TransitionFooter } from "./transition-footer";
@@ -522,41 +522,72 @@ describe("editor dock sequence editor", () => {
     }
   });
 
-  it("offers generation and cancellation below the timeline only while editing a temporary transition", () => {
+  it("双选两条序列复用过渡编辑器：来源只读、只有一段，底栏按生成时的校验标出问题", () => {
+    const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
+    document.setup.controlledObjects = [singlePointFixture()];
+    const motion = (id: number, start: number, end: number): ActionSequenceConfig => ({
+      id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
+      blocks: [
+        { kind: "pose", id: "a", atMs: 0, objectId: 1, pose: { v1: start } },
+        { kind: "pose", id: "b", atMs: 10000, objectId: 1, pose: { v1: end } },
+      ],
+    });
+    document.motion.actionSequences = [motion(3, 300, 100), motion(1, 500, 900)];
+    const objectOf = (id: number) =>
+      setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!);
+    const draft = createPairTransitionDraft(document.motion.actionSequences[0]!, document.motion.actionSequences[1]!, objectOf);
     const handleGenerateTransition = vi.fn(() => false);
     const handleCancelTransition = vi.fn();
-    const handleSave = vi.fn();
-    mockBuilder({
-      transitionDraft: { firstName: "动作 3", secondName: "动作 1" },
-      draftSequenceIds: new Set([sequence.id]),
-      handleGenerateTransition,
-      handleCancelTransition,
-      handleSave,
+    const handleSaveChannelTransitions = vi.fn();
+    const show = (channel: typeof draft) => mockBuilder({
+      transitionDraft: channel.pair, channelTransitionDraft: channel, sequence: channel.intervals[0]!.sequence,
+      getTimelineObject: objectOf, handleGenerateTransition, handleCancelTransition, handleSaveChannelTransitions,
+      handleSelectChannelTransition: vi.fn(), draftSequenceIds: new Set([sequence.id]),
     });
-    const { rerender } = render(<EditorDock />);
-    const bar = screen.getByRole("group", { name: "过渡动作" });
-    expect(screen.getByTestId("timeline-editor").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(bar.textContent).toContain("动作 3到动作 1");
-    for (const name of ["保存", "删除序列"]) {
-      const button = screen.getByRole("button", { name }) as HTMLButtonElement;
-      expect(button.disabled).toBe(true);
-      fireEvent.click(button);
+    const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
+    const view = () => <ProjectContext.Provider value={project}><EditorDock /></ProjectContext.Provider>;
+    show(draft);
+    const { rerender } = render(view());
+    expect(screen.getByText("过渡动作")).toBeTruthy();
+    for (const name of ["上一个过渡", "下一个过渡", "保存", "删除序列", "加位姿"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
     }
-    expect(handleSave).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    const generate = within(bar).getByRole("button", { name: "生成过渡动作" });
+    expect(capturedEditor.current!.readOnlyRefs).toBe(true);
+    expect(capturedEditor.current!.onDropSequence).toBeUndefined();
+    const bar = screen.getByRole("group", { name: "过渡动作" });
+    expect(screen.getByTestId("timeline-viewport").compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(bar.textContent).toContain("动作 3到动作 1");
+    expect(bar.textContent).toContain("默认");
+    expect(within(bar).queryByRole("button", { name: "选择过渡区间" })).toBeNull();
+    expect(within(bar).queryByRole("alert")).toBeNull();
+    const generate = within(bar).getByRole("button", { name: "生成过渡动作" }) as HTMLButtonElement;
+    expect(generate.disabled).toBe(false);
     expect(generate.classList.contains("text-primary-foreground")).toBe(true);
     fireEvent.click(generate);
     expect(handleGenerateTransition).toHaveBeenCalledTimes(1);
-    expect(handleCancelTransition).not.toHaveBeenCalled();
+    expect(handleSaveChannelTransitions).not.toHaveBeenCalled();
     fireEvent.click(within(bar).getByRole("button", { name: "取消" }));
     expect(handleCancelTransition).toHaveBeenCalledTimes(1);
 
-    mockBuilder({ transitionDraft: null, draftSequenceIds: new Set([sequence.id]) });
-    rerender(<EditorDock />);
-    expect(screen.queryByRole("group", { name: "过渡动作" })).toBeNull();
-    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
-    expect((screen.getByRole("button", { name: "删除序列" }) as HTMLButtonElement).disabled).toBe(false);
+    // 压到 0.5 s 会超速：按生成时的校验当场标出，不能生成
+    const tooFast = {
+      channelIndex: 0, fromEntryId: "pair-from", toEntryId: "pair-to", durationMs: 500,
+      profilesByObject: { 1: { v1: { kind: "trapezoid" as const, params: { accelMs: 100, decelMs: 100 } }, v2: { kind: "idle" as const }, v3: { kind: "idle" as const } } },
+    };
+    show({ ...draft, intervals: [{ ...draft.intervals[0]!, config: tooFast, durationMs: 500, issues: [] }] });
+    rerender(view());
+    const edited = screen.getByRole("group", { name: "过渡动作" });
+    expect(within(edited).getByRole("alert").textContent).toContain("超出可用范围");
+    expect((within(edited).getByRole("button", { name: "生成过渡动作" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // 还没生成就离开：按双选的说法确认
+    const handleResolveTransitionLeave = vi.fn();
+    Object.assign(builderState.current, { transitionLeavePending: true, handleResolveTransitionLeave });
+    rerender(view());
+    const dialog = screen.getByRole("alertdialog", { name: "过渡动作还没生成" });
+    expect(dialog.textContent).toContain("「动作 3」到「动作 1」");
+    fireEvent.click(within(dialog).getByRole("button", { name: "生成并继续" }));
+    expect(handleResolveTransitionLeave).toHaveBeenCalledWith("save");
   });
 
   it("puts 撤销 / 重做 in the 视图 menu, enabled only when the editor history has steps", () => {

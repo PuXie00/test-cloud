@@ -7,8 +7,7 @@ import type { ActionSequenceConfig, MotionSegmentSettings, TimelineBlock } from 
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { getDisplayLengthFamilyUnit } from "@/app/project/display-length-units";
 import { SelectionContext } from "../../../hooks/selection-context";
-import type { ChannelTransitionDraft } from "../channel-transition-draft";
-import { planChannelTransition } from "../channel-transition-plan";
+import { defaultChannelInterval, type ChannelTransitionDraft } from "../channel-transition-draft";
 import { formatQuantity, formatQuantityValue } from "../motion-profile/quantity-format";
 import { formatDurationSeconds, msToSeconds, secondsToMs } from "../timeline/timeline-data";
 import { useActionBuilder } from "../use-action-builder";
@@ -44,7 +43,7 @@ const ReferenceButton = ({ label, ms, pressed, onClick }: {
 );
 
 /**
- * 通道里的一段过渡：时长和参考时长作用于整段（所有模型同时到位），
+ * 通道里的一段过渡（序列库双选两条时只有这一段）：时长和参考时长作用于整段（所有模型同时到位），
  * 总览逐台列出行程、峰值速度和上限，标出决定最短时长的模型；点一行再看它的曲线。
  */
 export const ChannelTransitionProperties = ({
@@ -57,25 +56,26 @@ export const ChannelTransitionProperties = ({
   const replaceSelection = useContext(SelectionContext)?.replaceSelection;
   const display = useSessionDisplayLengthUnit();
   const interval = channel?.intervals[channel.index];
-  const from = channel?.entries[channel.index];
-  const to = channel?.entries[channel.index + 1];
+  const entries = channel?.entries;
+  const pair = channel?.pair;
+  const index = channel?.index;
+  const from = entries?.[index ?? 0];
+  const to = entries?.[(index ?? 0) + 1];
   const objectIds = useMemo(
     () => interval?.objects.map((item) => item.objectId) ?? resolved.segments.map((segment) => segment.objectId),
     [interval, resolved],
   );
   const rows = useMemo(() => transitionModelRows(resolved, objectIds, getTimelineObject), [resolved, objectIds, getTimelineObject]);
   const fastest = useMemo(() => transitionFastestPlan(resolved, getTimelineObject), [resolved, getTimelineObject]);
-  // 与「恢复默认」、按 C 运行时一致：后一条设了默认过渡速度时用它，否则用搭建里的默认速度
+  // 与「恢复默认」一致（通道里也与按 C 运行时一致）：后一条设了默认过渡速度时用它，否则用搭建里的默认速度
   const defaultMs = useMemo(() => {
-    if (!from || !to) return null;
+    if (!entries || index === undefined || !entries[index + 1]) return null;
     try {
-      return planChannelTransition({
-        from: from.source, to: to.source, fromReverse: from.reverse, toReverse: to.reverse, objectOf: getTimelineObject,
-      }).durationMs;
+      return defaultChannelInterval({ entries, pair, index }, getTimelineObject).durationMs;
     } catch {
       return null;
     }
-  }, [from, to, getTimelineObject]);
+  }, [entries, pair, index, getTimelineObject]);
   const durationMs = resolved.totalMs;
   const segment = resolved.segments.find((item) => item.objectId === objectId);
   const object = objectId !== undefined ? getTimelineObject(objectId) : undefined;
@@ -112,7 +112,7 @@ export const ChannelTransitionProperties = ({
 
   return (
     <PropertiesShell
-      title={channel ? `过渡 ${channel.index + 1}/${channel.intervals.length}` : "通道过渡"}
+      title={pair ? "过渡" : channel ? `过渡 ${channel.index + 1}/${channel.intervals.length}` : "通道过渡"}
       plain
     >
       <div className="flex flex-col gap-2">

@@ -1,3 +1,4 @@
+import type { PermissionId } from "@shared/auth/permissions";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
@@ -5,7 +6,9 @@ import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import { areSemanticallyEqual } from "@/app/project/project-configuration-history";
 import { planChannelTransition, type ChannelTransitionPlan } from "./channel-transition-plan";
 import { uniformDurationWrites } from "./right-panel/segment-retime";
-import type { SegmentRetimeWrite } from "./sequence-ops";
+import {
+  insertSequenceRef, type SegmentRetimeWrite, type SequenceEditOptions, type SequenceRefInsertResult,
+} from "./sequence-ops";
 import { VIRTUAL_AXIS_IDS, type ControlledObject, type ProgramNode } from "./timeline/timeline-data";
 
 type ChannelKey = { programId: string; chapterId: string; channelIndex: number };
@@ -15,12 +18,23 @@ type Interval = ChannelTransitionPlan & { config?: ChannelTransitionConfig };
 
 export type ChannelTransitionDraft = ChannelKey & {
   chapterName: string;
+  /**
+   * 序列库里双选的两条：当作只有一段的通道过渡来编辑，最后生成为新序列。
+   * 不属于任何节目通道，上面的通道键只是占位。
+   */
+  pair?: { firstName: string; secondName: string };
   entries: ChannelEntry[];
   saved: ChannelTransitionConfig[];
   intervals: Interval[];
   index: number;
   objectId?: number;
 };
+
+type PlanSource = Pick<ChannelTransitionDraft, "entries" | "pair">;
+
+/** 节目通道的过渡属于节目编排；双选生成的是新动作序列，按编辑动作序列的权限。 */
+export const transitionEditPermission = (channel: ChannelTransitionDraft | null | undefined): PermissionId =>
+  channel && !channel.pair ? "program.edit" : "action.edit";
 
 export function channelInputs(
   { programId, chapterId, channelIndex }: ChannelKey,
@@ -43,7 +57,7 @@ export function channelInputs(
 
 // 每对相邻条目独立展开。若 A、C 有同一物体而 B 没有，不能让 A 的终点越过 B 连到 C。
 function planInterval(
-  entries: ChannelEntry[], index: number, objectOf: ObjectOf,
+  { entries, pair }: PlanSource, index: number, objectOf: ObjectOf,
   config?: ChannelTransitionConfig, validation?: SequenceValidationContext,
 ): Interval {
   const from = entries[index]!;
@@ -51,7 +65,7 @@ function planInterval(
   return {
     ...planChannelTransition({
       from: from.source, to: to.source, fromReverse: from.reverse, toReverse: to.reverse,
-      objectOf, config, validation,
+      objectOf, config, validation, literalRotation: Boolean(pair),
     }),
     config,
   };
@@ -64,9 +78,54 @@ export function createChannelTransitionDraft(
   const byFrom = new Map(saved.map((item) => [item.fromEntryId, item]));
   const intervals = entries.slice(1).map((entry, index) => {
     const config = byFrom.get(entries[index]!.entryId);
-    return planInterval(entries, index, objectOf, config?.toEntryId === entry.entryId ? config : undefined);
+    return planInterval({ entries }, index, objectOf, config?.toEntryId === entry.entryId ? config : undefined);
   });
   return selectChannelInterval({ ...key, chapterName: chapter.name, entries, saved, intervals, index: 0 }, 0);
+}
+
+/** 序列库双选的两条：与通道过渡同一套规划、编辑和校验，只有一段。 */
+export function createPairTransitionDraft(
+  first: ActionSequenceConfig, second: ActionSequenceConfig, objectOf: ObjectOf,
+): ChannelTransitionDraft {
+  const entries: ChannelEntry[] = [
+    { entryId: "pair-from", source: first, reverse: false },
+    { entryId: "pair-to", source: second, reverse: false },
+  ];
+  const pair = { firstName: first.name, secondName: second.name };
+  return selectChannelInterval({
+    programId: "", chapterId: "", channelIndex: 0, chapterName: "", pair, entries, saved: [],
+    intervals: [planInterval({ entries, pair }, 0, objectOf)], index: 0,
+  }, 0);
+}
+
+/** 所选一段按默认规则（不带自定义）的规划，与「恢复默认」一致 */
+export function defaultChannelInterval(
+  channel: PlanSource & Pick<ChannelTransitionDraft, "index">, objectOf: ObjectOf,
+): Interval {
+  return planInterval(channel, channel.index, objectOf);
+}
+
+/**
+ * 双选生成的新序列：引用前一条，按编辑好的时长和曲线过渡，再引用后一条，与预览一致。
+ * base 是分配好编号的空序列。
+ */
+export function composePairTransition(
+  channel: ChannelTransitionDraft, base: ActionSequenceConfig, objectOf: ObjectOf, options?: SequenceEditOptions,
+): SequenceRefInsertResult {
+  const [first, second] = channel.entries;
+  const interval = channel.intervals[0]!;
+  const head = insertSequenceRef(base, { source: first!.source, atMs: 0, objectOf }, options);
+  if (!head.ok) return head;
+  const ref = head.sequence.blocks.find((block) => block.id === head.blockId);
+  return insertSequenceRef(head.sequence, {
+    source: second!.source,
+    atMs: ref?.kind === "sequence-ref" ? ref.atMs + ref.durationMs : 0,
+    objectOf,
+    transition: {
+      durationMs: interval.durationMs,
+      profilesByObject: new Map(interval.objects.map(({ objectId, profiles }) => [objectId, profiles])),
+    },
+  }, options);
 }
 
 export function selectChannelInterval(channel: ChannelTransitionDraft, index: number, objectId?: number) {
@@ -117,7 +176,7 @@ export function editChannelInterval(channel: ChannelTransitionDraft, sequence: A
 
 export function resetChannelInterval(channel: ChannelTransitionDraft, objectOf: ObjectOf) {
   const intervals = channel.intervals.slice();
-  intervals[channel.index] = planInterval(channel.entries, channel.index, objectOf);
+  intervals[channel.index] = defaultChannelInterval(channel, objectOf);
   return selectChannelInterval({ ...channel, intervals }, channel.index, channel.objectId);
 }
 
@@ -130,11 +189,12 @@ export function channelTransitionsChanged({ intervals, saved }: ChannelTransitio
 }
 
 export function validateChannelIntervals(
-  channel: ChannelTransitionDraft, objectOf: ObjectOf, validation: SequenceValidationContext,
+  channel: PlanSource & Pick<ChannelTransitionDraft, "intervals">, objectOf: ObjectOf,
+  validation: SequenceValidationContext,
 ) {
   const configs: ChannelTransitionConfig[] = [];
   for (const [index, { config }] of channel.intervals.entries()) {
-    const plan = planInterval(channel.entries, index, objectOf, config, validation);
+    const plan = planInterval(channel, index, objectOf, config, validation);
     if (plan.issues.length) return { error: plan.issues[0], index };
     if (config && plan.durationMs > 0) configs.push(config);
   }

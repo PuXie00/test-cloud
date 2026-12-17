@@ -12,7 +12,6 @@ type TransitionFrame = {
 };
 
 type TransitionDraft = TransitionFrame & {
-  pair?: { firstName: string; secondName: string };
   channelSetup?: ProjectSetup;
   returnCursorMs: number;
   past: TransitionFrame[];

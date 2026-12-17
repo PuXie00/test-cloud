@@ -25,6 +25,7 @@ import { useAxisMotionLocks } from "../hooks/axis-motion";
 import { useConsoleMode } from "../hooks/use-console-mode";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useActionBuilder } from "./action-builder/use-action-builder";
+import { transitionEditPermission } from "./action-builder/channel-transition-draft";
 import { usePlcRuntime } from "../hooks/plc-runtime-provider";
 import { useProgram } from "../hooks/use-program";
 import { useConfirmProjectLeave } from "../hooks/project-leave-guard-provider";
@@ -127,7 +128,7 @@ export const TopBar = ({
   const isActionEditor = activeNav === "sequences" && !isShow;
   // 撤销 / 重做跟着页面的编辑权限：动作页看动作编辑，其他页面的记录只有工程配置和规则
   const undoPermitted = isActionEditor
-    ? can(channelTransitionDraft ? "program.edit" : "action.edit")
+    ? can(transitionEditPermission(channelTransitionDraft))
     : canAny("build.edit", "build.rules") && motionLocks.setup === null;
   const undoEnabled = undoPermitted && (isActionEditor ? canUndoEdit : !isShow && canUndo);
   const redoEnabled = undoPermitted && (isActionEditor ? canRedoEdit : !isShow && canRedo);

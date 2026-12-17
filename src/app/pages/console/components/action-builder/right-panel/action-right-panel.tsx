@@ -10,7 +10,7 @@ import type {
   TimelineBlock,
 } from "@/app/project/action-sequence/types";
 import type { EditorDockMode } from "../action-builder-context-types";
-import type { ChannelTransitionDraft } from "../channel-transition-draft";
+import { transitionEditPermission, type ChannelTransitionDraft } from "../channel-transition-draft";
 import { selectionBlockIds, type SequenceSelection } from "../sequence-selection";
 import { ProgramPanel } from "../../program-panel/program-panel";
 import { ActionManualControlTab } from "./action-manual-control-tab";
@@ -79,7 +79,7 @@ export const ActionRightPanel = ({
 }: ActionRightPanelProps) => {
   const { can, canAny } = usePermissions();
   // 没有「编辑动作序列」属性只读；手动控制要手动运动 / 设备状态 / 耦合之一
-  const readOnly = !can(channel ? "program.edit" : "action.edit");
+  const readOnly = !can(transitionEditPermission(channel));
   const canManual = canAny("control.manual", "control.device", "control.couple");
   const tabs = canManual ? RIGHT_TABS : RIGHT_TABS.filter((tab) => tab.id !== "manual");
   const shownTab: ActionRightTab = propertiesOnly || (activeTab === "manual" && !canManual) ? "selection" : activeTab;

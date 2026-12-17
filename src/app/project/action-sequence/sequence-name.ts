@@ -46,6 +46,25 @@ export const TRANSITION_BASE_NAME = "过渡";
 export const nextTransitionName = (existingNames: readonly string[]): string =>
   nextNumberedName(TRANSITION_BASE_NAME, existingNames);
 
+/**
+ * 双选两条序列生成的过渡：「A→B」，重名时「A→B (2)」…，在序列库和节目里一眼看出从哪到哪。
+ * 名字上限只有 15 个字符，箭头两边不加空格；放不下时退回「过渡 N」。
+ */
+export const pairTransitionName = (
+  firstName: string,
+  secondName: string,
+  existingNames: readonly string[],
+): string => {
+  const base = `${normalizeSequenceName(firstName)}→${normalizeSequenceName(secondName)}`;
+  const taken = new Set(existingNames.map(normalizeSequenceName));
+  for (let index = 1; index < 1000; index += 1) {
+    const candidate = index === 1 ? base : `${base} (${index})`;
+    if (codePointLength(candidate) > SEQUENCE_NAME_MAX_LENGTH) break;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return nextTransitionName(existingNames);
+};
+
 /** 在已有名称之外取下一个「新动作」「新动作 (2)」…，结果不超过上限 */
 export const nextNewSequenceName = (existingNames: readonly string[]): string => {
   const taken = new Set(existingNames.map(normalizeSequenceName));

@@ -35,6 +35,11 @@ type PlanOptions = {
   objectOf: (objectId: number) => ControlledObject | undefined;
   validation?: SequenceValidationContext;
   config?: ChannelTransitionConfig;
+  /**
+   * 结果写成动作序列时（双选两条序列生成过渡）转台按原角度走：序列里的角度不取模，
+   * 只有运行时从实位接入（按 C）才换成最近的像走短弧。
+   */
+  literalRotation?: boolean;
 };
 
 type Ramp = SegmentRampAxis & { axis: VirtualAxisId; object: TransitionObject };
@@ -135,7 +140,7 @@ export const planChannelPoses = (input: PlanOptions & {
         if (!onlyTo.includes(objectId)) onlyTo.push(objectId);
         continue;
       }
-      if (axis === "v1" && model.controlType === "continuousRotation") {
+      if (axis === "v1" && model.controlType === "continuousRotation" && !input.literalRotation) {
         const period = model.rotationPeriod;
         if (!period) {
           issues.push(`模型 ${objectId} 的旋转周期无效`);

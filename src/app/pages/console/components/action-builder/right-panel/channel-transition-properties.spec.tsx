@@ -4,7 +4,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
-import { createChannelTransitionDraft, type ChannelTransitionDraft } from "../channel-transition-draft";
+import {
+  createChannelTransitionDraft, createPairTransitionDraft, type ChannelTransitionDraft,
+} from "../channel-transition-draft";
 import { retimeSegmentCurves } from "../sequence-ops";
 import type { ControlledObject } from "../timeline/timeline-data";
 import { ChannelTransitionProperties } from "./channel-transition-properties";
@@ -133,5 +135,29 @@ describe("通道过渡属性", () => {
     const overview = screen.getByRole("region", { name: "模型总览" });
     expect(within(overview).queryAllByRole("button")).toHaveLength(0);
     expect(within(overview).getByText("主吊杆").className).toContain("text-foreground");
+  });
+
+  it("双选两条序列：标题不带序号，「默认」按双选的规划，转台按原角度走", () => {
+    const turntable = (id: number): ControlledObject => ({
+      ...objectOf(id), controlType: "continuousRotation", rotationPeriod: 360, rangeByAxis: { v1: { min: 0, max: 360 } },
+    });
+    const pair = createPairTransitionDraft(action(1, { 9: { v1: 350 } }), action(2, { 9: { v1: 10 } }), turntable);
+    builderState.current = {
+      handleRetimeSegmentCurves: vi.fn(() => true), handleResetChannelTransition: vi.fn(),
+      handleSelectChannelTransition: vi.fn(), handleObjectsFollow: vi.fn(), getTimelineObject: turntable,
+      channelTransitionDraft: pair, sequenceIssues: [], getLivePose: () => undefined,
+      handleSetPassSpeedMode: vi.fn(), handlePhaseInputModeChange: vi.fn(),
+    };
+    const shown = pair.intervals[0]!.sequence;
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <ChannelTransitionProperties sequence={shown} resolved={resolveActionSequence(shown)} objectId={pair.objectId}
+          onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.getByText("过渡")).toBeTruthy();
+    expect(screen.queryByText(/^过渡 \d+\/\d+$/)).toBeNull();
+    const { durationMs } = pair.intervals[0]!;
+    expect(screen.getByRole("button", { name: `默认 ${(durationMs / 1000).toFixed(1)} s`, pressed: true })).toBeTruthy();
   });
 });

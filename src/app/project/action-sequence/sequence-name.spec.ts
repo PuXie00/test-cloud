@@ -4,6 +4,7 @@ import {
   SEQUENCE_NAME_MAX_LENGTH,
   nextNewSequenceName,
   nextShapeName,
+  pairTransitionName,
   sequenceNameError,
 } from "./sequence-name";
 
@@ -52,5 +53,13 @@ describe("nextShapeName", () => {
   it("numbers 造型 from 1 and fills gaps", () => {
     expect(nextShapeName([])).toBe("造型 1");
     expect(nextShapeName(["造型 1", "造型 3"])).toBe("造型 2");
+  });
+});
+
+describe("pairTransitionName", () => {
+  it("双选生成的过渡叫「A→B」，重名加编号，放不下时退回「过渡 N」", () => {
+    expect(pairTransitionName("开场造型", "群舞造型", [])).toBe("开场造型→群舞造型");
+    expect(pairTransitionName(" 开场 ", "谢幕", ["开场→谢幕"])).toBe("开场→谢幕 (2)");
+    expect(pairTransitionName("第一幕开场大造型", "第二幕群舞造型", ["过渡 1"])).toBe("过渡 2");
   });
 });

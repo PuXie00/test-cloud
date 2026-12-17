@@ -14,6 +14,7 @@ import {
 import { sequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
 import { invalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { useActionBuilder } from "../use-action-builder";
+import { transitionEditPermission } from "../channel-transition-draft";
 import { channelTransitionTimeline, transitionMarkerId } from "../channel-transition-timeline";
 import { TransitionFooter } from "./transition-footer";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
@@ -160,7 +161,7 @@ const SequenceEditor = () => {
   // 没有「编辑动作序列」：时间轴只读，能播放、跳转、看曲线，不能拖、删、加标记、粘贴
   const { can } = usePermissions();
   const canEdit = !channel && can("action.edit");
-  const canEditInterval = channel ? can("program.edit") : canEdit;
+  const canEditInterval = channel ? can(transitionEditPermission(channel)) : canEdit;
   // 轨道展示整个通道。右侧属性和预览仍使用选中区间的局部时间与临时端点。
   const entries = channel?.entries;
   const intervals = channel?.intervals;
@@ -328,7 +329,10 @@ const SequenceEditor = () => {
   }, [interval, liveMode, pause, cursorMs, totalMs, handlePlaybackCursorChange]);
   const channelStart = channel && timeline ? timeline.starts[channel.index]! : 0;
   const channelIndex = channel?.index;
-  const channelKey = channel && `${channel.programId}/${channel.chapterId}/${channel.channelIndex}`;
+  // 双选没有节目通道，按两条来源区分：直接换成另一对时同样缩放到过渡
+  const channelKey = channel && (channel.pair
+    ? `pair/${channel.entries.map(({ source }) => source.id).join("/")}`
+    : `${channel.programId}/${channel.chapterId}/${channel.channelIndex}`);
   const [focusRange, setFocusRange] = useState<{ id: number; startMs: number; endMs: number }>();
   const focusTarget = useRef({ channelStart, durationMs: totalMs });
   focusTarget.current = { channelStart, durationMs: totalMs };
@@ -667,7 +671,7 @@ const SequenceEditor = () => {
     >
       {!channel && <SequenceVideoExport key={sequence.id} ref={exportVideo} name={sequence.name} captureState={videoCapture} />}
       <TimelineToolbar
-        channelTitle={channel ? `${channel.chapterName} · F${channel.channelIndex + 1}` : undefined}
+        channelTitle={channel ? channel.pair ? "过渡动作" : `${channel.chapterName} · F${channel.channelIndex + 1}` : undefined}
         onOpenMotionReport={channel ? undefined : () => setReportScope({
           sequence, ids: multiSelectedIds.length ? [...multiSelectedIds] : selectedId == null ? [] : [selectedId],
         })}
@@ -700,8 +704,9 @@ const SequenceEditor = () => {
             : setDeleteOpen(true)
         }
         onZoomFit={handleZoomFit}
-        onPrevKeyframe={() => jumpBy(-1)}
-        onNextKeyframe={() => jumpBy(1)}
+        // 双选只有一段，没有上一个、下一个过渡
+        onPrevKeyframe={channel?.pair ? undefined : () => jumpBy(-1)}
+        onNextKeyframe={channel?.pair ? undefined : () => jumpBy(1)}
         canPrevKeyframe={channel ? channel.index > 0 : prevKeyframe !== null}
         canNextKeyframe={channel ? channel.index + 1 < channel.intervals.length : nextKeyframe !== null}
         snapEnabled={snapEnabled}

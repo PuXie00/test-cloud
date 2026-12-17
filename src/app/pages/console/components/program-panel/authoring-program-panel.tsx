@@ -385,7 +385,8 @@ export const AuthoringProgramPanel = ({ className, title = "节目管理" }: Aut
                     key={chapter.id}
                     programId={program.id}
                     chapter={chapter}
-                    transitionDraft={channelTransitionDraft?.programId === program.id &&
+                    transitionDraft={channelTransitionDraft && !channelTransitionDraft.pair &&
+                      channelTransitionDraft.programId === program.id &&
                       channelTransitionDraft.chapterId === chapter.id ? channelTransitionDraft : null}
                     objectName={objectName}
                     onRename={(name) => handleChapterRename(program.id, chapter.id, name)}

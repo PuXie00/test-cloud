@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
+import { createEmptySequence } from "./action-builder-ops";
 import {
-  channelDurationWrites, createChannelTransitionDraft, editChannelInterval, resetChannelInterval,
+  channelDurationWrites, composePairTransition, createChannelTransitionDraft, createPairTransitionDraft,
+  editChannelInterval, resetChannelInterval, transitionEditPermission,
 } from "./channel-transition-draft";
 import { segmentDurationWrites } from "./right-panel/segment-retime";
 import { retimeSegmentCurves } from "./sequence-ops";
@@ -48,5 +50,63 @@ describe("通道临时区间", () => {
     expect(edited.intervals[1]!.objects.map((item) => item.objectId)).toEqual([1]);
     expect(edited.intervals[1]!.onlyTo).toEqual([4]);
     expect(resetChannelInterval(edited, objectOf).intervals).toEqual(draft.intervals);
+  });
+});
+
+describe("双选两条序列", () => {
+  const channelOf = (first: ActionSequenceConfig, second: ActionSequenceConfig, objects: typeof objectOf) =>
+    createChannelTransitionDraft(
+      { programId: "p", chapterId: "c", channelIndex: 0 },
+      {
+        entries: [first, second].map((source, index) => ({ source, reverse: false, entryId: `e${index}` })),
+        chapter: { type: "chapter", id: "c", name: "序章" }, saved: [],
+      },
+      objects,
+    );
+
+  it("当作只有一段的通道过渡：默认与通道一致，生成的序列与预览同一时长和曲线", () => {
+    const first = action(1, { 1: { v1: 0 }, 2: { v1: 0 } });
+    const second = action(2, { 1: { v1: 40 }, 2: { v1: 10 } });
+    const draft = createPairTransitionDraft(first, second, objectOf);
+    const channel = channelOf(first, second, objectOf);
+    expect(draft).toMatchObject({ pair: { firstName: "1", secondName: "2" }, index: 0, objectId: 1 });
+    expect(draft.intervals).toHaveLength(1);
+    expect(draft.intervals[0]!.durationMs).toBe(channel.intervals[0]!.durationMs);
+    expect(transitionEditPermission(draft)).toBe("action.edit");
+    expect(transitionEditPermission(channel)).toBe("program.edit");
+    expect(transitionEditPermission(null)).toBe("action.edit");
+
+    const local = draft.intervals[0]!.sequence;
+    const segment = resolveActionSequence(local).segments.find((row) => row.objectId === 1)!;
+    const writes = channelDurationWrites(local, segmentDurationWrites(segment, objectOf(1), 8000), objectOf);
+    const retimed = retimeSegmentCurves(local, writes);
+    if (!retimed.ok) throw new Error(retimed.reason);
+    const edited = editChannelInterval(draft, retimed.sequence);
+    const composed = composePairTransition(edited, createEmptySequence(9), objectOf);
+    if (!composed.ok) throw new Error(composed.reason);
+    expect(composed.sequence).toMatchObject({ id: 9 });
+    expect(composed.sequence.blocks).toMatchObject([
+      { kind: "sequence-ref", sequenceId: 1, atMs: 0 },
+      { kind: "sequence-ref", sequenceId: 2, atMs: 8000 },
+    ]);
+    const segments = resolveActionSequence(composed.sequence).segments;
+    for (const object of edited.intervals[0]!.objects) {
+      expect(segments.find((row) => row.objectId === object.objectId)).toMatchObject({
+        startMs: 0, endMs: 8000, settings: { profiles: { v1: object.profiles.v1 } },
+      });
+    }
+  });
+
+  it("生成为序列时转台按原角度规划，通道里运行时才走短弧", () => {
+    const turntable = (id: number): ControlledObject => ({
+      ...objectOf(id), controlType: "continuousRotation", rotationPeriod: 360, rangeByAxis: { v1: { min: 0, max: 360 } },
+    });
+    const first = action(1, { 5: { v1: 350 } });
+    const second = action(2, { 5: { v1: 10 } });
+    const pair = createPairTransitionDraft(first, second, turntable).intervals[0]!;
+    const channel = channelOf(first, second, turntable).intervals[0]!;
+    expect(pair.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 10 } });
+    expect(channel.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 370 } });
+    expect(pair.durationMs).toBeGreaterThan(channel.durationMs);
   });
 });

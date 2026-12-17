@@ -1624,6 +1624,11 @@ export const insertSequenceRef = (
     source: ActionSequenceConfig;
     atMs: number;
     objectOf: (objectId: number) => ControlledObject | undefined;
+    /** 按给定的时长和各轴曲线过渡（双选生成时沿用预览里规划好的），不再按最快另算 */
+    transition?: {
+      durationMs: number;
+      profilesByObject: ReadonlyMap<number, Partial<Record<VirtualAxisId, MotionProfile>>>;
+    };
   },
   options?: SequenceEditOptions,
 ): SequenceRefInsertResult => {
@@ -1663,8 +1668,15 @@ export const insertSequenceRef = (
     }
     from.set(objectId, controlled);
   }
-  const plan = planShapeTransition({ from, to: contentStart, objectOf: request.objectOf, timing: "sync" });
-  const moving = plan.objects.filter((object) => object.durationMs > 0);
+  const given = request.transition;
+  const plan = given ? null : planShapeTransition({ from, to: contentStart, objectOf: request.objectOf, timing: "sync" });
+  const moving = given
+    ? [...given.profilesByObject].flatMap(([objectId, profiles]) =>
+      from.has(objectId) && contentStart.has(objectId) &&
+        Object.values(profiles).some((profile) => profile && profile.kind !== "idle")
+        ? [{ objectId, profiles }]
+        : [])
+    : plan!.objects.filter((object) => object.durationMs > 0);
   // 接在完整引用后面时，由引用在展开时补齐各模型的等待，保持整条引用可移动。
   const previousRefs = new Set(sequence.blocks
     .filter((block) => block.kind === "sequence-ref" && blockEndMs(block) === atMs)
@@ -1673,8 +1685,9 @@ export const insertSequenceRef = (
     resolved.posesByObject.get(objectId)?.some((point) =>
       point.atMs === atMs || (point.sourceBlockId !== null && previousRefs.has(point.sourceBlockId))) ?? false;
   // 不用动、但 atMs 那一刻已有关键点的物体：引用往后挪一档，免得同一时刻两个关键点
-  const transitionMs =
-    moving.length > 0 ? plan.totalMs : ref.orderedObjectIds.some(pointAt) ? TIME_STEP_MS : 0;
+  const transitionMs = moving.length > 0
+    ? given?.durationMs ?? plan!.totalMs
+    : ref.orderedObjectIds.some(pointAt) ? TIME_STEP_MS : 0;
   const shiftMs = transitionMs + ref.durationMs;
 
   const next = cloneSequence(sequence);
