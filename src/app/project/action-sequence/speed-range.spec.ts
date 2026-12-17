@@ -146,7 +146,7 @@ describe("continuous rotation (type 4)", () => {
     [
       "33 motors",
       (model: AlgorithmModel) => (model.motor_num = 33),
-      "无极旋转motor_num须为1到32的整数，全部绑定轴须使用相同workingStroke",
+      "无极旋转motor_num须为1到32的整数",
     ],
     [
       "a moving tilt axis",

@@ -78,11 +78,11 @@ export const FIXED_DRIVE_PARAM_UI: Record<FixedMotorDriveParamId, FixedDrivePara
     byAxisType: {
       [AXIS_TYPE.linear]: {
         unit: "mm",
-        help: "零点到极限的有效行程。按图纸、铭牌或点动标定结果填写（数值按当前显示单位）。",
+        help: "电机转一圈，走的距离。",
       },
       [AXIS_TYPE.continuous]: {
         unit: "°",
-        help: "角度行程或软限位范围。按单圈当量或机械允许转角填写（°）。",
+        help: "电机转一圈，走的距离。",
       },
     },
   },

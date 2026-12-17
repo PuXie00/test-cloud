@@ -579,7 +579,7 @@ const normalizeInputs = (parameters: NearestParameters): EntryInputs => {
         : hpyOf(original.max_position_HPY, "max_position_HPY");
     let rotationPeriod: number | null = null;
     if (kind === 4) {
-      // 周期必须是 PLC 真实 workingStroke，不能硬写 360 或用软行程宽度代替
+      // workingStroke 是转台一圈：控台按角度固定传 360，与电机工作行程无关；不能用软行程宽度代替
       const period = finiteNumber(original.workingStroke, "workingStroke");
       minPosition = hpyOf(original.min_position_HPY, "min_position_HPY");
       maxPosition = hpyOf(original.max_position_HPY, "max_position_HPY");

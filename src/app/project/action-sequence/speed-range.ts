@@ -416,7 +416,7 @@ const validateRotationCurve = (model: AlgorithmModel, unitMs: number): void => {
   if (!isFiniteNumber(period) || period <= 0) throw new Error("无极旋转workingStroke须为真实有限正周期");
   const count = model.motor_num ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > 32) {
-    throw new Error("无极旋转motor_num须为1到32的整数，全部绑定轴须使用相同workingStroke");
+    throw new Error("无极旋转motor_num须为1到32的整数");
   }
   const [lower, upper] = (["min_position_HPY", "max_position_HPY"] as const).map((name) => {
     const values: unknown = model[name];

@@ -573,7 +573,7 @@ export class AxisTrack {
 // 四之二、无极旋转（模型 4）：H 按 workingStroke 取模下发，PLC 走最短路
 // ---------------------------------------------------------------------------
 
-/** _rotation_period_of：只有模型 4 有周期；平铺字段与 geometry 不能冲突，不能硬写 360 */
+/** _rotation_period_of：只有模型 4 有周期（转台一圈，控台按角度固定传 360，与电机工作行程无关）；平铺字段与 geometry 不能冲突 */
 const rotationPeriodOf = (model: Json): number | null => {
   if (model.model_type !== 4) return null;
   const geometry = "geometry" in model ? model.geometry : {};
@@ -582,7 +582,7 @@ const rotationPeriodOf = (model: Json): number | null => {
     throw new InvalidInput("workingStroke平铺字段与geometry配置冲突");
   }
   const period = numberOf("workingStroke" in model ? model.workingStroke : geometry.workingStroke, "模型4 workingStroke");
-  if (period <= 0) throw new InvalidInput("模型4 workingStroke须为真实PLC配置的正周期");
+  if (period <= 0) throw new InvalidInput("模型4 workingStroke须为正的周期（转台一圈）");
   return period;
 };
 
