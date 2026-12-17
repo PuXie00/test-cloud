@@ -2,7 +2,7 @@ import type { MotionBoundary } from "@/app/project/action-sequence/motion-profil
 import { minimumMotionProfile } from "@/app/project/action-sequence/nearest-start-motion";
 import type { MotionProfile } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { TIME_STEP_MS } from "../timeline/timeline-data";
+import { TIME_STEP_MS, snapTimeMs } from "../timeline/timeline-data";
 import { profileFromRates, trapezoidRatesOf } from "./phase-rates";
 
 /** 起步（段首变速）或收尾（段尾变速） */
@@ -131,21 +131,23 @@ export const rampPresetOf = (input: SegmentRampAxis): RampPreset | null => {
   return first !== null && found.every((preset) => preset === first) ? first : null;
 };
 
-/** 参考时长：默认速度 = 搭建里的速度配「标准」档；最快 = 上限 95% 的速度配「快」档 */
+/** 参考时长：默认速度 = 搭建里的速度配「标准」档；最快 = 速度和加减速度都取上限的 95% */
 export type ReferenceKind = "default" | "fastest";
 
-export const referenceRates = (
-  limits: AxisRateLimits,
-  kind: ReferenceKind,
-): { speed: number; acceleration: number } | null => {
-  const acceleration = presetRate(limits, kind === "default" ? "standard" : "quick");
+type ReferenceRates = { speed: number; acceleration: number };
+
+export const referenceRates = (limits: AxisRateLimits, kind: ReferenceKind): ReferenceRates | null => {
   const maxSpeed = positive(limits.maxSpeed);
-  if (acceleration === null) return null;
   if (kind === "fastest") {
-    return maxSpeed === undefined ? null : { speed: maxSpeed * LIMIT_MARGIN, acceleration };
+    // 只看上限，不看搭建里的默认加速度：「最快」是这台按上限能做到的最短时长
+    const maxAccel = positive(limits.maxAccel);
+    return maxSpeed === undefined || maxAccel === undefined
+      ? null
+      : { speed: maxSpeed * LIMIT_MARGIN, acceleration: maxAccel * LIMIT_MARGIN };
   }
+  const acceleration = presetRate(limits, "standard");
   const speed = positive(limits.defaultSpeed);
-  if (speed === undefined) return null;
+  if (acceleration === null || speed === undefined) return null;
   return { speed: maxSpeed === undefined ? speed : Math.min(speed, maxSpeed), acceleration };
 };
 
@@ -161,7 +163,28 @@ const axisReferenceMs = (axis: SegmentRampAxis, kind: ReferenceKind): number | n
   }
 };
 
-/** 按参考档把这一轴改成 durationMs：起步、收尾都换成这一档的加减速度；放不下时为 null */
+/** 和这一档比时留的浮点余量（序列校验比加减速度上限也留这么多） */
+const RATE_SLACK = 1 + 1e-9;
+
+/** 放得下，变速时间取整到 0.1 s 后匀速、加减速度也不超这一档 */
+const withinRates = (
+  axis: SegmentRampAxis,
+  rates: ReferenceRates,
+  profile: MotionProfile | null,
+  durationMs: number,
+): profile is MotionProfile => {
+  if (!fits(profile, durationMs)) return false;
+  const actual = trapezoidRatesOf(profile, axis.distance, durationMs, axis.boundary);
+  if (!actual || Math.max(actual.acceleration, actual.deceleration) > rates.acceleration * RATE_SLACK) return false;
+  // 校验比速度上限不留余量：默认速度设到上限时，贴着上限的匀速不能因为浮点误差超过它
+  const maxSpeed = positive(axis.limits.maxSpeed);
+  return actual.cruiseSpeed <= rates.speed * RATE_SLACK && !(maxSpeed !== undefined && actual.cruiseSpeed > maxSpeed);
+};
+
+/**
+ * 按参考档把这一轴改成 durationMs：起步、收尾都换成这一档的加减速度。
+ * 放不下，或变速时间取整到 0.1 s 后匀速、加减速度超出这一档时为 null（留给更长的时长）。
+ */
 const referenceProfile = (
   axis: SegmentRampAxis,
   kind: ReferenceKind,
@@ -169,6 +192,7 @@ const referenceProfile = (
 ): MotionProfile | null => {
   const rates = referenceRates(axis.limits, kind);
   if (!rates) return null;
+  // 变速时间往上取整匀速会变快，往下取整加减速度会变大，取整后要再核对
   const profile = profileFromRates({
     distance: axis.distance,
     durationMs,
@@ -176,18 +200,63 @@ const referenceProfile = (
     acceleration: rates.acceleration,
     deceleration: rates.acceleration,
   });
-  return fits(profile, durationMs) ? profile : null;
+  return withinRates(axis, rates, profile, durationMs) ? profile : null;
+};
+
+/** 等比放慢到 durationMs：变速时间同比例拉长，取整到 0.1 s 后要放得下 */
+export const stretchProfile = (profile: MotionProfile, factor: number, durationMs: number): MotionProfile => {
+  if (profile.kind !== "trapezoid" || factor === 1) return profile;
+  let accelMs = Math.max(TIME_STEP_MS, snapTimeMs(profile.params.accelMs * factor));
+  let decelMs = Math.max(TIME_STEP_MS, snapTimeMs(profile.params.decelMs * factor));
+  while (accelMs + decelMs > durationMs && Math.max(accelMs, decelMs) > TIME_STEP_MS) {
+    if (accelMs >= decelMs) accelMs -= TIME_STEP_MS;
+    else decelMs -= TIME_STEP_MS;
+  }
+  return { kind: "trapezoid", params: { accelMs, decelMs } };
 };
 
 /** 按参考档改整段：新时长和各个要动的轴的曲线 */
 export type ReferencePlan = { durationMs: number; profiles: Map<VirtualAxisId, MotionProfile> };
 
-/** 取整到 0.1 s 后两段变速可能占满整段：最多再往后加这么多档找放得下的时长 */
+/** 取整到 0.1 s 后两段变速可能占满整段，或匀速、加减速度略超这一档：最多再往后加这么多档 */
 const REFERENCE_EXTRA_STEPS = 5;
 
+/** 一个轴自己按参考档要多久、走什么曲线；几档内都排不出时没有曲线，只记精确的最短时长 */
+type AxisReference = { durationMs: number; profile: MotionProfile | null };
+
+const ownReference = (axis: SegmentRampAxis, kind: ReferenceKind, minimumMs: number): AxisReference => {
+  for (let extra = 0; extra <= REFERENCE_EXTRA_STEPS; extra += 1) {
+    const durationMs = minimumMs + extra * TIME_STEP_MS;
+    const profile = referenceProfile(axis, kind, durationMs);
+    if (profile) return { durationMs, profile };
+  }
+  return { durationMs: minimumMs, profile: null };
+};
+
 /**
- * 几个轴共用一个时长按参考档走（可以来自不同物体）：时长取其中最长的，
- * 各轴的起步、收尾换成这一档的加减速度。没有要动的轴、有轴没配速度或加速度、或加几档仍放不下时为 null。
+ * 共用时长下这一轴的曲线：正好是自己的参考时长就用自己的曲线。「最快」里先到的轴把自己的最快曲线
+ * 等比放慢（和造型过渡「同时到达」一样，不必按上限急起急停），放慢后取整超了这一档才按这一档的加减速度排；
+ * 「默认」各轴起步、收尾都按标准档。
+ */
+const sharedAxisProfile = (
+  axis: SegmentRampAxis,
+  kind: ReferenceKind,
+  own: AxisReference,
+  durationMs: number,
+): MotionProfile | null => {
+  if (own.profile && durationMs === own.durationMs) return own.profile;
+  const rates = referenceRates(axis.limits, kind);
+  if (kind === "fastest" && own.profile && rates) {
+    const stretched = stretchProfile(own.profile, durationMs / own.durationMs, durationMs);
+    if (withinRates(axis, rates, stretched, durationMs)) return stretched;
+  }
+  return referenceProfile(axis, kind, durationMs);
+};
+
+/**
+ * 几个轴共用一个时长按参考档走（可以来自不同物体）：时长取各轴自己参考时长里最长的。
+ * 「默认」各轴起步、收尾都换成标准档；「最快」决定时长的轴按上限 95% 走，其它轴等比放慢。
+ * 没有要动的轴、有轴没配速度或加速度、或加几档仍放不下时为 null。
  */
 export const sharedReferencePlan = <T extends SegmentRampAxis>(
   axes: readonly T[],
@@ -195,17 +264,20 @@ export const sharedReferencePlan = <T extends SegmentRampAxis>(
 ): { durationMs: number; profiles: Map<T, MotionProfile> } | null => {
   const moving = axes.filter((axis) => axis.distance > 0);
   if (moving.length === 0) return null;
+  const own = new Map<T, AxisReference>();
   let base = 0;
   for (const axis of moving) {
-    const ms = axisReferenceMs(axis, kind);
-    if (ms === null) return null;
-    base = Math.max(base, ms);
+    const minimumMs = axisReferenceMs(axis, kind);
+    if (minimumMs === null) return null;
+    const reference = ownReference(axis, kind, minimumMs);
+    own.set(axis, reference);
+    base = Math.max(base, reference.durationMs);
   }
   for (let extra = 0; extra <= REFERENCE_EXTRA_STEPS; extra += 1) {
     const durationMs = base + extra * TIME_STEP_MS;
     const profiles = new Map<T, MotionProfile>();
     for (const axis of moving) {
-      const profile = referenceProfile(axis, kind, durationMs);
+      const profile = sharedAxisProfile(axis, kind, own.get(axis)!, durationMs);
       if (!profile) break;
       profiles.set(axis, profile);
     }

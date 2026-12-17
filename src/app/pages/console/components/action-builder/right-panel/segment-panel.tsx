@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
@@ -107,7 +108,7 @@ const MetricTile = ({ label, value, warning = false }: { label: string; value: s
 );
 
 /**
- * 一个运动区间：时长和参考时长、各轴「起点 » 终点」、速度曲线，下面直接是看的那根轴的阶段和运动结果。
+ * 一个运动区间：时长和参考时长、各轴「起点 → 终点」、速度曲线，下面直接是看的那根轴的阶段和运动结果。
  */
 export const SegmentPanel = ({
   sequence,
@@ -289,7 +290,7 @@ export const SegmentPanel = ({
   const passNote = isPassThroughMotion(segment, currentMotion)
     ? `${axisName(currentAxis)} 在区间端点经过，曲线是 ${formatTime(currentMotion.startMs)}–${formatDurationSeconds(currentMotion.endMs)} 整段的，改动作用于整段`
     : null;
-  // 「最快」按两头都停来算（加减速是「快」档），只在两头都停的段上提示比它短；超没超上限看校验
+  // 「最快」按两头都停、速度和加减速度取上限 95% 来算，只在两头都停的段上提示比它短；超没超上限看校验
   const fastest = plans.find((item) => item.kind === "fastest")?.plan.durationMs;
   const stopsAtBothEnds = rampAxes.every(
     (axis) => !(axis.boundary?.startSpeed ?? 0) && !(axis.boundary?.endSpeed ?? 0),
@@ -440,7 +441,10 @@ export const SegmentPanel = ({
                 {warning ? <span className="ml-0.5 text-warning">●</span> : null}
               </button>
               {renderEndValue(axis, "start")}
-              <span className="px-0.5 text-center text-body-sm text-muted-foreground">{still ? "不动" : "»"}</span>
+              {/* 起点 → 终点，和上面「0.0 → 8.0 s」读法一致 */}
+              <span className="flex justify-center px-0.5 text-body-sm text-muted-foreground">
+                {still ? "不动" : <ArrowRight className="size-3.5" aria-hidden />}
+              </span>
               {renderEndValue(axis, "end")}
             </div>
           );

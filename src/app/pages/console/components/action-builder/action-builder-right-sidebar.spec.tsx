@@ -153,25 +153,31 @@ describe("action builder right sidebar", () => {
   it("shows the preview properties and restores the previous panel when preview ends", () => {
     const handleCreatePose = vi.fn();
     const setActiveRightTab = vi.fn();
+    const clearPosePreview = vi.fn();
     mockBuilder({
       activeRightTab: "program",
       setActiveRightTab,
       handleCreatePose,
+      clearPosePreview,
       posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) },
     });
     const view = render(<ActionBuilderRightSidebar />);
 
     expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
-    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.getByText("2.3 s")).toBeTruthy();
     expect(preview.getByLabelText("虚轴1").textContent).toContain("125");
+    expect(preview.queryByText("多选")).toBeNull();
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenCalledWith([8]);
     expect(setActiveRightTab).not.toHaveBeenCalled();
+    // 和其它属性一样有返回：放弃这次调整
+    fireEvent.click(preview.getByRole("button", { name: "返回" }));
+    expect(clearPosePreview).toHaveBeenCalledOnce();
 
     mockBuilder({ activeRightTab: "program" });
     view.rerender(<ActionBuilderRightSidebar />);
-    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("tab", { name: "节目管理", selected: true })).toBeTruthy();
     expect(screen.getByText("节目编排内容")).toBeTruthy();
   });
@@ -190,9 +196,11 @@ describe("action builder right sidebar", () => {
       posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }], [9, { v1: 101 }]]) },
     });
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
-    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.getByLabelText("虚轴1").textContent).toContain("--");
-    expect(preview.getByText("模型 8、模型 9")).toBeTruthy();
+    // 一起调的模型不列名字（3D 视图和时间轴上看得到），只标多选和个数
+    expect(preview.getByText("多选").textContent).toBe("多选2");
+    expect(preview.queryByText(/模型 8/)).toBeNull();
 
     mockBuilder({
       getTimelineObject,
@@ -200,7 +208,7 @@ describe("action builder right sidebar", () => {
       posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }]]) },
     });
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
-    const singlePreview = within(screen.getByRole("region", { name: "虚轴试调" }));
+    const singlePreview = within(screen.getByRole("region", { name: "新位姿" }));
     const numeric = singlePreview.getByLabelText("虚轴1").closest("[data-history-interaction='numeric']") as HTMLElement;
     fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101 });
@@ -235,7 +243,7 @@ describe("action builder right sidebar", () => {
     });
     render(<ActionBuilderRightSidebar propertiesOnly />);
 
-    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "位姿" : "多选位姿" })).toBeTruthy();
     const absolute = screen.getByLabelText("虚轴1");
     expect(absolute.textContent).toContain("125");
@@ -281,16 +289,15 @@ describe("action builder right sidebar", () => {
     const pending = new Map([[8, { v1: 125 }], [9, { v1: 240 }]]);
     showPreview(pending, [9]);
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
-    const preview = within(screen.getByRole("region", { name: "虚轴试调" }));
-    expect(preview.getByText("模型 9")).toBeTruthy();
-    expect(preview.queryByText("模型 8")).toBeNull();
+    const preview = within(screen.getByRole("region", { name: "新位姿" }));
+    expect(preview.queryByText("多选")).toBeNull();
     expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
 
     showPreview(pending, [8]);
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
-    expect(screen.queryByRole("region", { name: "虚轴试调" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
     expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
     fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));

@@ -26,7 +26,7 @@ export type TransitionModelRow = {
   maxVelocity?: number;
   acceleration?: number;
   maxAcceleration?: number;
-  /** 按「最快」档这一台最短要多久；没配上限或加速度时为 null */
+  /** 按「最快」（速度和加减速度取上限 95%）这一台最短要多久；没配速度上限或最短加速时间时为 null */
   fastestMs: number | null;
   warning: boolean;
   /** 「最快」时长由它决定：这段过渡不能比它更短 */
@@ -76,7 +76,7 @@ export function transitionModelRows(
 
 /**
  * 「最快」作用于整段过渡：所有模型共用的最短时长（取各台最快里最长的），
- * 每台在动的轴都换成「快」档的曲线。有模型没配上限或加速度时为 null。
+ * 决定时长的那根轴按上限 95% 走，其它轴把各自的最快曲线等比放慢。有模型没配速度上限或最短加速时间时为 null。
  */
 export function transitionFastestPlan(
   resolved: ResolvedActionSequence,

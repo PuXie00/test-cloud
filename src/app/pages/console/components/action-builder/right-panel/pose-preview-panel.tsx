@@ -1,4 +1,3 @@
-import { PanelHeader } from "@/app/components/ics/panel-header";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
@@ -10,6 +9,7 @@ import { formatDurationSeconds, VIRTUAL_AXIS_IDS, type ControlledObject } from "
 import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
 import { AXIS_MODE_TABS, intersectAxisRange, virtualAxisLabel, virtualAxisStep, type AxisEditMode } from "../virtual-axis-edit";
 import { VirtualAxisRow } from "../virtual-axis-row";
+import { PanelBackButton } from "./panel-back-button";
 
 export const AddPreviewPoseButton = ({ onAddPose, disabled }: {
   onAddPose: () => void;
@@ -27,32 +27,52 @@ export const AddPreviewPoseButton = ({ onAddPose, disabled }: {
   </div>
 );
 
+/** 几个模型一起调：只标多选和个数，是哪几台在 3D 视图和时间轴上看得到 */
+const MultiSelectBadge = ({ count }: { count: number }) => (
+  <span
+    title={`${count} 个模型一起调整`}
+    className="ml-1 inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-accent px-2 text-body-sm text-primary"
+  >
+    多选<span className="font-mono text-mono-sm tabular-nums">{count}</span>
+  </span>
+);
+
+/**
+ * 在 3D 视图里拖了还没有位姿的模型：在游标处调好各虚轴，再添加成位姿；
+ * 返回放弃这次调整，属性回到之前的内容。
+ */
 export const PosePreviewPanel = ({
   atMs,
   values,
   getTimelineObject,
   onWrite,
   onAddPose,
+  onBack,
 }: {
   atMs: number;
   values: ReadonlyMap<number, VirtualAxisValues>;
   getTimelineObject: (id: number) => ControlledObject | undefined;
   onWrite: (write: PoseAxisWrite) => void;
   onAddPose: () => void;
+  onBack: () => void;
 }) => {
   const [mode, setMode] = useState<AxisEditMode>("abs");
   const display = useSessionDisplayLengthUnit();
   const targets = [...values].map(([id, axes]) => ({ id, axes, object: getTimelineObject(id) }));
-  const modelNames = targets.map(({ id, object }) => object?.name ?? `物体 ${id}`).join("、");
 
   return (
-    <section aria-label="虚轴试调" className="flex min-h-0 flex-1 flex-col">
-      <PanelHeader
-        title="虚轴试调"
-        extra={<span className="font-mono text-mono-sm tabular-nums text-muted-foreground">{formatDurationSeconds(atMs)}</span>}
-      />
+    <section aria-label="新位姿" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 bg-muted px-3">
+        <div className="flex min-w-0 items-center gap-1">
+          <PanelBackButton title="放弃调整" onClick={onBack} />
+          <h2 className="truncate text-label-caps text-foreground">新位姿</h2>
+          {targets.length > 1 ? <MultiSelectBadge count={targets.length} /> : null}
+        </div>
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+          {formatDurationSeconds(atMs)}
+        </span>
+      </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-background p-3">
-        <p className="break-words text-body-sm text-muted-foreground">{modelNames}</p>
         <TabBar
           tabs={AXIS_MODE_TABS}
           active={mode}

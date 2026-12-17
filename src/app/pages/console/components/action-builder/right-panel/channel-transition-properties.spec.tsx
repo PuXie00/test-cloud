@@ -83,10 +83,14 @@ describe("通道过渡属性", () => {
     expect(screen.getByText("过渡 1/1")).toBeTruthy();
     expect(screen.getByLabelText("过渡时长").textContent).toContain((durationMs / 1000).toFixed(1));
     expect(screen.getByRole("button", { name: `默认 ${(durationMs / 1000).toFixed(1)} s`, pressed: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "最快 4.5 s" }));
+    // 上限 200 mm/s、200 mm/s²：主吊杆 100 mm 按 190 mm/s² 加速到顶就减速，约 1.45 s，取到 1.5 s。
+    // 侧吊杆 20 mm 自己最快 0.7 s（变速各 0.3 s），等比放慢到 1.5 s，不按上限急起急停
+    fireEvent.click(screen.getByRole("button", { name: "最快 1.5 s" }));
     expect(handleRetimeSegmentCurves).toHaveBeenCalledWith([
-      expect.objectContaining({ objectId: 7, axis: "v1", durationMs: 4500 }),
-      expect.objectContaining({ objectId: 8, axis: "v1", durationMs: 4500 }),
+      expect.objectContaining({ objectId: 7, axis: "v1", durationMs: 1500 }),
+      expect.objectContaining({
+        objectId: 8, axis: "v1", durationMs: 1500, profile: { kind: "trapezoid", params: { accelMs: 600, decelMs: 600 } },
+      }),
     ]);
     fireEvent.click(screen.getByRole("button", { name: /^默认/ }));
     expect(handleResetChannelTransition).toHaveBeenCalledOnce();
