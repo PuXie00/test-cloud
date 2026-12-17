@@ -82,7 +82,12 @@
     "target": [
       "deb"
     ],
-   
+    "extraFiles": [
+      {
+        "from": "YXZ",
+        "to": "YXZ"
+      }
+    ],
     "extraResources": [
       {
         "from": "build/linux/yz-install-update",

@@ -261,7 +261,8 @@ export class PanelSupervisor {
     }
   }
 
-  stop(): void {
+  /** 退出时由硬件进程发最后一帧全黑，等它关闭 UDP 后再让主进程退出。 */
+  stop(): Promise<void> | undefined {
     if (this.stopped) return
     this.stopped = true
     clearTimeout(this.upgradeTimer)
@@ -269,17 +270,22 @@ export class PanelSupervisor {
     this.retry = undefined
     const child = this.child
     this.child = null
-    if (child) {
-      try {
-        child.postMessage({ type: 'shutdown' })
-        const fallback = setTimeout(() => child.kill(), 500)
-        fallback.unref()
-        child.on('exit', () => clearTimeout(fallback))
-      } catch {
-        child.kill()
-      }
-    }
     const { consoleId, session } = this.current
     if (this.current.state !== 'disabled') this.update({ consoleId, session, state: 'offline' })
+    if (!child) return
+    return new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(fallback)
+        resolve()
+      }
+      const forceStop = () => {
+        try { child.kill() } catch { /* 子进程可能已退出 */ }
+        finish()
+      }
+      const fallback = setTimeout(forceStop, 500)
+      child.on('exit', finish)
+      try { child.postMessage({ type: 'shutdown' }) }
+      catch { forceStop() }
+    })
   }
 }

@@ -3,8 +3,7 @@ import { app, BrowserWindow, Menu, screen } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
-import os from 'node:os'
-import fs from 'node:fs'
+import { configureGraphics } from './graphics'
 import { getCsocketApiService, registerCppSocketHandlers, shutdownCppSocket } from './cSocket'
 import { registerAuthHandlers } from './auth'
 import { registerAssetHandlers } from './asset'
@@ -38,23 +37,7 @@ process.env.VITE_PUBLIC = VITE_DEV_SERVER_URL
   : RENDERER_DIST
 // process.env.YZ_CPP_WS_URL = process.env.YZ_CPP_WS_URL || 'ws://127.0.0.1:9000'
 
-// Disable GPU Acceleration for Windows 7
-if (os.release().startsWith('6.1')) app.disableHardwareAcceleration()
-
-// Linux: 禁用 GPU 合成防止长时间运行纹理内存泄漏；增大 V8 堆上限。
-// 没有 /dev/dri 时不能关 GL，否则 WebGL 直接不可用。改用 SwiftShader 软件渲染。
-if (process.platform === 'linux') {
-  app.commandLine.appendSwitch('disable-gpu-compositing')
-  app.commandLine.appendSwitch('js-flags', '--max-old-space-size=4096')
-  if (fs.existsSync('/dev/dri')) {
-    app.disableHardwareAcceleration()
-  } else {
-    app.commandLine.appendSwitch('use-gl', 'angle')
-    app.commandLine.appendSwitch('use-angle', 'swiftshader')
-    app.commandLine.appendSwitch('enable-unsafe-swiftshader')
-    app.commandLine.appendSwitch('ignore-gpu-blocklist')
-  }
-}
+configureGraphics(app)
 
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') app.setAppUserModelId(app.getName())
@@ -178,18 +161,11 @@ app.whenReady().then(async () => {
   void reportLastInstallOnStartup()
 })
 
-app.on('before-quit', () => {
-  shutdownPanel()
+// 关窗可能因未保存的修改而取消。等所有窗口确认关闭后再停服务，避免重复清理。
+app.on('will-quit', event => {
+  shutdownPanel(event)
+  if (event.defaultPrevented) return
   shutdownHa()
-  shutdownCppSocket()
-  shutdownKinematics()
-  shutdownAiBridge()
-  shutdownAiAgent()
-  stopRendererServer()
-})
-
-app.on('will-quit', () => {
-  shutdownPanel()
   shutdownCppSocket()
   shutdownKinematics()
   shutdownAiBridge()

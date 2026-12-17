@@ -214,7 +214,22 @@ export function resetPanelRenderer(): void {
   if (service) service.setLights(service.status.session, [])
 }
 
-export function shutdownPanel(): void {
+let waitingForPanelExit = false
+
+/** Electron 不会等待异步监听器。先拦住 will-quit，硬件服务退场或超时后再继续。 */
+export function shutdownPanel(event: Pick<Electron.Event, 'preventDefault'>): void {
+  if (waitingForPanelExit) {
+    event.preventDefault()
+    return
+  }
   jog?.reset()
-  service?.stop()
+  const stopped = service?.stop()
+  if (!stopped) return
+  event.preventDefault()
+  waitingForPanelExit = true
+  // IPC 已断开时 stop 可能立即完成，等当前退出事件处理完再发起下一次退出。
+  void stopped.then(() => setImmediate(() => {
+    waitingForPanelExit = false
+    app.quit()
+  }))
 }

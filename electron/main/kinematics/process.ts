@@ -1,8 +1,9 @@
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { app } from 'electron'
-import { KINEMATICS_PORT } from '../../../shared/kinematics/protocol'
+import { KINEMATICS_HOST, KINEMATICS_PORT } from '../../../shared/kinematics/protocol'
 import {
   kinematicsExeName,
   resolveKinematicsExePathFrom,
@@ -10,8 +11,34 @@ import {
 } from '../../../shared/kinematics/resolve-exe'
 import { parseListeningPids } from './parse-port'
 
-let child: ChildProcess | null = null
-let stopping = false
+let child: { proc: ChildProcess; exited: AbortController } | null = null
+type StartResult =
+  | { ok: true; path: string; pid: number; cwd: string; exited: AbortSignal }
+  | { ok: false; code: 'EXE_NOT_FOUND' | 'SPAWN_FAILED'; message: string }
+
+let starting: Promise<StartResult> | null = null
+let generation = 0
+
+// Linux 不能在 YXZ 解包时误连同端口上的其他服务。试绑后立即关闭，不向已有服务发请求。
+const checkPortAvailable = (): Promise<void> => new Promise((resolve, reject) => {
+  const probe = net.createServer((socket) => socket.destroy())
+  probe.once('error', reject)
+  probe.listen({ host: KINEMATICS_HOST, port: KINEMATICS_PORT, exclusive: true }, () => {
+    probe.close(() => resolve())
+  })
+})
+
+const spawnError = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException)?.code
+  if (code === 'EADDRINUSE') return `YXZ 端口 ${KINEMATICS_HOST}:${KINEMATICS_PORT} 已被占用`
+  if (code === 'EACCES') return 'YXZ 没有执行权限'
+  return code ? `YXZ 启动失败（${code}）` : 'YXZ 启动失败'
+}
+
+// 正式构建移除了 console，写入启动脚本重定向的 yzapp.log。
+const logFailure = (message: string) => {
+  process.stderr.write(`[${new Date().toISOString()}] [kinematics] ${message}\n`)
+}
 
 /** 运动学程序的当前目录，也是 YXZ_call.json / YXZ.json 所在的目录（见 resolveKinematicsWorkDirFrom） */
 export const resolveKinematicsCwd = (): string =>
@@ -38,17 +65,26 @@ export const resolveKinematicsExePath = (): string =>
   })
 
 export const isKinematicsRunning = (): boolean =>
-  Boolean(child?.pid && !child.killed)
+  Boolean(child?.proc.pid && !child.proc.killed)
 
-export const startKinematicsRuntime = ():
-  | { ok: true; path: string; pid: number; cwd: string }
-  | { ok: false; code: 'EXE_NOT_FOUND' | 'SPAWN_FAILED'; message: string } => {
+// 应用预启动与首次耦合可能同时请求启动，复用同一次检查。
+export const startKinematicsRuntime = (): Promise<StartResult> => {
+  if (starting) return starting
+  const current = generation
+  starting = startOnce(current).finally(() => {
+    if (current === generation) starting = null
+  })
+  return starting
+}
+
+const startOnce = async (current: number): Promise<StartResult> => {
   if (isKinematicsRunning()) {
     return {
       ok: true,
       path: resolveKinematicsExePath(),
-      pid: child!.pid!,
+      pid: child!.proc.pid!,
       cwd: resolveKinematicsCwd(),
+      exited: child!.exited.signal,
     }
   }
 
@@ -59,35 +95,48 @@ export const startKinematicsRuntime = ():
 
   try {
     if (process.platform !== 'win32') fs.accessSync(exePath, fs.constants.X_OK)
+    if (process.platform === 'linux') {
+      await checkPortAvailable()
+      if (current !== generation) return { ok: false, code: 'SPAWN_FAILED', message: 'YXZ 已停止' }
+    }
     freeForeignPortListeners(KINEMATICS_PORT)
     const cwd = ensureKinematicsCwd()
     const proc = spawn(exePath, [], {
       cwd,
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'ignore', 'pipe'],
       detached: false,
     })
-    // spawn can emit an asynchronous error even when it returns without a PID.
-    proc.on('error', (err) => {
-      console.error(`[kinematics] error: ${err.message}`)
-      if (child === proc) child = null
+    // 只提取动态库版本，不把整段 stderr 或临时解包路径传给界面。
+    let stderr = ''
+    proc.stderr?.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-4096)
     })
+    const exited = new AbortController()
+    const finish = (message: string) => {
+      if (exited.signal.aborted) return
+      if (!child || child.proc === proc) logFailure(message)
+      if (child?.proc === proc) child = null
+      exited.abort(message)
+    }
+    // 即使没拿到 PID，spawn 仍可能稍后触发 error。
+    proc.on('error', (err) => finish(spawnError(err)))
     const pid = proc.pid
     if (!pid) {
-      return { ok: false, code: 'SPAWN_FAILED', message: `Failed to start ${exePath}: no pid` }
+      return { ok: false, code: 'SPAWN_FAILED', message: '未获取到 YXZ 进程号' }
     }
-    child = proc
+    child = { proc, exited }
     proc.on('exit', (code, signal) => {
-      if (!stopping) {
-        console.warn(`[kinematics] exited code=${code} signal=${signal}`)
-      }
-      if (child === proc) child = null
+      const missing = stderr.match(/\b((?:GLIBCXX|GLIBC|CXXABI)_\d+(?:\.\d+)+)\b.{0,8}not found/i)?.[1]
+      const reason = signal ? `信号 ${signal}` : `退出码 ${code}`
+      const message = missing ? `系统缺少 ${missing}，YXZ 已退出（${reason}）` : `YXZ 已退出（${reason}）`
+      finish(message)
     })
     console.info(`[kinematics] started pid=${pid} path=${exePath} cwd=${cwd}`)
-    return { ok: true, path: exePath, pid, cwd }
+    return { ok: true, path: exePath, pid, cwd, exited: exited.signal }
   } catch (err) {
-    child = null
-    const message = err instanceof Error ? err.message : String(err)
+    const message = spawnError(err)
+    logFailure(message)
     return { ok: false, code: 'SPAWN_FAILED', message }
   }
 }
@@ -102,7 +151,7 @@ const freeForeignPortListeners = (port: number): void => {
     return
   }
   for (const pid of parseListeningPids(output, port)) {
-    if (child?.pid === pid) continue
+    if (child?.proc.pid === pid) continue
     console.warn(`[kinematics] freeing port ${port} pid=${pid}`)
     killWindowsTree(pid)
   }
@@ -134,9 +183,11 @@ const killKinematicsImage = (): void => {
 }
 
 export const stopKinematicsRuntime = (): void => {
-  stopping = true
-  const pid = child?.pid
-  const proc = child
+  generation++
+  starting = null
+  const proc = child?.proc
+  const pid = proc?.pid
+  child?.exited.abort('YXZ 已停止')
   child = null
   try {
     if (process.platform === 'win32') {
@@ -155,7 +206,5 @@ export const stopKinematicsRuntime = (): void => {
     }
   } catch (err) {
     console.error(`[kinematics] stop failed: ${String(err)}`)
-  } finally {
-    stopping = false
   }
 }

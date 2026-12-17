@@ -48,24 +48,32 @@ const err = (
 
 const dropSocket = (): void => {
   if (!socket) return
-  socket.removeAllListeners()
   socket.destroy()
   socket = null
 }
 
-const connectOnce = (host: string, port: number): Promise<net.Socket | null> =>
+const connectOnce = (host: string, port: number, remainingMs: number, exited: AbortSignal): Promise<net.Socket | null> =>
   new Promise((resolve) => {
     const next = net.connect({ host, port })
-    const onError = () => {
+    let stable: ReturnType<typeof setTimeout> | undefined
+    const finish = (connected: boolean) => {
+      clearTimeout(deadline)
+      clearTimeout(stable)
+      exited.removeEventListener('abort', fail)
+      next.off('close', fail)
       next.off('connect', onConnect)
-      next.destroy()
-      resolve(null)
+      if (!connected) next.destroy()
+      resolve(connected ? next : null)
     }
+    const fail = () => finish(false)
     const onConnect = () => {
-      next.off('error', onError)
-      resolve(next)
+      stable = setTimeout(() => finish(!next.destroyed), STABLE_CONNECT_MS)
     }
-    next.once('error', onError)
+    const deadline = setTimeout(fail, remainingMs)
+    exited.addEventListener('abort', fail, { once: true })
+    // 连接稳定期和两次解算之间也可能收到 ECONNRESET，始终保留错误监听。
+    next.on('error', () => next.destroy())
+    next.once('close', fail)
     next.once('connect', onConnect)
   })
 
@@ -73,18 +81,16 @@ const waitForStableConnection = async (
   host: string,
   port: number,
   timeoutMs: number,
-): Promise<net.Socket> => {
+  exited: AbortSignal,
+): Promise<net.Socket | null> => {
   const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const opened = await connectOnce(host, port)
-    if (opened) {
-      await sleep(STABLE_CONNECT_MS)
-      if (!opened.destroyed) return opened
-      opened.destroy()
-    }
-    await sleep(200)
+  while (!exited.aborted && Date.now() < deadline) {
+    const opened = await connectOnce(host, port, deadline - Date.now(), exited)
+    if (opened) return opened
+    const remaining = deadline - Date.now()
+    if (!exited.aborted && remaining > 0) await sleep(Math.min(200, remaining))
   }
-  throw Object.assign(new Error(`port ${host}:${port} not ready`), { code: 'START_TIMEOUT' as const })
+  return null
 }
 
 const attachSocket = (next: net.Socket): void => {
@@ -96,12 +102,8 @@ const attachSocket = (next: net.Socket): void => {
   })
 }
 
-const readReply = (expected: Buffer, timeoutMs: number): Promise<Buffer> =>
+const requestReply = (connection: net.Socket, expected: Buffer, timeoutMs: number): Promise<Buffer> =>
   new Promise((resolve, reject) => {
-    if (!socket) {
-      reject(Object.assign(new Error('not connected'), { code: 'PROTOCOL_ERROR' as const }))
-      return
-    }
     const chunks: Buffer[] = []
     const timer = setTimeout(() => {
       cleanup()
@@ -133,36 +135,42 @@ const readReply = (expected: Buffer, timeoutMs: number): Promise<Buffer> =>
     }
     const cleanup = () => {
       clearTimeout(timer)
-      socket?.off('data', onData)
-      socket?.off('close', onClose)
-      socket?.off('error', onClose)
+      connection.off('data', onData)
+      connection.off('close', onClose)
+      connection.off('error', onClose)
     }
-    socket.on('data', onData)
-    socket.on('close', onClose)
-    socket.on('error', onClose)
+    connection.on('data', onData)
+    connection.on('close', onClose)
+    connection.on('error', onClose)
+    try {
+      connection.write(expected)
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 
 const ensureSocket = async (): Promise<KinematicsSolveResult | null> => {
-  if (!isKinematicsRunning()) {
-    dropSocket()
-    const started = startKinematicsRuntime()
-    if (!started.ok) return err(started.code, started.message)
-  }
-
+  if (!isKinematicsRunning()) dropSocket()
   if (socket && !socket.destroyed) return null
 
   try {
+    const started = await startKinematicsRuntime()
+    if (!started.ok) return err(started.code, started.message)
     const opened = await waitForStableConnection(
       KINEMATICS_HOST,
       KINEMATICS_PORT,
       startTimeoutMs(),
+      started.exited,
     )
+    if (started.exited.aborted) {
+      opened?.destroy()
+      return err('SPAWN_FAILED', started.exited.reason)
+    }
+    if (!opened) return err('START_TIMEOUT', `Kinematics exe did not listen on ${KINEMATICS_HOST}:${KINEMATICS_PORT}`)
     attachSocket(opened)
-  } catch {
-    return err(
-      'START_TIMEOUT',
-      `Kinematics exe did not listen on ${KINEMATICS_HOST}:${KINEMATICS_PORT}`,
-    )
+  } catch (error) {
+    return err('PROTOCOL_ERROR', error instanceof Error ? error.message : String(error))
   }
   return null
 }
@@ -199,11 +207,9 @@ const solveOnce = async (items: unknown[]): Promise<KinematicsSolveResult> => {
 
   const trigger = String(triggerSeq++)
   const triggerBuf = Buffer.from(trigger, 'utf8')
-  socket.write(triggerBuf)
-
   let reply: Buffer
   try {
-    reply = await readReply(triggerBuf, solveTimeoutMs())
+    reply = await requestReply(socket, triggerBuf, solveTimeoutMs())
   } catch (caught) {
     dropSocket()
     const code = isRecord(caught) && caught.code === 'SOLVE_TIMEOUT' ? 'SOLVE_TIMEOUT' : 'PROTOCOL_ERROR'
