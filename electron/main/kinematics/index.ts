@@ -6,12 +6,9 @@ import { startKinematicsRuntime } from './process'
 export const registerKinematicsHandlers = (): void => {
   registerKinematicsIpc()
 
-  const started = startKinematicsRuntime()
-  if (!started.ok) {
-    console.warn(`[kinematics] ${started.code}: ${started.message}`)
-    return
-  }
-  console.info(`[kinematics] runtime ready pid=${started.pid}`)
+  void startKinematicsRuntime().then((started) => {
+    if (!started.ok) console.warn(`[kinematics] ${started.code}: ${started.message}`)
+  }).catch((error) => console.error('[kinematics] startup failed', error))
 }
 
 export { shutdownKinematics }

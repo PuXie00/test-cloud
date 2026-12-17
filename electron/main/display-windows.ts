@@ -6,7 +6,10 @@ import {
   type DisplayAssignment, type DisplayRect, type DisplayState,
 } from '../../shared/console-displays'
 import { ignoreThreeScreenDetection, isThreeScreenBuild } from './display-build'
-import { boundsForAssignment, isDisplayAssignment, resolveDisplayAssignment, simulateDisplayBounds, singleDisplayId, type DisplayBounds } from './display-layout'
+import {
+  boundsForAssignment, isDisplayAssignment, resolveDisplayAssignment, shouldFullscreenSingleScreen,
+  simulateDisplayBounds, singleDisplayId, type DisplayBounds,
+} from './display-layout'
 
 type ChildRole = keyof typeof DISPLAY_VIEW_NAMES
 
@@ -33,6 +36,11 @@ function placeWindow(window: BrowserWindow, bounds: DisplayRect, fullscreen: boo
   if (window.isMaximized()) window.unmaximize()
   window.setBounds(bounds)
   if (fullscreen) window.setFullScreen(true)
+}
+
+function fillMainDisplay(main: BrowserWindow, bounds: DisplayRect) {
+  main.setMinimumSize(160, 180)
+  placeWindow(main, bounds, true)
 }
 
 export function attachDisplayWindows(main: BrowserWindow) {
@@ -76,8 +84,7 @@ export function attachDisplayWindows(main: BrowserWindow) {
         lowerFullscreen = true
       }
       if (bounds) {
-        main.setMinimumSize(160, 180)
-        placeWindow(main, bounds.left, true)
+        fillMainDisplay(main, bounds.left)
         for (const [role, child] of children) placeWindow(child, bounds[role], role === 'right' || lowerFullscreen)
       }
     } else {
@@ -89,8 +96,11 @@ export function attachDisplayWindows(main: BrowserWindow) {
         const availableLeft = screen.getDisplayMatching(simulateDisplayBounds(displays, null).left).id
         const id = displays.some(display => display.id === assignedLeft)
           ? assignedLeft : singleDisplayId(displays, [availableLeft, current.id])
-        const area = all.find(display => display.id === id)!.workArea
-        if (!previous || previous.mode === 'triple' || current.id !== id) {
+        const target = all.find(display => display.id === id)!
+        if (shouldFullscreenSingleScreen(process.platform, app.isPackaged)) {
+          fillMainDisplay(main, target.bounds)
+        } else if (!previous || previous.mode === 'triple' || current.id !== id) {
+          const area = target.workArea
           const width = Math.min(1440, area.width)
           const height = Math.min(900, area.height)
           main.setMinimumSize(width, height)

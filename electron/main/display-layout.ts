@@ -2,6 +2,20 @@ import type { ConsoleDisplay, DisplayAssignment, DisplayRect, DisplayRole } from
 
 export type DisplayBounds = Record<DisplayRole, DisplayRect>
 
+export function shouldFullscreenSingleScreen(platform: NodeJS.Platform, isPackaged: boolean) {
+  return platform === 'linux' && isPackaged
+}
+
+export function initialMainWindowLayout(
+  primary: DisplayRect,
+  build: { platform: NodeJS.Platform; isPackaged: boolean; isThreeScreenBuild: boolean },
+) {
+  if (!build.isThreeScreenBuild && shouldFullscreenSingleScreen(build.platform, build.isPackaged)) {
+    return { ...primary, fullscreen: true }
+  }
+  return { width: 1440, height: 900, minWidth: 1440, minHeight: 900 }
+}
+
 export function isDisplayAssignment(value: unknown): value is DisplayAssignment {
   if (!value || typeof value !== 'object') return false
   const map = value as Partial<DisplayAssignment>

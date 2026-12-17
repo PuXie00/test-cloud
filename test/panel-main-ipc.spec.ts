@@ -6,8 +6,8 @@ import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { PANEL_CHANNELS } from '../shared/panel/types'
 import { DEFAULT_PANEL_SENSITIVITY } from '../shared/panel/sensitivity'
 
-const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn(), getPath: vi.fn() }))
-vi.mock('electron', () => ({ app: { getPath: electron.getPath }, ipcMain: electron, utilityProcess: { fork: electron.fork } }))
+const electron = vi.hoisted(() => ({ handle: vi.fn(), on: vi.fn(), fork: vi.fn(), getPath: vi.fn(), quit: vi.fn() }))
+vi.mock('electron', () => ({ app: { getPath: electron.getPath, quit: electron.quit }, ipcMain: electron, utilityProcess: { fork: electron.fork } }))
 const project = vi.hoisted(() => ({ listen: vi.fn(), name: vi.fn(), read: vi.fn() }))
 const allStopPlc = vi.hoisted(() => vi.fn())
 const jogModel = vi.hoisted(() => vi.fn())
@@ -154,6 +154,68 @@ async function setupStopPanel(enabled = true) {
 }
 
 const drainReplies = () => vi.advanceTimersByTimeAsync(0)
+
+it('退出时先清灯，硬件服务退出前拦截重复退出和迟到的点灯请求，只恢复一次退出', async () => {
+  const { child, session, event, channel, resetPanelRenderer } = await setupStopPanel()
+  const { shutdownPanel } = await import('../electron/main/panel')
+  const quit = { preventDefault: vi.fn() }
+  resetPanelRenderer()
+  shutdownPanel(quit)
+  shutdownPanel(quit)
+  channel('lights', true)(event, session, [{ control: 'A1', rgb: [1, 2, 3] }])
+  expect(child.postMessage.mock.calls).toEqual([
+    [{ type: 'lights', lamps: [] }],
+    [{ type: 'shutdown' }],
+  ])
+  expect(quit.preventDefault).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(electron.quit).not.toHaveBeenCalled()
+  child.emit('exit', 0)
+  await drainReplies()
+  expect(electron.quit).toHaveBeenCalledOnce()
+  shutdownPanel(quit)
+  expect(quit.preventDefault).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(child.kill).not.toHaveBeenCalled()
+  expect(electron.fork).toHaveBeenCalledOnce()
+  expect(electron.quit).toHaveBeenCalledOnce()
+})
+
+it('硬件服务无响应时，最多等 500ms，迟到的退出通知不重复退场', async () => {
+  const { child } = await setupStopPanel()
+  const { shutdownPanel } = await import('../electron/main/panel')
+  shutdownPanel({ preventDefault: vi.fn() })
+  await vi.advanceTimersByTimeAsync(499)
+  expect(child.kill).not.toHaveBeenCalled()
+  expect(electron.quit).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(child.kill).toHaveBeenCalledOnce()
+  child.emit('exit', 0)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(electron.quit).toHaveBeenCalledOnce()
+  expect(electron.fork).toHaveBeenCalledOnce()
+})
+
+it('硬件 IPC 已断开也可退出，避免在当前退出事件中同步重入', async () => {
+  const { child } = await setupStopPanel()
+  child.postMessage.mockImplementation(() => { throw new Error('IPC closed') })
+  const { shutdownPanel } = await import('../electron/main/panel')
+  shutdownPanel({ preventDefault: vi.fn() })
+  expect(child.kill).toHaveBeenCalledOnce()
+  await Promise.resolve()
+  expect(electron.quit).not.toHaveBeenCalled()
+  await drainReplies()
+  expect(electron.quit).toHaveBeenCalledOnce()
+})
+
+it('未启用按键板时直接退出', async () => {
+  await setupStopPanel(false)
+  const { shutdownPanel } = await import('../electron/main/panel')
+  const quit = { preventDefault: vi.fn() }
+  shutdownPanel(quit)
+  expect(quit.preventDefault).not.toHaveBeenCalled()
+  expect(electron.quit).not.toHaveBeenCalled()
+})
 
 it('本机离线也可校准灵敏度，仅接受当前主窗口在校准中提交的合法值', async () => {
   writeFileSync(sensitivityFile, 'invalid')

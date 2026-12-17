@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """单点模型(type=2)、多级升降(type=3)、无极旋转(type=4)、多点摆(type=7)、XY多点摆(type=9)。
 
-单点、多级升降、无极旋转共用一个反解函数，两种多点摆各自提供正解、反解、超坐标保护三个函数。
+单点模型和多级升降共用一个反解函数，两种多点摆各自提供正解、反解、超坐标保护三个函数。
 HPY中多点摆为[高度,倾角,方向角]，XY多点摆为[高度,X角,Y角]，长度mm，角度°。
 """
 import os
 import math
 import socket
+import threading
 import json
 import traceback
 import numpy as np
@@ -21,14 +22,24 @@ def _model_type(model_type):
     return model_type
 
 
-def _geometry(points):
+def _geometry(points, allow_xy_pair=False):
     points = np.asarray(points, dtype=float)
-    if points.ndim != 2 or points.shape[1] not in (2, 3) or len(points) < 3:
-        raise ValueError("至少需要3个吊点，坐标格式为[x,y]或[x,y,z]")
+    minimum = 2 if allow_xy_pair else 3
+    if points.ndim != 2 or points.shape[1] not in (2, 3) or len(points) < minimum:
+        raise ValueError(f"至少需要{minimum}个吊点，坐标格式为[x,y]或[x,y,z]")
     if not np.all(np.isfinite(points)):
         raise ValueError("吊点坐标包含非有限数值")
     if points.shape[1] == 2:
         points = np.column_stack((points, np.zeros(len(points))))
+
+    if allow_xy_pair and len(points) == 2:
+        x, y, z = points.T
+        on_x = np.all(y == 0) and x[0] != x[1] and min(x) <= 0 <= max(x)
+        on_y = np.all(x == 0) and y[0] != y[1] and min(y) <= 0 <= max(y)
+        if not np.all(z == 0) or not (on_x or on_y):
+            raise ValueError("XY双吊点须位于Z=0的X轴或Y轴上，两个不同吊点的线段须包含原点")
+        # PLC双点不使用凸包横移；保留原轴序作为占位边界。
+        return points, points[:, :2].copy()
 
     # 凸包仅用于求横移边距；正解、反解始终使用完整原轴序。
     ordered = sorted(set(map(tuple, points[:, :2])))
@@ -125,7 +136,7 @@ def _solve_inverse(forward, lower, upper, targets, points_array, seeds, return_d
     return (result, diagnostics) if return_diagnostics else result
 
 
-# 单点、多级升降、无极旋转共用反解：实轴跟随 H
+# 单点模型和多级升降共用反解
 def dandian_inverse_model(height, motor_H, limit_min, limit_max):
     """按旧逻辑对实轴位置求平均，再限制到高度上下限，保留height参数供旧调用使用。"""
     positions = np.asarray(motor_H, dtype=float)
@@ -135,6 +146,59 @@ def dandian_inverse_model(height, motor_H, limit_min, limit_max):
     if not np.all(np.isfinite(bounds)) or limit_min > limit_max:
         raise ValueError("单点摆高度上下限无效")
     return float(np.clip(sum(motor_H) / len(motor_H), limit_min, limit_max))
+
+
+def rotate_coupling(args):
+    """无极旋转，输入/输出角度为度。H 为模型角，Motor_H 为各轴预览目标。"""
+    def angles(values):
+        a = np.asarray(values, dtype=float)
+        if a.ndim != 1 or not a.size or not np.all(np.isfinite(a)):
+            raise ValueError("旋转轴角度/周期须为非空的有限数值列表")
+        return a.tolist()
+
+    lo, hi = angles(args['limit_data'][0])
+    pos = angles(args['motor_H'])
+    if not (-21474720 <= lo <= 0 <= hi <= 21474720) or lo % 360 or hi % 360:
+        raise ValueError("旋转上下限必须包含0，且两端均为360的整数倍")
+    period = hi - lo
+    if period == 0:
+        # PLC 零行程保持各轴设定位置，只有实际反馈时按静止位置预览。
+        keep = angles(args.get('motor_set_positions', pos))
+        if len(keep) != len(pos):
+            raise ValueError("旋转轴设定位置数量不符")
+        return {'index': args['index'], 'HPY': [0.0, 0, 0], 'Motor_H': keep}
+
+    def near(delta, cycle):
+        # 对应 PLC 的严格半周期比较，正好半圈时保留差值方向。
+        if delta > cycle / 2:
+            return delta - cycle
+        if delta < -cycle / 2:
+            return delta + cycle
+        return delta
+
+    periods = args.get('motor_periods')
+    if periods is not None:
+        periods = angles(periods)
+        if len(periods) != len(pos) or any(v <= 0 for v in periods):
+            raise ValueError("motor_periods 须按绑定轴顺序给出反馈采样时的有效周期")
+    first = pos[0]
+    offsets = []
+    for i, p in enumerate(pos):
+        same = near(p - first, period)
+        other = near(near(p % 360 - first % 360, 360), period)
+        if periods is None:
+            if not math.isclose(same, other, rel_tol=0.0, abs_tol=1e-8):
+                raise ValueError("旋转角存在多种解释，请传入采样时各实轴的 motor_periods")
+            offsets.append(same)
+        else:
+            offsets.append(same if periods[i] == period and periods[0] == period else other)
+    mean = first + sum(offsets) / len(pos)
+    h = round(lo + (mean - lo) % period, 2)
+    if h >= hi:  # 0.01°量化后仍保持 [lo, hi)
+        h = lo
+    # PLC 接管各实轴周期后，正解目标是 [0, period) 的原生相位。
+    target = round(h % period, 2)
+    return {'index': args['index'], 'HPY': [h, 0, 0], 'Motor_H': [target] * len(pos)}
 
 
 # 多点摆正解
@@ -272,7 +336,7 @@ def xy_duodian_forward_solution(height, x_angle, y_angle, point_init_pos, Basehe
         raise ValueError("XY多点摆X/Y角须在(-90,90)内")
     if betainit != 0:
         raise ValueError("XY多点摆betainit必须为0")
-    points, hull = _geometry(point_init_pos) if _prepared is None else _prepared
+    points, hull = _geometry(point_init_pos, allow_xy_pair=True) if _prepared is None else _prepared
     if hull_points is not None:
         hull = np.asarray(hull_points, dtype=float)
     x, y, z = points.T
@@ -280,7 +344,7 @@ def xy_duodian_forward_solution(height, x_angle, y_angle, point_init_pos, Basehe
     cp, sp, cr, sr = math.cos(pitch), math.sin(pitch), math.cos(roll), math.sin(roll)
     tilt = math.acos(max(-1.0, min(1.0, cp * cr)))
     beta, offset = 0.0, 0.0
-    if tilt > 1e-8:
+    if len(points) > 2 and tilt > 1e-8:
         beta = math.acos(max(-1.0, min(1.0, sp / math.sin(tilt))))
         if -sr * cp < 0:
             beta = -beta
@@ -304,7 +368,7 @@ def xy_duodian_inverse_model(limitData, points, target_distances,Baseheight1, Ba
     """用XY多点摆正解和平面初值求解，返回[H,X角,Y角]。"""
     del max_recursive_calls
     lower, upper = _limits(9, limitData)
-    points_array, hull = _geometry(points)
+    points_array, hull = _geometry(points, allow_xy_pair=True)
     targets = np.asarray(target_distances, dtype=float)
     if targets.shape != (len(points_array),) or not np.all(np.isfinite(targets)):
         raise ValueError("实轴位置须为有限数值，且数量与吊点相同")
@@ -340,6 +404,19 @@ def xy_duodian_inverse_model(limitData, points, target_distances,Baseheight1, Ba
         for y in (lower[2], 0, upper[2]):
             add_seed([h_seed, x, y])
 
+    if len(points_array) == 2:
+        # 两根绳长不能唯一确定H/X/Y。X轴双点固定X=0，Y轴双点优先固定Y=0。
+        free_angle = 1 if np.all(points_array[:, 1] == 0) else 2
+        pair_lower, pair_upper = lower.copy(), upper.copy()
+        pair_lower[free_angle] = pair_upper[free_angle] = 0.0
+        pair_seeds = [np.clip(seed, pair_lower, pair_upper) for seed in seeds]
+        try:
+            return _solve_inverse(forward, pair_lower, pair_upper, targets, points_array,
+                                  pair_seeds, return_diagnostics)
+        except ValueError:
+            if free_angle == 1:
+                raise
+            # Y轴双点的双角会耦合；零Y无可行解时，沿用原求解器寻找范围内的等价姿态。
     return _solve_inverse(forward, lower, upper, targets, points_array, seeds, return_diagnostics)
 
 
@@ -371,7 +448,9 @@ def xy_duodian_coordinate_protection(pose, limit_data, limit_rim):
 
 def test_case(args):
     model_type = _model_type(args['type'])
-    if model_type in (2, 3, 4):
+    if model_type == 4:
+        return rotate_coupling(args)
+    if model_type in (2, 3):
         height = dandian_inverse_model(args['HPY'][0], args['motor_H'],args['limit_data'][0][0], args['limit_data'][0][1])
         return {'index': args['index'], 'HPY': [round(height, 2), 0, 0],
                 'Motor_H': [round(height, 0)] * len(args['motor_H'])}
@@ -385,7 +464,7 @@ def test_case(args):
         inverse = xy_duodian_inverse_model
         protect = xy_duodian_coordinate_protection
     lower, upper = _limits(model_type, args['limit_data'])
-    points, hull = _geometry(args['params'])
+    points, hull = _geometry(args['params'], allow_xy_pair=(model_type == 9))
     targets, supplied_pose = np.asarray(args['motor_H'], dtype=float), np.asarray(args['HPY'], dtype=float)
     if targets.shape != (len(points),) or not np.all(np.isfinite(targets)):
         raise ValueError("实轴位置须为有限数值，且数量与吊点相同")
@@ -429,10 +508,7 @@ def test_case(args):
     return {'index': args['index'], 'HPY': pose, 'Motor_H': [round(value, 0) for value in motor_positions]}
 
 
-import threading
-import psutil  # 用于检查和释放端口
-import time
-HOST = "127.0.0.1"  # 只监听局域网 IP
+HOST = "127.0.0.1"  # 只接受本机连接
 PORT = 5000
 WATCH_FILE = "YXZ_call.json"
 CHUNK_SIZE = 4096
@@ -449,19 +525,6 @@ def process_data(data):
     else:
         results = test_case(data)
     return results
-# --- 释放端口 ---
-def free_port(port):
-    for conn in psutil.net_connections(kind='tcp'):
-        if conn.laddr.port == port and conn.status == 'LISTEN':
-            try:
-                p = psutil.Process(conn.pid)
-                print(f"杀掉占用端口 {port} 的进程 PID={conn.pid}")
-                p.kill()
-            except Exception as e:
-                print(f"释放端口失败: {e}")
-
-# 启动服务器前先释放端口
-free_port(PORT)
 
 # --- Socket 服务 ---
 def send_json_in_chunks(conn, data, chunk_size=CHUNK_SIZE):
@@ -523,11 +586,11 @@ def start_server():
             threading.Thread(target=handle_client, args=(conn, addr), daemon=True).start()
 
 if __name__ == "__main__":
-    threading.Thread(target=start_server, daemon=True).start()
-    print("服务器已启动，按 Ctrl+C 停止")
+    # 主线程绑定端口，失败时让启动方立即收到退出码，不影响已有的监听进程。
     try:
-        while True:
-            time.sleep(1)
+        start_server()
+    except OSError as exc:
+        raise SystemExit(f"YXZ {HOST}:{PORT} 监听失败，{exc}") from exc
     except KeyboardInterrupt:
         print("服务器已停止")
 

@@ -20,6 +20,7 @@ release
 doc
 docs
 /Project/
+/.yz-start-check/
 /outputs/
 /YXZ_call.json
 /YXZ.json
