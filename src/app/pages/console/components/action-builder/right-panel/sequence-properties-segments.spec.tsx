@@ -232,9 +232,10 @@ describe("one segment in plain words", () => {
     renderPanel(oneSpan, segmentOf("a", "b"));
     const references = within(screen.getByRole("group", { name: "参考时长" }));
     expect(references.getByRole("button", { name: "默认速度 5.0 s" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(references.getByRole("button", { name: "最快 2.9 s" }));
+    // 最快按上限 95%（380 mm/s、380 mm/s²）
+    fireEvent.click(references.getByRole("button", { name: "最快 2.1 s" }));
     expect(retimeWrites()).toEqual([
-      { objectId: 1, fromRef: "a", toRef: "b", axis: "v1", profile: trap(1200, 1200), durationMs: 2900 },
+      { objectId: 1, fromRef: "a", toRef: "b", axis: "v1", profile: trap(900, 900), durationMs: 2100 },
     ]);
   });
 

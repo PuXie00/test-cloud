@@ -242,7 +242,7 @@ export const MultiSegmentEditor = ({ segments }: { segments: ResolvedMotionSegme
     deceleration: sharedValue(allRates.map((rates) => rates?.deceleration)),
   };
 
-  // 每段按速度上限 95%、两头都停算最快要多久，取最慢的那段（选一列区间时就是最快一起到达）
+  // 每段按速度和加减速度上限的 95%、两头都停算最快要多久，取最慢的那段（选一列区间时就是最快一起到达）
   let slowest: { durationMs: number; objectId: number } | null = null;
   let unlimited = 0;
   for (const segment of segments) {

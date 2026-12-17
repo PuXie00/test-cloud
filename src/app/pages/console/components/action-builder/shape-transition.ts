@@ -3,9 +3,9 @@ import { isAxisSet } from "@/app/project/action-sequence/keyframe-pose";
 import type { KeyframePose, MotionProfile } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { resolveEnabledAxes } from "./motion-profile/motion-profile-status";
-import { referencePlan, type SegmentRampAxis } from "./motion-profile/segment-presets";
+import { referencePlan, stretchProfile, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
-import { TIME_STEP_MS, snapTimeMs, type ControlledObject } from "./timeline/timeline-data";
+import { TIME_STEP_MS, type ControlledObject } from "./timeline/timeline-data";
 
 /** 两个造型之间怎么走：同时到达（最慢那台走最快，其它台等比放慢）、各自最快 */
 export type TransitionTiming = "sync" | "each";
@@ -41,21 +41,9 @@ export type ShapeTransitionPlan = {
 
 const PLACEHOLDER_PROFILE: MotionProfile = { kind: "trapezoid", params: { accelMs: TIME_STEP_MS, decelMs: TIME_STEP_MS } };
 
-/** 等比放慢到 durationMs：变速时间同比例拉长，取整到 0.1 s 后要放得下 */
-const stretchProfile = (profile: MotionProfile, factor: number, durationMs: number): MotionProfile => {
-  if (profile.kind !== "trapezoid" || factor === 1) return profile;
-  let accelMs = Math.max(TIME_STEP_MS, snapTimeMs(profile.params.accelMs * factor));
-  let decelMs = Math.max(TIME_STEP_MS, snapTimeMs(profile.params.decelMs * factor));
-  while (accelMs + decelMs > durationMs && Math.max(accelMs, decelMs) > TIME_STEP_MS) {
-    if (accelMs >= decelMs) accelMs -= TIME_STEP_MS;
-    else decelMs -= TIME_STEP_MS;
-  }
-  return { kind: "trapezoid", params: { accelMs, decelMs } };
-};
-
 /**
  * 两个造型之间的过渡：两边都有的物体各轴从起点造型走到终点造型，从静止到静止。
- * 每台先按速度上限的 95% 算最快（没配上限按默认速度，都没配按 FALLBACK_TRANSITION_MS）；
+ * 每台先按速度和加减速度上限的 95% 算最快（没配上限按默认速度，都没配按 FALLBACK_TRANSITION_MS）；
  * 同时到达时总时长取最慢那台的最快，其它台曲线等比放慢到同一时长；各自最快时各走各的。
  */
 export const planShapeTransition = (input: {

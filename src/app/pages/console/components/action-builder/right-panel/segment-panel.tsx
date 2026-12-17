@@ -289,7 +289,7 @@ export const SegmentPanel = ({
   const passNote = isPassThroughMotion(segment, currentMotion)
     ? `${axisName(currentAxis)} 在区间端点经过，曲线是 ${formatTime(currentMotion.startMs)}–${formatDurationSeconds(currentMotion.endMs)} 整段的，改动作用于整段`
     : null;
-  // 「最快」按两头都停来算（加减速是「快」档），只在两头都停的段上提示比它短；超没超上限看校验
+  // 「最快」按两头都停、速度和加减速度取上限 95% 来算，只在两头都停的段上提示比它短；超没超上限看校验
   const fastest = plans.find((item) => item.kind === "fastest")?.plan.durationMs;
   const stopsAtBothEnds = rampAxes.every(
     (axis) => !(axis.boundary?.startSpeed ?? 0) && !(axis.boundary?.endSpeed ?? 0),
