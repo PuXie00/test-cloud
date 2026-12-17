@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft } from "lucide-react";
 import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
@@ -35,6 +34,7 @@ import { PresetBlockFields, presetBlockTitle } from "./preset-block-panel";
 import { RepairBand } from "./repair-band";
 import { SegmentStatusBadge, segmentStatusOf } from "./segment-editor";
 import { SegmentPanel } from "./segment-panel";
+import { PanelBackButton } from "./panel-back-button";
 import { TransitionDefaultsFields } from "./transition-defaults-fields";
 import {
   lookupSequenceSelection,
@@ -84,16 +84,10 @@ export type SequencePropertiesPanelProps = {
 const BackToAddButton = () => {
   const { handleSelectionChange, posePreview, clearPosePreview, channelTransitionDraft } = useActionBuilder();
   if (!handleSelectionChange || channelTransitionDraft) return null;
-  return (
-    <button
-      type="button"
-      aria-label="返回"
-      title={posePreview ? "返回试调前的属性" : "取消选中的动作块，回到添加位姿、指令"}
-      onClick={posePreview ? clearPosePreview : () => handleSelectionChange(null)}
-      className="-ml-1.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-    >
-      <ChevronLeft className="h-4 w-4" aria-hidden />
-    </button>
+  return posePreview ? (
+    <PanelBackButton title="放弃调整" onClick={clearPosePreview} />
+  ) : (
+    <PanelBackButton title="取消选中的动作块，回到添加位姿、指令" onClick={() => handleSelectionChange(null)} />
   );
 };
 

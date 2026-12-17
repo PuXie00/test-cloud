@@ -76,6 +76,7 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
       getTimelineObject={getTimelineObject}
       onWrite={handlePreviewPoseAxisWrite}
       onAddPose={addPreviewPose}
+      onBack={clearPosePreview}
     />
   ));
 

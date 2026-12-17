@@ -280,32 +280,42 @@ describe("起始位姿的默认过渡", () => {
     limits: { speed: 100, acceleration: 80 },
   };
   const selection = { kind: "block", blockId: "pose" } as const;
+  /** 高级参数默认收起：点标题行展开 */
+  const expand = () => fireEvent.click(screen.getByRole("button", { name: /^默认过渡/ }));
 
-  it("延后开始的首个位姿显示搭建值，按显示单位换算，改速度保留加减速度", () => {
+  it("延后开始的首个位姿默认收起，展开后显示搭建值，按显示单位换算，改速度保留加减速度", () => {
     builderState.current.getTransitionDefaults.mockReturnValue(rates);
     renderPanel({ selection }, "m");
+    // 收起时只有一行标题和启用条件，不写模型名
+    expect(screen.getByText("仅开启虚轴1时启用")).toBeTruthy();
+    expect(screen.queryByLabelText("默认过渡速度")).toBeNull();
+    expect(screen.queryByText("模型 7")).toBeNull();
+    expand();
     expect(screen.getByText("未设置")).toBeTruthy();
-    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("0.0500m/s");
-    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("0.0250m/s²");
+    expect(screen.getByLabelText("默认过渡速度").textContent).toContain("0.0500m/s");
+    expect(screen.getByLabelText("默认过渡加减速度").textContent).toContain("0.0250m/s²");
     expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "模型 7 应用搭建默认值" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用搭建默认值" }));
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, rates.defaults);
-    stepUp("模型 7 默认过渡速度");
+    stepUp("默认过渡速度");
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, { speed: 50.1, acceleration: 25 });
     expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
   });
 
-  it("已经设置且搭建上限降低时显示有效值，重置只清本模型的自定义参数", () => {
+  it("已经设置且搭建上限降低时收起也标出按上限，展开显示有效值，重置只清本模型的自定义参数", () => {
     builderState.current.getTransitionDefaults.mockReturnValue(rates);
     renderPanel({ selection, sequence: {
       ...sequence, transitionDefaultsByObject: { 7: { speed: 300, acceleration: 90 } },
     } });
-    expect(screen.getByText("已按上限")).toBeTruthy();
-    expect(screen.getByLabelText("模型 7 默认过渡速度").textContent).toContain("100.0mm/s");
-    expect(screen.getByLabelText("模型 7 默认过渡加减速度").textContent).toContain("80.0mm/s²");
-    stepUp("模型 7 默认过渡速度");
+    expect(screen.getByRole("button", { name: /^默认过渡/ }).textContent).toContain("已按上限");
+    expand();
+    const group = within(screen.getByRole("group", { name: "默认过渡参数" }));
+    expect(group.getByText("已按上限")).toBeTruthy();
+    expect(screen.getByLabelText("默认过渡速度").textContent).toContain("100.0mm/s");
+    expect(screen.getByLabelText("默认过渡加减速度").textContent).toContain("80.0mm/s²");
+    stepUp("默认过渡速度");
     expect(builderState.current.handleTransitionDefaultsChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "模型 7 清除自定义过渡参数" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除自定义过渡参数" }));
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(7, undefined);
   });
 
@@ -315,10 +325,19 @@ describe("起始位姿的默认过渡", () => {
     expect(screen.queryByLabelText("默认过渡")).toBeNull();
     view.unmount();
     renderPanel({ selection });
-    const group = screen.getByRole("group", { name: "模型 7 默认过渡" });
+    expand();
+    const group = screen.getByRole("group", { name: "默认过渡参数" });
     expect(within(group).getByText("运动参数不完整")).toBeTruthy();
     expect(within(group).queryByRole("button", { name: "增加" })).toBeNull();
-    expect(within(group).getByRole("button", { name: "模型 7 应用搭建默认值" }).hasAttribute("disabled")).toBe(true);
+    expect(within(group).getByRole("button", { name: "应用搭建默认值" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("模型不止用虚轴 1 时只显示启用条件，不能展开", () => {
+    builderState.current.getTransitionDefaults.mockReturnValue(null);
+    renderPanel({ selection });
+    expect(screen.getByLabelText("默认过渡").textContent).toContain("仅开启虚轴1时启用");
+    expect(screen.queryByRole("button", { name: /^默认过渡/ })).toBeNull();
+    expect(screen.queryByLabelText("默认过渡速度")).toBeNull();
   });
 
   it.each(["static", "dynamic", "ref"])("按模型分别编辑首帧源自 %s 的参数", (blockId) => {
@@ -331,8 +350,11 @@ describe("起始位姿的默认过渡", () => {
       sequence: { ...selected, transitionDefaultsByObject: { [a]: { speed: 60, acceleration: 20 } } },
       selection: { kind: "block", blockId },
     });
-    expect(screen.getByText("自定义")).toBeTruthy();
-    expect(screen.getByText("未设置")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^默认过渡/ }).textContent).toContain("自定义");
+    expand();
+    // 起点有几个模型时才用名字区分
+    expect(within(screen.getByRole("group", { name: `模型 ${a} 默认过渡参数` })).getByText("自定义")).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: `模型 ${b} 默认过渡参数` })).getByText("未设置")).toBeTruthy();
     expect(screen.queryByLabelText("模型 7 默认过渡速度")).toBeNull();
     stepUp(`模型 ${a} 默认过渡加减速度`);
     expect(builderState.current.handleTransitionDefaultsChange).toHaveBeenCalledWith(a, { speed: 60, acceleration: 20.1 });

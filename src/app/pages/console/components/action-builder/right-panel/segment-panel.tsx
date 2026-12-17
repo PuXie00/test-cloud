@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
@@ -107,7 +108,7 @@ const MetricTile = ({ label, value, warning = false }: { label: string; value: s
 );
 
 /**
- * 一个运动区间：时长和参考时长、各轴「起点 » 终点」、速度曲线，下面直接是看的那根轴的阶段和运动结果。
+ * 一个运动区间：时长和参考时长、各轴「起点 → 终点」、速度曲线，下面直接是看的那根轴的阶段和运动结果。
  */
 export const SegmentPanel = ({
   sequence,
@@ -440,7 +441,10 @@ export const SegmentPanel = ({
                 {warning ? <span className="ml-0.5 text-warning">●</span> : null}
               </button>
               {renderEndValue(axis, "start")}
-              <span className="px-0.5 text-center text-body-sm text-muted-foreground">{still ? "不动" : "»"}</span>
+              {/* 起点 → 终点，和上面「0.0 → 8.0 s」读法一致 */}
+              <span className="flex justify-center px-0.5 text-body-sm text-muted-foreground">
+                {still ? "不动" : <ArrowRight className="size-3.5" aria-hidden />}
+              </span>
               {renderEndValue(axis, "end")}
             </div>
           );
