@@ -78,7 +78,7 @@ export function createModelArray(
       if (hasRotation && !controlTypeAllowsFullModelRotation(snapshot.controlType)) {
         const local = poseRelativeToParent(existingObjects, snapshot.parentId ?? null, next).rotation;
         if (local.x !== 0 || local.z !== 0) {
-          throw new Error(`${snapshot.name} 的控制类型只允许修改局部 Y 轴朝向，请调整旋转步长`);
+          throw new Error(`${snapshot.name} 的控制类型只允许修改局部 Z 轴朝向，请调整旋转步长`);
         }
       }
       return next;

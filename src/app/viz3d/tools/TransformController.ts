@@ -382,7 +382,8 @@ export class TransformController {
       layoutAxisGizmo(positionGizmo.xGizmo);
       layoutAxisGizmo(positionGizmo.yGizmo);
       layoutAxisGizmo(positionGizmo.zGizmo);
-      // xPlane = YZ（锁 X）→ 红；yPlane = XZ（锁 Y）→ 绿；zPlane = XY（锁 Z）→ 蓝。
+      // 颜色跟界面字母走（见 axes-config）：xPlane = 场景 YZ（锁 X）→ 红；
+      // yPlane = 水平面（锁场景 y，界面 Z）→ 蓝；zPlane = 场景 XY（锁场景 z，界面 Y）→ 绿。
       // 偏置值基于各 PlaneDragGizmo 的局部平面坐标，布局与 Blender 一致。
       stylePlaneGizmo(positionGizmo.xPlaneGizmo, AXIS_COLOR.x);
       stylePlaneGizmo(positionGizmo.yPlaneGizmo, AXIS_COLOR.y);

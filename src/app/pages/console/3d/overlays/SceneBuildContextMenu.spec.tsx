@@ -103,13 +103,14 @@ describe("右键菜单的对齐与均布", () => {
     renderMenu();
     await openSub(/^对齐/);
 
-    const item = screen.getByRole("menuitem", { name: /Z\s*前后 · 中心/ });
+    const item = screen.getByRole("menuitem", { name: /Y\s*前后 · 中心/ });
     expect((item.querySelector("svg") as SVGElement).style.transform).toBe("rotate(-225deg)");
     fireEvent.click(item);
 
     expect(align).toHaveBeenCalledWith(["1", "2"], "z", "center");
     expect(screen.getByRole("menuitem", { name: /X\s*左右 · 最小/ })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: /Z\s*前后 · 最大/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Y\s*前后 · 最大/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Z\s*高度 · 顶部/ })).toBeTruthy();
     expect(screen.queryByText(/向左|向右|双向/)).toBeNull();
   });
 

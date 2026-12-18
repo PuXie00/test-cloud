@@ -53,6 +53,7 @@ import { AXIS_RANGE_CONFIG } from "./property-forms/motion-axis-range";
 import { MotionRangePreviewButton } from "./property-forms/motion-range-preview-button";
 import { MotionAxisSection } from "./property-forms/motion-axis-section";
 import { SceneArrangeSection } from "./scene-arrange-section";
+import { DISPLAY_AXES } from "@/app/viz3d/display-axes";
 
 type MultiSelectSummaryPanelProps = {
   objectIds: number[];
@@ -83,12 +84,6 @@ const getSharedValue = <T,>(values: T[]): SharedValue<T> => {
   }
   return first;
 };
-
-const VECTOR_PREFIX_COLORS = {
-  x: "var(--destructive)",
-  y: "var(--show)",
-  z: "var(--primary)",
-} as const;
 
 export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelProps) => {
   const engine = useViz3DContext();
@@ -129,9 +124,11 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
   const sharedTintModel = getSharedValue(
     modelObjects.map((object) => object.tintModel === true),
   );
-  const sharedPosX = getSharedValue(selectedObjects.map((object) => object.position.x));
-  const sharedPosY = getSharedValue(selectedObjects.map((object) => object.position.y));
-  const sharedPosZ = getSharedValue(selectedObjects.map((object) => object.position.z));
+  const sharedPos = {
+    x: getSharedValue(selectedObjects.map((object) => object.position.x)),
+    y: getSharedValue(selectedObjects.map((object) => object.position.y)),
+    z: getSharedValue(selectedObjects.map((object) => object.position.z)),
+  };
 
   const sharedMaxAxisVelocity =
     sharedMotionAxes.length > 0
@@ -576,24 +573,19 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
             <div className="space-y-1">
               <span className="text-body-sm text-muted-foreground">坐标</span>
               <NumericInputGroup>
-                {(
-                  [
-                    ["x", sharedPosX],
-                    ["y", sharedPosY],
-                    ["z", sharedPosZ],
-                  ] as const
-                ).map(([axis, shared]) => {
+                {DISPLAY_AXES.map(({ scene, letter, color }) => {
+                  const shared = sharedPos[scene];
                   const mixed = shared === MIXED;
                   return (
                     <UnitAwareNumericInput
-                      key={axis}
-                      prefix={axis.toUpperCase()}
-                      prefixColor={VECTOR_PREFIX_COLORS[axis]}
-                      aria-label={`位置 ${axis.toUpperCase()}`}
+                      key={scene}
+                      prefix={letter}
+                      prefixColor={color}
+                      aria-label={`位置 ${letter}`}
                       mixed={mixed}
                       value={mixed ? 0 : (shared as number)}
-                      onChange={(next) => handlePositionChange(axis, next)}
-                      onCommit={(next) => handlePositionChange(axis, next)}
+                      onChange={(next) => handlePositionChange(scene, next)}
+                      onCommit={(next) => handlePositionChange(scene, next)}
                       unit="mm"
                       step={1}
                       precision={1}

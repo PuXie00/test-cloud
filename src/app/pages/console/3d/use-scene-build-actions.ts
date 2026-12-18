@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AlignAxis, AlignEdge, AxisScreenDirections, TransformCenterPreset } from "@/app/viz3d";
+import { DISPLAY_AXIS_BY_SCENE } from "@/app/viz3d/display-axes";
 import { useCoupledSetupLock } from "../hooks/coupled-setup-lock";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useViz3DContext } from "./Viz3DProvider";
@@ -20,27 +21,31 @@ import { persistPivotChanges, persistTransformPayloadsBatch } from "./viz3d-tran
 /** 均布至少要有中间的物体可以动 */
 export const SCENE_DISTRIBUTE_MIN_COUNT = 3;
 
+/** 字母、方向名和颜色取界面轴（Y 是前后、Z 是高度），与属性面板一致 */
+const axisLabel = (axis: AlignAxis) => {
+  const { letter, name, colorClass } = DISPLAY_AXIS_BY_SCENE[axis];
+  return { axis, letter, name, colorClass };
+};
+
 /**
- * 对齐和均布按世界坐标轴来：X、Z 的边缘叫「最小 / 最大」（坐标值），不叫会随视角变的「向左 / 向右」；
- * Y 始终朝上，叫顶部、底部。颜色和属性面板的 X / Y / Z 一致。
- * 图标用常见的对齐图标（对齐线 + 色块）。X、Z 在屏幕上的走向随视角变（前视图、顶视图里 +X 在左边），
+ * 对齐和均布按世界坐标轴来，按界面顺序 X、Y、Z 排：X、Y 的边缘叫「最小 / 最大」（坐标值），
+ * 不叫会随视角变的「向左 / 向右」；Z 始终朝上，叫顶部、底部。
+ * 图标用常见的对齐图标（对齐线 + 色块）。X、Y 在屏幕上的走向随视角变（前视图、顶视图里 +X 在左边），
  * 所以它们的图标按横向画（图标右方 = 该轴正方向），再用 axisIconStyle 转到当前视图里的真实方向。
+ * `axis` 是场景分量：界面 Y 是场景 z，界面 Z 是场景 y。
  */
 export const SCENE_AXES: {
   axis: AlignAxis;
   letter: string;
   name: string;
   colorClass: string;
-  /** 图标是否跟着视角转：X、Z 是，Y 始终朝上不用转 */
+  /** 图标是否跟着视角转：X、Y 是，Z 始终朝上不用转 */
   followsView: boolean;
   distributeIcon: LucideIcon;
   edges: { edge: AlignEdge; label: string; icon: LucideIcon }[];
 }[] = [
   {
-    axis: "x",
-    letter: "X",
-    name: "左右",
-    colorClass: "text-destructive",
+    ...axisLabel("x"),
     followsView: true,
     distributeIcon: AlignHorizontalDistributeCenter,
     edges: [
@@ -50,10 +55,17 @@ export const SCENE_AXES: {
     ],
   },
   {
-    axis: "y",
-    letter: "Y",
-    name: "高度",
-    colorClass: "text-show",
+    ...axisLabel("z"),
+    followsView: true,
+    distributeIcon: AlignHorizontalDistributeCenter,
+    edges: [
+      { edge: "min", label: "最小", icon: AlignStartVertical },
+      { edge: "center", label: "中心", icon: AlignCenterVertical },
+      { edge: "max", label: "最大", icon: AlignEndVertical },
+    ],
+  },
+  {
+    ...axisLabel("y"),
     followsView: false,
     distributeIcon: AlignVerticalDistributeCenter,
     edges: [
@@ -62,22 +74,9 @@ export const SCENE_AXES: {
       { edge: "min", label: "底部", icon: AlignEndHorizontal },
     ],
   },
-  {
-    axis: "z",
-    letter: "Z",
-    name: "前后",
-    colorClass: "text-primary",
-    followsView: true,
-    distributeIcon: AlignHorizontalDistributeCenter,
-    edges: [
-      { edge: "min", label: "最小", icon: AlignStartVertical },
-      { edge: "center", label: "中心", icon: AlignCenterVertical },
-      { edge: "max", label: "最大", icon: AlignEndVertical },
-    ],
-  },
 ];
 
-/** 当前主视图里 X、Z 的屏幕朝向；只在跨过 45° 档位时更新 */
+/** 当前主视图里场景 x、z（界面 X、Y）的屏幕朝向；只在跨过 45° 档位时更新 */
 export const useAxisScreenDirections = (): AxisScreenDirections => {
   const engine = useViz3DContext();
   const [directions, setDirections] = useState(() => engine.getAxisScreenDirections());

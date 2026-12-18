@@ -81,6 +81,6 @@ describe("模型阵列", () => {
     const restricted = source(1, { controlType: "multiPointSwing" });
     expect(() => createModelArray([restricted], [restricted], {
       ...options, rotation: { x: 15, y: 0, z: 0 },
-    }, () => 2)).toThrow("只允许修改局部 Y 轴朝向");
+    }, () => 2)).toThrow("只允许修改局部 Z 轴朝向");
   });
 });

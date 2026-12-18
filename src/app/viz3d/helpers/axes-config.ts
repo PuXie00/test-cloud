@@ -3,16 +3,24 @@ import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { DISPLAY_AXIS_BY_SCENE } from "../display-axes";
 import type { AxesConfig } from "../types";
 
 /**
- * Blender move-gizmo axis colors sampled from the UI reference:
+ * Blender move-gizmo axis colors sampled from the UI reference, by the letter shown in the UI:
  * X #ef4258, Y #85ce30, Z #3c8aef.
  */
+const LETTER_COLORS = {
+  X: { r: 239 / 255, g: 66 / 255, b: 88 / 255 },
+  Y: { r: 133 / 255, g: 206 / 255, b: 48 / 255 },
+  Z: { r: 60 / 255, g: 138 / 255, b: 239 / 255 },
+} as const;
+
+/** 场景轴的颜色跟它在界面上的字母走：场景 y 朝上叫 Z，取蓝；场景 z 前后叫 Y，取绿 */
 export const VIZ3D_AXIS_COLORS = {
-  x: { r: 239 / 255, g: 66 / 255, b: 88 / 255 },
-  y: { r: 133 / 255, g: 206 / 255, b: 48 / 255 },
-  z: { r: 60 / 255, g: 138 / 255, b: 239 / 255 },
+  x: LETTER_COLORS[DISPLAY_AXIS_BY_SCENE.x.letter],
+  y: LETTER_COLORS[DISPLAY_AXIS_BY_SCENE.y.letter],
+  z: LETTER_COLORS[DISPLAY_AXIS_BY_SCENE.z.letter],
 } as const;
 
 export type Viz3dAxisId = keyof typeof VIZ3D_AXIS_COLORS;

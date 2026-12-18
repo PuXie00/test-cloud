@@ -87,7 +87,7 @@ const PresetLayoutFields = ({
         />
       </Field>
       <p className="mb-2 text-body-sm text-muted-foreground">
-        0° 沿 X 正向，90° 沿 Z 正向；按坐标从小到大排，间距按实际距离
+        0° 沿 X 正向，90° 沿 Y 正向；按坐标从小到大排，间距按实际距离
       </p>
       <p className="mb-2 truncate text-body-sm text-foreground" title={order}>
         {order}

@@ -3,14 +3,8 @@ import { Eraser, Magnet, Trash2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { formatMeasureLength, type MeasureState } from "@/app/viz3d";
+import { DISPLAY_AXES } from "@/app/viz3d/display-axes";
 import { useViz3DContext } from "../Viz3DProvider";
-
-/** 分量颜色与属性表单的 X / Y / Z 一致 */
-const DELTA_AXES = [
-  { axis: "x", letter: "X", color: "var(--destructive)" },
-  { axis: "y", letter: "Y", color: "var(--show)" },
-  { axis: "z", letter: "Z", color: "var(--primary)" },
-] as const;
 
 const ACTION_BTN =
   "inline-flex h-7 items-center gap-1 rounded-sm px-2 text-body-sm transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-10 [@media(pointer:coarse)]:px-3 [&_svg]:size-4";
@@ -57,13 +51,13 @@ export const MeasureToolPanel = ({
                 {formatMeasureLength(selected.lengthMm, unit)}
               </span>
             </span>
-            {DELTA_AXES.map(({ axis, letter, color }) => (
-              <span key={axis} className="flex items-baseline gap-1 whitespace-nowrap">
+            {DISPLAY_AXES.map(({ scene, letter, color }) => (
+              <span key={scene} className="flex items-baseline gap-1 whitespace-nowrap">
                 <span className="font-mono text-body-sm" style={{ color }}>
                   {letter}
                 </span>
                 <span className="font-mono text-body-sm tabular-nums text-foreground">
-                  {formatMeasureLength(selected.deltaMm[axis], unit)}
+                  {formatMeasureLength(selected.deltaMm[scene], unit)}
                 </span>
               </span>
             ))}

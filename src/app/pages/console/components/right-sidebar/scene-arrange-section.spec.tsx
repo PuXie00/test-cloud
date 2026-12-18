@@ -62,30 +62,28 @@ describe("对齐与均布", () => {
     expect(distribute).not.toHaveBeenCalled();
   });
 
-  it("每个方向都写明含义，X、Z 的边缘叫最小 / 最大，不叫会随视角变的向左向右", () => {
+  it("按 X 左右、Y 前后、Z 高度排，X、Y 的边缘叫最小 / 最大，不叫会随视角变的向左向右", () => {
     render(<SceneArrangeSection selectedCount={3} />);
 
-    for (const name of [
+    expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
       "X 左右最小对齐",
       "X 左右中心对齐",
       "X 左右最大对齐",
-      "Y 高度顶部对齐",
-      "Y 高度中心对齐",
-      "Y 高度底部对齐",
-      "Z 前后最小对齐",
-      "Z 前后中心对齐",
-      "Z 前后最大对齐",
-    ]) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
-    for (const name of ["沿 X 左右均布", "沿 Y 高度均布", "沿 Z 前后均布"]) {
-      expect(screen.getByRole("button", { name })).toBeTruthy();
-    }
+      "沿 X 左右均布",
+      "Y 前后最小对齐",
+      "Y 前后中心对齐",
+      "Y 前后最大对齐",
+      "沿 Y 前后均布",
+      "Z 高度顶部对齐",
+      "Z 高度中心对齐",
+      "Z 高度底部对齐",
+      "沿 Z 高度均布",
+    ]);
     expect(screen.queryByRole("button", { name: /向左|向右|双向/ })).toBeNull();
   });
 
-  it("每个按钮都有图标，X、Z 的图标指向该方向在当前视图里的真实走向", () => {
-    // 前视图：+X 在屏幕左边（180°），+Z 朝镜头（按斜线画在左下，225°）
+  it("每个按钮都有图标，X、Y 的图标指向该方向在当前视图里的真实走向", () => {
+    // 前视图：+X 在屏幕左边（180°），+Y（场景 z）朝镜头（按斜线画在左下，225°）
     directions = { x: 180, z: 225 };
     render(<SceneArrangeSection selectedCount={3} />);
 
@@ -96,9 +94,9 @@ describe("对齐与均布", () => {
       (screen.getByRole("button", { name }).querySelector("svg") as SVGElement).style.transform;
     expect(transformOf("X 左右最大对齐")).toBe("rotate(-180deg)");
     expect(transformOf("X 左右最小对齐")).toBe("rotate(-180deg)");
-    expect(transformOf("Z 前后最大对齐")).toBe("rotate(-225deg)");
-    expect(transformOf("沿 Z 前后均布")).toBe("rotate(-225deg)");
-    expect(transformOf("Y 高度顶部对齐")).toBe("");
+    expect(transformOf("Y 前后最大对齐")).toBe("rotate(-225deg)");
+    expect(transformOf("沿 Y 前后均布")).toBe("rotate(-225deg)");
+    expect(transformOf("Z 高度顶部对齐")).toBe("");
   });
 
   it("用常见的对齐图标：对齐线在哪一侧就向哪一侧对齐", () => {
@@ -108,24 +106,24 @@ describe("对齐与均布", () => {
 
     expect(iconClassOf("X 左右最小对齐")).toContain("lucide-align-start-vertical");
     expect(iconClassOf("X 左右中心对齐")).toContain("lucide-align-center-vertical");
-    expect(iconClassOf("Z 前后最大对齐")).toContain("lucide-align-end-vertical");
-    expect(iconClassOf("Y 高度顶部对齐")).toContain("lucide-align-start-horizontal");
-    expect(iconClassOf("Y 高度底部对齐")).toContain("lucide-align-end-horizontal");
+    expect(iconClassOf("Y 前后最大对齐")).toContain("lucide-align-end-vertical");
+    expect(iconClassOf("Z 高度顶部对齐")).toContain("lucide-align-start-horizontal");
+    expect(iconClassOf("Z 高度底部对齐")).toContain("lucide-align-end-horizontal");
     expect(iconClassOf("沿 X 左右均布")).toContain("lucide-align-horizontal-distribute-center");
-    expect(iconClassOf("沿 Y 高度均布")).toContain("lucide-align-vertical-distribute-center");
+    expect(iconClassOf("沿 Z 高度均布")).toContain("lucide-align-vertical-distribute-center");
   });
 
   it("视角转动跨过档位时，图标跟着转", () => {
     directions = { x: 180, z: 225 };
     render(<SceneArrangeSection selectedCount={3} />);
 
-    // 顶视图：+X 仍朝左，+Z 朝屏幕下方（270°）
+    // 顶视图：+X 仍朝左，+Y（场景 z）朝屏幕下方（270°）
     act(() => directionListener?.({ x: 0, z: 270 }));
 
     const transformOf = (name: string) =>
       (screen.getByRole("button", { name }).querySelector("svg") as SVGElement).style.transform;
     expect(transformOf("X 左右最大对齐")).toBe("");
-    expect(transformOf("Z 前后最大对齐")).toBe("rotate(-270deg)");
+    expect(transformOf("Y 前后最大对齐")).toBe("rotate(-270deg)");
   });
 
   it("卸载时取消订阅视角变化", () => {
@@ -139,19 +137,19 @@ describe("对齐与均布", () => {
     align.mockReturnValue([payload]);
     render(<SceneArrangeSection selectedCount={3} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Y 高度顶部对齐" }));
+    fireEvent.click(screen.getByRole("button", { name: "Z 高度顶部对齐" }));
     expect(align).toHaveBeenCalledWith(["1", "2", "3"], "y", "max");
 
-    fireEvent.click(screen.getByRole("button", { name: "Y 高度底部对齐" }));
+    fireEvent.click(screen.getByRole("button", { name: "Z 高度底部对齐" }));
     expect(align).toHaveBeenCalledWith(["1", "2", "3"], "y", "min");
 
-    fireEvent.click(screen.getByRole("button", { name: "Z 前后中心对齐" }));
+    fireEvent.click(screen.getByRole("button", { name: "Y 前后中心对齐" }));
     expect(align).toHaveBeenCalledWith(["1", "2", "3"], "z", "center");
 
     fireEvent.click(screen.getByRole("button", { name: "X 左右最小对齐" }));
     expect(align).toHaveBeenCalledWith(["1", "2", "3"], "x", "min");
 
-    fireEvent.click(screen.getByRole("button", { name: "Z 前后最大对齐" }));
+    fireEvent.click(screen.getByRole("button", { name: "Y 前后最大对齐" }));
     expect(align).toHaveBeenCalledWith(["1", "2", "3"], "z", "max");
 
     expect(updateObjectsBatch).toHaveBeenCalledTimes(5);
@@ -161,7 +159,7 @@ describe("对齐与均布", () => {
     distribute.mockReturnValue([payload, { ...payload, id: "3" }]);
     render(<SceneArrangeSection selectedCount={3} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "沿 Z 前后均布" }));
+    fireEvent.click(screen.getByRole("button", { name: "沿 Y 前后均布" }));
 
     expect(distribute).toHaveBeenCalledWith(["1", "2", "3"], "z");
     expect(updateObjectsBatch).toHaveBeenCalledTimes(1);

@@ -10,10 +10,10 @@ import {
   toDisplayLengthValue,
 } from "@/app/project/display-length-units";
 import { MAX_PROJECT_COORDINATE_DECIMALS, roundProjectCoordinate } from "@/app/project/project-quantity";
+import { DISPLAY_AXES } from "@/app/viz3d/display-axes";
 import { modelArrayInputError, type ModelArrayOptions } from "../model-array";
 import { OBJECT_PASTE_OFFSET_MM, type Vec3Mm } from "../object-clipboard";
 
-const AXES = ["x", "y", "z"] as const;
 const FIELDS = [
   { key: "translation", label: "移动步长" },
   { key: "rotation", label: "旋转步长" },
@@ -78,17 +78,17 @@ function ModelArrayForm({ prompt, onClose, onGenerate }: Omit<ModelArrayDialogPr
     <form className="space-y-4" noValidate onSubmit={handleSubmit}>
       <div className="grid grid-cols-1 items-center gap-2 min-[520px]:grid-cols-3 sm:grid-cols-[6rem_repeat(3,minmax(0,1fr))]">
         <span className="hidden sm:block" />
-        {AXES.map((axis) => <span key={axis} className="hidden text-center font-mono text-body-sm text-muted-foreground sm:block">{axis.toUpperCase()}</span>)}
+        {DISPLAY_AXES.map(({ scene, letter }) => <span key={scene} className="hidden text-center font-mono text-body-sm text-muted-foreground sm:block">{letter}</span>)}
         {FIELDS.map(({ key, label }) => {
           const isRotation = key === "rotation";
           return (
             <div key={key} role="group" aria-label={label} className="contents">
               <span className="text-body-sm min-[520px]:col-span-3 sm:col-span-1">{label}</span>
-              {AXES.map((axis) => (
+              {DISPLAY_AXES.map(({ scene: axis, letter }) => (
                 <div key={axis} className="min-w-0">
-                  <span className="text-body-sm text-muted-foreground sm:hidden">{axis.toUpperCase()}</span>
+                  <span className="text-body-sm text-muted-foreground sm:hidden">{letter}</span>
                   <Input
-                    aria-label={`${label} ${axis.toUpperCase()}`}
+                    aria-label={`${label} ${letter}`}
                     type="number"
                     inputMode="decimal"
                     showStepper

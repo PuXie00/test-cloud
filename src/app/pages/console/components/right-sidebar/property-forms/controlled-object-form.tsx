@@ -38,6 +38,7 @@ import { useProject } from "@/app/project/use-project";
 import { useViz3DContext } from "@/app/pages/console/3d/Viz3DProvider";
 import { loadProjectModel } from "@/app/pages/console/3d/ensure-project-models";
 import { persistPivotChanges } from "@/app/pages/console/3d/viz3d-transform-persist";
+import { DISPLAY_AXES, displayAxesOf } from "@/app/viz3d/display-axes";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 import {
@@ -65,12 +66,6 @@ type ControlledObjectFormProps = { objectId: number };
 
 /** Radix Select 不接受空字符串 value */
 const NO_MOUNT_VALUE = "none";
-
-const VECTOR_PREFIX_COLORS = {
-  x: "var(--destructive)",
-  y: "var(--show)",
-  z: "var(--primary)",
-} as const;
 
 const shapeDimensionsFromObject = (object: ControlledObject) => object.shapeDimensions;
 
@@ -590,26 +585,24 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
                 worldPose ? (
                   <span className="font-mono tabular-nums">
                     世界{" "}
-                    {(["x", "y", "z"] as const)
-                      .map(
-                        (key) =>
-                          `${key.toUpperCase()} ${formatLengthFamily(worldPose.position[key], "mm", displayLengthUnit, { canonicalPrecision: 1 })}`,
-                      )
-                      .join("  ")}
+                    {DISPLAY_AXES.map(
+                      ({ scene, letter }) =>
+                        `${letter} ${formatLengthFamily(worldPose.position[scene], "mm", displayLengthUnit, { canonicalPrecision: 1 })}`,
+                    ).join("  ")}
                   </span>
                 ) : undefined
               }
             >
               <NumericInputGroup>
-                {(["x", "y", "z"] as const).map((key) => (
-                  <Form.Item key={key} name={["position", key]} noStyle>
+                {DISPLAY_AXES.map(({ scene, letter, color }) => (
+                  <Form.Item key={scene} name={["position", scene]} noStyle>
                     <UnitAwareNumericInput
-                      prefix={key.toUpperCase()}
-                      prefixColor={VECTOR_PREFIX_COLORS[key]}
+                      prefix={letter}
+                      prefixColor={color}
                       unit="mm"
                       step={1}
                       precision={1}
-                      aria-label={`位置 ${key.toUpperCase()}`}
+                      aria-label={`位置 ${letter}`}
                     />
                   </Form.Item>
                 ))}
@@ -620,17 +613,17 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
 
             <Form.Item label={mounted ? "相对旋转" : "旋转"}>
               <NumericInputGroup>
-                {rotationAxes.map((axis) => (
-                  <Form.Item key={axis} name={["rotation", axis]} noStyle>
+                {displayAxesOf(rotationAxes).map(({ scene, letter, color }) => (
+                  <Form.Item key={scene} name={["rotation", scene]} noStyle>
                     <UnitAwareNumericInput
-                      prefix={axis.toUpperCase()}
-                      prefixColor={VECTOR_PREFIX_COLORS[axis]}
+                      prefix={letter}
+                      prefixColor={color}
                       unit="°"
                       min={0}
                       max={360}
                       step={1}
                       precision={0}
-                      aria-label={`旋转 ${axis.toUpperCase()}`}
+                      aria-label={`旋转 ${letter}`}
                     />
                   </Form.Item>
                 ))}
@@ -653,17 +646,17 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
             <CollapsePanel defaultOpen={false} title="更多">
               <Form.Item label="变换中心">
                 <NumericInputGroup>
-                  {(["x", "y", "z"] as const).map((axis) => (
+                  {DISPLAY_AXES.map(({ scene, letter, color }) => (
                     <UnitAwareNumericInput
-                      key={axis}
-                      prefix={axis.toUpperCase()}
-                      prefixColor={VECTOR_PREFIX_COLORS[axis]}
-                      value={object.centerOffset[axis]}
-                      onChange={(value) => handleTransformCenterChange(axis, value)}
+                      key={scene}
+                      prefix={letter}
+                      prefixColor={color}
+                      value={object.centerOffset[scene]}
+                      onChange={(value) => handleTransformCenterChange(scene, value)}
                       unit="mm"
                       step={1}
                       precision={1}
-                      aria-label={`变换中心 ${axis.toUpperCase()}`}
+                      aria-label={`变换中心 ${letter}`}
                     />
                   ))}
                 </NumericInputGroup>
