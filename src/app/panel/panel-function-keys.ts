@@ -107,7 +107,7 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
             status.consoleId === consoleId && now.canEditField && now.activeElement === field
         })
       }
-      if (focus.hasModal && !(key === 'Info' && focus.onlySettingsOpen)) return
+      if (focus.hasModal) return
       if (key === 'Go' && focus.activeElement?.closest('input, [data-panel-go-target]')) return
       // PanelEvents already owns the held modifier used by the selection tools.
       if (key === 'Select') return { run: () => {} }

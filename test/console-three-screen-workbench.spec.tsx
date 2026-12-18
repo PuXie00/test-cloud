@@ -235,7 +235,10 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   vi.stubGlobal("csocketApi", { onLog: (listener: typeof push) => { push = listener; return () => {}; } });
   const Console = ({ activeNav }: { activeNav: "control" | "sequences" | "devices" }) => {
     const [devicesTab, setTab] = useState<RightPanelTab>("structure");
-    return <LogStreamProvider><TripleConsoleContent activeNav={activeNav} isShow={mode === "show"}
+    const { toggleMonitorPanel } = useControlLayout();
+    return <LogStreamProvider>
+      {activeNav === "control" && <button onClick={toggleMonitorPanel}>切换监控</button>}
+      <TripleConsoleContent activeNav={activeNav} isShow={mode === "show"}
       devicesTab={devicesTab} onDevicesTabChange={setTab} /></LogStreamProvider>;
   };
   const view = (activeNav: "control" | "sequences" | "devices") => <Console activeNav={activeNav} />;
@@ -311,6 +314,10 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   expect(lower.getByRole("tab", { name: "详情", selected: true })).toBeTruthy();
   expect(lower.queryByRole("tab", { name: "手控" })).toBeNull();
   expect(within(leftLog).queryByText("演出工程已加载")).toBeNull();
+  expect(within(leftLog).getByText("轴 02 报警")).toBeTruthy();
+  fireEvent.click(left.getByRole("button", { name: "切换监控" }));
+  expect(left.queryByRole("region", { name: "监控表" })).toBeNull();
+  expect(left.getByRole("region", { name: "运行日志" })).toBe(leftLog);
   expect(within(leftLog).getByText("轴 02 报警")).toBeTruthy();
 
   mode = "rehearsal";

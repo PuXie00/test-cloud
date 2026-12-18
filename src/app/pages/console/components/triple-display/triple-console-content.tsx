@@ -65,15 +65,22 @@ type Props = {
 
 const CONTROL_TABS = [{ id: "manual", label: "手控" }, { id: "detail", label: "详情" }] as const;
 
+const StageMonitoring = ({ isControl }: { isControl: boolean }) => {
+  const { monitorPanelVisible } = useControlLayout();
+  return (
+    <>
+      {(!isControl || monitorPanelVisible) && <MonitorGrid className="min-h-0 flex-[3]" />}
+      {isControl && (
+        <section aria-label="运行日志" className="min-h-0 flex-[2] overflow-hidden rounded-lg bg-card"><LogTab /></section>
+      )}
+    </>
+  );
+};
+
 const StageScreen = ({ view }: { view: LeftNavId }) => (
   <section data-console-screen="stage" aria-label="舞台工作区" className="flex min-h-0 min-w-0 flex-1 gap-1">
     <div className={`flex w-[38%] min-w-0 flex-col gap-1 overflow-hidden ${view === "devices" ? "order-last" : ""}`}>
-      {view === "devices" ? <ProjectStructurePanel treeOnly /> : <>
-        <MonitorGrid className="min-h-0 flex-[3]" />
-        {view === "control" && (
-          <section aria-label="运行日志" className="min-h-0 flex-[2] overflow-hidden rounded-lg bg-card"><LogTab /></section>
-        )}
-      </>}
+      {view === "devices" ? <ProjectStructurePanel treeOnly /> : <StageMonitoring isControl={view === "control"} />}
     </div>
     <ViewportSlot />
   </section>

@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { act, cleanup, fireEvent, render as renderUI, screen, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { PanelApi, PanelInput, PanelStatus } from '@shared/panel/types'
 import { TopBar } from '@/app/pages/console/components/TopBar'
+import { ConsoleFooter } from '@/app/pages/console/components/footer/console-footer'
+import { ControlLayoutProvider, useControlLayout } from '@/app/pages/console/hooks/use-control-layout'
 import { panel } from '@/app/panel/panel-events'
 import { panelLampColor } from '@/app/panel/panel-lights'
 
@@ -18,6 +21,7 @@ vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }))
 vi.mock('@/app/license/use-license', () => ({ useLicense: () => ({ state: { info: null } }) }))
 vi.mock('@/app/project/use-project', () => ({ useProject: () => ({}) }))
 vi.mock('@/app/pages/console/hooks/use-project-store', () => ({ useProjectStore: () => ({ plcs: [] }) }))
+vi.mock('@/app/pages/console/hooks/use-log-stream', () => ({ useLogStream: () => ({ latest: null }) }))
 vi.mock('@/app/pages/console/hooks/use-program', () => ({ useProgram: () => ({ program: { name: '', chapters: [] } }) }))
 vi.mock('@/app/pages/console/hooks/use-console-nav', () => ({ useConsoleNav: () => ({ activeNav: 'control' }) }))
 vi.mock('@/app/pages/console/hooks/go-ready-provider', () => ({
@@ -47,6 +51,11 @@ let receiveInput: (input: PanelInput) => void
 const setDiagnostic = vi.fn()
 const scope = { session: 1, consoleId: 'desk' }
 const status = (state: PanelStatus['state']) => act(() => receiveStatus({ state, ...scope, keyLocked: false }))
+const render = (ui: ReactElement) => renderUI(ui, { wrapper: ControlLayoutProvider })
+const press = (control: string) => act(() => {
+  receiveInput({ type: 'keydown', control, value: 1, ...scope })
+  receiveInput({ type: 'keyup', control, value: 0, ...scope })
+})
 const openSettings = () => {
   fireEvent.click(screen.getByRole('button', { name: '打开应用菜单' }))
   fireEvent.click(screen.getByRole('button', { name: '系统设置' }))
@@ -77,10 +86,6 @@ it('keeps Show pending until the operator decides and lets Return cancel the act
   vi.spyOn(Date, 'now').mockReturnValue(0)
   status('online')
   render(<TopBar onStop={vi.fn()} />)
-  const press = (control: string) => act(() => {
-    receiveInput({ type: 'keydown', control, value: 1, ...scope })
-    receiveInput({ type: 'keyup', control, value: 0, ...scope })
-  })
   press('Show')
   expect(screen.getByRole('alertdialog', { name: '进入演出模式' })).toBeTruthy()
   press('Enter')
@@ -92,7 +97,64 @@ it('keeps Show pending until the operator decides and lets Return cancel the act
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
-it('uses the confirmed hardware switch for the toolbar, settings category and physical Info shortcut', () => {
+it('面板状态只在规则引擎左侧显示图标，点击不打开设置', () => {
+  render(<><TopBar onStop={vi.fn()} /><ConsoleFooter /></>)
+  const footer = within(screen.getByRole('contentinfo'))
+  expect(footer.queryByRole('img')).toBeNull()
+  status('offline')
+  const toolbar = within(screen.getByRole('banner'))
+  expect(toolbar.queryByRole('button', { name: /控台配置/ })).toBeNull()
+  expect(toolbar.queryByLabelText('面板离线')).toBeNull()
+  const icon = footer.getByRole('img', { name: '面板离线' })
+  expect(footer.getByText(/规则引擎/).previousElementSibling).toBe(icon)
+  expect(icon.classList.contains('text-warning')).toBe(true)
+  expect(icon.closest('button, a, [tabindex]')).toBeNull()
+  expect(footer.queryByText('面板离线')).toBeNull()
+  fireEvent.click(icon)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(setDiagnostic).not.toHaveBeenCalled()
+})
+
+it.each([
+  { keyLocked: false, label: '面板在线' },
+  { keyLocked: true, label: '面板已锁' },
+])('总停前后及等待期间底栏「$label」图标保持绿色', ({ keyLocked, label }) => {
+  render(<ConsoleFooter />)
+  for (const stopBlocked of [false, true, false]) {
+    act(() => receiveStatus({ ...scope, state: 'online', keyLocked, stopBlocked }))
+    const icon = screen.getByRole('img', { name: label })
+    expect(icon.classList.contains('text-show')).toBe(true)
+    expect(icon.classList.contains('text-warning')).toBe(false)
+    expect(screen.queryByText(label)).toBeNull()
+  }
+})
+
+it('实体 Info 与控制页监控开关共用显隐状态，键灯随两种操作同步', async () => {
+  const MonitorToggle = () => {
+    const { monitorPanelVisible, toggleMonitorPanel } = useControlLayout()
+    return <button aria-pressed={monitorPanelVisible} onClick={toggleMonitorPanel}>监控</button>
+  }
+  status('online')
+  render(<><TopBar onStop={vi.fn()} /><MonitorToggle /></>)
+  const expectMonitor = async (visible: boolean) => {
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: '监控', pressed: visible })).toBeTruthy()
+    expect(vi.mocked(window.panelApi!.setLights).mock.lastCall?.[0]).toContainEqual({
+      control: 'Info', rgb: panelLampColor(visible ? 'active' : 'available'),
+    })
+  }
+  await expectMonitor(true)
+  press('Info')
+  await expectMonitor(false)
+  press('Info')
+  await expectMonitor(true)
+  fireEvent.click(screen.getByRole('button', { name: '监控' }))
+  await expectMonitor(false)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(setDiagnostic).not.toHaveBeenCalled()
+})
+
+it('控台配置仍可从系统设置进入，实体 Info 不切换设置页', () => {
   render(<TopBar onStop={vi.fn()} />)
   const toolbar = within(screen.getByRole('banner'))
   expect(toolbar.queryByRole('button', { name: /控台配置/ })).toBeNull()
@@ -104,24 +166,22 @@ it('uses the confirmed hardware switch for the toolbar, settings category and ph
   expect(screen.getByRole('region', { name: '自检' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '关闭' }))
 
-  fireEvent.click(toolbar.getByRole('button', { name: /控台配置 · 面板离线/ }))
-  expect(screen.getByRole('dialog', { name: '系统设置' })).toBeTruthy()
-  expect(screen.getByRole('region', { name: '自检' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: '关闭' }))
   status('online')
   openSettings()
   const settings = screen.getByRole('dialog', { name: '系统设置' })
   expect(within(settings).getByRole('heading', { name: '当前用户' })).toBeTruthy()
-  act(() => receiveInput({ type: 'keydown', control: 'Info', value: 1, ...scope }))
+  press('Info')
   expect(screen.getAllByRole('dialog')).toEqual([settings])
-  expect(within(settings).getByRole('region', { name: '自检' })).toBeTruthy()
-  expect(setDiagnostic.mock.calls).toEqual([[true], [false], [true], [false], [true]])
+  expect(within(settings).getByRole('heading', { name: '当前用户' })).toBeTruthy()
+  expect(within(settings).queryByRole('region', { name: '自检' })).toBeNull()
+  expect(setDiagnostic.mock.calls).toEqual([[true], [false]])
 })
 
 it.each(['lock', 'logout'] as const)('releases panel configuration on %s and leaves it closed when the operator returns', reason => {
   status('offline')
   const view = render(<TopBar onStop={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: /控台配置 · 面板离线/ }))
+  openSettings()
+  fireEvent.click(screen.getByRole('button', { name: '控台配置' }))
   expect(setDiagnostic).toHaveBeenLastCalledWith(true)
   operator.locked = reason === 'lock'
   operator.authenticated = reason !== 'logout'

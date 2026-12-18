@@ -29,7 +29,6 @@ export function readPanelFocus(windows: readonly Window[]) {
     activeElement,
     hasModal: modals.length > 0,
     pendingCommands: modals.map(modal => modal.getAttribute('data-panel-pending-command')).filter(Boolean),
-    onlySettingsOpen: modals.length > 0 && modals.every(modal => modal.hasAttribute('data-system-settings')),
     escapeTarget: ownsEscape
       ? localModal && !localModal.contains(activeElement) ? localModal : activeElement
       : null,

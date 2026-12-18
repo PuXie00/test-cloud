@@ -43,7 +43,7 @@ function record(state: PanelKeyTestState, input: PanelInput): PanelKeyTestState 
     if (held.has(control)) return state
     return { ...state, held: new Set(held).add(control), last: control }
   }
-  // 打开页面之前按住的键（例如「信息」），仅松开一次不能判为通过。
+  // 打开页面之前按住的键，仅松开一次不能判为通过。
   if (!held.has(control)) return state
   const next = { ...state, held: new Set(held) }
   next.held.delete(control)

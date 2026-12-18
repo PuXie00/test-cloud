@@ -1,9 +1,27 @@
-import { useEffect, useState } from "react";
+import { Keyboard } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { statusText } from "@/app/panel/panel-diagnostics";
+import { panel } from "@/app/panel/panel-events";
 import { useLogStream } from "../../hooks/use-log-stream";
 import { LogBadge } from "../operation-log/log-badge";
 import { formatClock } from "../operation-log/log-display";
 
 const tickClock = () => new Date().toTimeString().slice(0, 8);
+
+const configuredPanelStatus = () => panel.hasConfiguredHardware() ? panel.getStatus() : null;
+
+const PanelStatusIcon = () => {
+  const status = useSyncExternalStore(panel.subscribeStatus, configuredPanelStatus);
+  if (!status) return null;
+  const online = status.state === "online";
+  return (
+    <Keyboard
+      role="img"
+      aria-label={online && status.keyLocked ? "面板已锁" : statusText[status.state]}
+      className={`size-3.5 shrink-0 ${online ? "text-show" : "text-warning"}`}
+    />
+  );
+};
 
 const LatestLog = () => {
   const { latest } = useLogStream();
@@ -39,12 +57,8 @@ export const ConsoleFooter = () => {
 
   return (
     <footer className="flex h-6 shrink-0 select-none items-center justify-between gap-4 bg-background px-3">
-      <div className="flex shrink-0 items-center gap-4">
-        {/* <div className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-show" />
-          <span className="text-label-caps text-muted-foreground">System Online</span>
-        </div> */}
-        {/* <span className="font-mono text-mono-sm text-muted-foreground">TC: --:--:--:--</span> */}
+      <div className="flex shrink-0 items-center gap-2">
+        <PanelStatusIcon />
         <span className="font-mono text-mono-sm text-warning">规则引擎: 3 激活</span>
       </div>
       <div className="flex min-w-0 items-center gap-4">

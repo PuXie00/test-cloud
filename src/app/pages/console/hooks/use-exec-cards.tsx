@@ -326,25 +326,11 @@ export const ExecCardsProvider = ({
     );
   }, []);
 
+  // PLC 收到总停后统一清理动作，任务卡只更新本地状态。
   const emergencyStopAll = useCallback(() => {
-    const handles = cardsRef.current.flatMap((card) =>
-      card.sequenceHandle
-        ? [
-            {
-              actionId: card.sequenceHandle.actionId,
-              trajectoryMode: card.trajectoryMode === true,
-              deviceId: card.sequenceHandle.deviceId ?? [],
-            },
-          ]
-        : [],
-    );
     setCards((current) =>
       current.map((card) => ({ ...card, emergencyStopped: true, status: "error" })),
     );
-    const transport = getSequenceTransport();
-    for (const handle of handles) {
-      void stopSequence(handle, transport).catch(() => undefined);
-    }
   }, []);
 
   const clearAll = useCallback(() => {

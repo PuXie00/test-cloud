@@ -1,4 +1,3 @@
-import { Keyboard } from 'lucide-react'
 import { toast } from 'sonner'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PanelInput, PanelStatus } from '@shared/panel/types'
@@ -7,6 +6,7 @@ import { usePermissions } from '@/app/auth/permissions'
 import { useProject } from '@/app/project/use-project'
 import { useConsoleMode } from '@/app/pages/console/hooks/use-console-mode'
 import { useConsoleNav } from '@/app/pages/console/hooks/use-console-nav'
+import { useControlLayout } from '@/app/pages/console/hooks/use-control-layout'
 import { useProgram } from '@/app/pages/console/hooks/use-program'
 import { useGoReady } from '@/app/pages/console/hooks/go-ready-provider'
 import { goTargetSummary, pendingGoEntries } from '@/app/pages/console/hooks/go-ready'
@@ -16,7 +16,6 @@ import { panel } from './panel-events'
 import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { usePanelFunctionKeys } from './panel-function-keys'
 import { usePanelMotionInput } from './panel-motion'
-import { statusText } from './panel-diagnostics'
 
 interface Props {
   onStop: (alreadySent?: Promise<boolean>) => void
@@ -24,7 +23,6 @@ interface Props {
   onUndo: () => void
   onRedo: () => void
   onSave: () => void
-  onOpenCalibration: () => void
   calibrationOpen: boolean
   canUndo: boolean
   canRedo: boolean
@@ -39,7 +37,7 @@ export function ConsolePanelControls(props: Props) {
 }
 
 function ActivePanelControls({
-  onStop, onShow, onUndo, onRedo, onSave, onOpenCalibration,
+  onStop, onShow, onUndo, onRedo, onSave,
   calibrationOpen, canUndo, canRedo, canSave, saving, status,
 }: Props & { status: PanelStatus }) {
   const { isAuthenticated } = useAuth()
@@ -48,6 +46,7 @@ function ActivePanelControls({
   const { mode, isLocked } = useConsoleMode()
   const { can } = usePermissions()
   const { activeNav, navigate } = useConsoleNav()
+  const { monitorPanelVisible, toggleMonitorPanel } = useControlLayout()
   const { state: manual, plan, go } = useGoReady()
   const physicalSession = usePhysicalPlcSession()
   const manualPending = pendingGoEntries(manual.entries)
@@ -109,7 +108,7 @@ function ActivePanelControls({
   usePanelFunctionKeys(windows, { available, plcOnline: !!physicalSession, status, calibrationOpen, commands: {
     // 有手动目标时独占 GO。目标不可执行时仍需保留灯位，防止误指向通道。
     Go: manual.phase === 'idle' ? undefined : sending ? { state: 'pending' } : manualReady ? { state: 'active', run: sendManual } : {},
-    Info: { run: onOpenCalibration },
+    Info: activeNav === 'control' ? { run: toggleMonitorPanel, state: monitorPanelVisible ? 'active' : undefined } : undefined,
     Save: saving ? { state: 'pending' } : canSave ? { run: onSave } : undefined,
     Undo: canUndo ? { run: onUndo } : undefined,
     Redo: canRedo ? { run: onRedo } : undefined,
@@ -130,15 +129,7 @@ function ActivePanelControls({
     return () => panel.removeEventListener('keydown', keydown)
   }, [onStop, receiveStop])
 
-  const label = status.stopBlocked ? '正在总停止' :
-    status.state === 'online' && status.keyLocked ? '面板已锁' : statusText[status.state]
-  return <>
-    {manualTarget && !calibrationOpen && <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>}
-    <button type="button" aria-label={'控台配置 · ' + label} title={status.detail ?? '打开控台配置'}
-      disabled={!available} onClick={onOpenCalibration}
-      className={'inline-flex h-9 items-center gap-1.5 rounded-md px-2 text-body-sm hover:bg-muted ' +
-        (status.state === 'online' && !status.stopBlocked ? 'text-show' : 'text-warning')}>
-      <Keyboard className="size-4" aria-hidden />{label}
-    </button>
-  </>
+  return manualTarget && !calibrationOpen
+    ? <span className="max-w-52 truncate text-body-sm text-foreground" title={manualTarget}>执行目标　{manualTarget}</span>
+    : null
 }

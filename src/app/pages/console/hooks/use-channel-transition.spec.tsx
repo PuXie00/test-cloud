@@ -125,7 +125,8 @@ describe("推子下一条独立过渡", () => {
       await vi.advanceTimersByTimeAsync(16000);
     });
     expect(await done).toBe(false);
-    if (reason !== "总停") expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }]);
+    if (reason === "总停") expect(stopModel).not.toHaveBeenCalled();
+    else expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }]);
     expect(actionGo).not.toHaveBeenCalled();
   });
 

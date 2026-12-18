@@ -67,7 +67,6 @@ export const SystemSettingsDialog = ({
       <DialogPortal>
         <DialogOverlay className="bg-background/80 backdrop-blur-sm" />
         <DialogPrimitive.Content
-          data-system-settings=""
           className={cn(
             "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out",
             "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",

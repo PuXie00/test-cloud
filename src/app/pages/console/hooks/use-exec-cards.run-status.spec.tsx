@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe("ExecCardsProvider PLC action run status", () => {
-  it("retries the task stop when a faulted task still reports motion after all-stop", () => {
+  it("总停只标记任务，仍在运动时手动停止单卡才发送动作停止指令", () => {
     const hardware = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
     try {
       report([running()]);
@@ -88,8 +88,9 @@ describe("ExecCardsProvider PLC action run status", () => {
       act(() => api.emergencyStopAll());
       expect(api.cards[0]).toMatchObject({ status: "error", emergencyStopped: true });
       report([running({ runTime: 1400 })]);
+      expect(stopSequenceMock).not.toHaveBeenCalled();
       act(() => api.stop(id));
-      expect(stopSequenceMock).toHaveBeenCalledTimes(2);
+      expect(stopSequenceMock).toHaveBeenCalledOnce();
     } finally {
       hardware.mockRestore();
     }
@@ -278,6 +279,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     report([running()]);
     act(() => api.emergencyStopAll());
     act(() => api.clearAll());
+    expect(stopSequenceMock).not.toHaveBeenCalled();
     expect(rows()).toEqual(["序列4|error|3|1000"]);
     // 减速中还在上报：不补建、不恢复运行
     act(() => vi.advanceTimersByTime(50));

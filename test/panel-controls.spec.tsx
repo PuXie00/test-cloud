@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ConsolePanelControls } from '../src/app/panel/console-panel-controls'
 import type { PanelStatus } from '../shared/panel/types'
@@ -11,6 +11,7 @@ import { panelLampColor } from '../src/app/panel/panel-lights'
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
   go:vi.fn(async () => {}), navigate:vi.fn(), setCurrentChapter:vi.fn(), chapter:'1',
+  activeNav:'control', toggleMonitorPanel:vi.fn(),
   views:null as {workspace:{view:Window},panel:{view:Window}} | null,
   manual:true, permitted:true, switchUser:false,
 }))
@@ -26,7 +27,10 @@ vi.mock('@/app/display/console-displays',()=>({useConsoleDisplays:()=>({views:co
 vi.mock('@/app/project/use-project',()=>({useProject:()=>({currentProject:{name:'测试工程'}})}))
 vi.mock('@/app/auth/permissions',()=>({usePermissions:()=>({can:()=>context.permitted})}))
 vi.mock('@/app/pages/console/hooks/use-console-mode',()=>({useConsoleMode:()=>({mode:'rehearsal',isLocked:false})}))
-vi.mock('@/app/pages/console/hooks/use-console-nav',()=>({useConsoleNav:()=>({activeNav:'control',navigate:context.navigate})}))
+vi.mock('@/app/pages/console/hooks/use-console-nav',()=>({useConsoleNav:()=>({activeNav:context.activeNav,navigate:context.navigate})}))
+vi.mock('@/app/pages/console/hooks/use-control-layout',()=>({useControlLayout:()=>({
+  monitorPanelVisible:true,toggleMonitorPanel:context.toggleMonitorPanel,
+})}))
 vi.mock('@/app/pages/console/hooks/use-program',()=>({useProgram:()=>({
   program:{chapters:[{id:'1'},{id:'2'}]}, currentChapterId:context.chapter,setCurrentChapter:context.setCurrentChapter,
 })}))
@@ -42,30 +46,35 @@ const lamp = (control: string) => vi.mocked(panel.setLights).mock.calls.flatMap(
   .filter(light => light.control === control).at(-1)?.rgb
 const props = {
   onStop:vi.fn(),onUndo:vi.fn(),onRedo:vi.fn(),onShow:vi.fn(),onSave:vi.fn(),
-  onOpenCalibration:vi.fn(),calibrationOpen:false,canUndo:true,canRedo:true,canSave:true,
+  calibrationOpen:false,canUndo:true,canRedo:true,canSave:true,
 }
 beforeEach(()=>{
   vi.clearAllMocks()
   context.status={state:'online',session:1,consoleId:'desk',keyLocked:false}
+  context.activeNav='control'
   context.manual=true; context.permitted=true; context.switchUser=false; context.views=null; context.chapter='1'
   vi.spyOn(document,'hasFocus').mockReturnValue(true)
 })
 afterEach(()=>{cleanup(); delete context.status.pendingStop; delete window.panelApi; vi.restoreAllMocks(); vi.useRealTimers(); document.body.replaceChildren()})
 
-it('routes the hardware status button and Info key to panel configuration, including from another settings page', () => {
+it('实体 Info 仅在控制页切换监控，编辑字段和弹窗期间不响应', () => {
   context.permitted = false
-  render(<ConsolePanelControls {...props} />)
-  fireEvent.click(screen.getByRole('button', { name: /控台配置/ }))
+  const view = render(<ConsolePanelControls {...props} />)
+  for (const page of ['devices', 'sequences']) {
+    context.activeNav = page
+    view.rerender(<ConsolePanelControls {...props} />)
+    key('Info')
+    expect(lamp('Info')).toEqual(panelLampColor('unavailable'))
+  }
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
+  expect(context.navigate).not.toHaveBeenCalled()
+  context.activeNav = 'control'
+  view.rerender(<ConsolePanelControls {...props} />)
   key('Info')
-  const settings = document.createElement('div')
-  settings.setAttribute('role', 'dialog')
-  settings.setAttribute('data-system-settings', '')
-  document.body.append(settings)
-  key('Info')
-  expect(props.onOpenCalibration).toHaveBeenCalledTimes(3)
+  release('Info')
+  expect(context.toggleMonitorPanel).toHaveBeenCalledOnce()
 
-  const field = document.createElement('input')
-  settings.append(field)
+  const field = document.body.appendChild(document.createElement('input'))
   field.focus()
   key('Info')
   field.blur()
@@ -73,26 +82,24 @@ it('routes the hardware status button and Info key to panel configuration, inclu
   confirm.setAttribute('role', 'alertdialog')
   document.body.append(confirm)
   key('Info')
-  expect(props.onOpenCalibration).toHaveBeenCalledTimes(3)
+  expect(context.toggleMonitorPanel).toHaveBeenCalledOnce()
 })
 
-it('hides hardware shortcuts when disabled and keeps the status button available offline', () => {
+it('blocks the Info shortcut when hardware is disabled, offline or switching users', () => {
   context.status = { state: 'disabled', session: 0, consoleId: '' }
   const view = render(<ConsolePanelControls {...props} />)
   expect(screen.queryByRole('button', { name: /控台配置/ })).toBeNull()
   key('Info')
-  expect(props.onOpenCalibration).not.toHaveBeenCalled()
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
   context.status = { state: 'offline', session: 0, consoleId: 'desk' }
   view.rerender(<ConsolePanelControls {...props} />)
-  const button = screen.getByRole('button', { name: /控台配置/ })
-  expect(button.getAttribute('title')).toBe('打开控台配置')
-  fireEvent.click(button)
-  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  key('Info')
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
+  context.status = { ...context.status, state: 'online' }
   context.switchUser = true
   view.rerender(<ConsolePanelControls {...props} />)
-  fireEvent.click(button)
   key('Info')
-  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
 })
 
 it('lights the lock indicator while the physical key switch blocks ordinary controls', () => {
@@ -109,7 +116,7 @@ it('lights the lock indicator while the physical key switch blocks ordinary cont
   context.status = { ...context.status, keyLocked: false }
   view.rerender(<ConsolePanelControls {...props} />)
   expect(panel.setLights).toHaveBeenCalledWith(expect.arrayContaining([
-    { control: 'KeyboardLock', rgb: panelLampColor('unavailable') }, { control: 'Info', rgb: panelLampColor('available') },
+    { control: 'KeyboardLock', rgb: panelLampColor('unavailable') }, { control: 'Info', rgb: panelLampColor('active') },
   ]))
 })
 
@@ -164,7 +171,6 @@ it('blocks drive commands while waiting for a total stop and keeps the editing k
   expect(lamp('Enable')).toEqual(panelLampColor('unavailable'))
   expect(lamp('Save')).toEqual(panelLampColor('pending'))
   expect(lamp('StopAll')).toEqual(panelLampColor('pending'))
-  expect(screen.getByRole('button', { name: /正在总停止/ })).toBeTruthy()
   key('StopAll')
   expect(props.onStop).toHaveBeenCalledOnce()
   expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -319,15 +325,12 @@ it('routes the keypad and GO through the focused display and honors dialogs anyw
   expect(props.onStop).toHaveBeenCalledTimes(1)
   lowerInput.blur()
   key('Info')
-  expect(props.onOpenCalibration).not.toHaveBeenCalled()
-  modal.setAttribute('data-system-settings', '')
-  key('Info')
-  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
   const menu = document.body.appendChild(document.createElement('div'))
   menu.setAttribute('role', 'listbox')
   menu.dataset.slot = 'select-content'
   key('Info')
-  expect(props.onOpenCalibration).toHaveBeenCalledOnce()
+  expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
   menu.remove()
 
   focused = right
@@ -336,6 +339,9 @@ it('routes the keypad and GO through the focused display and honors dialogs anyw
   key('Digit7')
   expect(modalInput.value).toBe('7')
   modal.remove()
+  key('Info')
+  release('Info')
+  expect(context.toggleMonitorPanel).toHaveBeenCalledOnce()
   const target = right.document.body.appendChild(right.document.createElement('button'))
   target.dataset.panelGoTarget = 'f2'
   target.focus()
