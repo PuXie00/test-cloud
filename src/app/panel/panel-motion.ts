@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import type { PanelMotionFrame } from '@shared/panel/motion'
+import { PANEL_AXIS_SENSITIVITY } from '@shared/panel/sensitivity'
 import type { PanelLamp } from '@shared/panel/types'
 import { motionAxes, motionRatio, PANEL_JOG_LEASE_MS, PanelGesture, type PanelJogAxis } from '@shared/panel/jog'
 import { hasOtherManualHold, setManualHold } from '@/app/hot-standby/manual-hold-registry'
@@ -230,9 +231,10 @@ class MotionInput {
           const spec = target.axes[i]
           if (!this.gesture.canPreview(i) || !spec?.preview || spec.running) continue
           // P 连续积分，旋钮只累加新到的计数，停转后的速率尾段不移动影子。
+          const knob = i === 1 ? 'r' : 'y'
           const delta = i === 0 ? motionRatio(i, frame.values[i]) * spec.maxSpeed *
             Math.min(100, frame.at - prev.at) / 1000 :
-            frame.deltas[i - 1] * 0.1 * ((frame.sensitivity?.[i === 1 ? 'r' : 'y'] ?? 100) / 100)
+            frame.deltas[i - 1] * PANEL_AXIS_SENSITIVITY[knob].previewPerCount * ((frame.sensitivity?.[knob] ?? 100) / 100)
           if (delta) spec.preview(delta)
         }
       }

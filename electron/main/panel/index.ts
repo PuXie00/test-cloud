@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { hostname } from 'node:os'
 import { app, ipcMain, utilityProcess, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import { parsePanelSensitivity } from '../../../shared/panel/sensitivity'
+import { parsePanelSensitivity, parseSavedPanelSensitivity, toSavedPanelSensitivity } from '../../../shared/panel/sensitivity'
 import { PANEL_CHANNELS, type PanelLamp, type PanelStopScope } from '../../../shared/panel/types'
 import { inspectPanelFirmwarePackage } from './firmware-package'
 import { readPanelSetting, savePanelSetting } from './settings'
@@ -176,11 +176,14 @@ export function registerPanelHandlers(
     get: string
     set: string
     parse: (value: unknown) => T | null
+    // 本机文件与 IPC 格式不同时，分别给出读、写方式。
+    load?: (value: unknown) => T | null
+    store?: (value: T) => object
     current: () => T
     apply: (value: T) => void
   }) {
     const file = userData && path.join(userData, config.file)
-    const saved = file && readPanelSetting(file, config.parse)
+    const saved = file && readPanelSetting(file, config.load ?? config.parse)
     if (saved) config.apply(saved)
     ipcMain.handle(config.get, event => {
       if (!enabled || !trustedSender(event)) throw new Error('仅限硬件控台主窗口')
@@ -189,14 +192,15 @@ export function registerPanelHandlers(
     ipcMain.handle(config.set, (event, value: unknown) => {
       if (!file || !trustedSender(event) || !stopControl.diagnostic) return false
       const next = config.parse(value)
-      if (!next || !savePanelSetting(file, next)) return false
+      if (!next || !savePanelSetting(file, config.store?.(next) ?? next)) return false
       config.apply(next)
       return true
     })
   }
   registerSetting({
     file: 'panel-sensitivity.json', get: PANEL_CHANNELS.getSensitivity, set: PANEL_CHANNELS.setSensitivity,
-    parse: parsePanelSensitivity, current: () => manager.sensitivity, apply: value => manager.setSensitivity(value),
+    parse: parsePanelSensitivity, load: parseSavedPanelSensitivity, store: toSavedPanelSensitivity,
+    current: () => manager.sensitivity, apply: value => manager.setSensitivity(value),
   })
   ipcMain.handle(PANEL_CHANNELS.firmwareUpgrade, async (event, session: unknown) => {
     if (!trustedSender(event) || typeof session !== 'number' || !stopControl.diagnostic) return false

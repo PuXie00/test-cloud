@@ -237,7 +237,7 @@ it('本机离线也可校准灵敏度，仅接受当前主窗口在校准中提�
   expect(readFileSync(sensitivityFile, 'utf8')).toBe('invalid')
   expect(write(event, value)).toBe(true)
   expect(read(event)).toEqual(value)
-  expect(JSON.parse(readFileSync(sensitivityFile, 'utf8'))).toEqual(value)
+  expect(JSON.parse(readFileSync(sensitivityFile, 'utf8'))).toEqual({ version: 2, ...value })
   expect(child.postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value })
   resetPanelRenderer()
   expect(write(event, DEFAULT_PANEL_SENSITIVITY)).toBe(false)
@@ -249,6 +249,19 @@ it('启动时恢复本机灵敏度并转交首个硬件子进程', async () => {
   const { event, channel, child } = await setupStopPanel()
   expect(channel('getSensitivity')(event)).toEqual(value)
   expect(child.postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value })
+})
+
+it.each([
+  ['旧版本文件里仍是旧默认 50% 的 P 按新默认 65% 恢复', { p: 50, r: 30, y: 50 }, { p: 65, r: 30, y: 50 }],
+  ['带版本号的文件按保存值恢复', { version: 2, p: 50, r: 30, y: 50 }, { p: 50, r: 30, y: 50 }],
+])('%s', async (_, saved, value) => {
+  writeFileSync(sensitivityFile, JSON.stringify(saved))
+  const { event, channel, child } = await setupStopPanel()
+  expect(channel('getSensitivity')(event)).toEqual(value)
+  expect(child.postMessage).toHaveBeenCalledWith({ type: 'sensitivity', value })
+  channel('diagnostic', true)(event, true)
+  expect(channel('setSensitivity')(event, value)).toBe(true)
+  expect(JSON.parse(readFileSync(sensitivityFile, 'utf8'))).toEqual({ version: 2, ...value })
 })
 
 it('本机配置目录不可写时保留原采样倍率', async () => {

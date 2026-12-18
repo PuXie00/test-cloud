@@ -36,9 +36,25 @@ it('adjusts each local axis offline, retains settings on reconnect and resets al
   view.rerender(<PanelDiagnostics status={{ state: 'online', session: 1, consoleId: '台 2' }} />)
   expect(getSensitivity).toHaveBeenCalledTimes(1)
   expect(slider('R').getAttribute('aria-valuenow')).toBe('10')
-  fireEvent.click(settings.getByRole('button', { name: '恢复默认灵敏度' }))
-  await waitFor(() => expect(setSensitivity).toHaveBeenLastCalledWith({ p: 50, r: 50, y: 50 }))
-  expect(settings.getAllByText('50%')).toHaveLength(3)
+  const reset = settings.getByRole('button', { name: '恢复默认灵敏度' })
+  expect(reset.getAttribute('title')).toBe('恢复至 P 65%、R 50%、Y 50%')
+  fireEvent.click(reset)
+  await waitFor(() => expect(setSensitivity).toHaveBeenLastCalledWith({ p: 65, r: 50, y: 50 }))
+  expect(['P', 'R', 'Y'].map(axis => slider(axis).getAttribute('aria-valuetext'))).toEqual(['65%', '50%', '50%'])
+})
+
+it('marks each axis default under its slider without exposing the mark to assistive technology', async () => {
+  const { view } = await openSettings()
+  const marks = [...view.container.querySelectorAll<HTMLElement>('[data-slot=slider-default-mark]')]
+  expect(marks.map(mark => mark.dataset.value)).toEqual(['65', '50', '50'])
+  expect(marks.every(mark => mark.getAttribute('aria-hidden') === 'true')).toBe(true)
+  // 10%～100% 的滑块：65% 在 61.1% 处，左移 2.2 px；50% 在 44.4% 处，右移 1.1 px，与 Radix 的滑块中心一致。
+  const offset = (mark: HTMLElement) => {
+    const match = /^calc\(([\d.]+)% ([+-]) ([\d.]+)px\)$/.exec(mark.style.left)
+    return match && [Number(match[1]), Number(match[2] + match[3])]
+  }
+  expect(offset(marks[0])).toEqual([expect.closeTo(61.11, 2), expect.closeTo(-2.22, 2)])
+  expect(offset(marks[1])).toEqual([expect.closeTo(44.44, 2), expect.closeTo(1.11, 2)])
 })
 
 it('serializes local changes and restores the last saved values if a later write fails', async () => {
