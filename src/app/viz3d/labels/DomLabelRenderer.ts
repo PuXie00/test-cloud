@@ -14,11 +14,10 @@ export class DomLabelRenderer {
   private host: HTMLElement | null = null;
   private overlay: HTMLDivElement | null = null;
 
+  /** 标签层要到首帧才挂上画布；在那之前加入的标签也先放进层里，挂层时一起显示 */
   add(entry: DomLabelEntry): void {
     this.labels.add(entry);
-    if (this.overlay) {
-      this.overlay.appendChild(entry.element);
-    }
+    this.getOverlay().appendChild(entry.element);
   }
 
   remove(entry: DomLabelEntry): void {
@@ -28,18 +27,12 @@ export class DomLabelRenderer {
 
   /** 标签层盖在一格上（多格时只在当前格），超出格子的标签被裁掉 */
   ensureOverlay(cell: SlotRect, host: HTMLElement): HTMLDivElement {
-    if (!this.overlay) {
-      this.overlay = document.createElement("div");
-      this.overlay.style.position = "absolute";
-      this.overlay.style.pointerEvents = "none";
-      this.overlay.style.zIndex = "10";
-      this.overlay.style.overflow = "hidden";
-    }
-    if (this.overlay.parentElement !== host) {
-      host.appendChild(this.overlay);
+    const overlay = this.getOverlay();
+    if (overlay.parentElement !== host) {
+      host.appendChild(overlay);
     }
     this.host = host;
-    const style = this.overlay.style;
+    const style = overlay.style;
     const left = `${cell.left}px`;
     const top = `${cell.top}px`;
     const width = `${cell.width}px`;
@@ -48,7 +41,7 @@ export class DomLabelRenderer {
     if (style.top !== top) style.top = top;
     if (style.width !== width) style.width = width;
     if (style.height !== height) style.height = height;
-    return this.overlay;
+    return overlay;
   }
 
   /** cell：要画标签的那一格在画布里的矩形（CSS px）；camera 必须是这一格的相机 */
@@ -86,5 +79,16 @@ export class DomLabelRenderer {
     this.overlay?.remove();
     this.overlay = null;
     this.host = null;
+  }
+
+  private getOverlay(): HTMLDivElement {
+    if (!this.overlay) {
+      this.overlay = document.createElement("div");
+      this.overlay.style.position = "absolute";
+      this.overlay.style.pointerEvents = "none";
+      this.overlay.style.zIndex = "10";
+      this.overlay.style.overflow = "hidden";
+    }
+    return this.overlay;
   }
 }

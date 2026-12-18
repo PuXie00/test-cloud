@@ -1,6 +1,9 @@
 import { getPanelEncoderPositions, getPanelJoystick } from './mapping'
 import { PANEL_JOG_LEASE_MS, PANEL_JOYSTICK_DEADBAND } from './jog'
-import { DEFAULT_PANEL_SENSITIVITY, parsePanelSensitivity, type PanelSensitivity } from './sensitivity'
+import {
+  DEFAULT_PANEL_SENSITIVITY, PANEL_AXIS_SENSITIVITY, parsePanelSensitivity,
+  type PanelEncoderStandard, type PanelSensitivity,
+} from './sensitivity'
 
 /** 同一份已验证的 256 字节输入块，三个维度的顺序均为 P、R、Y。 */
 export type PanelMotionFrame = {
@@ -16,11 +19,8 @@ export type PanelMotionFrame = {
   stops: [boolean, boolean, boolean]
 }
 
-// 松开时只显示最近一段的转速。100% 灵敏度下按住的每个计数调 5 个百分点。
-export const PANEL_ENCODER_FULL_SCALE_CPS = 200
-const JOG_STEP_PERCENT = 5
+// 松开时只显示最近一段的转速。R、Y 各自的换算见 PANEL_AXIS_SENSITIVITY。
 const WINDOW_MS = 100
-const FULL_SCALE_COUNTS = PANEL_ENCODER_FULL_SCALE_CPS * WINDOW_MS / 1000
 // 保留小数累计，避免低灵敏度时向正向或反向舍入不对称。
 const percent = (value: number) => Math.min(100, Math.max(-100, value))
 
@@ -38,6 +38,11 @@ class PanelEncoder {
   private level = 0
   private suspended = false
   private samples: { time: number; delta: number }[] = []
+  private readonly fullScaleCounts: number
+
+  constructor(private readonly standard: PanelEncoderStandard) {
+    this.fullScaleCounts = standard.fullScaleCps * WINDOW_MS / 1000
+  }
 
   get invalid() { return this.pressed && this.suspended }
 
@@ -64,13 +69,13 @@ class PanelEncoder {
     const distance = (position - previous + 65536) % 65536
     const delta = distance > 32768 ? distance - 65536 : distance
     // 半圈歧义、计数器重置等异常跳变不参与点动或影子，下一帧从新读数开始。
-    if (Math.abs(delta) > FULL_SCALE_COUNTS * 2) {
+    if (Math.abs(delta) > this.fullScaleCounts * 2) {
       this.resetLevel()
       return { delta: 0, value: 0 }
     }
     if (pressed) {
       if (blocked || gap >= PANEL_JOG_LEASE_MS || gap < 0) this.resetLevel()
-      const next = percent(this.level + delta * JOG_STEP_PERCENT * sensitivity / 100)
+      const next = percent(this.level + delta * this.standard.jogStepPercent * sensitivity / 100)
       // 正常过零必须上报一次零幅度，舍弃本帧跨过零点的余量。再拧才反向。
       this.level = this.suspended || this.level * next < 0 ? 0 : next
       return { delta, value: this.level }
@@ -82,7 +87,7 @@ class PanelEncoder {
       this.samples.push({ time: now, delta })
     }
     const counts = this.samples.reduce((sum, sample) => sum + sample.delta, 0)
-    return { delta, value: percent(counts * sensitivity / FULL_SCALE_COUNTS) }
+    return { delta, value: percent(counts * sensitivity / this.fullScaleCounts) }
   }
 }
 
@@ -90,8 +95,8 @@ class PanelEncoder {
 export class PanelMotionSampler {
   private seq = 0
   private sensitivity = DEFAULT_PANEL_SENSITIVITY
-  private readonly r = new PanelEncoder()
-  private readonly y = new PanelEncoder()
+  private readonly r = new PanelEncoder(PANEL_AXIS_SENSITIVITY.r)
+  private readonly y = new PanelEncoder(PANEL_AXIS_SENSITIVITY.y)
 
   constructor(private readonly consoleId: string, private readonly session: number) {}
 

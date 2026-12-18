@@ -369,6 +369,11 @@ export class ViewportCell {
     this.controls.applyZoomFactor(zoomFactor);
   }
 
+  /** 触摸转视角：同鼠标拖转（正交、跟随锁旋转时不转）；返回是否转了 */
+  orbitTouch(dx: number, dy: number): boolean {
+    return this.controls.rotateByPixels(dx, dy);
+  }
+
   orbitByPixels(dx: number, dy: number): void {
     this.flyTo.cancel();
     this.camera.alpha -= dx * 0.01;

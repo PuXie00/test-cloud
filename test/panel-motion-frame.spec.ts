@@ -27,14 +27,14 @@ describe('实体 P/R/Y 原子输入', () => {
     frame[72] = frame[73] = 100
     expect(turn(40000, 60000, 0)).toEqual({
       consoleId: 'desk', session: 7, seq: 1, at: expect.any(Number),
-      values: [-52.5, 0, 0], deltas: [0, 0], sensitivity: { p: 50, r: 50, y: 50 },
+      values: [-66.75, 0, 0], deltas: [0, 0], sensitivity: { p: 65, r: 50, y: 50 },
       enabled: [true, false, true], stops: [false, true, false], invalid: true,
     })
     frame[70] = frame[77] = frame[75] = 0
     frame[74] = frame[52] = frame[78] = 1
     frame[71] = 127
     expect(turn(40001, 59999, 10)).toMatchObject({
-      seq: 2, values: [52.5, 0, 0], deltas: [0, 0],
+      seq: 2, values: [66.75, 0, 0], deltas: [0, 0],
       enabled: [false, true, false], stops: [true, false, true],
     })
     frame[71] = 0
