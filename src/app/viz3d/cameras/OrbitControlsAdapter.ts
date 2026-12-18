@@ -11,6 +11,15 @@ const ORTHO_HALF_MAX = 200;
 export const PERSPECTIVE_PANNING_SENSIBILITY = 400;
 export const resolveOrthoPanningSensibility = (halfHeight: number): number =>
   Math.max(80, 1600 / Math.max(halfHeight, ORTHO_HALF_MIN));
+/** 鼠标拖转视角的灵敏度（Babylon 默认值）；锁旋转时改成 Number.MAX_VALUE */
+export const ORBIT_ANGULAR_SENSIBILITY = 1000;
+
+/**
+ * 鼠标拖转每像素最终转过的弧度：Babylon 每像素记 1/angularSensibility，
+ * 再按旋转惯性逐帧滑完，累计为 1/(1 - inertia) 倍（默认惯性 0.9 时每像素 0.01 弧度）。
+ */
+export const resolveOrbitRadiansPerPixel = (angularSensibility: number, inertia: number): number =>
+  1 / (angularSensibility * (inertia < 1 ? 1 - inertia : 1));
 
 export class OrbitControlsAdapter {
   private readonly camera: ArcRotateCamera;
@@ -92,6 +101,29 @@ export class OrbitControlsAdapter {
     return this.enabled;
   }
 
+  /**
+   * 触摸转视角：方向和每像素角度同鼠标拖转，但不带惯性滑行，手指停下就停。
+   * 正交、跟随锁旋转时和鼠标一样转不了，返回 false。
+   */
+  rotateByPixels(dx: number, dy: number): boolean {
+    if (!this.rotateEnabled) {
+      return false;
+    }
+    const camera = this.camera;
+    const perPixel = resolveOrbitRadiansPerPixel(ORBIT_ANGULAR_SENSIBILITY, camera.inertia);
+    // 符号同 Babylon 鼠标拖转：拖动量取反，右手系、反转旋转、beta < 0 时水平方向再取反
+    const invert = camera.invertRotation ? -1 : 1;
+    const handedness = camera.getScene().useRightHandedSystem ? -1 : 1;
+    const upsideDown = camera.beta < 0 ? -1 : 1;
+    camera.alpha -= dx * perPixel * handedness * upsideDown * invert;
+    const beta = camera.beta - dy * perPixel * invert;
+    camera.beta = Math.min(
+      camera.upperBetaLimit ?? Infinity,
+      Math.max(camera.lowerBetaLimit ?? -Infinity, beta),
+    );
+    return true;
+  }
+
   setTarget(target: Vec3): void {
     this.camera.setTarget(new Vector3(target.x, target.y, target.z));
     // setTarget 会改写 alpha/beta，禁用旋转时需重新锁死
@@ -154,7 +186,7 @@ export class OrbitControlsAdapter {
       return;
     }
     // 正交/禁用旋转：灵敏度拉满抑制拖转；真正约束靠 alpha/beta limit
-    const sens = this.enabled && this.rotateEnabled ? 1000 : Number.MAX_VALUE;
+    const sens = this.enabled && this.rotateEnabled ? ORBIT_ANGULAR_SENSIBILITY : Number.MAX_VALUE;
     pointers.angularSensibilityX = sens;
     pointers.angularSensibilityY = sens;
   }

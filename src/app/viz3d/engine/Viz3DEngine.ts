@@ -919,6 +919,19 @@ export class Viz3DEngine implements Disposable {
     if (rect) cell.panAndZoomTouch(dx, dy, zoomFactor, rect.height);
   }
 
+  /** 三指转视角：同双指只作用于第一根手指按下时激活的格；方向、灵敏度同鼠标拖转，正交 / 跟随时同样不转 */
+  orbitTouch(dx: number, dy: number): void {
+    this.viewportManager?.getActiveCell().orbitTouch(dx, dy);
+  }
+
+  /** 记下当前格的视角，返回退回这一刻的函数（第三根手指落下时撤回双指已做的平移缩放） */
+  captureTouchView(): (() => void) | null {
+    const cell = this.viewportManager?.getActiveCell();
+    if (!cell) return null;
+    const view = cell.getSavedView();
+    return () => cell.applySavedView(view);
+  }
+
   orbitFromCube(id: ViewportCellId, dx: number, dy: number): void {
     const cell = this.viewportManager?.getCell(id);
     if (!cell || cell.getFollowTarget()) return;

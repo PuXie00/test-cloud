@@ -6,25 +6,55 @@ export const DRAG_THRESHOLD_PX = 5;
 
 type TouchPoint = { pointerId: number; clientX: number; clientY: number };
 
-/** Once a second finger joins, neither finger can select or edit until both lift. */
+/** 三根及以上手指一起拖动时转视角 */
+export const ORBIT_TOUCH_POINTS = 3;
+
+/** 手指落下后手势进入的新阶段：第二根手指开始平移缩放，第三根手指开始转视角 */
+export type ViewportTouchTransition = "panZoom" | "orbit";
+
+export type ViewportTouchFrame =
+  | { kind: "panZoom"; dx: number; dy: number; zoomFactor: number }
+  | { kind: "orbit"; dx: number; dy: number };
+
+/**
+ * Once a second finger joins, neither finger can select or edit until all lift.
+ * 第三根手指落下后只转视角，直到手指全部抬起：中途抬起一两根只是停转，不退回双指或单指操作。
+ */
 export class ViewportTouchGesture {
   private readonly points = new Map<number, { x: number; y: number }>();
   navigating = false;
+  orbiting = false;
 
-  start({ pointerId, clientX, clientY }: TouchPoint): void {
+  start({ pointerId, clientX, clientY }: TouchPoint): ViewportTouchTransition | null {
     this.points.set(pointerId, { x: clientX, y: clientY });
-    if (this.points.size > 1) this.navigating = true;
+    if (!this.orbiting && this.points.size >= ORBIT_TOUCH_POINTS) {
+      this.navigating = true;
+      this.orbiting = true;
+      return "orbit";
+    }
+    if (!this.navigating && this.points.size > 1) {
+      this.navigating = true;
+      return "panZoom";
+    }
+    return null;
   }
 
-  move({ pointerId, clientX, clientY }: TouchPoint) {
+  move({ pointerId, clientX, clientY }: TouchPoint): ViewportTouchFrame | null {
     const previous = this.points.get(pointerId);
     if (!previous) return null;
     this.points.set(pointerId, { x: clientX, y: clientY });
-    if (this.points.size !== 2) return null;
+    const count = this.points.size;
+    if (this.orbiting) {
+      // 按各指中心点的位移转：一根手指移动时，中心点移动它位移的 1/n
+      if (count < ORBIT_TOUCH_POINTS) return null;
+      return { kind: "orbit", dx: (clientX - previous.x) / count, dy: (clientY - previous.y) / count };
+    }
+    if (count !== 2) return null;
     const other = [...this.points].find(([id]) => id !== pointerId)![1];
     const before = Math.hypot(previous.x - other.x, previous.y - other.y);
     const after = Math.hypot(clientX - other.x, clientY - other.y);
     return {
+      kind: "panZoom",
       dx: (clientX - previous.x) / 2,
       dy: (clientY - previous.y) / 2,
       zoomFactor: before > 2 && after > 2 ? before / after : 1,
@@ -33,12 +63,16 @@ export class ViewportTouchGesture {
 
   end(pointerId: number): void {
     this.points.delete(pointerId);
-    if (this.points.size === 0) this.navigating = false;
+    if (this.points.size === 0) {
+      this.navigating = false;
+      this.orbiting = false;
+    }
   }
 
   reset(): void {
     this.points.clear();
     this.navigating = false;
+    this.orbiting = false;
   }
 }
 

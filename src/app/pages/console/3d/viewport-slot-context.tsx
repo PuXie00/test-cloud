@@ -144,6 +144,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [touchGesture] = useState(() => new ViewportTouchGesture());
+  /** 这次触摸双指平移缩放前的视角：第三根手指落下时退回去 */
+  const undoTouchPanZoomRef = useRef<(() => void) | null>(null);
   /** 测量模式下正在画 / 拖标尺的指针 */
   const measurePointerRef = useRef<number | null>(null);
   /** 按在位姿或 GO 目标手柄上的指针 */
@@ -248,7 +250,10 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     };
     canvas.addEventListener("pointermove", handlePointerMove);
     canvas.addEventListener("pointerleave", handlePointerLeave);
-    const resetTouches = () => touchGesture.reset();
+    const resetTouches = () => {
+      touchGesture.reset();
+      undoTouchPanZoomRef.current = null;
+    };
     canvas.ownerDocument.defaultView?.addEventListener("blur", resetTouches);
 
     const observer = new (canvas.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(() => {
@@ -262,7 +267,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerleave", handlePointerLeave);
       canvas.ownerDocument.defaultView?.removeEventListener("blur", resetTouches);
-      touchGesture.reset();
+      resetTouches();
       pointerRef.current = null;
       observer.disconnect();
       engine.unmount();
@@ -475,19 +480,27 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
+  /** 第三根手指落下：退回双指已做的平移缩放、收起长按弹出的菜单，之后只转视角 */
+  const beginTouchOrbit = () => {
+    undoTouchPanZoomRef.current?.();
+    undoTouchPanZoomRef.current = null;
+    if (contextMenuOpen) handleContextMenuOpenChange(false);
+  };
+
   // 在 Babylon 画布监听前决定由模型还是相机接手指针。
   const handlePointerDownCapture = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === "touch") {
-      touchGesture.start(event);
+      const transition = touchGesture.start(event);
       if (touchGesture.navigating) {
         // The first finger may already have started an edit. Roll it back before
-        // handing both fingers to the camera, including the remaining finger after lift.
+        // handing the fingers to the camera, including the remaining fingers after lift.
         clearDrag();
         engine.cancelMeasureDrag();
         engine.cancelPoseHandleDrag();
         engine.abortTransformDrag(true);
         measurePointerRef.current = null;
         poseHandlePointerRef.current = null;
+        if (transition === "orbit") beginTouchOrbit();
         event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();
         event.stopPropagation();
@@ -507,11 +520,19 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     if (!touchGesture.navigating) return;
     event.preventDefault();
     event.stopPropagation();
-    if (frame) engine.panAndZoomTouch(frame.dx, frame.dy, frame.zoomFactor);
+    if (frame?.kind === "orbit") {
+      engine.orbitTouch(frame.dx, frame.dy);
+    } else if (frame) {
+      undoTouchPanZoomRef.current ??= engine.captureTouchView();
+      engine.panAndZoomTouch(frame.dx, frame.dy, frame.zoomFactor);
+    }
   };
 
   const endTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (event.pointerType === "touch") touchGesture.end(event.pointerId);
+    if (event.pointerType !== "touch") return;
+    touchGesture.end(event.pointerId);
+    // 手指全部抬起：这次平移缩放定下来，不再撤回
+    if (!touchGesture.navigating) undoTouchPanZoomRef.current = null;
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {

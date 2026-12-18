@@ -1,11 +1,26 @@
+import type { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { Camera } from "@babylonjs/core/Cameras/camera";
+import type { ArcRotateCameraPointersInput } from "@babylonjs/core/Cameras/Inputs/arcRotateCameraPointersInput";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import type { IPointerEvent } from "@babylonjs/core/Events/deviceInputEvents";
 import { Scene } from "@babylonjs/core/scene";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedView } from "../types";
 import { ViewportManager } from "./ViewportManager";
 
 const SLOT = { left: 0, top: 0, width: 800, height: 600 };
+
+/** 走一遍 Babylon 的鼠标拖转：Alt+中键按下、拖动、松开，再逐帧把惯性滑完 */
+const mouseOrbit = (camera: ArcRotateCamera, dx: number, dy: number): void => {
+  const pointers = camera.inputs.attached.pointers as ArcRotateCameraPointersInput;
+  const altMiddle = { button: 1, altKey: true, ctrlKey: false, shiftKey: false } as IPointerEvent;
+  pointers.onButtonDown(altMiddle);
+  pointers.onTouch(null, dx, dy);
+  pointers.onButtonUp(altMiddle);
+  for (let frame = 0; frame < 300; frame += 1) camera.update();
+};
+
+const anglesOf = (camera: ArcRotateCamera) => ({ alpha: camera.alpha, beta: camera.beta });
 
 describe("ViewportManager 单 / 双 / 四视图", () => {
   let babylon: NullEngine;
@@ -99,6 +114,81 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(after.target).not.toEqual(before.target);
     expect(after.zoomRadius).toBeCloseTo(before.zoomRadius * 0.5);
     if (preset === "top") expect(after.orthoHalfHeight).toBeCloseTo(before.orthoHalfHeight * 0.5);
+  });
+
+  it.each(["persp", "iso"] as const)("%s 视图三指转视角和鼠标 Alt+中键拖转同向同量，但手停就停", (preset) => {
+    manager.setCellView("main", preset);
+    const cell = manager.getCell("main");
+    const { camera } = cell;
+    const start = anglesOf(camera);
+    mouseOrbit(camera, 30, -20);
+    const mouse = { alpha: camera.alpha - start.alpha, beta: camera.beta - start.beta };
+    // 鼠标每像素 0.01 弧度：右拖 alpha 变小，上拖 beta 变大
+    expect(mouse.alpha).toBeCloseTo(-0.3, 2);
+    expect(mouse.beta).toBeCloseTo(0.2, 2);
+
+    camera.alpha = start.alpha;
+    camera.beta = start.beta;
+    expect(cell.orbitTouch(30, -20)).toBe(true);
+    expect(camera.alpha - start.alpha).toBeCloseTo(mouse.alpha, 3);
+    expect(camera.beta - start.beta).toBeCloseTo(mouse.beta, 3);
+    // 不带惯性：之后的帧不再接着转
+    const stopped = anglesOf(camera);
+    for (let frame = 0; frame < 30; frame += 1) camera.update();
+    expect(anglesOf(camera)).toEqual(stopped);
+    expect(cell.getPreset()).toBe(preset);
+    expect(cell.isOrthographic()).toBe(false);
+  });
+
+  it("三指转视角和鼠标一样受俯仰上下限约束", () => {
+    const cell = manager.getCell("main");
+    cell.orbitTouch(0, 100_000);
+    expect(cell.camera.beta).toBe(cell.camera.lowerBetaLimit);
+    cell.orbitTouch(0, -100_000);
+    expect(cell.camera.beta).toBe(cell.camera.upperBetaLimit);
+  });
+
+  it.each(["top", "front", "side"] as const)("%s 固定视角鼠标转不动，三指也不转，视图不变", (preset) => {
+    manager.setCellView("main", preset);
+    const cell = manager.getCell("main");
+    const start = anglesOf(cell.camera);
+    mouseOrbit(cell.camera, 30, -20);
+    expect(cell.camera.alpha).toBeCloseTo(start.alpha, 9);
+    expect(cell.camera.beta).toBeCloseTo(start.beta, 9);
+
+    expect(cell.orbitTouch(30, -20)).toBe(false);
+    expect(cell.camera.alpha).toBeCloseTo(start.alpha, 9);
+    expect(cell.camera.beta).toBeCloseTo(start.beta, 9);
+    expect(cell.getPreset()).toBe(preset);
+    expect(cell.isOrthographic()).toBe(true);
+  });
+
+  it("固定视角切成透视后，三指和鼠标一样能转，视图都变成透视", () => {
+    manager.setCellView("main", "front");
+    manager.setCellOrthographic("main", false);
+    const cell = manager.getCell("main");
+    const { camera } = cell;
+    const start = anglesOf(camera);
+    mouseOrbit(camera, 30, 0);
+    const mouseAlpha = camera.alpha - start.alpha;
+    expect(mouseAlpha).toBeCloseTo(-0.3, 2);
+
+    camera.alpha = start.alpha;
+    expect(cell.orbitTouch(30, 0)).toBe(true);
+    expect(camera.alpha - start.alpha).toBeCloseTo(mouseAlpha, 3);
+    expect(camera.beta).toBeCloseTo(start.beta, 9);
+    expect(cell.getPreset()).toBe("persp");
+  });
+
+  it("跟随物体时鼠标转不动，三指也不转", () => {
+    manager.setCellFollowTarget("main", "7");
+    const cell = manager.getCell("main");
+    const start = anglesOf(cell.camera);
+    mouseOrbit(cell.camera, 30, -20);
+    expect(cell.camera.alpha).toBeCloseTo(start.alpha, 9);
+    expect(cell.orbitTouch(30, -20)).toBe(false);
+    expect(cell.camera.alpha).toBeCloseTo(start.alpha, 9);
+    expect(cell.camera.beta).toBeCloseTo(start.beta, 9);
   });
 
   it("方向立方体切到底视时保留当前目标和缩放，并稳定显示台口在上", () => {
