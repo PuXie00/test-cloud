@@ -7,12 +7,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { Rectangle } from 'electron'
 import type { SystemKeyboardMode } from '../../shared/system-keyboard'
+import layout from './YzConsole.onboard?raw'
+import geometry from './YzConsole.svg?raw'
 
 type Command = { mode: 'hidden' } | ({ mode: Exclude<SystemKeyboardMode, 'hidden'> } & Rectangle)
 
 const execute = promisify(execFile)
 const onboard = 'org.onboard.Onboard'
 const bus = 'org.freedesktop.DBus'
+const layoutName = 'YzConsole'
 
 async function call(destination: string, object: string, method: string, ...args: string[]) {
   const { stdout } = await execute('gdbus', [
@@ -24,8 +27,13 @@ async function call(destination: string, object: string, method: string, ...args
 const hasOwner = async (name: string) =>
   await call(bus, '/org/freedesktop/DBus', bus + '.NameHasOwner', name) === '(true,)'
 
-const keyboard = (action: 'Show' | 'Hide') =>
-  call(onboard, '/org/onboard/Onboard/Keyboard', onboard + '.Keyboard.' + action)
+// 布局随子进程打包。系统 Onboard 无法直接读取 ASAR，只在本次启动的独立 HOME 中展开。
+function prepareLayout(home: string) {
+  const dir = path.join(home, '.local/share/onboard/layouts')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path.join(dir, layoutName + '.svg'), geometry)
+  writeFileSync(path.join(dir, layoutName + '.onboard'), layout)
+}
 
 // GLib 会监听独立 HOME 下的 keyfile。一次更新两个方向的坐标，避免逐项改动时键盘跳动。
 function settings(home: string) {
@@ -35,7 +43,9 @@ function settings(home: string) {
   // Ubuntu 24.04 上使用 GTK 接收触摸，22.04 保留实机验证过的默认输入方式。
   const release = existsSync('/etc/os-release') ? readFileSync('/etc/os-release', 'utf8') : ''
   const input = /^VERSION_ID="?22\.04"?$/m.test(release) ? '' : "[org/onboard/keyboard]\ninput-event-source='GTK'\n"
+  // IBus 的 schema 名是 org.freedesktop.ibus.general，keyfile 用的是 schema 的实际路径。
   const defaults = `[org/onboard]
+layout='${layoutName}'
 use-system-defaults=false
 start-minimized=true
 show-status-icon=false
@@ -53,7 +63,7 @@ enabled=false
 auto-learn=false
 stealth-mode=true
 
-[org/freedesktop/ibus/general]
+[desktop/ibus/general]
 use-system-keyboard-layout=true
 preload-engines=['xkb:us::eng', 'libpinyin']
 `
@@ -73,7 +83,10 @@ function warn(error: unknown) {
 async function start(home: string, address: string) {
   const children = new Set<ChildProcess>()
   let stopped = false
-  let ready = false
+  // 只给自己启动的实例发消息，避免退出中的 Hide 通过 D-Bus 又拉起一份系统键盘。
+  let destination = ''
+  const keyboard = (action: 'Show' | 'Hide') =>
+    call(destination, '/org/onboard/Onboard/Keyboard', onboard + '.Keyboard.' + action)
   let current: SystemKeyboardMode = 'hidden'
   let pending: Command | undefined
   let applying = false
@@ -106,7 +119,7 @@ async function start(home: string, address: string) {
 
   // 命令串行处理，切换焦点时只执行最新请求。密码框必须等英文切换成功才显示。
   async function apply() {
-    if (!ready || applying || stopped) return
+    if (!destination || applying || stopped) return
     applying = true
     try {
       while (pending && !stopped) {
@@ -146,14 +159,18 @@ async function start(home: string, address: string) {
       return stop()
     }
     if (stopped) return
+    prepareLayout(home)
     service('ibus-daemon', [])
-    const osk = service('onboard', ['-q', 'mutter', '-l', 'Compact', '-s', '1080x350'])
+    const osk = service('onboard', ['-q', 'mutter', '-l', layoutName, '-s', '1080x350'])
     const deadline = Date.now() + 15000
     while (!stopped && Date.now() < deadline) {
       if (existsSync(address) && await hasOwner(onboard)) {
-        const owner = await call(bus, '/org/freedesktop/DBus', bus + '.GetConnectionUnixProcessID', onboard)
+        const reply = await call(bus, '/org/freedesktop/DBus', bus + '.GetNameOwner', onboard)
+        const name = /^\('(:[0-9]+\.[0-9]+)',\)$/.exec(reply)?.[1]
+        if (!name) throw new Error('无法确认 Onboard 连接')
+        const owner = await call(bus, '/org/freedesktop/DBus', bus + '.GetConnectionUnixProcessID', name)
         if (owner !== `(uint32 ${osk.pid},)`) throw new Error('Onboard 已由其他进程启动')
-        ready = true
+        destination = name
         return apply()
       }
       await delay(100)

@@ -46,14 +46,28 @@ async function launch(existing = false) {
   command.mockImplementation((program: string, args: string[]) => {
     const arg = args.at(-1)!
     if (args.at(-2)?.endsWith('NameHasOwner')) return existing || services.length ? '(true,)' : '(false,)'
+    if (args.at(-2)?.endsWith('GetNameOwner')) return "(':1.42',)"
     if (args.at(-2)?.endsWith('GetConnectionUnixProcessID')) return '(uint32 1234,)'
     calls.push(program === 'ibus' ? arg : arg.split('.').at(-1)!)
     return '()'
   })
   await import('../electron/keyboard-service/index')
-  if (!existing) await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(4))
-  return { calls, services }
+  if (!existing) await vi.waitFor(() => expect(command).toHaveBeenCalledTimes(5))
+  return { calls, services, home }
 }
+
+it('unpacks the bundled keyboard into the private Onboard layout directory before launch', async () => {
+  const { home } = await launch()
+  const dir = path.join(home, '.local/share/onboard/layouts')
+  const [, args] = spawn.mock.calls[1]
+  expect(args[args.indexOf('-l') + 1]).toBe('YzConsole')
+  for (const [name, signature] of [['YzConsole.onboard', '<keyboard id="YzConsole"'], ['YzConsole.svg', '<svg ']]) {
+    const index = write.mock.calls.findIndex(([file]) => file === path.join(dir, name))
+    expect(index).toBeGreaterThanOrEqual(0)
+    expect(write.mock.calls[index][1]).toContain(signature)
+    expect(write.mock.invocationCallOrder[index]).toBeLessThan(spawn.mock.invocationCallOrder[1])
+  }
+})
 
 it('runs keyboard and input method only inside the child and stops its own services on disconnect', async () => {
   const { calls, services } = await launch()
@@ -66,8 +80,18 @@ it('runs keyboard and input method only inside the child and stops its own servi
   const config = write.mock.calls.at(-1)![1]
   expect(config).toContain('x=420\ny=80\nwidth=1080\nheight=350')
   expect(config).toContain('auto-learn=false')
+  // 每次重写浮窗位置后，Ubuntu 仍须能从 IBus 实际的配置路径读取这些设置。
+  const settings = write.mock.calls.filter(([file]) => ['keyfile', 'keyfile.tmp'].includes(path.basename(file)))
+  expect(settings).toHaveLength(3)
+  for (const [, contents] of settings) {
+    expect(contents).toContain("layout='YzConsole'")
+    expect(contents).toContain("[desktop/ibus/general]\nuse-system-keyboard-layout=true\npreload-engines=['xkb:us::eng', 'libpinyin']")
+  }
   port.emit('message', { mode: 'hidden' })
   await vi.waitFor(() => expect(calls.at(-1)).toBe('Hide'))
+  for (const [, args] of command.mock.calls.filter(([, args]) => args.includes('/org/onboard/Onboard/Keyboard'))) {
+    expect(args[args.indexOf('--dest') + 1]).toBe(':1.42')
+  }
   port.emit('disconnect')
   for (const service of services) expect(service.kill).toHaveBeenCalledOnce()
 })
@@ -87,4 +111,5 @@ it('leaves an existing desktop input service alone', async () => {
   await launch(true)
   await vi.waitFor(() => expect(port.connected).toBe(false))
   expect(spawn).not.toHaveBeenCalled()
+  expect(write.mock.calls.some(([file]) => file.endsWith('.onboard') || file.endsWith('.svg'))).toBe(false)
 })

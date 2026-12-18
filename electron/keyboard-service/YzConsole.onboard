@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<keyboard id="YzConsole" format="3.2" summary="控台精简键盘">
+  <include file="key_defs.xml"/>
+  <panel>
+    <!-- XKB 键码交给系统输入法处理，数字行可直接选拼音候选。 -->
+    <panel layer="alpha" filename="YzConsole.svg">
+      <key id="AE01" svg_id="r0_key0" group="alphanumeric"/>
+      <key id="AE02" svg_id="r0_key1" group="alphanumeric"/>
+      <key id="AE03" svg_id="r0_key2" group="alphanumeric"/>
+      <key id="AE04" svg_id="r0_key3" group="alphanumeric"/>
+      <key id="AE05" svg_id="r0_key4" group="alphanumeric"/>
+      <key id="AE06" svg_id="r0_key5" group="alphanumeric"/>
+      <key id="AE07" svg_id="r0_key6" group="alphanumeric"/>
+      <key id="AE08" svg_id="r0_key7" group="alphanumeric"/>
+      <key id="AE09" svg_id="r0_key8" group="alphanumeric"/>
+      <key id="AE10" svg_id="r0_key9" group="alphanumeric"/>
+      <key id="AD01" svg_id="r1_key0" group="alphanumeric"/>
+      <key id="AD02" svg_id="r1_key1" group="alphanumeric"/>
+      <key id="AD03" svg_id="r1_key2" group="alphanumeric"/>
+      <key id="AD04" svg_id="r1_key3" group="alphanumeric"/>
+      <key id="AD05" svg_id="r1_key4" group="alphanumeric"/>
+      <key id="AD06" svg_id="r1_key5" group="alphanumeric"/>
+      <key id="AD07" svg_id="r1_key6" group="alphanumeric"/>
+      <key id="AD08" svg_id="r1_key7" group="alphanumeric"/>
+      <key id="AD09" svg_id="r1_key8" group="alphanumeric"/>
+      <key id="AD10" svg_id="r1_key9" group="alphanumeric"/>
+      <key id="AC01" svg_id="r2_key0" group="alphanumeric"/>
+      <key id="AC02" svg_id="r2_key1" group="alphanumeric"/>
+      <key id="AC03" svg_id="r2_key2" group="alphanumeric"/>
+      <key id="AC04" svg_id="r2_key3" group="alphanumeric"/>
+      <key id="AC05" svg_id="r2_key4" group="alphanumeric"/>
+      <key id="AC06" svg_id="r2_key5" group="alphanumeric"/>
+      <key id="AC07" svg_id="r2_key6" group="alphanumeric"/>
+      <key id="AC08" svg_id="r2_key7" group="alphanumeric"/>
+      <key id="AC09" svg_id="r2_key8" group="alphanumeric"/>
+      <key id="move" svg_id="r2_key9" group="actions" image="move.svg" tooltip="Move keyboard"/>
+      <key id="LFSH" svg_id="r3_key0" group="actions" label_x_align="0.5" tooltip="Shift"/>
+      <key id="AB01" svg_id="r3_key1" group="alphanumeric"/>
+      <key id="AB02" svg_id="r3_key2" group="alphanumeric"/>
+      <key id="AB03" svg_id="r3_key3" group="alphanumeric"/>
+      <key id="AB04" svg_id="r3_key4" group="alphanumeric"/>
+      <key id="AB05" svg_id="r3_key5" group="alphanumeric"/>
+      <key id="AB06" svg_id="r3_key6" group="alphanumeric"/>
+      <key id="AB07" svg_id="r3_key7" group="alphanumeric"/>
+      <key id="BKSP" svg_id="r3_key8" group="actions" tooltip="Backspace"/>
+      <key id="layer1" svg_id="r4_key0" group="labels" label="#+=" tooltip="Symbols"/>
+      <key id="AB08" svg_id="r4_key1" group="alphanumeric"/>
+      <key id="SPCE" svg_id="r4_key2" group="labels" label="Space"/>
+      <key id="AB09" svg_id="r4_key3" group="alphanumeric"/>
+      <key id="LEFT" svg_id="r4_key4" group="actions" tooltip="Move cursor left"/>
+      <key id="RGHT" svg_id="r4_key5" group="actions" tooltip="Move cursor right"/>
+      <key id="RTRN" svg_id="r4_key6" group="actions" label="⏎" label_x_align="0.5" tooltip="Enter"/>
+      <key id="hide" svg_id="r4_key7" group="actions" image="hide.svg" tooltip="Hide keyboard"/>
+    </panel>
+    <!-- 符号页保留数字和编辑键，连续输入符号后用 ABC 返回。 -->
+    <panel layer="symbols" filename="YzConsole.svg">
+      <key id="AE01" svg_id="r0_key0" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE02" svg_id="r0_key1" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE03" svg_id="r0_key2" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE04" svg_id="r0_key3" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE05" svg_id="r0_key4" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE06" svg_id="r0_key5" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE07" svg_id="r0_key6" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE08" svg_id="r0_key7" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE09" svg_id="r0_key8" group="alphanumeric" unlatch_layer="false"/>
+      <key id="AE10" svg_id="r0_key9" group="alphanumeric" unlatch_layer="false"/>
+      <key id="ascii33" svg_id="r1_sym0" group="punctuation" char="&#33;" label="&#33;" unlatch_layer="false"/>
+      <key id="ascii64" svg_id="r1_sym1" group="punctuation" char="&#64;" label="&#64;" unlatch_layer="false"/>
+      <key id="ascii35" svg_id="r1_sym2" group="punctuation" char="&#35;" label="&#35;" unlatch_layer="false"/>
+      <key id="ascii36" svg_id="r1_sym3" group="punctuation" char="&#36;" label="&#36;" unlatch_layer="false"/>
+      <key id="ascii37" svg_id="r1_sym4" group="punctuation" char="&#37;" label="&#37;" unlatch_layer="false"/>
+      <key id="ascii94" svg_id="r1_sym5" group="punctuation" char="&#94;" label="&#94;" unlatch_layer="false"/>
+      <key id="ascii38" svg_id="r1_sym6" group="punctuation" char="&#38;" label="&#38;" unlatch_layer="false"/>
+      <key id="ascii42" svg_id="r1_sym7" group="punctuation" char="&#42;" label="&#42;" unlatch_layer="false"/>
+      <key id="ascii40" svg_id="r1_sym8" group="punctuation" char="&#40;" label="&#40;" unlatch_layer="false"/>
+      <key id="ascii41" svg_id="r1_sym9" group="punctuation" char="&#41;" label="&#41;" unlatch_layer="false"/>
+      <key id="ascii63" svg_id="r1_sym10" group="punctuation" char="&#63;" label="&#63;" unlatch_layer="false"/>
+      <key id="ascii45" svg_id="r2_sym0" group="punctuation" char="&#45;" label="&#45;" unlatch_layer="false"/>
+      <key id="ascii95" svg_id="r2_sym1" group="punctuation" char="&#95;" label="&#95;" unlatch_layer="false"/>
+      <key id="ascii61" svg_id="r2_sym2" group="punctuation" char="&#61;" label="&#61;" unlatch_layer="false"/>
+      <key id="ascii43" svg_id="r2_sym3" group="punctuation" char="&#43;" label="&#43;" unlatch_layer="false"/>
+      <key id="ascii91" svg_id="r2_sym4" group="punctuation" char="&#91;" label="&#91;" unlatch_layer="false"/>
+      <key id="ascii93" svg_id="r2_sym5" group="punctuation" char="&#93;" label="&#93;" unlatch_layer="false"/>
+      <key id="ascii123" svg_id="r2_sym6" group="punctuation" char="&#123;" label="&#123;" unlatch_layer="false"/>
+      <key id="ascii125" svg_id="r2_sym7" group="punctuation" char="&#125;" label="&#125;" unlatch_layer="false"/>
+      <key id="ascii60" svg_id="r2_sym8" group="punctuation" char="&#60;" label="&#60;" unlatch_layer="false"/>
+      <key id="ascii62" svg_id="r2_sym9" group="punctuation" char="&#62;" label="&#62;" unlatch_layer="false"/>
+      <key id="move" svg_id="r2_sym10" group="actions" image="move.svg" tooltip="Move keyboard"/>
+      <key id="ascii92" svg_id="r3_sym0" group="punctuation" char="&#92;" label="&#92;" unlatch_layer="false"/>
+      <key id="ascii124" svg_id="r3_sym1" group="punctuation" char="&#124;" label="&#124;" unlatch_layer="false"/>
+      <key id="ascii47" svg_id="r3_sym2" group="punctuation" char="&#47;" label="&#47;" unlatch_layer="false"/>
+      <key id="ascii96" svg_id="r3_sym3" group="punctuation" char="&#96;" label="&#96;" unlatch_layer="false"/>
+      <key id="ascii126" svg_id="r3_sym4" group="punctuation" char="&#126;" label="&#126;" unlatch_layer="false"/>
+      <key id="ascii39" svg_id="r3_sym5" group="punctuation" char="&#39;" label="&#39;" unlatch_layer="false"/>
+      <key id="ascii34" svg_id="r3_sym6" group="punctuation" char="&#34;" label="&#34;" unlatch_layer="false"/>
+      <key id="ascii58" svg_id="r3_sym7" group="punctuation" char="&#58;" label="&#58;" unlatch_layer="false"/>
+      <key id="ascii59" svg_id="r3_sym8" group="punctuation" char="&#59;" label="&#59;" unlatch_layer="false"/>
+      <key id="BKSP" svg_id="r3_sym9" group="actions" tooltip="Backspace" unlatch_layer="false"/>
+      <key id="layer0" svg_id="r4_key0" group="labels" label="ABC" tooltip="Letters" show_active="false"/>
+      <key id="ascii44" svg_id="r4_key1" group="punctuation" char="&#44;" label="&#44;" unlatch_layer="false"/>
+      <key id="SPCE" svg_id="r4_key2" group="labels" label="Space" unlatch_layer="false"/>
+      <key id="ascii46" svg_id="r4_key3" group="punctuation" char="&#46;" label="&#46;" unlatch_layer="false"/>
+      <key id="LEFT" svg_id="r4_key4" group="actions" tooltip="Move cursor left" unlatch_layer="false"/>
+      <key id="RGHT" svg_id="r4_key5" group="actions" tooltip="Move cursor right" unlatch_layer="false"/>
+      <key id="RTRN" svg_id="r4_key6" group="actions" label="⏎" label_x_align="0.5" tooltip="Enter"/>
+      <key id="hide" svg_id="r4_key7" group="actions" image="hide.svg" tooltip="Hide keyboard"/>
+    </panel>
+  </panel>
+</keyboard>
