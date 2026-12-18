@@ -1,6 +1,7 @@
 import type { RecordingAPI } from '../../shared/recording'
 import type { PanelApi } from '../../shared/panel/types'
 import type { ConsoleDisplaysAPI } from '../../shared/console-displays'
+import type { KeyboardAnchor, SystemKeyboardMode } from '../../shared/system-keyboard'
 /**
  * 渲染进程 Window API
  * 数据契约见 shared/project/types
@@ -294,6 +295,7 @@ export type UpdateAPI = {
 
 /** 工具域门面：window.toolAPI */
 export type ToolAPI = {
+  setSystemKeyboard?: (mode: SystemKeyboardMode, anchor?: KeyboardAnchor) => void
   confirm: (params: ConfirmToolParams) => Promise<boolean>
   /** 有没保存的修改：有时点窗口 ✕ 先发关闭请求，不直接关（测试 / 纯浏览器环境下没有） */
   setCloseGuard?: (guarded: boolean) => void

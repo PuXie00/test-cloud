@@ -29,6 +29,7 @@ import { createHaApi } from './ha-api'
 import { createPanelApi } from './panel-api'
 import { RECORDING_CHANNELS, type RecordingAPI } from '../../shared/recording'
 import { DISPLAY_CHANNELS, type ConsoleDisplaysAPI, type DisplayState } from '../../shared/console-displays'
+import type { KeyboardAnchor, SystemKeyboardMode } from '../../shared/system-keyboard'
 import './loading'
 
 contextBridge.exposeInMainWorld('consoleDisplays', {
@@ -104,6 +105,10 @@ contextBridge.exposeInMainWorld('recordingAPI', {
 } satisfies RecordingAPI)
 
 contextBridge.exposeInMainWorld('toolAPI', {
+  ...(process.platform === 'linux' && {
+    setSystemKeyboard: (mode: SystemKeyboardMode, anchor?: KeyboardAnchor) =>
+      ipcRenderer.send('tool:system-keyboard', mode, anchor),
+  }),
   confirm: (params: unknown) => ipcRenderer.invoke('tool:confirm', params) as Promise<boolean>,
   setCloseGuard: (guarded: boolean) => ipcRenderer.send('tool:close-guard', guarded),
   onCloseRequest: (listener: () => void) => {

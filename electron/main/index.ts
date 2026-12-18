@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { configureGraphics } from './graphics'
+import { startSystemKeyboard } from './system-keyboard'
 import { getCsocketApiService, registerCppSocketHandlers, shutdownCppSocket } from './cSocket'
 import { registerAuthHandlers } from './auth'
 import { registerAssetHandlers } from './asset'
@@ -48,6 +49,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 
+const attachSystemKeyboard = startSystemKeyboard()
 let win: BrowserWindow | null = null
 let rendererUrl = VITE_DEV_SERVER_URL || ''
 const preload = path.join(__dirname, '../preload/index.mjs')
@@ -80,6 +82,7 @@ async function createWindow() {
   win.setMenuBarVisibility(false)
   attachAiBridgeWindow(win)
   attachCloseGuard(win)
+  attachSystemKeyboard?.(win, () => rendererUrl)
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) resetPanelRenderer()
   })

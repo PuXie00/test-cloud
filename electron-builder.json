@@ -25,7 +25,9 @@
       "from": "Runtime",
       "to": "Runtime",
       "filter": [
-        "**/*"
+        "**/*",
+        "!AuthConfig.ini",
+        "!AuthConfig.init"
       ]
     },
     {

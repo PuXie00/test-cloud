@@ -61,6 +61,7 @@ export default defineConfig(({ command, mode }) => {
             index: 'electron/main/index.ts',
             'ai-server': 'electron/ai-server/index.ts',
             'hardware-service': 'electron/hardware-service/index.ts',
+            'keyboard-service': 'electron/keyboard-service/index.ts',
           },
           onstart(args) {
             if (process.env.VSCODE_DEBUG) {

@@ -8,6 +8,7 @@ import { PanelNumberPad } from "@/app/pages/console/components/triple-display/pa
 import { DisplayDocumentContext } from "./display-document";
 import { prepareDisplayView } from "./display-view";
 import { guardDisplayModals } from "./display-modal";
+import { watchPanelSystemKeyboard } from "./panel-system-keyboard";
 
 type DisplayRole = "workspace" | "panel";
 type DisplayViews = Record<DisplayRole, ReturnType<typeof prepareDisplayView>>;
@@ -96,6 +97,7 @@ export function ConsoleDisplaysProvider({ children }: { children: ReactNode }) {
 }
 
 function ConsoleNumberPads() {
+  const { views, isTriple } = useConsoleDisplays();
   const [enabled, setEnabled] = useState(false);
   useEffect(() => {
     const api = window.panelApi;
@@ -109,6 +111,10 @@ function ConsoleNumberPads() {
     void api.getStatus().then(apply).catch(() => { /* 后续状态推送可恢复。 */ });
     return () => { active = false; unsubscribe(); };
   }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    return watchPanelSystemKeyboard(isTriple && views ? [window, views.workspace.view, views.panel.view] : [window]);
+  }, [enabled, isTriple, views]);
   if (!enabled) return null;
   return <>
     <PanelNumberPad />
