@@ -56,9 +56,8 @@ describe("MeasureToolPanel", () => {
     act(() => draw(tool, [300, 400]));
     const text = screen.getByRole("region", { name: "测量" }).textContent ?? "";
     expect(text).toContain("长度500.0 mm");
-    expect(text).toContain("X300.0 mm");
-    expect(text).toContain("Y400.0 mm");
-    expect(text).toContain("Z0.0 mm");
+    // 替身把画布 y 落到场景 y（竖直），界面上叫 Z
+    expect(text).toContain("X300.0 mmY0.0 mmZ400.0 mm");
   });
 
   it("follows the user's display unit", () => {

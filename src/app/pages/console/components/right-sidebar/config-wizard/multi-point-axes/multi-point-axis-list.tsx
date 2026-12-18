@@ -4,6 +4,7 @@ import { NumericInputGroup } from "@/app/components/ics/numeric-input-group";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/app/components/ui/tooltip";
 import { cn } from "@/app/components/ui/utils";
+import { DISPLAY_AXIS_BY_SCENE } from "@/app/viz3d/display-axes";
 import {
   listAxisBindingsFromMotors,
   type AxisBindingRef,
@@ -156,23 +157,24 @@ export const MultiPointAxisList = ({
             </div>
             <NumericInputGroup>
               <UnitAwareNumericInput
-                prefix="X"
+                prefix={DISPLAY_AXIS_BY_SCENE.x.letter}
                 value={axis.mount.x}
                 step={1}
                 precision={1}
                 unit="mm"
                 readOnly={mountsReadOnly}
-                aria-label={`${label} X`}
+                aria-label={`${label} ${DISPLAY_AXIS_BY_SCENE.x.letter}`}
                 onChange={(xMm) => onMountChange(axis.key, { x: xMm })}
               />
+              {/* 吊点在水平面上：场景 z 在界面上叫 Y */}
               <UnitAwareNumericInput
-                prefix="Z"
+                prefix={DISPLAY_AXIS_BY_SCENE.z.letter}
                 value={axis.mount.z}
                 step={1}
                 precision={1}
                 unit="mm"
                 readOnly={mountsReadOnly}
-                aria-label={`${label} Z`}
+                aria-label={`${label} ${DISPLAY_AXIS_BY_SCENE.z.letter}`}
                 onChange={(zMm) => onMountChange(axis.key, { z: zMm })}
               />
             </NumericInputGroup>

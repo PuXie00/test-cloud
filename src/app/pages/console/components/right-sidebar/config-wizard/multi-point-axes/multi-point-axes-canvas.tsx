@@ -14,6 +14,7 @@ import {
   getDisplayLengthFamilyUnit,
   type DisplayLengthUnit,
 } from "@/app/project/display-length-units";
+import { DISPLAY_AXIS_BY_SCENE } from "@/app/viz3d/display-axes";
 import { viz3dAxisCssColor } from "@/app/viz3d/helpers/axes-config";
 import type { AxisDefinition, AxisMount, ControlledObject } from "../config-wizard-types";
 import { CIRCLE_CHORD_ERROR_WARN_MM } from "./multi-point-axes-circle-layout";
@@ -98,7 +99,8 @@ const axisAriaLabel = (
   const unitSuffix = getDisplayLengthFamilyUnit("mm", display);
   const xText = formatLengthFamilyValue(mount.x, "mm", display, { canonicalPrecision: 0 });
   const zText = formatLengthFamilyValue(mount.z, "mm", display, { canonicalPrecision: 0 });
-  return `吊点 ${index + 1}，X ${xText} ${unitSuffix}，Z ${zText} ${unitSuffix}，${binding}，${validity}`;
+  const { x: X, z: Y } = DISPLAY_AXIS_BY_SCENE;
+  return `吊点 ${index + 1}，${X.letter} ${xText} ${unitSuffix}，${Y.letter} ${zText} ${unitSuffix}，${binding}，${validity}`;
 };
 
 const FootprintShape = ({
@@ -399,7 +401,7 @@ export const MultiPointAxesCanvas = ({
         {/* 4. object footprint */}
         <FootprintShape footprint={footprint} faded={Boolean(backgroundImage)} />
 
-        {/* 4b. model X/Z axes — full view, dashed, arrowed; colors match 3D helper */}
+        {/* 4b. model axes — scene x / z, labelled X / Y in the UI; full view, dashed, arrowed; colors match 3D helper */}
         <g data-testid="coord-axes" pointerEvents="none">
           <line
             x1={coordXStart.x}
@@ -425,7 +427,7 @@ export const MultiPointAxesCanvas = ({
             className="font-mono font-semibold"
             style={{ fontSize: COORD_AXIS_LABEL_FONT_SIZE_MM }}
           >
-            X
+            {DISPLAY_AXIS_BY_SCENE.x.letter}
           </text>
           <line
             x1={coordZStart.x}
@@ -451,7 +453,7 @@ export const MultiPointAxesCanvas = ({
             className="font-mono font-semibold"
             style={{ fontSize: COORD_AXIS_LABEL_FONT_SIZE_MM }}
           >
-            Z
+            {DISPLAY_AXIS_BY_SCENE.z.letter}
           </text>
         </g>
 
