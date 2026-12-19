@@ -128,8 +128,16 @@ describe("实轴调试的面板点动", () => {
     expect(read).toHaveBeenCalledOnce();
   });
 
+  it("实轴回读上限向下保留一位小数，低于 0.1 时整组不可点动", async () => {
+    read.mockResolvedValueOnce({ success: true, data: [row(11, 20), row(12, 0.19)] });
+    expect(await fetchDebugPanelSpeed([11, 12])).toBe(0.1);
+    read.mockResolvedValueOnce({ success: true, data: [row(11, 20), row(12, 0.09)] });
+    expect(await fetchDebugPanelSpeed([11, 12])).toBeNull();
+  });
+
   it("主控拒绝、缺项、重复、非正或非数值的回读均不得回退到表单默认值", async () => {
-    for (const data of [[], [{ deviceId: 11 }], [row(11, 0)], [row(11, -1)], [row(11, NaN)], [row(11, 50), row(11, 60)]]) {
+    for (const data of [[], [{ deviceId: 11 }], [{ deviceId: 11, defaultVelocity: "20" }],
+      [row(11, 0)], [row(11, -1)], [row(11, NaN)], [row(11, 50), row(11, 60)]]) {
       read.mockResolvedValueOnce({ success: true, data });
       expect(await fetchDebugPanelSpeed([11])).toBeNull();
     }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { motionRatio } from '../shared/panel/jog'
+import { frameMotionRatio } from '../shared/panel/jog'
 import { PanelMotionSampler } from '../shared/panel/motion'
 import {
   DEFAULT_PANEL_SENSITIVITY, PANEL_AXIS_SENSITIVITY, parseSavedPanelSensitivity, toSavedPanelSensitivity,
@@ -17,13 +17,30 @@ describe('三根虚轴各自的灵敏度标准', () => {
     expect(PANEL_AXIS_SENSITIVITY.r).not.toBe(PANEL_AXIS_SENSITIVITY.y)
   })
 
-  it('没有本机设置时 P 推到底约为点动速度的 48%，原默认 50% 时为 31%', () => {
+  it.each([-1, 1])('P 方向 %i：低灵敏度便于微调，各档满行程均达上限', sign => {
     const frame = Buffer.alloc(256)
-    frame.writeInt8(100, 71)
-    const value = new PanelMotionSampler('desk', 1).read(frame, 0).values[0]
-    expect(value).toBe(66.75)
-    expect(motionRatio(0, value)).toBeCloseTo(0.479, 3)
-    expect(motionRatio(0, 52.5)).toBeCloseTo(0.3125)
+    const sampler = new PanelMotionSampler('desk', 1)
+    const ratio = (travel: number) => {
+      frame.writeInt8(sign * travel, 71)
+      const report = sampler.read(frame, 0)
+      expect(report.values[0]).toBe(sign * Math.min(travel, 100))
+      return Math.abs(frameMotionRatio(report, 0))
+    }
+    const standard = ratio(43)
+    let previous = 0
+    for (let p = 10; p <= 100; p += 5) {
+      sampler.setSensitivity({ ...DEFAULT_PANEL_SENSITIVITY, p })
+      expect(ratio(5)).toBe(0)
+      expect(ratio(6)).toBeGreaterThan(0)
+      const mid = ratio(43) // 死区外有效行程的 40%
+      expect(mid).toBeGreaterThan(previous)
+      if (p === 10) expect(mid).toBeCloseTo(0.16)
+      if (p === 65) expect(mid).toBe(standard)
+      if (p === 100) expect(mid).toBeCloseTo(0.4)
+      expect(ratio(100)).toBe(1)
+      expect(ratio(127)).toBe(1)
+      previous = mid
+    }
   })
 
   it('R、Y 各按自己的换算，改一根的标准不影响另一根', async () => {

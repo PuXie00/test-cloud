@@ -1,5 +1,6 @@
 import { setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
+import { panelJogSpeedLimit } from "@shared/panel/jog";
 import type { DebugMotionParams } from "./build-debug-types";
 import { DEFAULT_DEBUG_MOTION_PARAMS } from "./build-debug-types";
 
@@ -107,8 +108,8 @@ export const fetchDebugPanelSpeed = async (deviceIds: readonly number[]): Promis
     const row = flattenRecord(item as AxisRunParamRecord);
     const id = Number(row.deviceId ?? row.deviceID);
     if (!targets.has(id)) continue;
-    const speed = row.defaultVelocity;
-    if (speeds.has(id) || typeof speed !== "number" || !Number.isFinite(speed) || speed <= 0) return null;
+    const speed = panelJogSpeedLimit(row.defaultVelocity ?? 0);
+    if (speeds.has(id) || !speed) return null;
     speeds.set(id, speed);
   }
   return speeds.size && speeds.size === deviceIds.length ? Math.min(...speeds.values()) : null;

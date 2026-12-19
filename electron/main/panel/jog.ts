@@ -1,4 +1,7 @@
-import { motionAxes, motionRatio, PANEL_JOG_LEASE_MS, PanelGesture, type PanelJogRequest } from '../../../shared/panel/jog'
+import {
+  frameMotionRatio, hasModelRunDirections, motionAxes, PANEL_JOG_LEASE_MS, PANEL_JOG_MIN_SPEED, panelJogSpeedLimit,
+  PanelGesture, toModelJogDirection, type PanelJogRequest,
+} from '../../../shared/panel/jog'
 import type { PanelMotionFrame } from '../../../shared/panel/motion'
 import { isCppAckFailed, isCppAckOk } from '../../../shared/csocket/ack'
 import type { CppAckResult } from '../../../shared/csocket/types'
@@ -9,7 +12,6 @@ type Start = Extract<PanelJogRequest, { type: 'start' }>
 type JogApi = Pick<CsocketApiService, 'jogMotor' | 'jogModel'>
 const UPDATE_INTERVAL_MS = 200
 const JOG_ACK_TIMEOUT_MS = 1000
-const DIAL_LOW_SPEED = 1
 type Hold = {
   start: Start
   seq: number
@@ -21,21 +23,24 @@ type Hold = {
 
 function requestedVelocity(hold: Hold, ratio: number) {
   const { axis, maxSpeed } = hold.start
-  if (axis === 0) return ratio * maxSpeed
-  // 旋钮过零保持原方向低速。快速过零时也必须先完成这一档调速才能反向。
-  const low = Math.min(DIAL_LOW_SPEED, maxSpeed)
-  const previous = hold.velocity
-  if (!ratio || (previous * ratio < 0 && Math.abs(previous) > low)) return Math.sign(previous) * low
-  return Math.sign(ratio) * (low + (maxSpeed - low) * Math.abs(ratio))
+  const low = PANEL_JOG_MIN_SPEED
+  // 三轴回零都保持原向低速。快速过零也要先收到低速指令的应答才能反向。
+  if (!ratio || (hold.velocity * ratio < 0 && Math.abs(hold.velocity) > low)) {
+    return Math.sign(hold.velocity) * low
+  }
+  const base = axis === 0 ? 0 : low
+  const speed = base + (maxSpeed - base) * Math.abs(ratio)
+  // 先取绝对速度再量化，正反向一致。只有停令能发送 0。
+  return Math.sign(ratio) * Math.max(low, Math.round(speed * 10) / 10)
 }
 
 function valid(start: Start) {
   return (start.kind === 'model' || (start.kind === 'motor' && start.axis === 0)) &&
     motionAxes.includes(start.axis) && typeof start.rangeProtect === 'boolean' &&
-    Number.isFinite(start.maxSpeed) && start.maxSpeed > 0 &&
     Number.isFinite(start.accelSeconds) && start.accelSeconds >= 0 &&
     Array.isArray(start.ids) && start.ids.length > 0 && new Set(start.ids).size === start.ids.length &&
-    start.ids.every(id => Number.isSafeInteger(id) && id > 0 && id <= 65535)
+    start.ids.every(id => Number.isSafeInteger(id) && id > 0 && id <= 65535) &&
+    (start.kind !== 'model' || start.axis !== 0 || hasModelRunDirections(start.ids, start.modelRunDirections))
 }
 
 /** 主进程以原始输入为准。渲染层只能锁定一次目标、续期或停止，不能指定方向或瞬时速度。 */
@@ -56,14 +61,8 @@ export class PanelJog {
     if (!this.gesture.read(frame, now)) return this.reset()
     for (const [seq, at] of this.seen) if (now - at >= PANEL_JOG_LEASE_MS) this.seen.delete(seq)
     this.seen.set(frame.seq, frame.at)
-    const held = this.hold
-    if (!held) return
-    const axis = held.start.axis
-    const ratio = motionRatio(axis, frame.values[axis])
-    // 不等渲染进程、节流窗口或上一条指令应答。
-    if (this.gesture.armed !== axis || (axis === 0 && !ratio)) {
-      void this.stop()
-    }
+    // 回零只调速。松开使能或手势失效时直接停，不等界面、调速间隔或上一条应答。
+    if (this.hold && this.gesture.armed !== this.hold.start.axis) void this.stop()
   }
 
   reset() {
@@ -93,12 +92,14 @@ export class PanelJog {
     const axis = this.gesture.armed
     if (this.stopping || !frame || axis === undefined || at === undefined ||
         now - at >= PANEL_JOG_LEASE_MS) return false
-    const ratio = motionRatio(axis, frame.values[axis])
+    const ratio = frameMotionRatio(frame, axis)
     if (req.type === 'start') {
       if (!ratio || req.seq <= this.gesture.neutralSeq || current ||
           req.session !== frame.session || req.generation !== generation ||
           req.axis !== axis || !valid(req)) return false
-      this.hold = { start: req, seq: req.seq, velocity: 0, sentAt: 0, pending: false }
+      const maxSpeed = panelJogSpeedLimit(req.maxSpeed)
+      if (!maxSpeed) return false
+      this.hold = { start: { ...req, maxSpeed }, seq: req.seq, velocity: 0, sentAt: 0, pending: false }
     } else if (req.type === 'update' && current && current.start.token === req.token &&
         req.seq > current.seq && current.start.generation === generation) {
       current.seq = req.seq
@@ -153,17 +154,19 @@ export class PanelJog {
     const velocity = Math.abs(signedVelocity)
     const acceleration = target.accelSeconds ? velocity / target.accelSeconds : 0
     if (!Number.isFinite(acceleration) || (direction && !velocity)) return { success: false }
-    const speed = { direction, velocity, acceleration, deceleration: acceleration }
+    const speed = { velocity, acceleration, deceleration: acceleration }
     try {
       const api = this.api()
       const options = direction ? [{ timeoutMs: JOG_ACK_TIMEOUT_MS }] : []
       return await rendererStopGeneration.run(target.generation, () =>
         target.kind === 'motor'
           ? api.jogMotor(target.ids.map(deviceId => ({
-            deviceId, rangeProtectEnable: Number(target.rangeProtect), ...speed,
+            deviceId, rangeProtectEnable: Number(target.rangeProtect), direction, ...speed,
           })), ...options)
           : api.jogModel(target.ids.map(deviceId => ({
-            deviceId, virtualAxisType: target.axis, ...speed,
+            deviceId, virtualAxisType: target.axis,
+            direction: toModelJogDirection(signedVelocity, target.axis, target.modelRunDirections?.[deviceId]),
+            ...speed,
           })), ...options))
     } catch (error) {
       return { success: false, message: error instanceof Error ? error.message : undefined }

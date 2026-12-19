@@ -1,26 +1,62 @@
 import type { PanelMotionFrame } from './motion'
+import { DEFAULT_PANEL_SENSITIVITY, PANEL_SENSITIVITY_MAX, PANEL_SENSITIVITY_MIN, parsePanelSensitivity } from './sensitivity'
 
 export type PanelJogAxis = 0 | 1 | 2
+export type ModelRunDirections = Readonly<Record<number, 1 | 2>>
 
-/** 每次点动锁定目标，R/Y 按住过零后可在同一次手势中换向。 */
+export function hasModelRunDirections(ids: readonly number[], directions?: ModelRunDirections) {
+  return ids.every(id => directions?.[id] === 1 || directions?.[id] === 2)
+}
+
+/** 虚轴 1 的上操作：正向模型减小轴值，反向模型增大轴值。 */
+export function v1JogSign(modelRunDirection: 1 | 2) {
+  return modelRunDirection === 2 ? 1 : -1
+}
+
+/** 输入正值代表向上。仅模型虚轴 1 按各自运行方向换算，停令始终为 0。 */
+export function toModelJogDirection(input: number, axis: PanelJogAxis, modelRunDirection: 1 | 2 = 1): 0 | 1 | 2 {
+  const value = axis === 0 ? input * v1JogSign(modelRunDirection) : input
+  return value > 0 ? 1 : value < 0 ? 2 : 0
+}
+
+/** 每次点动锁定目标，P/R/Y 按住过零后可在同一次手势中换向。 */
 export type PanelJogRequest =
   | { type: 'stop'; token: string }
   | { type: 'update'; token: string; seq: number }
   | {
     type: 'start'; token: string; seq: number; session: number; generation: number
     kind: 'motor' | 'model'; axis: PanelJogAxis; ids: number[]
+    modelRunDirections?: ModelRunDirections
     maxSpeed: number; accelSeconds: number; rangeProtect: boolean
   }
 
 export const motionAxes = [0, 1, 2] as const
 export const PANEL_JOG_LEASE_MS = 250
 export const PANEL_JOYSTICK_DEADBAND = 5
+export const PANEL_JOG_MIN_SPEED = 0.1
 
-/** P 有机械中位偏差。R/Y 使用按住期间的有符号调节幅度。 */
-export function motionRatio(axis: PanelJogAxis, value: number) {
-  const deadband = axis === 0 ? PANEL_JOYSTICK_DEADBAND : 0
-  const u = Math.min(1, Math.max(0, (Math.abs(value) - deadband) / (100 - deadband)))
-  return Math.sign(value) * (0.25 * u + 0.75 * u * u)
+/** 指令速度只有一位小数。上限向下取整，连最低档也无法满足时禁止点动。 */
+export function panelJogSpeedLimit(maxSpeed: number) {
+  if (!Number.isFinite(maxSpeed) || maxSpeed < PANEL_JOG_MIN_SPEED) return 0
+  const tenths = Math.floor(maxSpeed * 10)
+  return Number.isSafeInteger(tenths) ? tenths / 10 : 0
+}
+
+/** P 死区外由二次曲线逐渐过渡到线性。R/Y 的灵敏度已作用于每格增量。 */
+export function motionRatio(axis: PanelJogAxis, value: number, pSensitivity = DEFAULT_PANEL_SENSITIVITY.p) {
+  const magnitude = Math.min(100, Math.abs(value))
+  if (axis !== 0) {
+    const u = magnitude / 100
+    return Math.sign(value) * (0.25 * u + 0.75 * u * u)
+  }
+  if (magnitude <= PANEL_JOYSTICK_DEADBAND) return 0
+  const travel = (magnitude - PANEL_JOYSTICK_DEADBAND) / (100 - PANEL_JOYSTICK_DEADBAND)
+  const exponent = 1 + (PANEL_SENSITIVITY_MAX - pSensitivity) / (PANEL_SENSITIVITY_MAX - PANEL_SENSITIVITY_MIN)
+  return Math.sign(value) * travel ** exponent
+}
+
+export function frameMotionRatio(frame: PanelMotionFrame, axis: PanelJogAxis) {
+  return motionRatio(axis, frame.values[axis], frame.sensitivity?.p)
 }
 
 /** 两端都检查实体键的先后次序，禁止在偏转中切换用途或切换目标后直接起动。 */
@@ -41,6 +77,7 @@ export class PanelGesture {
   read(frame: PanelMotionFrame, now: number) {
     const prev = this.last
     if (frame.at > now + 25 || now - frame.at >= PANEL_JOG_LEASE_MS ||
+        (frame.sensitivity !== undefined && !parsePanelSensitivity(frame.sensitivity)) ||
         !frame.values.every(value => Number.isFinite(value) && Math.abs(value) <= 100) ||
         (prev && (prev.session !== frame.session || prev.consoleId !== frame.consoleId ||
           frame.seq <= prev.seq || prev.at > frame.at ||
@@ -51,7 +88,7 @@ export class PanelGesture {
     this.last = frame
     const held = motionAxes.filter(i => frame.enabled[i])
     const axis = held.length === 1 ? held[0] : undefined
-    const neutral = (i: PanelJogAxis) => motionRatio(i, frame.values[i]) === 0
+    const neutral = (i: PanelJogAxis) => frameMotionRatio(frame, i) === 0
     if (held.length || frame.stops.some(Boolean)) this.previewReady.fill(false)
     else for (const i of motionAxes) if (neutral(i)) this.previewReady[i] = true
     // 按住中调整灵敏度，旧手势不能套用新倍率继续运动。
@@ -59,8 +96,8 @@ export class PanelGesture {
       prev.sensitivity?.r !== frame.sensitivity?.r || prev.sensitivity?.y !== frame.sensitivity?.y)
     if (axis === undefined || frame.invalid || frame.stops.some(Boolean) || changed) this.armed = undefined
     else if (prev && !prev.enabled.some(Boolean) && !prev.stops.some(Boolean) && neutral(axis) &&
-      (axis !== 0 || motionRatio(axis, prev.values[axis]) === 0)) this.armed = axis
-    else if (this.armed !== axis || (prev && motionRatio(axis, prev.values[axis]) * motionRatio(axis, frame.values[axis]) < 0)) {
+      (axis !== 0 || frameMotionRatio(prev, axis) === 0)) this.armed = axis
+    else if (this.armed !== axis || (prev && frameMotionRatio(prev, axis) * frameMotionRatio(frame, axis) < 0)) {
       // 起动 IPC 还在排队期间也可能反转，不能按新方向执行旧请求。
       this.armed = undefined
     }

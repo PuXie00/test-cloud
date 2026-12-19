@@ -300,7 +300,7 @@ it.each(['锁定', '总停', '校准', '面板离线', '页面重载', '工程�
   sample(3, true, 100)
   const send = channel('jog')
   const start = { type: 'start', axis: 0, seq: 3, token: 'active', session, generation: panel.snapshot().stopGeneration,
-    kind: 'model', ids: [42], maxSpeed: 30, accelSeconds: 2, rangeProtect: false }
+    kind: 'model', ids: [42], modelRunDirections: { 42: 2 }, maxSpeed: 30, accelSeconds: 2, rangeProtect: false }
   expect(await send({ ...event, senderFrame: {} }, start)).toBe(false)
   expect(await send(event, { ...start, session: 0 })).toBe(false)
   expect(await send(event, start)).toBe(true)

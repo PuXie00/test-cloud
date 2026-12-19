@@ -22,6 +22,7 @@ let seq = 0
 let time = 10000
 const target = (id = 5, moving = false): PanelMotionTarget => ({
   kind: 'model', key: 'test/' + id, axes: preview.map((fn, index) => ({
+    modelRunDirections: index === 0 ? { [id]: 2 as const } : undefined,
     label: 'V' + index, ids: [id], maxSpeed: 20, accelSeconds: 2, running: moving, preview: fn, onJogStart: start,
   })),
 })
@@ -67,25 +68,89 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('从按键板计数到点动命令，按住 R 停转保持 30%，反拧减速，松开立即只停一次', async () => {
+function renderPanelAxis(axis: 0 | 1 | 2, spec = target()) {
   const data = Buffer.alloc(256)
   const sampler = new PanelMotionSampler('desk', 1)
   const send = vi.fn().mockResolvedValue({ success: true })
   const fault = vi.fn()
   const main = new PanelJog(() => ({ jogModel: send, jogMotor: vi.fn() }), fault)
   jog.mockImplementation((request: PanelJogRequest) => main.request(request, 4))
-  render(<Owner spec={target()} />)
+  const page = render(<Owner spec={spec} />)
   const sample = async (pressed: boolean, position: number) => {
     await act(async () => {
       vi.advanceTimersByTime(50)
       time += 50
-      data[74] = Number(pressed)
-      data.writeUInt16BE(position, 93)
+      data[[70, 74, 77][axis]] = Number(pressed)
+      if (axis === 0) data.writeInt8(position, 71)
+      else data.writeUInt16BE(position & 0xffff, axis === 1 ? 93 : 95)
       const report = sampler.read(data, time)
       main.frame(report)
       receive(report)
     })
   }
+  return { page, sampler, sample, send, fault }
+}
+
+it.each([[10, 9.3], [100, 23.2]])('P 灵敏度 %i%% 仅影响中段，满杆按模型速度下发，回中低速，松开停止', async (p, midSpeed) => {
+  const model = target()
+  model.axes[0]!.maxSpeed = 58
+  const { sampler, sample, send } = renderPanelAxis(0, model)
+  sampler.setSensitivity({ p, r: 50, y: 50 })
+  await sample(false, 0)
+  await sample(true, 0)
+  await sample(true, 5)
+  expect(send).not.toHaveBeenCalled()
+  expect(screen.queryByText(/零位低速/)).toBeNull()
+  await sample(true, 43)
+  expect(screen.getByText('43/0/0')).toBeTruthy()
+  expect(send.mock.calls[0][0][0]).toMatchObject({ direction: 1, velocity: midSpeed })
+  for (let i = 0; i < 4; i++) await sample(true, 100)
+  expect(send.mock.calls[1][0][0]).toMatchObject({ direction: 1, velocity: 58, acceleration: 29, deceleration: 29 })
+  for (const value of [5, 0, -3, -5, 0, 3, 0, 0]) {
+    await sample(true, value)
+    expect(screen.getByText('P 零位低速，松开停止')).toBeTruthy()
+    expect(getManualHoldIds()).toEqual([5])
+  }
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(send.mock.calls[2][0][0]).toMatchObject({ direction: 1, velocity: 0.1 })
+  await sample(false, 0)
+  expect(send).toHaveBeenCalledTimes(4)
+  expect(send.mock.calls[3][0][0]).toMatchObject({ direction: 0, velocity: 0 })
+  expect(screen.queryByText(/零位低速/)).toBeNull()
+  expect(getManualHoldIds()).toEqual([])
+})
+
+it('P 保持按住时模型运行方向变更，立即停止原目标且不会自动反向起动', async () => {
+  const model = target()
+  model.axes[0]!.modelRunDirections = { 5: 1 }
+  const { page, sample, send } = renderPanelAxis(0, model)
+  await sample(false, 0)
+  await sample(true, 0)
+  await sample(true, 100)
+  expect(send.mock.calls[0][0][0]).toMatchObject({ deviceId: 5, direction: 2, velocity: 20 })
+  page.rerender(<Owner spec={target()} />)
+  expect(send.mock.calls[1][0][0]).toMatchObject({ deviceId: 5, direction: 0, velocity: 0 })
+  expect(getManualHoldIds()).toEqual([])
+  for (const value of [100, 0, 20, 80, 100]) await sample(true, value)
+  expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('P 按住使能过零换向复用同一目标，松开时不等待下一次调速', async () => {
+  const { sample, send, fault } = renderPanelAxis(0)
+  await sample(false, 0)
+  await sample(true, 0)
+  await sample(true, -100)
+  for (const value of [-20, -4, 30, 60, 70, 80, 90, 100]) await sample(true, value)
+  await sample(false, 100)
+  expect(send.mock.calls.map(([items]) => [items[0].direction, items[0].velocity]))
+    .toEqual([[2, 20], [2, 0.1], [1, 20], [0, 0]])
+  expect(start).toHaveBeenCalledOnce()
+  expect(new Set(jog.mock.calls.map(([req]) => req.token)).size).toBe(1)
+  expect(fault).not.toHaveBeenCalled()
+})
+
+it('从按键板计数到点动命令，按住 R 停转保持 30%，反拧减速，松开立即只停一次', async () => {
+  const { sample, send, fault } = renderPanelAxis(1)
   await sample(false, 100)
   await sample(true, 100)
   await sample(true, 112)
@@ -111,25 +176,9 @@ it('从按键板计数到点动命令，按住 R 停转保持 30%，反拧减速
 })
 
 it.each([1, 2] as const)('旋钮 %i 同一次按住从正向到反向或反向到正向，无中间停令或二次起动', async axis => {
-  const data = Buffer.alloc(256)
-  const sampler = new PanelMotionSampler('desk', 1)
-  const send = vi.fn().mockResolvedValue({ success: true })
-  const fault = vi.fn()
-  const main = new PanelJog(() => ({ jogModel: send, jogMotor: vi.fn() }), fault)
-  jog.mockImplementation((request: PanelJogRequest) => main.request(request, 4))
-  const page = render(<Owner spec={target()} />)
+  const { sample: turn, send, fault, page } = renderPanelAxis(axis)
   const sign = axis === 1 ? 1 : -1
-  const sample = async (pressed: boolean, offset: number) => {
-    await act(async () => {
-      vi.advanceTimersByTime(50)
-      time += 50
-      data[axis === 1 ? 74 : 77] = Number(pressed)
-      data.writeUInt16BE((65536 + sign * offset) % 65536, axis === 1 ? 93 : 95)
-      const report = sampler.read(data, time)
-      main.frame(report)
-      receive(report)
-    })
-  }
+  const sample = (pressed: boolean, offset: number) => turn(pressed, sign * offset)
   await sample(false, 0)
   await sample(true, 0)
   await sample(true, 0)
@@ -139,7 +188,7 @@ it.each([1, 2] as const)('旋钮 %i 同一次按住从正向到反向或反向�
   for (const value of [8, 4, 0, 0]) await sample(true, value)
   expect(screen.getByText((axis === 1 ? 'R' : 'Y') + ' 零位低速，松开停止')).toBeTruthy()
   expect(getManualHoldIds()).toEqual([5])
-  expect(send.mock.calls[1][0][0]).toMatchObject({ direction: axis, velocity: 1 })
+  expect(send.mock.calls[1][0][0]).toMatchObject({ direction: axis, velocity: 0.1 })
   for (const value of [-3, -6, -9, -12]) await sample(true, value)
   expect(send.mock.calls[2][0][0]).toMatchObject({ direction: 3 - axis, virtualAxisType: axis, deviceId: 5 })
   expect(send.mock.calls[2][0][0].velocity).toBe(send.mock.calls[0][0][0].velocity)
@@ -154,7 +203,7 @@ it.each([1, 2] as const)('旋钮 %i 同一次按住从正向到反向或反向�
 
 it('未按使能时 P、R、Y 按各自灵敏度控制影子，使用同帧设置且只缩放一次', async () => {
   const sampler = new PanelMotionSampler('desk', 1)
-  sampler.setSensitivity({ p: 50, r: 10, y: 75 })
+  sampler.setSensitivity({ p: 10, r: 10, y: 75 })
   const input = Buffer.alloc(256)
   render(<Owner spec={target()} />)
   act(() => receive(sampler.read(input, time)))
@@ -165,7 +214,13 @@ it('未按使能时 P、R、Y 按各自灵敏度控制影子，使用同帧设�
     vi.advanceTimersByTime(50)
     receive(sampler.read(input, time += 50))
   })
-  expect(preview[0].mock.calls[0][0]).toBeCloseTo(0.3125)
+  expect(preview[0].mock.calls[0][0]).toBe(1)
+  input.writeInt8(43, 71)
+  act(() => {
+    vi.advanceTimersByTime(50)
+    receive(sampler.read(input, time += 50))
+  })
+  expect(preview[0].mock.calls[1][0]).toBeCloseTo(0.16)
   expect(preview[1].mock.calls[0][0]).toBeCloseTo(-0.01)
   expect(preview[2].mock.calls[0][0]).toBeCloseTo(0.15)
   expect(jog).not.toHaveBeenCalled()

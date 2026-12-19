@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toModelJogDirection } from "@shared/panel/jog";
 import {
   buildEnableItems,
   buildHomeMoveTargetItems,
@@ -6,7 +7,6 @@ import {
   buildResetItems,
   buildStopItems,
   jogMotionParams,
-  toModelJogDirection,
   virtualAxisTypeFromDimKey,
 } from "./manual-commands";
 
@@ -21,10 +21,15 @@ describe("virtualAxisTypeFromDimKey", () => {
 });
 
 describe("toModelJogDirection", () => {
-  it("UI 方向映射到协议", () => {
-    expect(toModelJogDirection(1)).toBe(1);
-    expect(toModelJogDirection(-1)).toBe(2);
-    expect(toModelJogDirection(0)).toBe(0);
+  it.each([1, 2] as const)("运行方向 %i 只影响虚轴 1 的上下点动", (runDirection) => {
+    expect(toModelJogDirection(1, 0, runDirection)).toBe(runDirection === 1 ? 2 : 1);
+    expect(toModelJogDirection(-1, 0, runDirection)).toBe(runDirection);
+    expect(toModelJogDirection(0, 0, runDirection)).toBe(0);
+    for (const axis of [1, 2] as const) {
+      expect(toModelJogDirection(1, axis, runDirection)).toBe(1);
+      expect(toModelJogDirection(-1, axis, runDirection)).toBe(2);
+      expect(toModelJogDirection(0, axis, runDirection)).toBe(0);
+    }
   });
 });
 
@@ -128,9 +133,18 @@ describe("buildJogModelItems", () => {
       { deviceId: 8, virtualAxisType: 1, direction: 1, velocity: 0, acceleration: 0, deceleration: 0 },
       { deviceId: 9, virtualAxisType: 1, direction: 1, velocity: 0, acceleration: 0, deceleration: 0 },
     ]);
-    expect(buildJogModelItems({ ...base, dimKey: "height", dir: -1 })).toEqual([
+    expect(buildJogModelItems({ ...base, dimKey: "height", dir: 1, modelRunDirections: { 8: 1, 9: 2 } })).toEqual([
       { deviceId: 8, virtualAxisType: 0, direction: 2, velocity: 0, acceleration: 0, deceleration: 0 },
-      { deviceId: 9, virtualAxisType: 0, direction: 2, velocity: 0, acceleration: 0, deceleration: 0 },
+      { deviceId: 9, virtualAxisType: 0, direction: 1, velocity: 0, acceleration: 0, deceleration: 0 },
+    ]);
+  });
+
+  it("虚轴 1 缺少部分模型的方向时拒绝启动，停止仍发送给整组", () => {
+    const args = { ...base, dimKey: "angle", modelRunDirections: { 8: 1 } } as const;
+    expect(buildJogModelItems({ ...args, dir: 1 })).toEqual([]);
+    expect(buildJogModelItems({ ...args, dir: 0 })).toEqual([
+      expect.objectContaining({ deviceId: 8, direction: 0 }),
+      expect.objectContaining({ deviceId: 9, direction: 0 }),
     ]);
   });
 

@@ -1,7 +1,7 @@
 import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mapping'
 import { PanelMotionSampler } from '../../shared/panel/motion'
 import type { PanelSensitivity } from '../../shared/panel/sensitivity'
-import { motionRatio } from '../../shared/panel/jog'
+import { frameMotionRatio } from '../../shared/panel/jog'
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
@@ -128,8 +128,8 @@ export class PanelSession {
     if (this.verified) {
       // 先分派锁定、停止等键边沿，再通知同帧的运动量。定时器只请求快照，不合成输入。
       const frame = this.motion.read(packet, now)
-      const [p, r, y] = frame.values
-      this.motionActive = frame.enabled.some(Boolean) || motionRatio(0, p) !== 0 || r !== 0 || y !== 0
+      this.motionActive = frame.enabled.some(Boolean) || frameMotionRatio(frame, 0) !== 0 ||
+        frame.values[1] !== 0 || frame.values[2] !== 0
       this.io.publish({ type: 'motion', frame })
     }
     return false

@@ -57,21 +57,26 @@ const snapshot = (id: number, dimensions: Dim[]) => ({
 });
 
 const select = (
-  entries: { id: number; dimensions: Dim[]; controlType: string }[],
+  entries: { id: number; dimensions: Dim[]; controlType: string; modelRunDirection: 1 | 2 }[],
 ): Dim[] => {
   hookState.selectedIds = entries.map((entry) => entry.id);
   hookState.snapshots = new Map(entries.map((entry) => [entry.id, snapshot(entry.id, entry.dimensions)]));
   hookState.objects = entries.map((entry) => ({
     id: entry.id,
     controlType: entry.controlType,
-    motionParams: {},
+    modelRunDirection: entry.modelRunDirection,
+    motionParams: {
+      h: { speed: 58, accelTime: 3 },
+      p: { speed: 1.7, accelTime: 4, defaultMaxVelocity: 2.78 },
+      y: { speed: 2, accelTime: 3, defaultMaxVelocity: 3 },
+    },
   }));
   return unionDimensions(entries.map((entry) => entry.dimensions as never));
 };
 
-const LIFT = { id: 1, dimensions: [HEIGHT], controlType: "singlePointMove" };
-const SWING = { id: 2, dimensions: [HEIGHT, PITCH, YAW], controlType: "dualTiltFourPointSwing" };
-const ROTATOR = { id: 3, dimensions: [ANGLE], controlType: "singlePointRotation" };
+const LIFT = { id: 1, dimensions: [HEIGHT], controlType: "singlePointMove", modelRunDirection: 1 as const };
+const SWING = { id: 2, dimensions: [HEIGHT, PITCH, YAW], controlType: "dualTiltFourPointSwing", modelRunDirection: 2 as const };
+const ROTATOR = { id: 3, dimensions: [ANGLE], controlType: "singlePointRotation", modelRunDirection: 1 as const };
 
 const renderJog = (dimensions: Dim[]) =>
   render(
@@ -80,9 +85,9 @@ const renderJog = (dimensions: Dim[]) =>
     </DisplayLengthUnitProvider>,
   );
 
-/** 第 index 行（v1→v3）的正向 / 负向点动按钮 */
-const jogButton = (name: "正向点动" | "负向点动", index: number) =>
-  screen.getAllByRole("button", { name })[index] as HTMLButtonElement;
+const verticalButton = (name: "向上点动" | "向下点动") => screen.getByRole<HTMLButtonElement>("button", { name });
+const jogButton = (name: "正向点动" | "负向点动", axis: 2 | 3) =>
+  screen.getAllByRole<HTMLButtonElement>("button", { name })[axis - 2];
 
 let now = 0;
 
@@ -97,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -112,7 +118,7 @@ describe("JogControl 虚轴并集", () => {
     const input = screen.getByRole("region", { name: "运动输入" });
     expect(jog.contains(input)).toBe(true);
     expect(screen.getByText("默认速度").compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(input.compareDocumentPosition(jogButton("正向点动", 0)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input.compareDocumentPosition(verticalButton("向上点动")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("单选只显示该物体有的虚轴", () => {
@@ -130,12 +136,79 @@ describe("JogControl 虚轴并集", () => {
 
   it("虚轴 1 单位不一致时仍只显示一行，并提示单位不一致", () => {
     renderJog(select([LIFT, ROTATOR]));
-    expect(screen.getAllByRole("button", { name: "正向点动" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "向上点动" })).toHaveLength(1);
     expect(screen.getByText("单位不一致，按 mm 处理")).not.toBeNull();
+  });
+
+  it.each([LIFT, ROTATOR])("升降和旋转的虚轴 1 均为左上右下（$controlType）", model => {
+    renderJog(select([model]));
+    const up = verticalButton("向上点动");
+    const down = verticalButton("向下点动");
+    expect(up.compareDocumentPosition(down) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(up.querySelector("svg.lucide-arrow-up")).toBeTruthy();
+    expect(down.querySelector("svg.lucide-arrow-down")).toBeTruthy();
   });
 });
 
 describe("JogControl 点动指令", () => {
+  it("自定义点动在轴上限不足 0.1 时禁用，只有 0.1 一档时仍可按此速度启动", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const dimensions = select([SWING]);
+    hookState.objects = [{ id: SWING.id, controlType: SWING.controlType, modelRunDirection: SWING.modelRunDirection, motionParams: {
+      p: { defaultMaxVelocity: 0.09 }, y: { defaultMaxVelocity: 0.17 },
+    } }];
+    renderJog(dimensions);
+    fireEvent.click(screen.getByRole("checkbox", { name: "默认速度" }));
+    expect(jogButton("正向点动", 2).disabled).toBe(true);
+    const button = jogButton("正向点动", 3);
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ direction: 1, velocity: 0.1 }),
+    ]);
+    fireEvent.pointerUp(button);
+  });
+
+  it("勾默认时实体用模型参数、屏幕发默认值，取消后两者共用可调至 0.1 的点动速度", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    const dimensions = select([SWING]);
+    Object.assign(hookState.snapshots.get(SWING.id)!, {
+      positions: { h: 200, p: 3, y: -1 }, live: true, modelStatus: 16,
+    });
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <GoReadyProvider><JogControl dimensions={dimensions} /></GoReadyProvider>
+      </DisplayLengthUnitProvider>,
+    );
+    const axes = () => vi.mocked(usePanelMotionTarget).mock.lastCall?.[0]?.axes;
+    expect(axes()?.[0]).toMatchObject({ maxSpeed: 58, accelSeconds: 3 });
+    expect(axes()?.[1]).toMatchObject({ maxSpeed: 1.7, accelSeconds: 4 });
+    const button = jogButton("正向点动", 2);
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ direction: 1, velocity: 0, acceleration: 0, deceleration: 0 }),
+    ]);
+    fireEvent.pointerUp(button);
+    now += JOG_START_INTERVAL_MS;
+    const checkbox = screen.getByRole("checkbox", { name: "默认速度" });
+    fireEvent.click(checkbox);
+    expect(axes()?.[0]).toMatchObject({ maxSpeed: 20, accelSeconds: 2 });
+    expect(axes()?.[1]).toMatchObject({ maxSpeed: 2.7, accelSeconds: 2 });
+    const slider = screen.getByRole("slider", { name: "虚轴2 摆动 X 速度" });
+    expect(slider.getAttribute("aria-valuemin")).toBe("0.1");
+    expect(slider.getAttribute("aria-valuemax")).toBe("2.7");
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(axes()?.[1]?.maxSpeed).toBe(2.6);
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(axes()?.[1]?.maxSpeed).toBe(0.1);
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ direction: 1, velocity: 0.1 }),
+    ]);
+    fireEvent.pointerUp(button);
+    fireEvent.click(checkbox);
+    expect(axes()?.[1]).toMatchObject({ maxSpeed: 1.7, accelSeconds: 4 });
+  });
+
   it("P 松杆后转 R 保留原影子，切到位姿时不写入，禁用后不再注册目标", () => {
     const dimensions = select([SWING]);
     Object.assign(hookState.snapshots.get(SWING.id)!, {
@@ -152,7 +225,7 @@ describe("JogControl 点动指令", () => {
     );
     const target = () => vi.mocked(usePanelMotionTarget).mock.lastCall?.[0];
     const view = render(panel());
-    expect(target()?.axes[0]?.maxSpeed).toBe(20);
+    expect(target()?.axes[0]?.maxSpeed).toBe(58);
     act(() => target()?.axes[0]?.preview?.(12));
     act(() => target()?.axes[1]?.preview?.(-0.5));
     expect(screen.getByRole("status").textContent).toBe(JSON.stringify({ v1: 212, v2: 2.5, v3: -1 }));
@@ -165,7 +238,7 @@ describe("JogControl 点动指令", () => {
 
   it("实体与屏幕共用点动所有权，松开后才允许另一端起动", () => {
     renderJog(select([LIFT]));
-    const button = jogButton("正向点动", 0);
+    const button = verticalButton("向上点动");
     expect(tryStartPanelJog()).toBe(true);
     try {
       now += JOG_START_INTERVAL_MS;
@@ -186,12 +259,12 @@ describe("JogControl 点动指令", () => {
 
   it("点动某根虚轴只发给有这根虚轴的物体，松开时同样只停这些物体", () => {
     renderJog(select([LIFT, SWING]));
-    fireEvent.pointerDown(jogButton("正向点动", 1));
+    fireEvent.pointerDown(jogButton("正向点动", 2));
     expect(hookState.sendJogModel).toHaveBeenCalledTimes(1);
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 1, direction: 1 }),
     ]);
-    fireEvent.pointerUp(jogButton("正向点动", 1));
+    fireEvent.pointerUp(jogButton("正向点动", 2));
     expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
     expect(hookState.sendJogModel.mock.calls[1]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 1, direction: 0 }),
@@ -200,7 +273,7 @@ describe("JogControl 点动指令", () => {
 
   it("虚轴 3 同理，方向取负向", () => {
     renderJog(select([LIFT, SWING]));
-    fireEvent.pointerDown(jogButton("负向点动", 2));
+    fireEvent.pointerDown(jogButton("负向点动", 3));
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 2, direction: 2 }),
     ]);
@@ -209,7 +282,7 @@ describe("JogControl 点动指令", () => {
   it("立即发送松开的停止指令，冷却期内的按下不补发点动或停止", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     renderJog(select([LIFT]));
-    const button = jogButton("正向点动", 0);
+    const button = verticalButton("向下点动");
 
     fireEvent.pointerDown(button);
     fireEvent.pointerUp(button);
@@ -231,20 +304,123 @@ describe("JogControl 点动指令", () => {
     expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
   });
 
-  it("所有物体都有的虚轴发给全部所选物体", () => {
+  it.each([
+    ["向上点动", 2, 1],
+    ["向下点动", 1, 2],
+  ] as const)("虚轴 1 %s 按每个模型的运行方向发令，松开后一起停止", (name, forward, reverse) => {
     renderJog(select([LIFT, SWING]));
-    fireEvent.pointerDown(jogButton("正向点动", 0));
-    expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
-      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: 1 }),
-      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: 1 }),
+    const button = verticalButton(name);
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: forward }),
+      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: reverse }),
+    ]);
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: 0 }),
+      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: 0 }),
     ]);
   });
 
   it("单选和原来一样发给这个物体", () => {
     renderJog(select([SWING]));
-    fireEvent.pointerDown(jogButton("正向点动", 1));
+    fireEvent.pointerDown(jogButton("正向点动", 2));
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 1 }),
     ]);
+  });
+});
+
+describe("虚轴 1 上下方向键", () => {
+  it.each([
+    ["ArrowUp", "向下点动", 2, 1],
+    ["ArrowDown", "向上点动", 1, 2],
+  ] as const)("%s 按实际方向点动，每次按住只起动一次，松开对应键才停", (key, focus, forward, reverse) => {
+    renderJog(select([LIFT, SWING]));
+    const button = verticalButton(focus);
+    button.focus();
+    fireEvent.keyDown(button, { key });
+    expect(hookState.sendJogModel).toHaveBeenCalledWith([
+      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: forward }),
+      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: reverse }),
+    ]);
+    now += JOG_START_INTERVAL_MS;
+    fireEvent.keyDown(button, { key, repeat: true });
+    fireEvent.keyUp(button, { key: key === "ArrowUp" ? "ArrowDown" : "ArrowUp" });
+    expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+    fireEvent.keyUp(button, { key });
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: 1, direction: 0 }),
+      expect.objectContaining({ deviceId: 2, direction: 0 }),
+    ]);
+  });
+
+  it("点动按钮失焦立即停止，重新聚焦后按键连发不能再次起动", () => {
+    renderJog(select([ROTATOR]));
+    const up = verticalButton("向上点动");
+    const down = verticalButton("向下点动");
+    up.focus();
+    fireEvent.keyDown(up, { key: "ArrowUp" });
+    expect(hookState.sendJogModel).toHaveBeenCalledWith([
+      expect.objectContaining({ deviceId: ROTATOR.id, virtualAxisType: 0, direction: 2 }),
+    ]);
+    up.blur();
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
+    now += JOG_START_INTERVAL_MS;
+    down.focus();
+    fireEvent.keyDown(down, { key: "ArrowUp", repeat: true });
+    fireEvent.keyUp(down, { key: "ArrowUp" });
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["切换模型", SWING],
+    ["修改运行方向", { ...LIFT, modelRunDirection: 2 as const }],
+  ] as const)("按住时%s，只停原模型，须重新按下才按新方向启动", (_, next) => {
+    const view = renderJog(select([LIFT]));
+    const up = verticalButton("向上点动");
+    up.focus();
+    fireEvent.keyDown(up, { key: "ArrowUp" });
+    view.rerender(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <JogControl dimensions={select([next])} />
+      </DisplayLengthUnitProvider>,
+    );
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: LIFT.id, direction: 0 }),
+    ]);
+    now += JOG_START_INTERVAL_MS;
+    fireEvent.keyDown(up, { key: "ArrowUp", repeat: true });
+    fireEvent.keyUp(up, { key: "ArrowUp" });
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(up, { key: "ArrowUp" });
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: next.id, direction: 1 }),
+    ]);
+    fireEvent.keyUp(up, { key: "ArrowUp" });
+  });
+
+  it("组合键、其他轴和调速滑块的上下键均不启动点动", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    renderJog(select([SWING]));
+    const up = verticalButton("向上点动");
+    up.focus();
+    for (const modifier of ["ctrlKey", "altKey", "shiftKey", "metaKey"]) {
+      fireEvent.keyDown(up, { key: "ArrowUp", [modifier]: true });
+    }
+    for (const axis of [2, 3] as const) {
+      const left = jogButton("负向点动", axis);
+      const right = jogButton("正向点动", axis);
+      expect(left.querySelector("svg.lucide-chevron-left")).toBeTruthy();
+      expect(right.querySelector("svg.lucide-chevron-right")).toBeTruthy();
+      right.focus();
+      fireEvent.keyDown(right, { key: "ArrowDown" });
+    }
+    fireEvent.click(screen.getByRole("checkbox", { name: "默认速度" }));
+    const slider = screen.getByRole("slider", { name: "虚轴1 升降 速度" });
+    slider.focus();
+    fireEvent.keyDown(slider, { key: "ArrowUp" });
+    expect(hookState.sendJogModel).not.toHaveBeenCalled();
   });
 });

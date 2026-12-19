@@ -1,5 +1,5 @@
 import { getPanelEncoderPositions, getPanelJoystick } from './mapping'
-import { PANEL_JOG_LEASE_MS, PANEL_JOYSTICK_DEADBAND } from './jog'
+import { PANEL_JOG_LEASE_MS } from './jog'
 import {
   DEFAULT_PANEL_SENSITIVITY, PANEL_AXIS_SENSITIVITY, parsePanelSensitivity,
   type PanelEncoderStandard, type PanelSensitivity,
@@ -13,7 +13,7 @@ export type PanelMotionFrame = {
   at: number // 输入到达时的 UTC 毫秒
   values: [number, number, number] // P 行程，R/Y 松开时为转速、按住时为点动幅度，均为 −100～100
   deltas: [number, number] // 本次 R、Y 的有向脉冲增量，不积分速度
-  sensitivity?: PanelSensitivity // 同帧灵敏度。values 已换算，deltas 保留原始计数。
+  sensitivity?: PanelSensitivity // P 保留实际行程，R/Y 幅度已换算，deltas 保留原始计数。
   invalid?: boolean // 按住期间计数异常或手势中断，不能作为正常过零处理。
   enabled: [boolean, boolean, boolean]
   stops: [boolean, boolean, boolean]
@@ -23,13 +23,6 @@ export type PanelMotionFrame = {
 const WINDOW_MS = 100
 // 保留小数累计，避免低灵敏度时向正向或反向舍入不对称。
 const percent = (value: number) => Math.min(100, Math.max(-100, value))
-
-function joystickPercent(raw: number, sensitivity: number) {
-  // 仅缩放中位死区外的有效行程，轻推到 ±6 时任何灵敏度都能响应。
-  const travel = Math.abs(percent(raw)) - PANEL_JOYSTICK_DEADBAND
-  if (travel <= 0) return raw
-  return Math.sign(raw) * (PANEL_JOYSTICK_DEADBAND + travel * sensitivity / 100)
-}
 
 class PanelEncoder {
   private previous?: number
@@ -120,7 +113,7 @@ export class PanelMotionSampler {
     const y = this.y.read(yPosition, now, enabled[2], blocked, sensitivity.y)
     return {
       consoleId: this.consoleId, session: this.session, seq: ++this.seq, at: Date.now(),
-      values: [joystickPercent(p, sensitivity.p), r.value, y.value],
+      values: [percent(p), r.value, y.value],
       deltas: [r.delta, y.delta],
       invalid: this.r.invalid || this.y.invalid,
       enabled, stops, sensitivity,
