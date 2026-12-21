@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { mkdtemp, open, readFile, readdir, readlink, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { chmod, copyFile, lstat, mkdtemp, open, readFile, readdir, readlink, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -9,6 +9,7 @@ import { RELEASE_TARGETS } from '../shared/release-targets.mjs'
 
 const run = promisify(execFile)
 const RELEASE_FILES = 'resources/linux/release-files.json'
+const RUNTIME_PROGRAMS = ['Runtime/YzRuntime', 'YXZ']
 
 // 检查实际可执行文件头，文件名正确也可能拷错架构。
 async function checkBinary(file, platform, arch) {
@@ -28,19 +29,36 @@ async function checkBinary(file, platform, arch) {
           head.readUInt16LE(18) !== (arch === 'arm64' ? 183 : 62)) {
         throw new Error(`${file} 需要 Linux ${arch} 可执行文件`)
       }
-      // NTFS 上的设备样本没有 POSIX 执行位，控台正式构建已限定在 Linux 主机执行。
-      if (process.platform === 'linux' && !((await handle.stat()).mode & 0o111)) throw new Error(`${file} 缺少执行权限`)
     }
   } finally {
     await handle.close()
   }
 }
 
+// 从 Windows 复制到 WSL 时源文件可能丢失执行位。预检只校验格式和架构。
 export async function checkRuntime(root, target, arch) {
   const { platform } = RELEASE_TARGETS[target]
   const ext = platform === 'win32' ? '.exe' : ''
-  await checkBinary(path.join(root, 'Runtime', 'YzRuntime' + ext), platform, arch)
-  await checkBinary(path.join(root, 'YXZ' + ext), platform, arch)
+  for (const name of RUNTIME_PROGRAMS) await checkBinary(path.join(root, name + ext), platform, arch)
+}
+
+/** 只在构建目录中补齐两个控台程序的权限。验收归档时不能修改解压结果。 */
+export async function preparePortableExecutables(root) {
+  if (process.platform !== 'linux') return
+  const base = await realpath(root)
+  for (const name of RUNTIME_PROGRAMS) {
+    const file = path.join(base, name)
+    const info = await lstat(file)
+    if (!info.isFile() || await realpath(file) !== file) throw new Error(`${file} 必须是程序目录内的普通文件`)
+    if ((info.mode & 0o7777) === 0o755) continue
+    // 打包工具可能用硬链接复用源文件。先分离副本，避免 chmod 同时修改编译机的原件。
+    if (info.nlink > 1) {
+      const copy = file + '.executable.tmp'
+      await copyFile(file, copy, constants.COPYFILE_EXCL)
+      await rename(copy, file)
+    }
+    await chmod(file, 0o755)
+  }
 }
 
 async function requireFile(file) {
@@ -106,6 +124,13 @@ export async function checkPackagedFiles(root, target, arch, version) {
   if ((await readdir(root)).some(name => name.toLowerCase() === 'project')) throw new Error('安装包混入 Project 工程目录')
   if (platform !== 'linux') return
   await checkBinary(path.join(root, 'yzapp'), platform, arch)
+  if (process.platform === 'linux') {
+    for (const name of ['yzapp', ...RUNTIME_PROGRAMS]) {
+      const file = path.join(root, name)
+      const info = await lstat(file)
+      if (!info.isFile() || !(info.mode & 0o100)) throw new Error(`${file} 缺少执行权限`)
+    }
+  }
   const helpers = path.join(root, 'resources', 'linux')
   for (const file of ['portable-update.cjs', 'signing-key.ts']) await requireFile(path.join(helpers, file))
   const marker = await readFile(path.join(helpers, 'release-target'), 'utf8')

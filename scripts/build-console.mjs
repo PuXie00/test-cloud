@@ -6,7 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { build as buildVite } from 'vite'
 import { installerFileName, isReleaseTarget, RELEASE_TARGETS } from '../shared/release-targets.mjs'
-import { checkPackagedFiles, checkRuntime, createPortableArchive, inspectInstaller, writePortableMetadata } from './release-audit.mjs'
+import {
+  checkPackagedFiles, checkRuntime, createPortableArchive, inspectInstaller, preparePortableExecutables, writePortableMetadata,
+} from './release-audit.mjs'
 
 const projectDir = fileURLToPath(new URL('../', import.meta.url))
 const runFile = promisify(execFile)
@@ -64,7 +66,10 @@ export function installerConfig(mode, target, arch = process.arch, assets = '.')
     }],
     [platform === 'win32' ? 'win' : 'linux']: specific,
     afterPack: async ({ appOutDir, packager }) => {
-      if (platform === 'linux') await writePortableMetadata(appOutDir, packager.appInfo.version)
+      if (platform === 'linux') {
+        await preparePortableExecutables(appOutDir)
+        await writePortableMetadata(appOutDir, packager.appInfo.version)
+      }
       await checkPackagedFiles(appOutDir, target, arch, packager.appInfo.version)
     },
   }

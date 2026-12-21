@@ -26,7 +26,7 @@ npm run dev
 | 三屏控台版，有实体按键 | `linux-three` | `pnpm build:linux:three` | `latest-linux-x64-three-screen.json` |
 
 1. 修改 `package.json` 的 `version`。在 Windows x64 编译电脑版，在目标架构的 Linux 编译机上编译控台版。可以用 `pnpm build:linux:all` 依次构建两个控台版。同一工作目录中请串行构建，各版本共用 Vite 中间目录。
-2. 将平台运行资源按下面的布局放置。Linux 的两个程序都要有执行权限。没有对应平台子目录时，沿用项目根目录下的同名资源。只要子目录存在就使用其中整套资源。打包脚本会检查平台、架构、文件过滤结果和安装包完整性。
+2. 将平台运行资源按下面的布局放置。从 Windows 拷入 WSL 的 `YXZ` 和 `Runtime/YzRuntime` 即使没有执行权限也可打包。脚本在控台产物内将两个程序设为 `0755`，并在归档解压后复查。没有对应平台子目录时，沿用项目根目录下的同名资源。只要子目录存在就使用其中整套资源。打包脚本会检查平台、架构、文件过滤结果和安装包完整性。
 
    ```text
    build-resources/

@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -80,10 +80,26 @@ it.each([['linux-single', 'x64'], ['linux-three', 'arm64']] as const)(
   async (target, arch) => {
     await populate(false, arch)
     await addHelpers(target)
+    const yxz = path.join(root, 'YXZ')
+    const runtime = path.join(root, 'Runtime/YzRuntime')
+    const original = path.join(temp, 'source-YXZ')
+    if (process.platform === 'linux') {
+      // 模拟从 Windows 复制的源文件，以及打包工具用硬链接复用源文件的情况。
+      await chmod(yxz, 0o644)
+      await chmod(runtime, 0o744)
+      await link(yxz, original)
+      await checkRuntime(root, target, arch)
+      expect((await stat(yxz)).mode & 0o777).toBe(0o644)
+    }
     await mkdir(path.join(root, 'Runtime/config'))
     await writeFile(path.join(root, 'Runtime/config/auth.json'), '{}')
     const config = installerConfig('production', target, arch)
     await config.afterPack({ appOutDir: root, packager: { appInfo: { version } } })
+    if (process.platform === 'linux') {
+      expect((await stat(yxz)).mode & 0o777).toBe(0o755)
+      expect((await stat(runtime)).mode & 0o777).toBe(0o755)
+      expect((await stat(original)).mode & 0o777).toBe(0o644)
+    }
     expect((await readFile(helper('release-version'), 'utf8')).trim()).toBe(version)
     const list = JSON.parse(await readFile(helper('release-files.json'), 'utf8'))
     expect(list).toEqual([
@@ -98,6 +114,11 @@ it.each([['linux-single', 'x64'], ['linux-three', 'arm64']] as const)(
     expect(record.file).toBe(path.basename(file))
     expect(record.size).toBe((await readFile(file)).length)
     await expect(inspectInstaller(file, target, arch, '2.0.0')).rejects.toThrow('版本号')
+    if (process.platform === 'linux') {
+      await chmod(yxz, 0o644)
+      await createPortableArchive(root, file)
+      await expect(inspectInstaller(file, target, arch, version)).rejects.toThrow('缺少执行权限')
+    }
     await writeFile(file, (await readFile(file)).subarray(0, 40))
     await expect(inspectInstaller(file, target, arch, version)).rejects.toThrow()
   },
