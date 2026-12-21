@@ -3,7 +3,10 @@ import { toast } from 'sonner'
 import type { PanelMotionFrame } from '@shared/panel/motion'
 import { PANEL_AXIS_SENSITIVITY } from '@shared/panel/sensitivity'
 import type { PanelLamp } from '@shared/panel/types'
-import { frameMotionRatio, motionAxes, PANEL_JOG_LEASE_MS, PanelGesture, type ModelRunDirections, type PanelJogAxis } from '@shared/panel/jog'
+import {
+  frameMotionRatio, motionAxes, PANEL_JOG_LEASE_MS, PanelGesture,
+  type ModelRunDirections, type MotorDirections, type PanelJogAxis, type PanelJogDeviceParams,
+} from '@shared/panel/jog'
 import { hasOtherManualHold, setManualHold } from '@/app/hot-standby/manual-hold-registry'
 import { tryStartPanelJog, endPanelJog } from '@/app/pages/console/hooks/jog-start-throttle'
 import { panel } from './panel-events'
@@ -15,9 +18,12 @@ export type PanelMotionAxis = {
   detail?: string
   ids: number[]
   modelRunDirections?: ModelRunDirections
+  motorDirections?: MotorDirections
+  deviceParams?: PanelJogDeviceParams
   maxSpeed: number
   accelSeconds: number
   running: boolean
+  /** P 传带方向的比例 × 采样秒数，由模型按各自速度积分。R/Y 传旋钮的角度增量。 */
   preview?: (delta: number) => void
   onJogStart?: () => void
 }
@@ -52,7 +58,9 @@ export const usePanelMotion = () => useSyncExternalStore(subscribe, () => displa
 // 不把遥测中的运动状态放进标识，起动后的正常反馈不能中断本次按住。
 function targetKey(target: PanelMotionTarget | null) {
   return target && JSON.stringify([target.kind, target.key, target.rangeProtect,
-    target.axes.map(axis => axis && [axis.ids, axis.modelRunDirections, axis.maxSpeed, axis.accelSeconds])])
+    target.axes.map(axis => axis && [
+      axis.ids, axis.modelRunDirections, axis.motorDirections, axis.deviceParams, axis.maxSpeed, axis.accelSeconds,
+    ])])
 }
 
 function updateLamps(axes: DisplayAxis[], target: PanelMotionTarget | null, frame?: PanelMotionFrame) {
@@ -182,6 +190,8 @@ class MotionInput {
         type: 'start', token: hold.token, seq, session, generation: panel.getStatus().stopGeneration ?? 0,
         axis, kind: target.kind, rangeProtect: !!target.rangeProtect,
         modelRunDirections: spec.modelRunDirections,
+        motorDirections: spec.motorDirections,
+        deviceParams: spec.deviceParams,
         ids: [...spec.ids], maxSpeed: spec.maxSpeed, accelSeconds: spec.accelSeconds,
       })
     } catch (error) {
@@ -232,7 +242,7 @@ class MotionInput {
           if (!this.gesture.canPreview(i) || !spec?.preview || spec.running) continue
           // P 连续积分，旋钮只累加新到的计数，停转后的速率尾段不移动影子。
           const knob = i === 1 ? 'r' : 'y'
-          const delta = i === 0 ? frameMotionRatio(frame, i) * spec.maxSpeed *
+          const delta = i === 0 ? frameMotionRatio(frame, i) *
             Math.min(100, frame.at - prev.at) / 1000 :
             frame.deltas[i - 1] * PANEL_AXIS_SENSITIVITY[knob].previewPerCount * ((frame.sensitivity?.[knob] ?? 100) / 100)
           if (delta) spec.preview(delta)

@@ -3,18 +3,18 @@ import { panel } from './panel-events'
 import { usePanelMotion } from './panel-motion'
 import { motionControls, PanelMotionMeter } from './panel-motion-meter'
 
-type Props = { variant: 'compact' | 'workspace' | 'debug' }
+type Props = { variant: 'compact' | 'workspace' | 'debug'; debugNotice?: string | null }
 
-export function PanelMotionDisplay({ variant }: Props) {
+export function PanelMotionDisplay(props: Props) {
   const configured = useSyncExternalStore(panel.subscribeStatus, panel.hasConfiguredHardware)
-  return configured ? <MotionDisplay variant={variant} /> : null
+  return configured ? <MotionDisplay {...props} /> : null
 }
 
-function MotionDisplay({ variant }: Props) {
+function MotionDisplay({ variant, debugNotice }: Props) {
   const status = useSyncExternalStore(panel.subscribeStatus, panel.getStatus)
   const { axes, notice } = usePanelMotion()
   const online = status.state === 'online'
-  const message = online ? notice || (variant === 'compact' ? '面板在线' : undefined) : '面板离线'
+  const message = online ? debugNotice || notice || (variant === 'compact' ? '面板在线' : undefined) : '面板离线'
   const controls = variant === 'debug' ? motionControls.slice(0, 1) : motionControls
   return <section className="panel-motion" data-variant={variant} aria-label="运动输入" title={message}>
     {variant !== 'debug' && message && (

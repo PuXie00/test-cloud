@@ -226,9 +226,9 @@ describe("JogControl 点动指令", () => {
     const target = () => vi.mocked(usePanelMotionTarget).mock.lastCall?.[0];
     const view = render(panel());
     expect(target()?.axes[0]?.maxSpeed).toBe(58);
-    act(() => target()?.axes[0]?.preview?.(12));
+    act(() => target()?.axes[0]?.preview?.(0.1));
     act(() => target()?.axes[1]?.preview?.(-0.5));
-    expect(screen.getByRole("status").textContent).toBe(JSON.stringify({ v1: 212, v2: 2.5, v3: -1 }));
+    expect(screen.getByRole("status").textContent).toBe(JSON.stringify({ v1: 205.8, v2: 2.5, v3: -1 }));
     expect(hookState.sendJogModel).not.toHaveBeenCalled();
     view.rerender(panel(true));
     expect(target()?.axes[0]?.preview).toBeUndefined();

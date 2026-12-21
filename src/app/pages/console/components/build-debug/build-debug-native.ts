@@ -1,6 +1,7 @@
 import { setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
-import { panelJogSpeedLimit } from "@shared/panel/jog";
+import { panelJogSpeedLimit, toMotorJogDirection, type MotorDirections } from "@shared/panel/jog";
+import type { MotorJogParams } from "./debug-jog-params";
 import type { DebugMotionParams } from "./build-debug-types";
 import { DEFAULT_DEBUG_MOTION_PARAMS } from "./build-debug-types";
 
@@ -100,7 +101,7 @@ export const fetchAllDebugMotionParams = async (deviceIds: readonly number[]) =>
   parseAxisRunParamRecords(await readDebugParams(deviceIds));
 
 /** 面板点动禁止沿用调参表单的占位值，要求每台目标唯一回报正速度。 */
-export const fetchDebugPanelSpeed = async (deviceIds: readonly number[]): Promise<number | null> => {
+export const fetchDebugPanelSpeeds = async (deviceIds: readonly number[]): Promise<ReadonlyMap<number, number> | null> => {
   const targets = new Set(deviceIds);
   const speeds = new Map<number, number>();
   for (const item of await readDebugParams(deviceIds)) {
@@ -112,7 +113,7 @@ export const fetchDebugPanelSpeed = async (deviceIds: readonly number[]): Promis
     if (speeds.has(id) || !speed) return null;
     speeds.set(id, speed);
   }
-  return speeds.size && speeds.size === deviceIds.length ? Math.min(...speeds.values()) : null;
+  return speeds.size && speeds.size === deviceIds.length ? speeds : null;
 };
 
 /** 将调试运行参数下发到选中电机。 */
@@ -152,12 +153,6 @@ export const toSignedPositionWire = (
   };
 };
 
-export const toJogDirection = (dir: 1 | -1 | 0): 0 | 1 | 2 => {
-  if (dir === 1) return 1;
-  if (dir === -1) return 2;
-  return 0;
-};
-
 export const toRangeProtectEnable = (enabled: boolean): 0 | 1 => (enabled ? 1 : 0);
 
 export const relativeMoveTargetMm = (currentMm: number, deltaMm: number): number =>
@@ -184,16 +179,25 @@ export const applyJogMotor = async (
   motorIds: number[],
   dir: 1 | -1 | 0,
   rangeProtect: boolean,
+  directions: MotorDirections,
+  customParams: MotorJogParams | null,
 ): Promise<void> => {
   if (motorIds.length === 0) return;
   const api = window.csocketApi;
   if (!api?.jogMotor) throw new Error("csocketApi 不可用");
-  const direction = toJogDirection(dir);
   const rangeProtectEnable = toRangeProtectEnable(rangeProtect);
+  // 默认档由主控逐轴取值。停止不带自定义运动参数。
+  const motion = dir && customParams ? {
+    velocity: customParams.velocity,
+    acceleration: customParams.acceleration,
+    deceleration: customParams.acceleration,
+  } : {};
   // 主备热备：按住点动的电机算本机在用，松开就不算
-  setManualHold("motor-jog", direction === 0 ? null : motorIds);
+  setManualHold("motor-jog", dir === 0 ? null : motorIds);
   const result = await api.jogMotor(
-    motorIds.map((deviceId) => ({ deviceId, rangeProtectEnable, direction })),
+    motorIds.map((deviceId) => ({
+      deviceId, rangeProtectEnable, direction: toMotorJogDirection(dir, directions[deviceId]), ...motion,
+    })),
   );
   if (isCppAckFailed(result)) {
     throw new Error(String(result.message || "点动指令失败"));

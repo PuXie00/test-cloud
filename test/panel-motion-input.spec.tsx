@@ -73,7 +73,8 @@ function renderPanelAxis(axis: 0 | 1 | 2, spec = target()) {
   const sampler = new PanelMotionSampler('desk', 1)
   const send = vi.fn().mockResolvedValue({ success: true })
   const fault = vi.fn()
-  const main = new PanelJog(() => ({ jogModel: send, jogMotor: vi.fn() }), fault)
+  const api = spec.kind === 'model' ? { jogModel: send, jogMotor: vi.fn() } : { jogModel: vi.fn(), jogMotor: send }
+  const main = new PanelJog(() => api, fault)
   jog.mockImplementation((request: PanelJogRequest) => main.request(request, 4))
   const page = render(<Owner spec={spec} />)
   const sample = async (pressed: boolean, position: number) => {
@@ -117,6 +118,61 @@ it.each([[10, 9.3], [100, 23.2]])('P 灵敏度 %i%% 仅影响中段，满杆按�
   expect(send).toHaveBeenCalledTimes(4)
   expect(send.mock.calls[3][0][0]).toMatchObject({ direction: 0, velocity: 0 })
   expect(screen.queryByText(/零位低速/)).toBeNull()
+  expect(getManualHoldIds()).toEqual([])
+})
+
+it.each([0, 1, 2] as const)('面板轴 %i 保留每台模型的速度和时间，单台参数变化时停止整组', async axis => {
+  const models = (secondSpeed: number) => {
+    const group = target()
+    const spec = group.axes[axis]!
+    spec.ids = [5, 8]
+    spec.accelSeconds = 4
+    spec.deviceParams = {
+      5: { maxSpeed: 20, accelSeconds: 2 },
+      8: { maxSpeed: secondSpeed, accelSeconds: 4 },
+    }
+    if (axis === 0) spec.modelRunDirections = { 5: 1, 8: 2 }
+    return group
+  }
+  const { page, sample, send } = renderPanelAxis(axis, models(32))
+  await sample(false, 0)
+  await sample(true, 0)
+  await sample(true, axis === 0 ? 100 : 40)
+  expect(send.mock.calls[0][0]).toEqual([
+    expect.objectContaining({ deviceId: 5, direction: axis === 0 ? 2 : 1, velocity: 20, acceleration: 10, deceleration: 10 }),
+    expect.objectContaining({ deviceId: 8, direction: 1, velocity: 32, acceleration: 8, deceleration: 8 }),
+  ])
+  page.rerender(<Owner spec={models(32)} />)
+  expect(send).toHaveBeenCalledOnce()
+  page.rerender(<Owner spec={models(36)} />)
+  expect(send.mock.calls[1][0]).toEqual([
+    expect.objectContaining({ deviceId: 5, direction: 0 }),
+    expect.objectContaining({ deviceId: 8, direction: 0 }),
+  ])
+  expect(getManualHoldIds()).toEqual([])
+})
+
+it('实轴 P 传递逐台参数和电机轴方向，重新配置单台方向时停止原组', async () => {
+  const motors = (direction: 0 | 1): PanelMotionTarget => ({
+    kind: 'motor', key: 'motors', rangeProtect: true, axes: [{
+      label: '实轴', ids: [5, 8], running: false, maxSpeed: 40, accelSeconds: 0,
+      motorDirections: { 5: 0, 8: direction },
+      deviceParams: { 5: { maxSpeed: 40, accelSeconds: 0 }, 8: { maxSpeed: 100, accelSeconds: 0 } },
+    }, null, null],
+  })
+  const { page, sample, send } = renderPanelAxis(0, motors(1))
+  await sample(false, 0)
+  await sample(true, 0)
+  await sample(true, 100)
+  expect(send.mock.calls[0][0]).toEqual([
+    { deviceId: 5, direction: 2, velocity: 40, acceleration: 0, deceleration: 0, rangeProtectEnable: 1 },
+    { deviceId: 8, direction: 1, velocity: 100, acceleration: 0, deceleration: 0, rangeProtectEnable: 1 },
+  ])
+  page.rerender(<Owner spec={motors(0)} />)
+  expect(send.mock.calls[1][0]).toEqual([
+    expect.objectContaining({ deviceId: 5, direction: 0 }),
+    expect.objectContaining({ deviceId: 8, direction: 0 }),
+  ])
   expect(getManualHoldIds()).toEqual([])
 })
 
@@ -214,13 +270,13 @@ it('未按使能时 P、R、Y 按各自灵敏度控制影子，使用同帧设�
     vi.advanceTimersByTime(50)
     receive(sampler.read(input, time += 50))
   })
-  expect(preview[0].mock.calls[0][0]).toBe(1)
+  expect(preview[0].mock.calls[0][0]).toBe(0.05)
   input.writeInt8(43, 71)
   act(() => {
     vi.advanceTimersByTime(50)
     receive(sampler.read(input, time += 50))
   })
-  expect(preview[0].mock.calls[1][0]).toBeCloseTo(0.16)
+  expect(preview[0].mock.calls[1][0]).toBeCloseTo(0.008, 5)
   expect(preview[1].mock.calls[0][0]).toBeCloseTo(-0.01)
   expect(preview[2].mock.calls[0][0]).toBeCloseTo(0.15)
   expect(jog).not.toHaveBeenCalled()
@@ -242,7 +298,7 @@ it('未使能时按实际采样时长和编码器增量改影子，速率尾段�
   render(<Owner spec={target()} />)
   await frame()
   await frame([100, -35, 10], -1, [-7, 2])
-  expect(preview[0]).toHaveBeenCalledWith(1)
+  expect(preview[0]).toHaveBeenCalledWith(0.05)
   expect(preview[1].mock.calls[0][0]).toBeCloseTo(-0.7)
   expect(preview[2]).toHaveBeenCalledWith(0.2)
   expect(lamp('RTopLeft')).toEqual(panelLampColor('active'))

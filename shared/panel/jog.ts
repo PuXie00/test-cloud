@@ -3,6 +3,13 @@ import { DEFAULT_PANEL_SENSITIVITY, PANEL_SENSITIVITY_MAX, PANEL_SENSITIVITY_MIN
 
 export type PanelJogAxis = 0 | 1 | 2
 export type ModelRunDirections = Readonly<Record<number, 1 | 2>>
+export type MotorDirections = Readonly<Record<number, 0 | 1>>
+export type PanelJogDeviceParams = Readonly<Record<number, {
+  maxSpeed: number
+  accelSeconds: number
+  /** 电机自定义档同时指定加、减速度。默认档省略此项，交给主控。 */
+  acceleration?: number
+}>>
 
 export function hasModelRunDirections(ids: readonly number[], directions?: ModelRunDirections) {
   return ids.every(id => directions?.[id] === 1 || directions?.[id] === 2)
@@ -19,6 +26,12 @@ export function toModelJogDirection(input: number, axis: PanelJogAxis, modelRunD
   return value > 0 ? 1 : value < 0 ? 2 : 0
 }
 
+/** 电机轴方向 0 正向、1 反向。上推和向上点动在正向轴上减小位置值。 */
+export function toMotorJogDirection(input: number, axisDirection: 0 | 1): 0 | 1 | 2 {
+  const value = axisDirection === 1 ? input : -input
+  return value > 0 ? 1 : value < 0 ? 2 : 0
+}
+
 /** 每次点动锁定目标，P/R/Y 按住过零后可在同一次手势中换向。 */
 export type PanelJogRequest =
   | { type: 'stop'; token: string }
@@ -27,6 +40,8 @@ export type PanelJogRequest =
     type: 'start'; token: string; seq: number; session: number; generation: number
     kind: 'motor' | 'model'; axis: PanelJogAxis; ids: number[]
     modelRunDirections?: ModelRunDirections
+    motorDirections?: MotorDirections
+    deviceParams?: PanelJogDeviceParams
     maxSpeed: number; accelSeconds: number; rangeProtect: boolean
   }
 

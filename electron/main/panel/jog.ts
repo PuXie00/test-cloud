@@ -1,6 +1,6 @@
 import {
   frameMotionRatio, hasModelRunDirections, motionAxes, PANEL_JOG_LEASE_MS, PANEL_JOG_MIN_SPEED, panelJogSpeedLimit,
-  PanelGesture, toModelJogDirection, type PanelJogRequest,
+  PanelGesture, toModelJogDirection, toMotorJogDirection, type PanelJogDeviceParams, type PanelJogRequest,
 } from '../../../shared/panel/jog'
 import type { PanelMotionFrame } from '../../../shared/panel/motion'
 import { isCppAckFailed, isCppAckOk } from '../../../shared/csocket/ack'
@@ -9,38 +9,62 @@ import type { CsocketApiService } from '../cSocket/api'
 import { rendererStopGeneration } from './motion-access'
 
 type Start = Extract<PanelJogRequest, { type: 'start' }>
+type Target = Start & { deviceParams: PanelJogDeviceParams }
 type JogApi = Pick<CsocketApiService, 'jogMotor' | 'jogModel'>
 const UPDATE_INTERVAL_MS = 200
 const JOG_ACK_TIMEOUT_MS = 1000
 type Hold = {
-  start: Start
+  start: Target
   seq: number
-  velocity: number // 上次发送的有符号速度
+  velocities: number[] // 按目标顺序保存上次发送的速度，正负表示操作方向
   sentAt: number
   pending: boolean
   reportedError?: string
 }
 
-function requestedVelocity(hold: Hold, ratio: number) {
-  const { axis, maxSpeed } = hold.start
+function requestedVelocities(hold: Hold, ratio: number) {
+  const { axis, ids, deviceParams } = hold.start
   const low = PANEL_JOG_MIN_SPEED
-  // 三轴回零都保持原向低速。快速过零也要先收到低速指令的应答才能反向。
-  if (!ratio || (hold.velocity * ratio < 0 && Math.abs(hold.velocity) > low)) {
-    return Math.sign(hold.velocity) * low
+  // 任一台尚未降到低速，整组都要先按原方向降速，等该批成功应答才能换向。
+  if (!ratio || hold.velocities.some(speed => speed * ratio < 0 && Math.abs(speed) > low)) {
+    return hold.velocities.map(speed => Math.sign(speed) * low)
   }
   const base = axis === 0 ? 0 : low
-  const speed = base + (maxSpeed - base) * Math.abs(ratio)
-  // 先取绝对速度再量化，正反向一致。只有停令能发送 0。
-  return Math.sign(ratio) * Math.max(low, Math.round(speed * 10) / 10)
+  return ids.map(id => {
+    const speed = base + (deviceParams[id].maxSpeed - base) * Math.abs(ratio)
+    // 先取绝对速度再量化，正反向一致。只有停令能发送 0。
+    return Math.sign(ratio) * Math.max(low, Math.round(speed * 10) / 10)
+  })
 }
 
-function valid(start: Start) {
-  return (start.kind === 'model' || (start.kind === 'motor' && start.axis === 0)) &&
-    motionAxes.includes(start.axis) && typeof start.rangeProtect === 'boolean' &&
-    Number.isFinite(start.accelSeconds) && start.accelSeconds >= 0 &&
-    Array.isArray(start.ids) && start.ids.length > 0 && new Set(start.ids).size === start.ids.length &&
-    start.ids.every(id => Number.isSafeInteger(id) && id > 0 && id <= 65535) &&
-    (start.kind !== 'model' || start.axis !== 0 || hasModelRunDirections(start.ids, start.modelRunDirections))
+/** 起动时逐台校验并锁定。传了分设备参数就必须覆盖整组，不回退到公共值。 */
+function lockTarget(start: Start): Target | undefined {
+  if (!motionAxes.includes(start.axis) || typeof start.rangeProtect !== 'boolean' ||
+      !Array.isArray(start.ids) || !start.ids.length || new Set(start.ids).size !== start.ids.length) return
+  if (start.kind === 'motor') {
+    if (start.axis !== 0 || !start.ids.every(id => start.motorDirections?.[id] === 0 || start.motorDirections?.[id] === 1)) return
+  } else if (start.kind !== 'model' || (start.axis === 0 && !hasModelRunDirections(start.ids, start.modelRunDirections))) return
+
+  const deviceParams: Record<number, PanelJogDeviceParams[number]> = {}
+  for (const id of start.ids) {
+    if (!Number.isSafeInteger(id) || id <= 0 || id > 65535) return
+    const params: PanelJogDeviceParams[number] | undefined = start.deviceParams === undefined
+      ? { maxSpeed: start.maxSpeed, accelSeconds: start.accelSeconds }
+      : start.deviceParams?.[id]
+    if (!params) return
+    const { accelSeconds, acceleration } = params
+    const maxSpeed = panelJogSpeedLimit(params.maxSpeed)
+    if (!maxSpeed || !Number.isFinite(accelSeconds) || accelSeconds < 0) return
+    if (start.kind === 'motor') {
+      if (accelSeconds !== 0 || (acceleration !== undefined &&
+          (!Number.isInteger(acceleration) || acceleration < 1 || acceleration > 65535))) return
+    } else if (acceleration !== undefined || (start.deviceParams && !accelSeconds)) return
+    deviceParams[id] = { maxSpeed, accelSeconds, acceleration }
+  }
+  return {
+    ...start, ids: [...start.ids], deviceParams,
+    modelRunDirections: { ...start.modelRunDirections }, motorDirections: { ...start.motorDirections },
+  }
 }
 
 /** 主进程以原始输入为准。渲染层只能锁定一次目标、续期或停止，不能指定方向或瞬时速度。 */
@@ -96,10 +120,10 @@ export class PanelJog {
     if (req.type === 'start') {
       if (!ratio || req.seq <= this.gesture.neutralSeq || current ||
           req.session !== frame.session || req.generation !== generation ||
-          req.axis !== axis || !valid(req)) return false
-      const maxSpeed = panelJogSpeedLimit(req.maxSpeed)
-      if (!maxSpeed) return false
-      this.hold = { start: { ...req, maxSpeed }, seq: req.seq, velocity: 0, sentAt: 0, pending: false }
+          req.axis !== axis) return false
+      const start = lockTarget(req)
+      if (!start) return false
+      this.hold = { start, seq: req.seq, velocities: [], sentAt: 0, pending: false }
     } else if (req.type === 'update' && current && current.start.token === req.token &&
         req.seq > current.seq && current.start.generation === generation) {
       current.seq = req.seq
@@ -112,13 +136,14 @@ export class PanelJog {
       this.fault('运动输入超时，已请求停止')
     }, PANEL_JOG_LEASE_MS - (now - at))
     // 每一帧只负责续期，主控应答使用独立时限。只取最新速度，不排队重放中间值。
-    const velocity = requestedVelocity(hold, ratio)
-    if (req.type === 'update' && (hold.pending || velocity === hold.velocity ||
+    if (req.type === 'update' && (hold.pending ||
         now - hold.sentAt < UPDATE_INTERVAL_MS || (ratio && req.seq <= this.gesture.neutralSeq))) return true
+    const velocities = requestedVelocities(hold, ratio)
+    if (velocities.every((speed, i) => speed === hold.velocities[i])) return true
     hold.pending = true
     hold.sentAt = now
-    hold.velocity = velocity
-    const result = await this.send(hold.start, velocity)
+    hold.velocities = velocities
+    const result = await this.send(hold.start, velocities)
     if (hold !== this.hold) return false
     hold.pending = false
     if (isCppAckOk(result)) return true
@@ -132,7 +157,7 @@ export class PanelJog {
     const hold = this.hold
     if (!hold) return this.stopping ?? Promise.resolve(true)
     this.hold = undefined
-    this.stopping = this.send(hold.start, 0).then(result => {
+    this.stopping = this.send(hold.start).then(result => {
       this.stopping = undefined
       this.reportError(hold, result)
       return isCppAckOk(result)
@@ -149,25 +174,25 @@ export class PanelJog {
     this.fault(message)
   }
 
-  private async send(target: Start, signedVelocity: number): Promise<CppAckResult> {
-    const direction = signedVelocity > 0 ? 1 : signedVelocity < 0 ? 2 : 0
-    const velocity = Math.abs(signedVelocity)
-    const acceleration = target.accelSeconds ? velocity / target.accelSeconds : 0
-    if (!Number.isFinite(acceleration) || (direction && !velocity)) return { success: false }
-    const speed = { velocity, acceleration, deceleration: acceleration }
+  private async send(target: Target, velocities?: readonly number[]): Promise<CppAckResult> {
+    const items = target.ids.map((deviceId, index) => {
+      const input = velocities?.[index] ?? 0
+      const velocity = Math.abs(input)
+      const params = target.deviceParams[deviceId]
+      const direction = target.kind === 'motor'
+        ? toMotorJogDirection(input, target.motorDirections![deviceId])
+        : toModelJogDirection(input, target.axis, target.modelRunDirections?.[deviceId])
+      const acceleration = !velocity ? 0 : params.accelSeconds ? velocity / params.accelSeconds : params.acceleration ?? 0
+      return { deviceId, direction, velocity, acceleration, deceleration: acceleration }
+    })
+    if (velocities && items.some(item => !item.velocity || !Number.isFinite(item.acceleration))) return { success: false }
     try {
       const api = this.api()
-      const options = direction ? [{ timeoutMs: JOG_ACK_TIMEOUT_MS }] : []
+      const options = velocities ? [{ timeoutMs: JOG_ACK_TIMEOUT_MS }] : []
       return await rendererStopGeneration.run(target.generation, () =>
         target.kind === 'motor'
-          ? api.jogMotor(target.ids.map(deviceId => ({
-            deviceId, rangeProtectEnable: Number(target.rangeProtect), direction, ...speed,
-          })), ...options)
-          : api.jogModel(target.ids.map(deviceId => ({
-            deviceId, virtualAxisType: target.axis,
-            direction: toModelJogDirection(signedVelocity, target.axis, target.modelRunDirections?.[deviceId]),
-            ...speed,
-          })), ...options))
+          ? api.jogMotor(items.map(item => ({ ...item, rangeProtectEnable: Number(target.rangeProtect) })), ...options)
+          : api.jogModel(items.map(item => ({ ...item, virtualAxisType: target.axis })), ...options))
     } catch (error) {
       return { success: false, message: error instanceof Error ? error.message : undefined }
     }
