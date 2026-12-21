@@ -7,14 +7,18 @@ import { pipeline } from 'node:stream/promises'
 import {
   parseUpdateManifest,
   targetLabel,
+  targetMismatchMessage,
+  UPDATE_PACKAGE_EXT,
   UPDATE_MANIFEST_FILE,
   UPDATE_SIGNATURE_FILE,
   type UpdateImportProgress,
   type UpdateManifest,
   type UpdateResult,
   type UpdateTarget,
+  type UpdateScanCandidate,
 } from '../../../shared/update/types'
 import { compareVersions } from '../../../shared/update/version'
+import { readUpdateArchive } from './archive'
 
 /**
  * 本机的升级包：<升级目录>/packages/<版本>/ 下放 manifest.json、manifest.sig、安装程序。
@@ -35,13 +39,6 @@ export type ImportProgressListener = (
 
 const ok = <T>(data: T): UpdateResult<T> => ({ ok: true, data })
 const fail = <T>(code: string, message: string): UpdateResult<T> => ({ ok: false, code, message })
-
-/** extract-zip 是 CJS，按需 dynamic import（同 project/pack.ts） */
-const loadExtractZip = async (): Promise<(zipPath: string, opts: { dir: string }) => Promise<void>> => {
-  const mod = await import('extract-zip')
-  const extract = (mod as { default?: unknown }).default ?? mod
-  return extract as (zipPath: string, opts: { dir: string }) => Promise<void>
-}
 
 export const verifyManifestSignature = (
   manifestBytes: Buffer,
@@ -87,8 +84,6 @@ const copyWithProgress = async (from: string, to: string, onBytes: (done: number
   )
 }
 
-const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
 export class UpdatePackageStore {
   readonly packagesDir: string
   private readonly stagingDir: string
@@ -96,7 +91,6 @@ export class UpdatePackageStore {
   constructor(
     root: string,
     private readonly publicKeyPem: string,
-    private readonly product: string,
     /** 本机的平台和架构，只收同一种的升级包 */
     private readonly target: UpdateTarget,
   ) {
@@ -112,39 +106,64 @@ export class UpdatePackageStore {
     return fail('NO_SIGNING_KEY', '软件里没有配置升级签名公钥，不能使用升级包')
   }
 
+  private verifyManifest = (bytes: Buffer, signature: string): UpdateResult<UpdateManifest> => {
+    if (!verifyManifestSignature(bytes, signature, this.publicKeyPem)) {
+      return fail('BAD_SIGNATURE', '升级包签名不对，请使用官方发布的完整升级包')
+    }
+    let manifest: UpdateManifest | string
+    try {
+      manifest = parseUpdateManifest(JSON.parse(bytes.toString('utf8')))
+    } catch {
+      return fail('BAD_PACKAGE', '升级包清单格式错误')
+    }
+    if (typeof manifest === 'string') return fail('BAD_PACKAGE', `升级包内容不对：${manifest}`)
+    if (manifest.platform !== this.target.platform || manifest.arch !== this.target.arch) {
+      return fail('WRONG_PLATFORM', targetMismatchMessage(manifest, this.target))
+    }
+    if (manifest.product !== this.target.product || manifest.target !== this.target.target) {
+      return fail('WRONG_PRODUCT', targetMismatchMessage(manifest, this.target))
+    }
+    return ok(manifest)
+  }
+
+  /** 只检查操作员选定目录中的普通文件，不跟随目录链接或扫描整块磁盘。 */
+  async scanDirectory(directory: string, currentVersion: string): Promise<UpdateResult<UpdateScanCandidate>> {
+    if (!this.signingKeyConfigured) return this.missingKey()
+    let best: UpdateScanCandidate | undefined
+    try {
+      for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith(UPDATE_PACKAGE_EXT)) continue
+        const filePath = path.join(directory, entry.name)
+        const checked = await readUpdateArchive(filePath, this.verifyManifest)
+        if (!checked.ok) continue
+        const { version, notes, releasedAt } = checked.data
+        if (compareVersions(version, best?.version ?? currentVersion) <= 0) continue
+        const stat = await fs.stat(filePath).catch(() => undefined)
+        if (stat) best = { filePath, fileName: entry.name, sizeBytes: stat.size, version, notes, releasedAt }
+      }
+    } catch {
+      return fail('READ_FAILED', '无法读取所选文件夹，请检查设备连接和读取权限')
+    }
+    return best ? ok(best) : fail('NO_MATCH', `所选文件夹中没有适用于${targetLabel(this.target)}的有效新版升级包`)
+  }
+
   /** 读 manifest 并验签名；full 时再验安装程序大小和 sha512 */
   private async verifyDir(
     dir: string,
     full: boolean,
     onVerifyBytes?: (done: number, total: number) => void,
   ): Promise<UpdateResult<VerifiedPackage>> {
-    let manifestBytes: Buffer
-    let signatureText: string
+    let checked: UpdateResult<UpdateManifest>
     try {
-      manifestBytes = await fs.readFile(path.join(dir, UPDATE_MANIFEST_FILE))
-      signatureText = await fs.readFile(path.join(dir, UPDATE_SIGNATURE_FILE), 'utf8')
-    } catch {
-      return fail('BAD_PACKAGE', `升级包里缺少 ${UPDATE_MANIFEST_FILE} 或 ${UPDATE_SIGNATURE_FILE}`)
-    }
-    if (!verifyManifestSignature(manifestBytes, signatureText, this.publicKeyPem)) {
-      return fail('BAD_SIGNATURE', '升级包签名不对：不是用本软件的发布密钥签的，或者内容被改过')
-    }
-    let manifest: UpdateManifest | string
-    try {
-      manifest = parseUpdateManifest(JSON.parse(manifestBytes.toString('utf8')))
-    } catch (err) {
-      manifest = errorText(err)
-    }
-    if (typeof manifest === 'string') return fail('BAD_PACKAGE', `升级包内容不对：${manifest}`)
-    if (manifest.product !== this.product) {
-      return fail('WRONG_PRODUCT', `这个升级包是给「${manifest.product}」的，不是本软件的`)
-    }
-    if (manifest.platform !== this.target.platform || manifest.arch !== this.target.arch) {
-      return fail(
-        'WRONG_PLATFORM',
-        `这个升级包是 ${targetLabel(manifest)} 版的，本机是 ${targetLabel(this.target)}，请换对应的升级包`,
+      checked = this.verifyManifest(
+        await fs.readFile(path.join(dir, UPDATE_MANIFEST_FILE)),
+        await fs.readFile(path.join(dir, UPDATE_SIGNATURE_FILE), 'utf8'),
       )
+    } catch {
+      return fail('BAD_PACKAGE', '升级包缺少清单或签名')
     }
+    if (!checked.ok) return checked
+    const manifest = checked.data
     const installerPath = path.join(dir, manifest.installer.file)
     if (full) {
       let size: number
@@ -172,13 +191,14 @@ export class UpdatePackageStore {
   async importPackage(
     file: string,
     onProgress: ImportProgressListener = () => undefined,
+    expectedVersion?: string,
   ): Promise<UpdateResult<UpdateManifest>> {
     if (!this.signingKeyConfigured) return this.missingKey()
     let total: number
     try {
       total = (await fs.stat(file)).size
-    } catch (err) {
-      return fail('READ_FAILED', `读不到升级包文件（${errorText(err)}）`)
+    } catch {
+      return fail('READ_FAILED', '读取升级包失败，请检查设备连接和读取权限')
     }
     const staging = path.join(this.stagingDir, randomUUID())
     try {
@@ -187,16 +207,15 @@ export class UpdatePackageStore {
       onProgress('read', 0, total)
       try {
         await copyWithProgress(path.resolve(file), localCopy, (done) => onProgress('read', done, total))
-      } catch (err) {
-        return fail('READ_FAILED', `读取升级包失败（${errorText(err)}）`)
+      } catch {
+        return fail('READ_FAILED', '读取升级包失败，请检查设备连接和读取权限')
       }
       onProgress('extract', 0, 0)
       const files = path.join(staging, 'files')
-      try {
-        const extractZip = await loadExtractZip()
-        await extractZip(localCopy, { dir: files })
-      } catch (err) {
-        return fail('BAD_PACKAGE', `不是有效的升级包（${errorText(err)}）`)
+      const extracted = await readUpdateArchive(localCopy, this.verifyManifest, files)
+      if (!extracted.ok) return extracted
+      if (expectedVersion !== undefined && extracted.data.version !== expectedVersion) {
+        return fail('WRONG_VERSION', '实际升级包版本与选择的版本不同，请重新检查')
       }
       await fs.rm(localCopy, { force: true })
       const verified = await this.verifyDir(files, true, (done, size) => onProgress('verify', done, size))
@@ -204,12 +223,11 @@ export class UpdatePackageStore {
       const { manifest } = verified.data
       const dest = path.join(this.packagesDir, manifest.version)
       await fs.rm(dest, { recursive: true, force: true })
-      await fs.mkdir(dest, { recursive: true })
-      // 只留这三个文件，包里别的东西不要
-      for (const name of [UPDATE_MANIFEST_FILE, UPDATE_SIGNATURE_FILE, manifest.installer.file]) {
-        await fs.rename(path.join(files, name), path.join(dest, name))
-      }
+      await fs.mkdir(this.packagesDir, { recursive: true })
+      await fs.rename(files, dest)
       return ok(manifest)
+    } catch {
+      return fail('STORE_FAILED', '无法保存升级包，请检查磁盘空间和写入权限')
     } finally {
       await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
     }

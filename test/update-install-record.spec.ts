@@ -53,9 +53,24 @@ describe('上次在软件里安装的结果', () => {
 
   it('还是原来的版本：按退出码说明原因', async () => {
     await writePendingInstall(pendingFile, pending)
-    await fs.writeFile(resultFile, '126\n')
-    expect(await take('1.1.0')).toEqual({ ok: false, pending, reason: describeLinuxInstallExit(126) })
-    expect(describeLinuxInstallExit(126)).toContain('授权窗口被关掉')
+    await fs.writeFile(resultFile, '21\n')
+    expect(await take('1.1.0')).toEqual({ ok: false, pending, reason: describeLinuxInstallExit(21) })
+    expect(describeLinuxInstallExit(21)).toContain('已自动恢复原版本')
+    expect(await take('1.1.0')).toBeNull()
+  })
+
+  it('新程序还在等待启动确认时不能提前清除原记录', async () => {
+    await writePendingInstall(pendingFile, pending)
+    expect(await take('1.2.0')).toBeNull()
+    expect(await exists(pendingFile)).toBe(true)
+    await fs.writeFile(resultFile, '22\n')
+    expect(await take('1.2.0')).toEqual({ ok: false, pending, reason: describeLinuxInstallExit(22) })
+    expect(describeLinuxInstallExit(22)).toContain('自动恢复未完成')
+  })
+
+  it('电脑版仍然按启动版本判断安装是否成功', async () => {
+    await writePendingInstall(pendingFile, pending)
+    expect(await take('1.2.0', false)).toEqual({ ok: true, pending })
   })
 
   it('没有退出码（Windows，或脚本没跑完）：说不清具体原因', async () => {

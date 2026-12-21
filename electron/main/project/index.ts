@@ -39,7 +39,7 @@ export const restoreKeptProjectsOnStartup = async (): Promise<void> => {
 }
 
 /**
- * Linux deb 版的工程目录 /opt/<软件名>/Project 由安装脚本建好并设成所有用户可写（build/linux/after-install.tpl）。
+ * 控台首次复制程序目录后，由当前运行用户创建 Project。
  * 写不了时新建、保存工程都会失败，开机就说清楚怎么修，别等到保存时才报权限错误。
  */
 export const checkProjectsRootWritableOnStartup = async (): Promise<void> => {
@@ -47,13 +47,13 @@ export const checkProjectsRootWritableOnStartup = async (): Promise<void> => {
   const root = getProjectsRoot()
   try {
     await fs.mkdir(root, { recursive: true })
-    await fs.access(root, constants.W_OK)
+    await fs.access(root, constants.W_OK | constants.X_OK)
   } catch (err) {
     void dialog.showMessageBox({
       type: 'warning',
       title: '工程目录不能写入',
       message: `${root} 不能写入，新建、保存工程会失败。`,
-      detail: `安装包本来会把它设成所有用户可写。请让管理员在终端运行：\nsudo mkdir -p ${root} && sudo chmod 1777 ${root}\n\n（${errorText(err)}）`,
+      detail: `请检查当前用户是否有权在程序目录中创建并写入工程目录。\n\n（${errorText(err)}）`,
     })
   }
 }

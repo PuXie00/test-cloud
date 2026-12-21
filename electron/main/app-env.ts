@@ -1,4 +1,5 @@
 import { capturePanelWorkerEnvironment } from './panel/worker-env'
+import { builtEdition } from './display-build'
 
 /**
  * .env.[mode] 里的 YZ_* 打包时写进来（见 vite.config.ts），这里填进 process.env。
@@ -9,4 +10,6 @@ for (const [key, value] of Object.entries(__YZ_ENV__)) {
   if (process.env[key] === undefined) process.env[key] = value
 }
 
+// 在按键板、运动授权及触屏键盘初始化前统一锁定，现场环境只能调整设备参数。
+if (builtEdition) process.env.IS_HARDWARE = String(builtEdition.hardware)
 export const panelWorkerEnv = capturePanelWorkerEnvironment(process.env)

@@ -4,14 +4,44 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { UpdatePackageStore } from '../electron/main/update/package-store'
+import { resignManifest } from './update-test-utils'
 import { compareVersions, isValidVersion } from '../shared/update/version'
-import { latestFileName, parseUpdateLatest, THREE_SCREEN_UPDATE_PRODUCT, UPDATE_PRODUCT } from '../shared/update/types'
+import { latestFileName, parseUpdateLatest, targetLabel, THREE_SCREEN_UPDATE_PRODUCT, UPDATE_PRODUCT } from '../shared/update/types'
 // @ts-expect-error 发版脚本是 .mjs，没有类型
 import * as tool from '../scripts/update-package.mjs'
 
-const WIN_X64 = { platform: 'win32', arch: 'x64' }
+const WIN_X64 = { platform: 'win32', arch: 'x64', target: 'win-pc', product: UPDATE_PRODUCT } as const
 
 type Keys = { publicKeyPem: string; privateKeyPem: string }
+
+async function repackFixture(directory: string, archiveFile: string) {
+  const { ZipArchive } = await import('archiver')
+  await new Promise<void>((resolve, reject) => {
+    const output = createWriteStream(archiveFile)
+    const archive = new ZipArchive()
+    output.on('close', resolve)
+    output.on('error', reject)
+    archive.on('error', reject)
+    archive.pipe(output)
+    for (const name of ['manifest.json', 'manifest.sig', 'yzapp_setup.exe']) {
+      archive.file(path.join(directory, name), { name })
+    }
+    void archive.finalize()
+  })
+}
+
+it('maps each edition to its update channel and a device label', () => {
+  for (const [platform, product, target, label, index] of [
+    ['win32', UPDATE_PRODUCT, 'win-pc', '电脑版', 'latest-win32-x64.json'],
+    ['linux', UPDATE_PRODUCT, 'linux-single', '单屏控台版', 'latest-linux-x64.json'],
+    ['linux', THREE_SCREEN_UPDATE_PRODUCT, 'linux-three', '三屏控台版', 'latest-linux-x64-three-screen.json'],
+  ] as const) {
+    const value = { platform, product, target, arch: 'x64' }
+    expect(targetLabel(value)).toBe(`${label} x64`)
+    expect(latestFileName(value)).toBe(index)
+  }
+  expect(latestFileName({ ...WIN_X64, product: THREE_SCREEN_UPDATE_PRODUCT })).toBeUndefined()
+})
 
 describe('compareVersions', () => {
   it('orders versions like semver', () => {
@@ -46,6 +76,7 @@ describe('update package', () => {
 
   const pack = (version: string, overrides: Record<string, unknown> = {}) =>
     tool.packUpdate({
+      target: 'win-pc',
       installer,
       privateKeyPem: keys.privateKeyPem,
       version,
@@ -60,7 +91,7 @@ describe('update package', () => {
     keys = tool.generateSigningKeys()
     installer = path.join(tmp, 'yzapp_setup.exe')
     await fs.writeFile(installer, Buffer.alloc(300_000, 7))
-    store = new UpdatePackageStore(path.join(tmp, 'Updates'), keys.publicKeyPem, UPDATE_PRODUCT, WIN_X64)
+    store = new UpdatePackageStore(path.join(tmp, 'Updates'), keys.publicKeyPem, WIN_X64)
   })
 
   afterEach(async () => {
@@ -69,7 +100,7 @@ describe('update package', () => {
 
   it('imports a signed package and keeps only the three files', async () => {
     const { packagePath, latestPath } = await pack('1.2.0')
-    expect(path.basename(packagePath)).toBe('yzapp_1.2.0_win32-x64.yzupd')
+    expect(path.basename(packagePath)).toBe('yzapp-win-pc_1.2.0_x64.yzupd')
     expect(path.basename(latestPath)).toBe('latest-win32-x64.json')
 
     const progress: string[] = []
@@ -91,6 +122,7 @@ describe('update package', () => {
     // latest.json 能被软件读懂
     expect(parseUpdateLatest(JSON.parse(await fs.readFile(latestPath, 'utf8')))).toMatchObject({
       platform: 'win32',
+      target: 'win-pc',
       arch: 'x64',
       version: '1.2.0',
     })
@@ -102,39 +134,39 @@ describe('update package', () => {
     expect(progress.at(-1)).toBe('verify 300000/300000')
   })
 
-  it('reads the architecture from the deb file name', async () => {
-    const debInstaller = path.join(tmp, 'yzapp_1.2.0_arm64.deb')
-    await fs.writeFile(debInstaller, Buffer.alloc(1000, 1))
-    const linux = await pack('1.2.0', { installer: debInstaller })
-    expect(path.basename(linux.packagePath)).toBe('yzapp_1.2.0_linux-arm64.yzupd')
+  it('uses the explicit release target and architecture even if an installer is renamed', async () => {
+    const consoleArchive = path.join(tmp, '控台.tar.gz')
+    await fs.writeFile(consoleArchive, Buffer.alloc(1000, 1))
+    const linux = await pack('1.2.0', { target: 'linux-single', installer: consoleArchive, arch: 'arm64' })
+    expect(path.basename(linux.packagePath)).toBe('yzapp-linux-single_1.2.0_arm64.yzupd')
     expect(path.basename(linux.latestPath)).toBe('latest-linux-arm64.json')
-    await expect(pack('1.2.0', { installer: debInstaller, arch: 'x64' })).rejects.toThrow('对不上')
-    expect(tool.archOfInstaller('yzapp_1.2.0_amd64.deb')).toBe('x64')
-    expect(tool.archOfInstaller('yzapp_1.2.0.deb')).toBeNull()
-    expect(tool.archOfInstaller('yzapp_1.2.0.exe')).toBeNull()
+    await expect(pack('1.2.0', { installer: consoleArchive })).rejects.toThrow()
   })
 
   it('rejects packages for another platform or CPU architecture', async () => {
-    const debInstaller = path.join(tmp, 'yzapp_1.2.0.deb')
-    await fs.writeFile(debInstaller, Buffer.alloc(1000, 1))
-    const linux = await pack('1.2.0', { installer: debInstaller, arch: 'arm64' })
-    expect(path.basename(linux.packagePath)).toBe('yzapp_1.2.0_linux-arm64.yzupd')
+    const consoleArchive = path.join(tmp, 'yzapp_1.2.0.tar.gz')
+    await fs.writeFile(consoleArchive, Buffer.alloc(1000, 1))
+    const linux = await pack('1.2.0', { target: 'linux-single', installer: consoleArchive, arch: 'arm64' })
+    expect(path.basename(linux.packagePath)).toBe('yzapp-linux-single_1.2.0_arm64.yzupd')
     const result = await store.importPackage(linux.packagePath)
     expect(result).toMatchObject({ ok: false, code: 'WRONG_PLATFORM' })
-    expect(!result.ok && result.message).toContain('Linux arm64')
+    expect(!result.ok && result.message).toContain('单屏控台版 arm64')
+    expect(!result.ok && result.message).toContain('电脑版 x64')
+    expect(!result.ok && result.message).not.toMatch(/linux|windows|win32/i)
 
     const arm = await pack('1.2.0', { arch: 'arm64' })
     expect(await store.importPackage(arm.packagePath)).toMatchObject({ ok: false, code: 'WRONG_PLATFORM' })
 
-    const linuxStore = new UpdatePackageStore(path.join(tmp, 'U3'), keys.publicKeyPem, UPDATE_PRODUCT, {
+    const linuxStore = new UpdatePackageStore(path.join(tmp, 'U3'), keys.publicKeyPem, {
       platform: 'linux',
       arch: 'arm64',
+      product: UPDATE_PRODUCT,
+      target: 'linux-single',
     })
     expect((await linuxStore.importPackage(linux.packagePath)).ok).toBe(true)
   })
 
   it('refuses installers it does not know and reports unreadable files', async () => {
-    // Linux 只发 deb
     for (const name of ['yzapp.zip', 'yzapp-1.2.0.x86_64.rpm', 'yzapp-1.2.0.AppImage']) {
       const file = path.join(tmp, name)
       await fs.writeFile(file, 'x')
@@ -153,24 +185,75 @@ describe('update package', () => {
     expect(await store.list()).toEqual([])
   })
 
-  it('rejects packages for another product', async () => {
-    const { packagePath } = await pack('1.2.0', { product: 'other-app' })
-    expect(await store.importPackage(packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+  it.each(['target', 'product'])('rejects packages missing %s even with a valid signature', async (field) => {
+    const { packagePath } = await pack('1.2.0')
+    const directory = path.join(tmp, 'unpacked')
+    const { default: extractZip } = await import('extract-zip')
+    await extractZip(packagePath, { dir: directory })
+    await resignManifest(directory, keys.privateKeyPem, { [field]: undefined })
+    const invalid = path.join(tmp, 'incomplete.yzupd')
+    await repackFixture(directory, invalid)
+    expect(await store.importPackage(invalid)).toMatchObject({
+      ok: false,
+      code: 'BAD_PACKAGE',
+      message: expect.stringContaining(field === 'product' ? '缺少产品标识' : '发行版本与产品或平台不符'),
+    })
+    expect(await store.scanDirectory(tmp, '1.1.0')).toMatchObject({ ok: false, code: 'NO_MATCH' })
+    expect(await store.list()).toEqual([])
+  })
+
+  it('rejects signed conflicting fields on revalidation', async () => {
+    const { packagePath } = await pack('1.2.0')
+    expect((await store.importPackage(packagePath)).ok).toBe(true)
+    const directory = path.join(store.packagesDir, '1.2.0')
+    await resignManifest(directory, keys.privateKeyPem, { target: 'linux-single' })
+    expect(await store.list()).toEqual([])
+    await resignManifest(directory, keys.privateKeyPem, { target: 'win-pc', product: THREE_SCREEN_UPDATE_PRODUCT })
+    expect(await store.list()).toEqual([])
+    await resignManifest(directory, keys.privateKeyPem, { product: 'other-app' })
+    expect(await store.list()).toEqual([])
   })
 
   it('keeps single- and three-screen updates separate, including same-version packages', async () => {
-    const tripleInstaller = path.join(tmp, 'yzapp-three-screen_1.2.0.exe')
-    await fs.copyFile(installer, tripleInstaller)
-    const single = await pack('1.2.0')
-    const triple = await pack('1.2.0', { installer: tripleInstaller })
-    const target = { ...WIN_X64, product: THREE_SCREEN_UPDATE_PRODUCT }
-    const tripleStore = new UpdatePackageStore(path.join(tmp, 'three-screen'), keys.publicKeyPem, target.product, target)
+    const archive = path.join(tmp, 'setup.tar.gz')
+    await fs.copyFile(installer, archive)
+    const single = await pack('1.2.0', { target: 'linux-single', installer: archive })
+    const triple = await pack('1.2.0', { target: 'linux-three', installer: archive })
+    const target = { platform: 'linux', arch: 'x64', product: THREE_SCREEN_UPDATE_PRODUCT, target: 'linux-three' as const }
+    const tripleStore = new UpdatePackageStore(path.join(tmp, 'three-screen'), keys.publicKeyPem, target)
+    const singleStore = new UpdatePackageStore(path.join(tmp, 'single-screen'), keys.publicKeyPem, {
+      platform: 'linux', arch: 'x64', product: UPDATE_PRODUCT, target: 'linux-single',
+    })
     expect(path.basename(triple.latestPath)).toBe(latestFileName(target))
     expect(triple.latestPath).not.toBe(single.latestPath)
     expect(triple.packagePath).not.toBe(single.packagePath)
     expect(await tripleStore.importPackage(single.packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
-    expect(await store.importPackage(triple.packagePath)).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+    const mismatch = await singleStore.importPackage(triple.packagePath)
+    expect(mismatch).toMatchObject({ ok: false, code: 'WRONG_PRODUCT' })
+    expect(!mismatch.ok && mismatch.message).toMatch(/三屏控台版.*单屏控台版/)
     expect(await tripleStore.importPackage(triple.packagePath)).toMatchObject({ ok: true, data: { product: target.product } })
+    const directory = path.join(tripleStore.packagesDir, '1.2.0')
+    expect(await tripleStore.verifyStored('1.2.0')).toMatchObject({ ok: true, data: { manifest: { target: 'linux-three' } } })
+    await resignManifest(directory, keys.privateKeyPem, { target: undefined })
+    expect(await tripleStore.verifyStored('1.2.0')).toMatchObject({ ok: false })
+    await resignManifest(directory, keys.privateKeyPem, { target: 'linux-single' })
+    expect(await tripleStore.verifyStored('1.2.0')).toMatchObject({ ok: false })
+  })
+
+  it('rejects a signed system package in place of the portable archive', async () => {
+    const archive = path.join(tmp, 'setup.tar.gz')
+    await fs.copyFile(installer, archive)
+    const single = await pack('1.2.0', { target: 'linux-single', installer: archive })
+    const singleStore = new UpdatePackageStore(path.join(tmp, 'single'), keys.publicKeyPem, {
+      platform: 'linux', arch: 'x64', product: UPDATE_PRODUCT, target: 'linux-single',
+    })
+    expect((await singleStore.importPackage(single.packagePath)).ok).toBe(true)
+    const directory = path.join(singleStore.packagesDir, '1.2.0')
+    const { installer: payload } = JSON.parse(await fs.readFile(path.join(directory, 'manifest.json'), 'utf8'))
+    await fs.rename(path.join(directory, payload.file), path.join(directory, 'setup.deb'))
+    await resignManifest(directory, keys.privateKeyPem, { installer: { ...payload, file: 'setup.deb' } })
+    expect(await singleStore.list()).toEqual([])
+    expect(await singleStore.verifyStored('1.2.0')).toMatchObject({ ok: false })
   })
 
   it('rejects files that are not packages', async () => {
@@ -185,20 +268,8 @@ describe('update package', () => {
     const { default: extractZip } = await import('extract-zip')
     await extractZip(packagePath, { dir: unpacked })
     await fs.writeFile(path.join(unpacked, 'yzapp_setup.exe'), Buffer.alloc(300_000, 9))
-    const { ZipArchive } = await import('archiver')
     const forged = path.join(tmp, 'forged.yzupd')
-    await new Promise<void>((resolve, reject) => {
-      const output = createWriteStream(forged)
-      const archive = new ZipArchive()
-      output.on('close', () => resolve())
-      archive.on('error', reject)
-      archive.pipe(output)
-      for (const name of ['manifest.json', 'manifest.sig', 'yzapp_setup.exe']) {
-        archive.file(path.join(unpacked, name), { name })
-      }
-      void archive.finalize()
-    })
-
+    await repackFixture(unpacked, forged)
     expect(await store.importPackage(forged)).toMatchObject({ ok: false, code: 'BAD_INSTALLER' })
     expect(await store.list()).toEqual([])
   })
@@ -216,7 +287,7 @@ describe('update package', () => {
 
   it('refuses everything without a public key', async () => {
     const { packagePath } = await pack('1.2.0')
-    const noKey = new UpdatePackageStore(path.join(tmp, 'Updates2'), '', UPDATE_PRODUCT, WIN_X64)
+    const noKey = new UpdatePackageStore(path.join(tmp, 'Updates2'), '', WIN_X64)
     expect(noKey.signingKeyConfigured).toBe(false)
     expect(await noKey.importPackage(packagePath)).toMatchObject({ ok: false, code: 'NO_SIGNING_KEY' })
   })

@@ -127,7 +127,8 @@ contextBridge.exposeInMainWorld('toolAPI', {
 contextBridge.exposeInMainWorld('updateAPI', {
   status: () => ipcRenderer.invoke(UPDATE_CHANNELS.status),
   pickPackage: () => ipcRenderer.invoke(UPDATE_CHANNELS.pickPackage),
-  importPackage: (params: { filePath: string }) =>
+  scanDirectory: () => ipcRenderer.invoke(UPDATE_CHANNELS.scanDirectory),
+  importPackage: (params: { filePath: string; expectedVersion?: string }) =>
     ipcRenderer.invoke(UPDATE_CHANNELS.importPackage, params),
   onImportProgress: (listener: (progress: UpdateImportProgress | null) => void) => {
     const subscription = (_event: IpcRendererEvent, progress: UpdateImportProgress | null) =>

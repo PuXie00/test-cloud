@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { InstallPreparationError } from '../electron/main/update/installers'
 import { normalizeUpdateUrl, type FetchLike } from '../electron/main/update/online'
 import { UpdatePackageStore } from '../electron/main/update/package-store'
 import { UpdateService, type UpdateServiceDeps } from '../electron/main/update/service'
@@ -16,7 +17,7 @@ import * as tool from '../scripts/update-package.mjs'
 
 const BASE = 'https://updates.example.com/yzapp/'
 const pendingName = 'pending-install.json'
-const WIN_X64 = { platform: 'win32', arch: 'x64' }
+const WIN_X64 = { platform: 'win32', arch: 'x64', target: 'win-pc', product: UPDATE_PRODUCT } as const
 
 describe('UpdateService', () => {
   let tmp: string
@@ -30,6 +31,7 @@ describe('UpdateService', () => {
 
   const packed = async (version: string) =>
     (await tool.packUpdate({
+      target: 'win-pc',
       installer: path.join(tmp, 'yzapp_setup.exe'),
       privateKeyPem: keys.privateKeyPem,
       version,
@@ -63,12 +65,14 @@ describe('UpdateService', () => {
     new UpdateService({
       currentVersion: '1.1.0',
       target: WIN_X64,
-      installUnsupportedReason: null,
+      installUnsupportedReason: () => null,
       store,
       onlineUrl: BASE,
       downloadsDir: path.join(tmp, 'Updates', 'downloads'),
       fetch: fetchImpl,
       motionBlock: () => moving,
+      beginSoftwareUpdate: () => true,
+      cancelSoftwareUpdate: () => {},
       launchInstaller: async (target) => {
         calls.push(`launch ${target.version} ${path.relative(tmp, target.installerPath)} in ${path.relative(tmp, target.packageDir)}`)
       },
@@ -84,7 +88,7 @@ describe('UpdateService', () => {
     tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'yz-update-svc-'))
     keys = tool.generateSigningKeys()
     await fs.writeFile(path.join(tmp, 'yzapp_setup.exe'), Buffer.alloc(200_000, 3))
-    store = new UpdatePackageStore(path.join(tmp, 'Updates'), keys.publicKeyPem, UPDATE_PRODUCT, WIN_X64)
+    store = new UpdatePackageStore(path.join(tmp, 'Updates'), keys.publicKeyPem, WIN_X64)
     importProgress = []
     calls = []
     progress = []
@@ -122,6 +126,72 @@ describe('UpdateService', () => {
       expect(calls.at(-1)).toBe('quit')
     })
 
+    it.each(['linux-single', 'linux-three'] as const)('prepares a same-edition rollback for %s and keeps running after failure', async target => {
+      const product = target === 'linux-single' ? UPDATE_PRODUCT : THREE_SCREEN_UPDATE_PRODUCT
+      const local = { platform: 'linux', arch: 'x64', target, product }
+      const installer = path.join(tmp, 'console.tar.gz')
+      await fs.writeFile(installer, 'fixture')
+      const { packagePath } = await tool.packUpdate({
+        target, installer, privateKeyPem: keys.privateKeyPem, version: '1.0.0', outDir: tmp,
+      })
+      const service = createService({
+        target: local,
+        store: new UpdatePackageStore(path.join(tmp, 'Updates'), keys.publicKeyPem, local),
+        launchInstaller: async ({ archiveSize }) => {
+          expect(archiveSize).toBe(7)
+          const status = await service.status()
+          expect(status.ok && status.data.installingVersion).toBe('1.0.0')
+          throw new InstallPreparationError('目标版本程序不完整')
+        },
+        cancelSoftwareUpdate: () => calls.push('unlock'),
+      })
+      expect((await service.importPackage(packagePath)).ok).toBe(true)
+      expect(await service.install('1.0.0')).toMatchObject({ ok: false, code: 'LAUNCH_FAILED', message: '目标版本程序不完整' })
+      expect(calls).toEqual(['unlock'])
+      const status = await service.status()
+      expect(status.ok && status.data.installingVersion).toBeNull()
+      expect(status.ok && status.data.packages).toMatchObject([{ relation: 'older' }])
+      await expect(fs.access(pendingFile())).rejects.toThrow()
+    })
+
+    it('blocks firmware maintenance and parallel updates before launch and frees the guard after failure', async () => {
+      let firmware = true
+      let locked = false
+      const service = createService({
+        beginSoftwareUpdate: () => {
+          if (firmware || locked) return false
+          locked = true
+          return true
+        },
+        cancelSoftwareUpdate: () => { locked = false },
+        launchInstaller: async () => {
+          expect(locked).toBe(true)
+          throw new Error('denied')
+        },
+      })
+      const { packagePath } = await packed('1.2.0')
+      await service.importPackage(packagePath)
+      expect(await service.install('1.2.0')).toMatchObject({ ok: false, code: 'BUSY', message: expect.stringContaining('按键板') })
+      expect(locked).toBe(false)
+      firmware = false
+      const installing = service.install('1.2.0')
+      expect(await service.install('1.2.0')).toMatchObject({ ok: false, code: 'BUSY' })
+      expect(await service.importPackage(packagePath)).toMatchObject({ ok: false, code: 'BUSY' })
+      expect(await service.downloadLatest()).toMatchObject({ ok: false, code: 'BUSY' })
+      expect(await installing).toMatchObject({ ok: false, code: 'LAUNCH_FAILED' })
+      expect(locked).toBe(false)
+      expect(calls).toEqual([])
+    })
+
+    it('checks motion again just before the installer starts', async () => {
+      let checks = 0
+      const service = createService({ motionBlock: () => ++checks === 1 ? null : '轴运动中' })
+      await service.importPackage((await packed('1.2.0')).packagePath)
+      expect(await service.install('1.2.0')).toMatchObject({ ok: false, code: 'AXIS_MOVING' })
+      await expect(fs.access(pendingFile())).rejects.toThrow()
+      expect(calls).toEqual([])
+    })
+
     it('does nothing while axes are moving', async () => {
       moving = '2 个轴运动中，全部停止后再升级'
       const service = createService()
@@ -132,8 +202,8 @@ describe('UpdateService', () => {
 
     it('refuses unsupported builds, the current version and unknown versions', async () => {
       expect(
-        await createService({ installUnsupportedReason: '系统里没有 pkexec' }).install('1.2.0'),
-      ).toEqual({ ok: false, code: 'UNSUPPORTED', message: '系统里没有 pkexec' })
+        await createService({ installUnsupportedReason: () => '程序目录不可写' }).install('1.2.0'),
+      ).toEqual({ ok: false, code: 'UNSUPPORTED', message: '程序目录不可写' })
       expect(await createService().install('1.1.0')).toMatchObject({ ok: false, code: 'SAME_VERSION' })
       expect(await createService().install('9.9.9')).toMatchObject({ ok: false, code: 'NOT_FOUND' })
       expect(calls).toEqual([])
@@ -160,13 +230,45 @@ describe('UpdateService', () => {
 
   describe('online', () => {
     it('checks the three-screen index and rejects a misplaced single-screen release', async () => {
-      await serve('1.2.0')
-      const tripleIndex = 'latest-win32-x64-three-screen.json'
-      served.set(tripleIndex, served.get('latest-win32-x64.json')!)
-      const service = createService({ target: { ...WIN_X64, product: THREE_SCREEN_UPDATE_PRODUCT } })
+      const installer = path.join(tmp, 'single.tar.gz')
+      await fs.writeFile(installer, 'example')
+      const { latest } = await tool.packUpdate({
+        target: 'linux-single', installer, privateKeyPem: keys.privateKeyPem, version: '1.2.0', outDir: tmp,
+      })
+      const tripleIndex = 'latest-linux-x64-three-screen.json'
+      served.set(tripleIndex, () => Response.json(latest))
+      const service = createService({
+        target: { platform: 'linux', arch: 'x64', product: THREE_SCREEN_UPDATE_PRODUCT, target: 'linux-three' },
+      })
       expect(await service.check()).toMatchObject({ ok: false, code: 'BAD_LATEST' })
       expect(calls).toEqual([`fetch ${tripleIndex}`])
     })
+    it.each(['target', 'product'])('rejects an index missing %s without downloading the package', async (field) => {
+      const { latestPath } = await packed('1.2.0')
+      const latest = JSON.parse(await fs.readFile(latestPath, 'utf8'))
+      delete latest[field]
+      served.set('latest-win32-x64.json', () => Response.json(latest))
+      expect(await createService().downloadLatest()).toMatchObject({
+        ok: false,
+        code: 'BAD_LATEST',
+        message: expect.stringContaining(field === 'product' ? '缺少产品标识' : '发行版本与产品或平台不符'),
+      })
+      expect(calls).toEqual(['fetch latest-win32-x64.json'])
+    })
+
+    it('rejects conflicting targets in the index and rejects version swaps before storing a package', async () => {
+      const service = createService()
+      const { packagePath, latestPath } = await packed('1.2.0')
+      const latest = JSON.parse(await fs.readFile(latestPath, 'utf8'))
+      served.set('latest-win32-x64.json', () => Response.json({ ...latest, target: 'linux-single' }))
+      expect(await service.check()).toMatchObject({ ok: false, code: 'BAD_LATEST' })
+      const pkg = await fs.readFile(packagePath)
+      served.set(path.basename(packagePath), () => new Response(pkg))
+      served.set('latest-win32-x64.json', () => Response.json({ ...latest, version: '1.3.0' }))
+      expect(await service.downloadLatest()).toMatchObject({ ok: false, code: 'WRONG_VERSION' })
+      expect(await store.list()).toEqual([])
+    })
+
     it('normalizes the server address', () => {
       expect(normalizeUpdateUrl(' https://a.example.com/yz ')).toBe('https://a.example.com/yz/')
       expect(normalizeUpdateUrl('ftp://a.example.com/')).toBeNull()
@@ -208,7 +310,7 @@ describe('UpdateService', () => {
 
     it('throws away a download that does not match latest.json', async () => {
       await serve('1.2.0')
-      served.set('yzapp_1.2.0_win32-x64.yzupd', () => new Response(Buffer.alloc(10)))
+      served.set('yzapp-win-pc_1.2.0_x64.yzupd', () => new Response(Buffer.alloc(10)))
       expect(await createService().downloadLatest()).toMatchObject({ ok: false, code: 'BAD_DOWNLOAD' })
       expect(await fs.readdir(path.join(tmp, 'Updates', 'downloads'))).toEqual([])
     })
@@ -248,7 +350,7 @@ describe('UpdateService', () => {
   })
 
   it('status says whether packages can be used', async () => {
-    const noKey = new UpdatePackageStore(path.join(tmp, 'U2'), '', UPDATE_PRODUCT, WIN_X64)
+    const noKey = new UpdatePackageStore(path.join(tmp, 'U2'), '', WIN_X64)
     const status = await createService({ store: noKey, onlineUrl: null }).status()
     expect(status).toEqual({
       ok: true,
@@ -257,12 +359,48 @@ describe('UpdateService', () => {
         target: WIN_X64,
         installSupported: true,
         installUnsupportedReason: null,
+        installingVersion: null,
         signingKeyConfigured: false,
         onlineUrl: null,
         packages: [],
         download: null,
         importing: null,
       },
+    })
+  })
+
+  describe('scanDirectory', () => {
+    it('only recommends the newest signed match without importing or relying on file names', async () => {
+      const folder = path.join(tmp, 'usb')
+      await fs.mkdir(folder)
+      for (const version of ['1.10.0', '1.9.0', '1.1.0', '0.9.0']) {
+        await fs.copyFile((await packed(version)).packagePath, path.join(folder, `renamed-${version}.yzupd`))
+      }
+      await fs.writeFile(path.join(folder, 'broken.yzupd'), 'broken')
+      const linux = path.join(tmp, 'console.tar.gz')
+      await fs.writeFile(linux, 'example')
+      for (const target of ['linux-single', 'linux-three']) {
+        await tool.packUpdate({ target, installer: linux, privateKeyPem: keys.privateKeyPem, version: '3.0.0', outDir: folder })
+      }
+      const pc = path.join(tmp, 'yzapp_setup.exe')
+      await tool.packUpdate({ target: 'win-pc', installer: pc, privateKeyPem: tool.generateSigningKeys().privateKeyPem, version: '4.0.0', outDir: folder })
+      const service = createService()
+      const best = await service.scanDirectory(folder)
+      expect(best).toMatchObject({ ok: true, data: { version: '1.10.0', fileName: 'renamed-1.10.0.yzupd', notes: 'v1.10.0' } })
+      expect(importProgress).toEqual([])
+      expect(await store.list()).toEqual([])
+      if (!best.ok) throw new Error(best.message)
+      await fs.copyFile(path.join(folder, 'renamed-1.9.0.yzupd'), best.data.filePath)
+      expect(await service.importPackage(best.data.filePath, best.data.version)).toMatchObject({ ok: false, code: 'WRONG_VERSION' })
+      expect(await store.list()).toEqual([])
+      expect(await service.importPackage(best.data.filePath)).toMatchObject({ ok: true, data: { version: '1.9.0' } })
+    })
+
+    it('ignores old and current versions and reports a missing directory', async () => {
+      const { packagePath } = await packed('1.1.0')
+      const service = createService()
+      expect(await service.scanDirectory(path.dirname(packagePath))).toMatchObject({ ok: false, code: 'NO_MATCH' })
+      expect(await service.scanDirectory(path.join(tmp, 'missing'))).toMatchObject({ ok: false, code: 'READ_FAILED' })
     })
   })
 
@@ -303,7 +441,8 @@ describe('UpdateService', () => {
     })
 
     it('reports when the server has no build for this platform', async () => {
-      expect(await createService({ target: { platform: 'linux', arch: 'arm64' } }).check()).toMatchObject({
+      const target = { platform: 'linux', arch: 'arm64', target: 'linux-single' as const, product: UPDATE_PRODUCT }
+      expect(await createService({ target }).check()).toMatchObject({
         ok: false,
         code: 'NO_RELEASE',
       })

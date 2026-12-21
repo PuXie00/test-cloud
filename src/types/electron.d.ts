@@ -32,6 +32,7 @@ import type {
   UpdateImportProgress,
   UpdatePickedFile,
   UpdateResult,
+  UpdateScanCandidate,
   UpdateStatus,
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
@@ -286,8 +287,10 @@ export type UpdateAPI = {
   status: () => Promise<UpdateResult<UpdateStatus>>
   /** 弹出选择文件；取消时 code 为 CANCELLED */
   pickPackage: () => Promise<UpdateResult<UpdatePickedFile>>
+  /** 选择升级包目录，推荐本机可用的最高版本；取消时 code 为 CANCELLED。 */
+  scanDirectory: () => Promise<UpdateResult<UpdateScanCandidate>>
   /** 导入（解压、校验）选好的升级包，过程走 onImportProgress */
-  importPackage: (params: { filePath: string }) => Promise<UpdateResult<StoredUpdatePackage>>
+  importPackage: (params: { filePath: string; expectedVersion?: string }) => Promise<UpdateResult<StoredUpdatePackage>>
   /** 导入进度，null 表示导入结束；返回注销函数 */
   onImportProgress: (listener: (progress: UpdateImportProgress | null) => void) => () => void
   check: () => Promise<UpdateResult<UpdateCheckResult>>

@@ -27,6 +27,8 @@ let service: PanelSupervisor | undefined
 let stop: PanelStop | undefined
 let jog: PanelJog | undefined
 let dmxActive = false
+let installingSoftware = false
+let softwareUpdateGeneration = 0
 let trustedStopSender: ((event: IpcMainInvokeEvent) => boolean) | undefined
 
 /** 仅在有效帧流结束时清一次基准，不能用全零帧代替断开。 */
@@ -36,9 +38,26 @@ function resetPanelDmx() {
   getCsocketApiService().sendPanelDmx(null)
 }
 
+/** 软件安装和按键板维护互斥。启动安装失败时恢复输入，旧运动请求仍需作废。 */
+export function beginSoftwareUpdate(): boolean {
+  if (installingSoftware || service?.firmwareMotionBlocked) return false
+  installingSoftware = true
+  softwareUpdateGeneration++
+  jog?.reset()
+  resetPanelDmx()
+  return true
+}
+
+export function cancelSoftwareUpdate(): void {
+  installingSoftware = false
+}
+
 export const panelMotionFence = () => {
   const fence = stop?.fence ?? { blocked: false, generation: 0 }
-  return { blocked: fence.blocked || !!service?.firmwareMotionBlocked, generation: fence.generation + (service?.firmwareGeneration ?? 0) }
+  return {
+    blocked: installingSoftware || fence.blocked || !!service?.firmwareMotionBlocked,
+    generation: fence.generation + (service?.firmwareGeneration ?? 0) + softwareUpdateGeneration,
+  }
 }
 
 export const panelStopGeneration = () => stop?.fence.generation ?? 0
@@ -169,6 +188,7 @@ export function registerPanelHandlers(
     event.returnValue = accepted
   })
   const maintenanceBlock = (): string | undefined => {
+    if (installingSoftware) return '正在安装软件更新'
     if (stopControl.fence.blocked) return '正在总停止'
     const project = getCurrentProjectName()
     const ids = project ? stopControl.knownTargets : []

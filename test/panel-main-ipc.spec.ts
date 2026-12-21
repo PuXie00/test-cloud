@@ -43,7 +43,7 @@ it('主进程按当前窗口、权限、工程主控和轴状态决定升级，�
   const url = 'http://127.0.0.1:58923/'
   const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, send: vi.fn() }
   const event = { sender: contents, senderFrame: contents.mainFrame }
-  const { registerPanelHandlers, panelMotionFence } = await import('../electron/main/panel')
+  const { registerPanelHandlers, panelMotionFence, beginSoftwareUpdate, cancelSoftwareUpdate } = await import('../electron/main/panel')
   const manager = registerPanelHandlers(() => ({ isDestroyed: () => false, webContents: contents }) as never, () => url, () => ({}))
   const channel = (name: keyof typeof PANEL_CHANNELS, sync = false) =>
     (sync ? electron.on : electron.handle).mock.calls.find(([c]) => c === PANEL_CHANNELS[name])![1]
@@ -73,8 +73,15 @@ it('主进程按当前窗口、权限、工程主控和轴状态决定升级，�
   maintenance.firmware.mockResolvedValue({ state: 'found', modifiedAt: 1 })
   expect(await channel('getDiagnostics')(event)).toMatchObject({ canUpgrade: true, upgradeBlock: undefined })
   expect(await channel('getDiagnostics')({ ...event, senderFrame: {} })).toBeNull()
+  const beforeUpdate = panelMotionFence()
+  expect(beginSoftwareUpdate()).toBe(true)
+  expect(await run(event, session)).toBe(false)
+  expect(panelMotionFence()).toEqual({ blocked: true, generation: beforeUpdate.generation + 1 })
+  cancelSoftwareUpdate()
+  expect(panelMotionFence().blocked).toBe(false)
   const before = panelMotionFence()
   expect(await run(event, session)).toBe(true)
+  expect(beginSoftwareUpdate()).toBe(false)
   expect(panelMotionFence()).toEqual({ blocked: true, generation: before.generation + 1 })
   expect(channel('getStatus')(event).stopBlocked).toBe(false)
   expect(await run(event, session)).toBe(false)

@@ -1,0 +1,2 @@
+build/linux/portable-update.cjs text eol=lf
+test/portable-update-integration.cjs text eol=lf
