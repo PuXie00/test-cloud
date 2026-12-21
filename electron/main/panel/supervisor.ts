@@ -20,6 +20,7 @@ export class PanelSupervisor {
   private watchdog?: ReturnType<typeof setTimeout>
   private lastHeartbeat = 0
   private lastMotionSeq = 0
+  private lastDmxSeq = 0
   private stopped = false
   private delay = 500
   private startedAt = 0
@@ -43,6 +44,7 @@ export class PanelSupervisor {
     private readonly onStatus: (status: PanelStatus) => void,
     private readonly onInput: (input: PanelInput) => void,
     private readonly onMotion?: (frame: PanelMotionFrame) => void,
+    private readonly onDmx?: (packet: Uint8Array) => void,
   ) {
     this.current = { state: enabled ? 'offline' : 'disabled', consoleId, session: 0 }
   }
@@ -104,6 +106,12 @@ export class PanelSupervisor {
           } else {
             this.update(next)
           }
+        } else if (message?.type === 'dmx') {
+          if (this.current.state !== 'online' || message.session !== this.current.session ||
+              message.consoleId !== this.current.consoleId || !(message.packet instanceof Uint8Array) ||
+              message.packet.length !== 513 || !Number.isSafeInteger(message.seq) || message.seq <= this.lastDmxSeq) return
+          this.lastDmxSeq = message.seq
+          if (!this.diagnostic && this.current.keyLocked === false) this.onDmx?.(message.packet)
         } else if (message?.type === 'motion') {
           const { frame } = message
           if (this.current.state !== 'online' || frame?.session !== this.current.session ||
@@ -140,7 +148,10 @@ export class PanelSupervisor {
   }
 
   private update(status: PanelStatus): void {
-    if (this.current.session !== status.session) this.lastMotionSeq = 0
+    if (this.current.session !== status.session) {
+      this.lastMotionSeq = 0
+      this.lastDmxSeq = 0
+    }
     if (status.state !== 'online') clearTimeout(this.watchdog)
     if (this.current.session !== status.session || this.current.state !== status.state) {
       for (const input of this.pressed.values()) this.onInput({ ...input, type: 'keyup', value: 0 })

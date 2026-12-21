@@ -72,6 +72,8 @@ export type DownloadedSequence =
   | { ok: false; reason: "validation"; issues: SequenceIssue[] };
 
 export type SequenceExecutionTransport = {
+  /** 只有真实 C++ 通道会校验 PLC 回执，离线排练不能供外部信号启动。 */
+  readonly confirmsPlc?: true;
   saveAction: (items: ActionDataSaveItem[]) => Promise<void>;
   syncCall: (input: {
     actionId: number;
@@ -416,6 +418,7 @@ export const toActionGoLoopCount = (looping: boolean): 0 | 1 => (looping ? 0 : 1
 export const createCsocketSequenceTransport = (
   api: SequenceCsocketClient,
 ): SequenceExecutionTransport => ({
+  confirmsPlc: true,
   saveAction: async (items) => {
     requireSaveAck(await api.actionReady(items));
   },
@@ -499,6 +502,7 @@ export type LocalSequenceReadyResult =
       name: string;
       sequenceHandle: SequenceRuntimeHandle;
       fingerprint: string;
+      plcConfirmed?: true;
       /** 准备时下发的速度（百分比）：强制轨迹的 1006 在准备时发，GO 沿用它 */
       speedPercent: number;
     }
@@ -527,6 +531,7 @@ export const sequenceReadyFingerprint = (sequence: ActionSequenceConfig): string
   JSON.stringify({
     id: sequence.id,
     trajectoryMode: sequence.trajectoryMode,
+    loop: isSequenceLooping(sequence),
     blocks: sequence.blocks,
     segments: sequence.segments,
     transitionDefaultsByObject: sequence.transitionDefaultsByObject,
@@ -596,6 +601,7 @@ export const readySequence = async (args: {
         actionId: downloaded.actionId,
       },
       fingerprint: sequenceReadyFingerprint(found.sequence),
+      plcConfirmed: transport.confirmsPlc,
       speedPercent,
     };
   } catch (error) {
@@ -617,6 +623,8 @@ export const readySequence = async (args: {
 export const goSequence = async (args: {
   document: ProjectDocument;
   sequenceId: number;
+  /** 外部信号即使在纯软件模式也不能将离线排练记为启动成功。 */
+  requirePlcAck?: boolean;
   /** 推子速度（百分比）。强制轨迹的速度在准备时已随 1006 发了，这里传准备时的那个，只记在任务卡上 */
   faderPercent?: number;
   reverse?: boolean;
@@ -632,6 +640,7 @@ export const goSequence = async (args: {
   const speedPercent = capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
   const deviceId = [...sequenceObjectIds(found.sequence)].sort((left, right) => left - right);
   const transport = args.transport ?? getSequenceTransport();
+  if (args.requirePlcAck && !transport.confirmsPlc) return plcFailure("动作启动失败", "PLC 未连接");
   const plan = args.startPlan ?? null;
   const loopCount = plan?.loopCount ?? toActionGoLoopCount(isSequenceLooping(found.sequence));
   const speedScale = mapFaderPercentToSpeedScale(speedPercent);
@@ -680,7 +689,7 @@ export const goSequence = async (args: {
     };
   } catch (error) {
     // PLC 拒绝了启动：如实报错，不能出任务卡
-    if (isPlcRejection(error)) return plcFailure("动作启动失败", error);
+    if (args.requirePlcAck || isPlcRejection(error)) return plcFailure("动作启动失败", error);
     // PLC / csocket is optional this phase: simulate a successful GO locally.
     return {
       ok: true,

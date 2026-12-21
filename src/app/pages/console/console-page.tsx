@@ -56,6 +56,8 @@ import { ExecArea } from "./components/exec-area/exec-area";
 import { MonitorGrid } from "./components/monitor-grid/monitor-grid";
 import { RightTabPanel } from "./components/right-tab-panel/right-tab-panel";
 import { ConsoleFooter } from "./components/footer/console-footer";
+import { ExternalSignalDialog } from "./components/external-signals/external-signal-dialog";
+import { ExternalSignalsProvider } from "./hooks/external-signals-provider";
 import { LockScreen } from "./components/lock-screen/lock-screen";
 import { ConsoleLoginProvider } from "./components/login-overlay/console-login-context";
 import { LoginOverlay } from "./components/login-overlay/login-overlay";
@@ -333,7 +335,10 @@ export const ConsolePage = () => (
                                 <BuildDebugProvider>
                                   <ConsoleLoginProvider>
                                     <ProjectLeaveGuardProvider>
-                                      <ConsoleInner />
+                                      <ExternalSignalsProvider>
+                                        <ConsoleInner />
+                                        <ExternalSignalDialog />
+                                      </ExternalSignalsProvider>
                                     </ProjectLeaveGuardProvider>
                                   </ConsoleLoginProvider>
                                 </BuildDebugProvider>

@@ -33,6 +33,7 @@ export class PanelSession {
   private snapshots = new KeySnapshots()
   private readonly motion: PanelMotionSampler
   private motionActive = false
+  private dmxSeq = 0
   private lastKeys = 0
   private lastHeartbeat = -Infinity
   private lastPoll = 0
@@ -104,6 +105,14 @@ export class PanelSession {
       return true
     }
     if (!this.fresh(now)) return false
+    // DMX 不参与按键续期，未完成授权和首次按键同步前不进入业务通道。
+    if (packet.length === 513) {
+      if (this.state === 'online') {
+        this.io.publish({ type: 'dmx', consoleId: this.consoleId, session: this.session,
+          seq: ++this.dmxSeq, packet: Uint8Array.from(packet) })
+      }
+      return false
+    }
     // 中间层在首次 MCU INPUT_REPORT 之前可以用仅含 0x02 的空缓存响应 key+request。
     if (packet.length === 256 && packet[0] === 0x02 && !packet.subarray(1).some(Boolean)) {
       if (this.state === 'online') this.offline('中间层正在等待 MCU 首次按键上报')

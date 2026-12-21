@@ -235,7 +235,7 @@ export class CppSocketClient {
     try {
       const text = JSON.stringify(envelope)
       // 热备传整份工程、模型文件时单条接近 1 MB，日志只留开头
-      if (envelope.OptCmd !== AXIS_DETAIL_QUERY) {
+      if (envelope.OptCmd !== AXIS_DETAIL_QUERY && envelope.OptCmd !== 'Signal|dmx512') {
         console.log('send', text.length > 2000 ? `${text.slice(0, 2000)}…(${text.length} chars)` : text)
       }
       this.socket.send(text)

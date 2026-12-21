@@ -1,3 +1,4 @@
+import { isExternalSignalRule } from "../../../shared/external-signals";
 import {
   CONTROL_TYPE_RULES,
   clearUnsupportedDriveAxes,
@@ -906,6 +907,16 @@ const validateMotion = (value: unknown, path: string, a: StructuralAssertions): 
 
 const validateRules = (value: unknown, path: string, a: StructuralAssertions): void => {
   const rules = a.record(value, path);
+  if (rules.externalSignals !== undefined) {
+    const ids = new Set<number>();
+    a.array(rules.externalSignals, `${path}.externalSignals`).forEach((item, index) => {
+      const itemPath = indexedPath(`${path}.externalSignals`, index);
+      // 保留后来被删除的节目引用，供操作员重新绑定。
+      if (!isExternalSignalRule(item)) return a.fail(itemPath, "invalid external signal rule");
+      if (ids.has(item.ruleId)) a.fail(`${itemPath}.ruleId`, "duplicate rule id");
+      ids.add(item.ruleId);
+    });
+  }
   a.array(rules.rules, `${path}.rules`).forEach((item, index) => {
     const rulePath = indexedPath(`${path}.rules`, index);
     const rule = a.record(item, rulePath);

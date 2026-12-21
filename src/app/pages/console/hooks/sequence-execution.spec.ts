@@ -270,6 +270,11 @@ describe("downloadSequence", () => {
 });
 
 describe("readySequence", () => {
+  it("循环与单次使用不同的准备指纹，未设置循环和关闭循环等价", () => {
+    expect(sequenceReadyFingerprint({ ...validSequence, loop: true })).not.toBe(sequenceReadyFingerprint(validSequence));
+    expect(sequenceReadyFingerprint({ ...validSequence, loop: false })).toBe(sequenceReadyFingerprint(validSequence));
+  });
+
   it("过渡速度或加减速度变更后，旧的准备指纹失效", () => {
     const fingerprint = (speed: number, acceleration: number) =>
       sequenceReadyFingerprint({ ...validSequence, transitionDefaultsByObject: { 7: { speed, acceleration } } });
@@ -408,7 +413,7 @@ describe("readySequence", () => {
         document: documentWithSequence(validSequence),
         sequenceId: validSequence.id,
       });
-      expect(readied.ok).toBe(true);
+      expect(readied).toMatchObject({ ok: true, plcConfirmed: true });
       expect(api.actionReady).toHaveBeenCalledTimes(1);
       expect(api.actionGo).not.toHaveBeenCalled();
     } finally {
@@ -460,6 +465,24 @@ describe("readySequence", () => {
 });
 
 describe("readySequence PLC rejection", () => {
+  it("外部启动要求 PLC 回执，纯软件手动排练仍可离线", async () => {
+    const args = { document: documentWithSequence(validSequence), sequenceId: validSequence.id };
+    const local = createLocalSequenceTransport();
+    const ready = await readySequence({ ...args, transport: local });
+    expect(ready.ok && ready.plcConfirmed).toBeFalsy();
+    expect(await goSequence({ ...args, transport: local })).toMatchObject({ ok: true });
+    expect(await goSequence({ ...args, transport: local, requirePlcAck: true })).toMatchObject({ ok: false });
+
+    const api = createMockCsocketApi({ success: false, code: "SEND_FAILED" });
+    const transport = createCsocketSequenceTransport(api);
+    const simulated = await readySequence({ ...args, transport });
+    expect(simulated.ok).toBe(true);
+    expect(simulated.ok && simulated.plcConfirmed).toBeFalsy();
+    api.actionGo.mockResolvedValueOnce({ success: false, code: "SEND_FAILED" });
+    expect(await goSequence({ ...args, transport, requirePlcAck: true })).toMatchObject({ ok: false });
+    expect(await goSequence({ ...args, transport, requirePlcAck: true })).toMatchObject({ ok: true });
+  });
+
   it.each(["missing", "disconnected", "malformed"])("hardware mode rejects %s PLC acknowledgements for Ready and GO", async (failure) => {
     const api = createMockCsocketApi(failure === "malformed" ? [] : { ok: false, message: "PLC offline" });
     api.actionGo.mockResolvedValue(failure === "malformed" ? [] : { ok: false, message: "PLC offline" });

@@ -7,6 +7,7 @@ import { getObservedStopGeneration } from './panel-api'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
+import type { SignalRuleSet, SignalTrigger, TimecodeFrame } from '../../shared/external-signals'
 import type {
   CsocketConfigureContext,
   CsocketMessageEvent,
@@ -141,6 +142,12 @@ export const createCsocketApi = () => ({
   onReadActionRun: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.readActionRun, cb),
   onVerifyProject: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.verifyProject, cb),
   onClockSync: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.clockSync, cb),
+  setSignalRules: (set: SignalRuleSet): Promise<CppAckResult<{ ruleSetId: string }>> =>
+    ipcRenderer.invoke(CSOCKET_CHANNELS.setSignalRules, set),
+  getSignalConnected: (): Promise<boolean> => ipcRenderer.invoke(CSOCKET_CHANNELS.getSignalConnected),
+  onSignalConnection: (cb: (connected: boolean) => void) => onChannel(CSOCKET_CHANNELS.signalConnection, cb),
+  onSignalTrigger: (cb: (event: SignalTrigger) => void) => onChannel(CSOCKET_CHANNELS.signalTrigger, cb),
+  onTimecode: (cb: (frame: TimecodeFrame | null) => void) => onChannel(CSOCKET_CHANNELS.timecode, cb),
   onLog: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.logPush, cb),
   onLicense: (cb: MsgHandler) => onChannel(CSOCKET_CHANNELS.licensePush, cb),
 })

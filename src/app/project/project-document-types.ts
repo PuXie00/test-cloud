@@ -1,5 +1,6 @@
 /** 工程文件 schema，试验版 — 见 docs/superpowers/specs/2026-06-04-project-document-design.md */
 import { PROJECT_FORMAT_VERSION, toStoredSchemaVersion } from "../../../shared/project/project-format";
+import type { ExternalSignalRule } from "../../../shared/external-signals";
 import type {
   ControlType,
   MotionParamsByAxis,
@@ -307,6 +308,7 @@ export type RuleConfigPlaceholder = {
 
 export type ProjectRules = {
   rules: RuleConfigPlaceholder[];
+  externalSignals?: ExternalSignalRule[];
 };
 
 export type CurrentProjectSnapshotPayload = {

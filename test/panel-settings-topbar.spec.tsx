@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import type { ReactElement } from 'react'
+import { useState } from 'react'
 import { act, cleanup, fireEvent, render as renderUI, screen, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import type { PanelApi, PanelInput, PanelStatus } from '@shared/panel/types'
 import { TopBar } from '@/app/pages/console/components/TopBar'
 import { ConsoleFooter } from '@/app/pages/console/components/footer/console-footer'
+import { ExternalSignalDialog } from '@/app/pages/console/components/external-signals/external-signal-dialog'
+import { SignalsContext, useExternalSignals } from '@/app/pages/console/hooks/external-signals'
 import { ControlLayoutProvider, useControlLayout } from '@/app/pages/console/hooks/use-control-layout'
 import { panel } from '@/app/panel/panel-events'
 import { panelLampColor } from '@/app/panel/panel-lights'
@@ -97,7 +100,32 @@ it('keeps Show pending until the operator decides and lets Return cancel the act
   expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
-it('面板状态只在规则引擎左侧显示图标，点击不打开设置', () => {
+it('单屏底栏统计已建与生效数量，底栏和应用菜单打开同一个外部信号弹窗', () => {
+  function Console() {
+    const [open, setOpen] = useState(false)
+    const base = useExternalSignals()
+    const target = { programId: 'p', chapterId: 'c', entryId: 'e', sequenceId: 2 }
+    const rule = { ruleId: 1, type: 'timecode' as const, condition: { timecode: '00:00:00:01', fps: 24 }, enabled: true, target }
+    return <SignalsContext.Provider value={{
+      ...base, open, setOpen, status: 'synced', rules: [rule, { ...rule, ruleId: 2, enabled: false }],
+      targets: [{ target, program: '晚会', chapter: '第一幕', channel: 'F1', order: 1, name: '升台', state: '未准备' }],
+    }}>
+      <TopBar onStop={vi.fn()} /><ConsoleFooter /><ExternalSignalDialog />
+    </SignalsContext.Provider>
+  }
+  render(<Console />)
+  const footer = within(screen.getByRole('contentinfo'))
+  expect(footer.getByLabelText('时码').textContent).toContain('--:--:--:--')
+  fireEvent.click(footer.getByRole('button', { name: /外部信号 2 条.*1 已生效/ }))
+  const dialog = screen.getByRole('dialog', { name: '外部信号配置' })
+  expect(within(dialog).getAllByText('升台')).toHaveLength(2)
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '关闭' })[0])
+  fireEvent.click(screen.getByRole('button', { name: '打开应用菜单' }))
+  fireEvent.click(screen.getByText('外部信号配置'))
+  expect(screen.getByRole('dialog', { name: '外部信号配置' })).toBeTruthy()
+})
+
+it('面板状态只在外部信号左侧显示图标，点击不打开设置', () => {
   render(<><TopBar onStop={vi.fn()} /><ConsoleFooter /></>)
   const footer = within(screen.getByRole('contentinfo'))
   expect(footer.queryByRole('img')).toBeNull()
@@ -106,7 +134,7 @@ it('面板状态只在规则引擎左侧显示图标，点击不打开设置', (
   expect(toolbar.queryByRole('button', { name: /控台配置/ })).toBeNull()
   expect(toolbar.queryByLabelText('面板离线')).toBeNull()
   const icon = footer.getByRole('img', { name: '面板离线' })
-  expect(footer.getByText(/规则引擎/).previousElementSibling).toBe(icon)
+  expect(footer.getByRole('button', { name: /外部信号/ }).previousElementSibling).toBe(icon)
   expect(icon.classList.contains('text-warning')).toBe(true)
   expect(icon.closest('button, a, [tabindex]')).toBeNull()
   expect(footer.queryByText('面板离线')).toBeNull()

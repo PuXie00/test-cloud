@@ -37,6 +37,7 @@ import type {
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import type { SafetyGroupWriteItem } from '../../shared/csocket/safety-group'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
+import type { SignalRuleSet, SignalTrigger, TimecodeFrame } from '../../shared/external-signals'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
@@ -242,6 +243,11 @@ export type CsocketAPI = {
   onReadActionRun: (cb: (msg: CppAckResult) => void) => () => void
   onVerifyProject: (cb: (msg: CppAckResult) => void) => () => void
   onClockSync: (cb: (msg: CppAckResult) => void) => () => void
+  setSignalRules: (set: SignalRuleSet) => Promise<CppAckResult<{ ruleSetId: string }>>
+  getSignalConnected: () => Promise<boolean>
+  onSignalConnection: (cb: (connected: boolean) => void) => () => void
+  onSignalTrigger: (cb: (event: SignalTrigger) => void) => () => void
+  onTimecode: (cb: (frame: TimecodeFrame | null) => void) => () => void
   /** C++ 新写入的日志（Info|log） */
   onLog: (cb: (msg: CppAckResult<LogRecord>) => void) => () => void
   /** 授权状态变化（含 C++ 迟到的回复） */

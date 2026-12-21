@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
-import { setLastOpenProjectAck } from "@/app/pages/console/hooks/project-verify";
 import { createDefaultSavedView } from "@/app/project/saved-view";
 import { useProject } from "@/app/project/use-project";
 import { buildBusyEntries } from "./ha-busy";
@@ -68,8 +67,7 @@ export const HaProjectSyncProvider = ({ children }: { children: ReactNode }) => 
       reopenCpp: async () => {
         const projectPath = latest.current.currentProject?.projectPath;
         if (!projectPath || !window.csocketApi?.openProject) return;
-        const ack = await window.csocketApi.openProject([{ projectPath }]);
-        setLastOpenProjectAck(ack);
+        await latest.current.openOnController(projectPath);
       },
       markSaved: () => latest.current.markDocumentSaved(),
       isDirty: () => latest.current.isDirty,

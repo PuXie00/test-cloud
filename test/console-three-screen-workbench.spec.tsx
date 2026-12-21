@@ -256,7 +256,8 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   expect(within(right.getByRole("region", { name: "节目列表" })).getByText("节目")).toBeTruthy();
   const faders = right.getByText("执行器");
   expect(right.queryByLabelText("当前通道状态")).toBeNull();
-  const timecode = right.getByText("timeCode");
+  const timecode = right.getByRole("region", { name: "时码" });
+  expect(within(timecode).getByText("--:--:--:--")).toBeTruthy();
   expect(right.getByText("规则引擎")).toBeTruthy();
   expect(right.queryByRole("region", { name: "运动输入" })).toBeNull();
   expect(timecode.parentElement?.childElementCount).toBe(1);

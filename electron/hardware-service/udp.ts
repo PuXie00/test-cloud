@@ -96,7 +96,7 @@ export function openPanelWorker(options: Options) {
         versionWait = setTimeout(() => session.offline('等待版本上报结束，重新连接按键板'), 5_000)
         versionWait.unref()
       }
-    } else if (!upgrading && (packet.length === 256 || authPacket) &&
+    } else if (!upgrading && (packet.length === 256 || packet.length === 513 || authPacket) &&
                session.receive(packet, performance.now())) {
       sourcePort = peer.port
     }

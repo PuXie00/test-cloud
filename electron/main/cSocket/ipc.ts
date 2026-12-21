@@ -88,6 +88,8 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
 
   api.wireClientEvents()
   ipcMain.handle(CSOCKET_CHANNELS.assetWrite, (_e, command: AssetWriteCommand) => api.assetWrite(command))
+  ipcMain.handle(CSOCKET_CHANNELS.setSignalRules, (_e, set: unknown) => api.setSignalRules(set))
+  ipcMain.handle(CSOCKET_CHANNELS.getSignalConnected, () => api.getSignalConnected())
 
   // 连接 / 心跳 / 重连由 main 自管，不向 UI 暴露 connect/disconnect/getStatus
 
