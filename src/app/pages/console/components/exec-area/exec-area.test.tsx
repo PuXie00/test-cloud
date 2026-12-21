@@ -158,6 +158,8 @@ const {
   snapshotsRef: {
     current: [{ descriptor: { id: 1 }, positions: { h: 10, p: 0, y: 0 } }] as Array<{
       descriptor: { id: number };
+      live?: boolean;
+      modelStatus?: number | null;
       positions: { h?: number; p?: number; y?: number } | null;
     }>,
   },
@@ -415,7 +417,7 @@ vi.mock("../../hooks/use-sequence-preview", () => ({
 vi.mock("../../hooks/use-controlled-objects", () => ({
   useOptionalControlledObjects: () => null,
   useControlledObjects: () => ({
-    snapshots: snapshotsRef.current,
+    snapshots: snapshotsRef.current.map(row => ({ live: true, modelStatus: 16, ...row })),
     getById: () => undefined,
     motorSnapshots: [],
   }),
@@ -1511,6 +1513,53 @@ describe("ExecArea launch guard", () => {
     expect(markSlotReadyMock).not.toHaveBeenCalled();
   });
 
+  it("多模型动作只允许全部在线且静止时准备，未停稳时按钮仍能按并提示具体模型", async () => {
+    const doc = makeDocument();
+    doc.setup.controlledObjects.push({ ...fixtureObject(), id: 2, name: "升降台 B" });
+    doc.motion.actionSequences[1]!.blocks.push({
+      id: "second", kind: "pose", objectId: 2, atMs: 2000, pose: { v1: 10, v2: 0, v3: 0 },
+    });
+    documentRef.current = doc;
+    coupledObjectIdsRef.current.add(2);
+    const first = snapshotsRef.current[0]!;
+    const view = render(withMode(<ExecArea />));
+    const prepare = () => screen.getByRole<HTMLButtonElement>("button", { name: "F2 准备" });
+    for (const state of [{ modelStatus: 17 }, { modelStatus: 18 }, { modelStatus: 19 }, { modelStatus: 50 },
+      { modelStatus: null }, { live: false }]) {
+      snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 0 }, ...state }];
+      view.rerender(withMode(<ExecArea />));
+      expect(prepare().disabled).toBe(false);
+      fireEvent.click(prepare());
+      expect(toastWarning).toHaveBeenLastCalledWith("升降台 B 未静止，无法准备");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(readySequenceMock).not.toHaveBeenCalled();
+    }
+    snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 10 }, live: true, modelStatus: 16 }];
+    view.rerender(withMode(<ExecArea />));
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    fireEvent.click(prepare());
+    await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalledOnce());
+  });
+
+  it("准备回执前即使位置没变，模型曾报告运动也不能点亮 GO", async () => {
+    let finish!: () => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({
+        ok: true, name: "正常序列", sequenceHandle: { actionId: 15 }, fingerprint: "fp-15", speedPercent: 100,
+      });
+    }));
+    const view = render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    for (const modelStatus of [17, 16]) {
+      snapshotsRef.current[0]!.modelStatus = modelStatus;
+      view.rerender(withMode(<ExecArea />));
+    }
+    await act(async () => finish());
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("未静止"));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
   it("blocks GO and toasts when a member object is not coupled", () => {
     coupledObjectIdsRef.current = new Set();
     faderSlotsRef.current = faderSlotsRef.current.map((slot) =>
@@ -2285,6 +2334,20 @@ describe("ExecArea launch guard", () => {
     await waitFor(() => expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false }));
     expect(releaseSequenceMock).toHaveBeenCalledTimes(2);
     expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("接入点确认前模型开始运动，保留旧任务且不下发准备", async () => {
+    queuePair();
+    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
+    const view = browseToSecond();
+    prepare();
+    await screen.findByRole("heading", { name: "选择从哪里开始" });
+    snapshotsRef.current[0]!.modelStatus = 17;
+    view.rerender(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("未静止"));
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
+    expect(readySequenceMock).not.toHaveBeenCalled();
   });
 
   it("does not release the stopped action before the operator confirms a changed start position", async () => {

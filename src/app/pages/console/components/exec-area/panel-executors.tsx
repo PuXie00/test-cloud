@@ -49,9 +49,10 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
   const availability = useMemo(() => {
     const allowed = (id: number | undefined) => {
       const seq = doc?.motion.actionSequences.find((source) => source.id === id);
-      const objects = seq ? [...sequenceObjectIds(seq)] : [];
-      return !!doc && !!seq && !resolveMotionLaunchBlock(doc, "sequence", seq.id) &&
-        objects.every((object) => !occupied.has(object) && coupledObjectIds.has(object));
+      if (!doc || !seq || resolveMotionLaunchBlock(doc, "sequence", seq.id)) return null;
+      return {
+        canMove: [...sequenceObjectIds(seq)].every(object => !occupied.has(object) && coupledObjectIds.has(object)),
+      };
     };
     return faderSlots.map((slot) => ({ current: allowed(slot.sequence?.id), next: allowed(slot.nextSequence?.id) }));
   }, [doc, faderSlots, occupied, coupledObjectIds]);
@@ -71,8 +72,9 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
       // 已绑定的任务采用任务卡和热备现有停机规则，独立于新运动的许可及其他主控的在线状态。
       stopTransition: controls.transitionPhase ? transfer?.stop : undefined,
       mayStop: !isLocked && (!!controls.transitionPhase || (!!movingTask?.sequenceHandle && movingTask.sequenceHandle.actionId === movingTask.sequenceId)),
-      transitionAllowed: canRun && !isLocked && !!physicalSession && availability[index].next && !conflicting,
-      motionAllowed: canRun && !isLocked && !!physicalSession && availability[index].current && !conflicting && (slot.phase !== "ready" ||
+      prepareAllowed: availability[index].current !== null,
+      transitionAllowed: canRun && !isLocked && !!physicalSession && !!availability[index].next?.canMove && !conflicting,
+      motionAllowed: canRun && !isLocked && !!physicalSession && !!availability[index].current?.canMove && !conflicting && (slot.phase !== "ready" ||
           (slot.readyPhysicalSession === physicalSession && poseValid(slot))),
     };
   });

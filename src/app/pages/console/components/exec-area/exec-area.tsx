@@ -40,6 +40,7 @@ import {
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed-cap";
 import { useBuildDebug } from "../build-debug/build-debug-context";
+import { isIdleModelStatus } from "../monitor-grid/monitor-status";
 import { Executors } from "./executors/executors";
 import { canTransitionToNext, type ChannelDestination } from "./executors/channel-controls";
 import { useChannelReplanDialog } from "./channel-replan-dialog";
@@ -146,9 +147,19 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     !!physicalSession && physicalRef.current === physicalSession && !panel.getStatus().stopBlocked;
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
+  const { telemetryByObjectId, idleObjectIds } = useMemo(() => {
+    const poses = new Map<number, HpyPose>();
+    const idle = new Set<number>();
+    for (const snapshot of snapshots) {
+      const id = snapshot.descriptor.id;
+      if (snapshot.live && isIdleModelStatus(snapshot.modelStatus)) idle.add(id);
+      if (snapshot.positions) poses.set(id, hpyFromPositions(snapshot.positions));
+    }
+    return { telemetryByObjectId: poses, idleObjectIds: idle };
+  }, [snapshots]);
   const controls = {
     projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards,
-    coupledObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
+    coupledObjectIds, idleObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
   };
   const liveControl = useRef(controls);
   liveControl.current = controls;
@@ -189,14 +200,25 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
   }, [cards]);
 
-  const telemetryByObjectId = useMemo(() => {
-    const map = new Map<number, HpyPose>();
-    for (const snapshot of snapshots) {
-      if (!snapshot.positions) continue;
-      map.set(snapshot.descriptor.id, hpyFromPositions(snapshot.positions));
+  // 屏幕和 B 键共用。确认弹窗、释放旧任务和等待回执期间都可能收到新状态。
+  const preparationIssue = (members: Iterable<number>) => {
+    const live = liveControl.current;
+    for (const id of members) {
+      if (!live.coupledObjectIds.has(id)) return "未耦合";
+      if (live.peerBusy.has(id)) return "动作涉及的模型已被其他控台占用";
+      if (!live.idleObjectIds.has(id)) {
+        const name = live.document?.setup.controlledObjects.find(object => object.id === id)?.name;
+        return `${name ?? `模型 ${id}`} 未静止，无法准备`;
+      }
     }
-    return map;
-  }, [snapshots]);
+    return null;
+  };
+  const canPrepare = (members: Iterable<number>) => {
+    const issue = preparationIssue(members);
+    if (issue) toast.warning(issue);
+    return !issue;
+  };
+
   const telemetryRef = useRef(telemetryByObjectId);
   telemetryRef.current = telemetryByObjectId;
   const pendingPoseChecks = useRef(new Set<(poses: ReadonlyMap<number, HpyPose>) => void>());
@@ -320,7 +342,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return false;
     }
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    const members = authored ? [...sequenceObjectIds(authored)] : [];
+    if (!authored) return false;
+    const members = [...sequenceObjectIds(authored)];
+    if (!canPrepare(members)) return false;
     const atSend = telemetryRef.current;
     const preparedPoses = capturePreparedPoses(members, plannedFrom);
     const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
@@ -338,7 +362,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         ? faderToSpeedPercent(options.faderValue, speedCap.maxPercent)
         : undefined);
     let movedWhilePreparing = false;
+    let blockedWhilePreparing: string | null = null;
     const observe = (poses: ReadonlyMap<number, HpyPose>) => {
+      blockedWhilePreparing ??= preparationIssue(members);
       if (!movedWhilePreparing && !poseStillValid(poses)) movedWhilePreparing = true;
     };
     pendingPoseChecks.current.add(observe);
@@ -366,6 +392,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (isCurrent && !isCurrent()) {
       clearSlotReady(itemKey);
       toast.warning("通道状态已变化，请重新准备");
+      return false;
+    }
+    const blocked = blockedWhilePreparing ?? preparationIssue(members);
+    if (blocked) {
+      clearSlotReady(itemKey);
+      toast.warning(blocked);
       return false;
     }
     if (movedWhilePreparing || !poseStillValid(telemetryRef.current)) {
@@ -691,6 +723,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       setPoseDialog(null);
       return;
     }
+    if (!canPrepare(sequenceObjectIds(entryRequest.input.sequence))) return;
     // 弹窗开着时设备动过（别的动作、手动）：按现在的位置重算，让操作者再确认一次
     const atOpen = capturePreparedPoses(
       sequenceObjectIds(entryRequest.input.sequence),
@@ -748,10 +781,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
     if (!document) return;
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    if (authored && hasUncoupledSequenceMember(authored, coupledObjectIds)) {
-      toast.warning("未耦合");
-      return;
-    }
+    if (authored && !canPrepare(sequenceObjectIds(authored))) return;
     const reverse = intent === "continue" ? card.reverse === true : card.reverse !== true;
     const referenceFrameMs = card.run?.runTimeMs;
     const options: StartGateOptions = {
@@ -796,6 +826,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
     let startPlan: NearestStartPlan | null = null;
     if (authored) {
+      if (!canPrepare(sequenceObjectIds(authored))) return;
       const gate = evaluateStartGate({
         sequence: authored,
         objects: document.setup.controlledObjects,

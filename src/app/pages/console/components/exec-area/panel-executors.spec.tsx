@@ -18,6 +18,7 @@ const slot = { chapterId: "ch", index: 0, sequence: { id: 91 }, itemKey: "ch#0#9
 const queue = new Map<string, FaderSlotState>();
 const setFaderValue = vi.fn();
 const cards: ExecCard[] = [];
+const coupled = new Set<number>();
 const stop = vi.fn();
 const setSpeed = vi.fn();
 vi.mock("../../hooks/use-executor-slots", () => ({ useExecutorSlots: () => ({
@@ -26,10 +27,10 @@ vi.mock("../../hooks/use-executor-slots", () => ({ useExecutorSlots: () => ({
 }) }));
 vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, setSpeed }) }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { document: {
-  motion: { actionSequences: [{ id: 91, blocks: [] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
+  motion: { actionSequences: [{ id: 91, blocks: [{ kind: "pose", objectId: 7 }] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
 } } }) }));
 vi.mock("@/app/project/project-motion-readiness", () => ({ resolveMotionLaunchBlock: () => null }));
-vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set() }) }));
+vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set(coupled) }) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -70,6 +71,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
     act(() => receive({ type, control, value, session: epoch, consoleId: "desk" }));
   send("keyup", "KeyboardLock", 0);
   expect(lamp("Go")).toEqual(panelLampColor("unavailable"));
+  // 动作 91 的模型 7 尚未耦合，B 仍亮并转交屏幕共用的准备回调。
   expect(lamp("B1")).toEqual(panelLampColor("available"));
   send("keydown", "B1", 1, 7);
   send("keydown", "A1"); send("keydown", "A1");
@@ -83,6 +85,12 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   expect(trigger.mock.calls).toEqual([[0, 91]]);
   slot.phase = "ready";
   slot.readyPhysicalSession = session;
+  rerender(view(true));
+  expect(lamp("B1")).toEqual(panelLampColor("unavailable"));
+  send("keyup", "B1");
+  send("keydown", "B1");
+  expect(trigger).toHaveBeenCalledTimes(1);
+  coupled.add(7);
   rerender(view(true));
   send("keydown", "B1");
   expect(trigger).toHaveBeenCalledTimes(1);

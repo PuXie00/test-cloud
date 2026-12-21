@@ -13,6 +13,7 @@ type ChannelState = {
   slot: FaderSlotState;
   task?: ExecCard;
   controls: ReturnType<typeof channelControls>;
+  prepareAllowed: boolean;
   motionAllowed: boolean;
   transitionAllowed?: boolean;
   mayStop: boolean;
@@ -29,7 +30,8 @@ export function channelFeedback(state: ChannelState, now: number, stopBlocked = 
   const commands: Record<ChannelControl, boolean> = {
     A: buttons.A && !stopBlocked,
     C: buttons.C && !stopBlocked && (!transitionNext || (state.transitionAllowed ?? motionAllowed)),
-    B: buttons.B && launch,
+    // 准备键与屏幕共用入口，按下后再提示未耦合、未静止等原因。GO 和继续仍须具备运动许可。
+    B: buttons.B && !stopBlocked && (action === "prepare" ? state.prepareAllowed : motionAllowed),
     // 故障后 PLC 仍确认本路在动时保留停止重试。
     D: mayStop && (buttons.D || (!!fault && fresh)),
     Fader: launch && !slot.isBusy && (task
