@@ -29,7 +29,10 @@ function createWindow() {
   let bounds = { x: 0, y: 0, width: 1440, height: 900 }
   let fullscreen = false
   return Object.assign(new EventEmitter(), {
-    webContents: Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn(), isDestroyed: () => false, send: vi.fn(), mainFrame: {} }),
+    webContents: Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: vi.fn(), setZoomMode: vi.fn(), setZoomFactor: vi.fn(),
+      isDestroyed: () => false, send: vi.fn(), mainFrame: {},
+    }),
     isDestroyed: () => false, isMaximized: () => false, setMenu: vi.fn(), showInactive: vi.fn(),
     setMinimumSize: vi.fn(), getBounds: () => bounds, setBounds: (next: DisplayRect) => { bounds = next },
     isFullScreen: () => fullscreen, setFullScreen: (next: boolean) => { fullscreen = next },
@@ -52,6 +55,57 @@ afterEach(() => {
   screen.removeAllListeners()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it('三屏分别缩放，竖向下屏保留原生窗口范围并在显示尺寸改变时重新计算', () => {
+  const portrait = monitor(3, 1280, 1200, 1920)
+  const { main } = start([left, right, portrait])
+  const panel = createWindow()
+  const workspace = createWindow()
+  main.webContents.emit('did-create-window', workspace, { frameName: DISPLAY_VIEW_NAMES.right })
+  main.webContents.emit('did-create-window', panel, { frameName: DISPLAY_VIEW_NAMES.lower })
+  expect(panel.getBounds()).toEqual(portrait.bounds)
+  expect(panel.isFullScreen()).toBe(true)
+  expect(panel.webContents.setZoomMode).toHaveBeenCalledWith('isolated')
+  expect(panel.webContents.setZoomFactor).toHaveBeenCalledWith(2)
+
+  for (const [width, height, zoom] of [
+    [900, 1440, 1.5], [600, 960, 1], [480, 1080, 1], [1920, 1200, 1], [1600, 2560, 2],
+  ]) {
+    const next = monitor(portrait.id, portrait.bounds.x, width, height)
+    screen.getAllDisplays.mockReturnValue([left, right, next])
+    screen.emit('display-metrics-changed')
+    expect(panel.getBounds()).toEqual(next.bounds)
+    expect(panel.webContents.setZoomFactor).toHaveBeenLastCalledWith(zoom)
+  }
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+  expect(workspace.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
+})
+
+it('两块全高清大屏放大至 110%，各自适配更小的工作区，下屏始终保持 200%', () => {
+  const wide = monitor(2, 0, 1920, 1080)
+  const portrait = monitor(3, 1920, 1200, 1920)
+  const { main } = start([left, wide, portrait])
+  const workspace = createWindow()
+  const panel = createWindow()
+  main.webContents.emit('did-create-window', workspace, { frameName: DISPLAY_VIEW_NAMES.right })
+  main.webContents.emit('did-create-window', panel, { frameName: DISPLAY_VIEW_NAMES.lower })
+  for (const win of [main, workspace, panel]) {
+    expect(win.webContents.setZoomMode).toHaveBeenCalledWith('isolated')
+  }
+  expect(main.getBounds()).toEqual(left.bounds)
+  expect(workspace.getBounds()).toEqual(wide.bounds)
+  main.webContents.setZoomFactor.mockClear()
+  main.webContents.emit('dom-ready')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+  expect(workspace.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
+  expect(panel.webContents.setZoomFactor).toHaveBeenLastCalledWith(2)
+
+  screen.getAllDisplays.mockReturnValue([monitor(1, -1600, 1600, 900), monitor(2, 0, 1680, 1050), portrait])
+  screen.emit('display-metrics-changed')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
+  expect(workspace.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.05)
+  expect(panel.webContents.setZoomFactor).toHaveBeenLastCalledWith(2)
 })
 
 it('Linux 三屏安装版缺屏启动和拔掉左屏时铺满剩余大屏，接回后恢复三屏', () => {
@@ -77,13 +131,18 @@ it('Linux 三屏安装版缺屏启动和拔掉左屏时铺满剩余大屏，接�
 it('Linux 三屏安装版手动回退或关闭辅助窗口后仍铺满原左屏', () => {
   const { main, invoke } = start([lower, right, left])
   expect(invoke(DISPLAY_CHANNELS.single).reason).toBe('manual-single')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
+  main.webContents.emit('dom-ready')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
   expect(main.getBounds()).toEqual(left.bounds)
   expect(main.isFullScreen()).toBe(true)
   expect(invoke(DISPLAY_CHANNELS.restore).mode).toBe('triple')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.1)
   const child = createWindow()
   main.webContents.emit('did-create-window', child, { frameName: DISPLAY_VIEW_NAMES.right })
   child.emit('closed')
   expect(invoke(DISPLAY_CHANNELS.state).reason).toBe('view-closed')
+  expect(main.webContents.setZoomFactor).toHaveBeenLastCalledWith(1)
   expect(main.getBounds()).toEqual(left.bounds)
   expect(main.isFullScreen()).toBe(true)
 })

@@ -61,11 +61,26 @@ it('unpacks the bundled keyboard into the private Onboard layout directory befor
   const dir = path.join(home, '.local/share/onboard/layouts')
   const [, args] = spawn.mock.calls[1]
   expect(args[args.indexOf('-l') + 1]).toBe('YzConsole')
+  expect(args[args.indexOf('-s') + 1]).toBe('960x310')
   for (const [name, signature] of [['YzConsole.onboard', '<keyboard id="YzConsole"'], ['YzConsole.svg', '<svg ']]) {
     const index = write.mock.calls.findIndex(([file]) => file === path.join(dir, name))
     expect(index).toBeGreaterThanOrEqual(0)
     expect(write.mock.calls[index][1]).toContain(signature)
     expect(write.mock.invocationCallOrder[index]).toBeLessThan(spawn.mock.invocationCallOrder[1])
+  }
+})
+
+it('keeps the compact size on both orientations when reopening on another screen', async () => {
+  const { calls } = await launch()
+  for (const [mode, x, y] of [['text', 480, 762], ['password', 3960, 1602]] as const) {
+    port.emit('message', { mode, x, y, width: 960, height: 310 })
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('Show'))
+    const config = write.mock.calls.at(-1)![1]
+    for (const orientation of ['landscape', 'portrait']) {
+      expect(config).toContain('[org/onboard/window/' + orientation + ']\nx=' + x + '\ny=' + y + '\nwidth=960\nheight=310')
+    }
+    port.emit('message', { mode: 'hidden' })
+    await vi.waitFor(() => expect(calls.at(-1)).toBe(mode === 'text' ? 'xkb:us::eng' : 'Hide'))
   }
 })
 

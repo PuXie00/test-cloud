@@ -17,16 +17,29 @@ afterEach(() => {
 
 it('uses the editing screen and keeps the floating keyboard clear of the input and stop button', () => {
   const lower = keyboardBounds(view, { top: 0.3, bottom: 0.35 })
-  expect(lower).toEqual({ x: 2340, y: 762, width: 1080, height: 350 })
+  expect(lower).toEqual({ x: 2400, y: 802, width: 960, height: 310 })
   for (const field of [
     { top: 0.9, bottom: 0.95, stopTop: 0, stopBottom: 0.06 },
     { top: 0.45, bottom: 0.51, stopTop: 0.75, stopBottom: 0.8 },
   ]) {
     const pad = keyboardBounds(view, field)
-    expect(pad.height).toBe(350)
+    expect(pad.height).toBe(310)
     expect(pad.y + pad.height).toBeLessThan(view.y + field.top * view.height)
     if (field.stopTop === 0) expect(pad.y).toBeGreaterThan(view.y + field.stopBottom * view.height)
   }
+})
+
+it('centers the same compact keyboard on the portrait panel and shrinks it in tight spaces', () => {
+  const portrait = { x: 3840, y: 0, width: 1200, height: 1920 }
+  const field = { top: 0.3, bottom: 0.35 }
+  expect(keyboardBounds(portrait, field)).toEqual({ x: 3960, y: 1602, width: 960, height: 310 })
+  const small = { x: -600, y: 40, width: 600, height: 540 }
+  const pad = keyboardBounds(small, field)
+  expect(pad.width).toBe(584)
+  expect(pad.x).toBe(small.x + 8)
+  expect(pad.height).toBeGreaterThan(0)
+  expect(pad.height).toBeLessThanOrEqual(180)
+  expect(pad.y + pad.height).toBe(small.y + small.height - 8)
 })
 
 it('only forwards allowed requests from the local main frame and releases the keyboard on close', () => {
@@ -68,16 +81,18 @@ it('only forwards allowed requests from the local main frame and releases the ke
   send('text', anchor)
   expect(worker.send).not.toHaveBeenCalled()
   location = url
+  send('text', anchor)
   send('password', anchor)
   send('hidden')
   webContents.emit('render-process-gone')
   expect(worker.send.mock.calls.map(([message]) => message)).toEqual([
-    { mode: 'password', x: 2340, y: 762, width: 1080, height: 350 },
+    { mode: 'text', x: 2400, y: 802, width: 960, height: 310 },
+    { mode: 'password', x: 2400, y: 802, width: 960, height: 310 },
     { mode: 'hidden' }, { mode: 'hidden' },
   ])
   worker.connected = false
   send('text', anchor)
-  expect(worker.send).toHaveBeenCalledTimes(3)
+  expect(worker.send).toHaveBeenCalledTimes(4)
   worker.connected = true
   win.emit('closed')
   expect(worker.disconnect).toHaveBeenCalledOnce()

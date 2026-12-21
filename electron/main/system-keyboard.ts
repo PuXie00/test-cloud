@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BrowserWindow, type Rectangle } from 'electron'
-import type { KeyboardAnchor, SystemKeyboardMode } from '../../shared/system-keyboard'
+import { SYSTEM_KEYBOARD_SIZE, type KeyboardAnchor, type SystemKeyboardMode } from '../../shared/system-keyboard'
 
 function warn(message: string) {
   process.stderr.write(`[keyboard] ${message}\n`)
@@ -20,8 +20,8 @@ function isAnchor(value: unknown): value is KeyboardAnchor {
 
 /** 方式一的浮窗默认居中靠下；底部有编辑框或总停止时改用上方空隙。 */
 export function keyboardBounds(view: Rectangle, field: KeyboardAnchor): Rectangle {
-  const width = Math.min(1080, view.width - 16)
-  const target = Math.min(350, Math.round(width / 3), Math.round(view.height / 3))
+  const width = Math.min(SYSTEM_KEYBOARD_SIZE.width, view.width - 16)
+  const target = Math.min(SYSTEM_KEYBOARD_SIZE.height, Math.round(width / 3), Math.round(view.height / 3))
   const avoid = [[field.top, field.bottom]]
   if (field.stopTop !== undefined && field.stopBottom !== undefined) avoid.push([field.stopTop, field.stopBottom])
   let end = view.height - 8

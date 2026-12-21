@@ -6,7 +6,7 @@ import process from 'node:process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import type { Rectangle } from 'electron'
-import type { SystemKeyboardMode } from '../../shared/system-keyboard'
+import { SYSTEM_KEYBOARD_SIZE, type SystemKeyboardMode } from '../../shared/system-keyboard'
 import layout from './YzConsole.onboard?raw'
 import geometry from './YzConsole.svg?raw'
 
@@ -161,7 +161,8 @@ async function start(home: string, address: string) {
     if (stopped) return
     prepareLayout(home)
     service('ibus-daemon', [])
-    const osk = service('onboard', ['-q', 'mutter', '-l', layoutName, '-s', '1080x350'])
+    const { width, height } = SYSTEM_KEYBOARD_SIZE
+    const osk = service('onboard', ['-q', 'mutter', '-l', layoutName, '-s', `${width}x${height}`])
     const deadline = Date.now() + 15000
     while (!stopped && Date.now() < deadline) {
       if (existsSync(address) && await hasOwner(onboard)) {
