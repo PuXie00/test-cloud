@@ -88,7 +88,7 @@ export const FaderSlot = ({
   const isEmpty = !slot.sequence;
   const isForced = isForcedTrajectory(slot.sequence?.trajectoryMode);
   const tasks = channelTasks ?? (task ? [task] : []);
-  const { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse, transitionNext, transitionPhase } =
+  const { buttons, action, movingTask, endTask, isRunning, otherTaskBlocks, canBrowse, transitionNext, transitionPhase } =
     channelControls(slot, task, tasks, canRun, transfer);
   const otherTaskMoving = movingTask !== undefined && movingTask !== task;
   const isReady = slot.phase === "ready";
@@ -98,7 +98,8 @@ export const FaderSlot = ({
   const actionLabel = action === "go" ? "GO" : resume ? "继续" : "准备";
   const isBlocked = !buttons.B || Boolean(repairMessage) || (resume && !onContinue);
   const stopping = transitionPhase === "stopping" || movingTask?.status === "stopping";
-  const canStop = buttons.D && (!!transitionPhase || !!onStop);
+  const canStop = buttons.D && (endTask ? !!onClose : !!transitionPhase || !!onStop);
+  const stopLabel = stopping ? "停止中" : endTask ? "结束" : "停止";
   const isRehearsal = mode === "rehearsal";
   const canDropSequence = isRehearsal && canAssign && !busy;
   const reasonId = `fader-slot-repair-${slot.index}`;
@@ -330,10 +331,15 @@ export const FaderSlot = ({
           {actionLabel}
         </button>
         <button type="button" className={cn("channel-main-key", canStop || stopping ? "bg-primary/15 text-primary enabled:hover:bg-primary/25" : "bg-accent text-muted-foreground")}
-          aria-label={`${slot.label} ${stopping ? "停止中" : "停止"}`}
-          title={keyTitle("D", transitionPhase ? "停止通道过渡" : movingTask ? `停止 ${movingTask.name}` : "停止本通道动作")}
-          disabled={!canStop} onClick={() => transitionPhase ? transfer?.stop() : movingTask && onStop?.(movingTask.id)}>
-          <Square size={14} aria-hidden />{stopping ? "停止中" : "停止"}
+          aria-label={`${slot.label} ${stopLabel}`}
+          title={keyTitle("D", endTask ? "结束任务" : transitionPhase ? "停止通道过渡" : movingTask ? `停止 ${movingTask.name}` : "停止本通道动作")}
+          disabled={!canStop} onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+          onClick={() => {
+            if (transitionPhase) transfer?.stop();
+            else if (movingTask) onStop?.(movingTask.id);
+            else if (endTask) onClose?.();
+          }}>
+          <Square size={14} aria-hidden />{stopLabel}
         </button>
       </div>
     </div>

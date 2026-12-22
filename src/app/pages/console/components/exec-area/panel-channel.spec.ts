@@ -60,7 +60,8 @@ describe("physical channel feedback", () => {
       expect(state.controls.action).toBe(status === "completed" ? "prepare" : "continue");
       const feedback = channelFeedback(state, 500);
       expect(feedback.go).toBe(false);
-      expect(feedback.commands).toMatchObject({ B: true, C: status !== "paused", D: false });
+      expect(feedback.commands).toMatchObject({ B: true, C: status === "completed", D: status === "stopped" });
+      expect(channelFeedback(state, 500, true).commands.D).toBe(false);
       expect(feedback.lights.B).toBe(status === "completed" ? "available" : "active");
     }
   });

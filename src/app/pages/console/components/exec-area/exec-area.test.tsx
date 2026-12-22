@@ -343,6 +343,7 @@ vi.mock("./executors/executors", async () => {
         <>
           <actual.Executors {...props} />
           <button type="button" onClick={() => props.onNavigateChannel(0, 1)}>force-next</button>
+          <button type="button" onClick={() => props.onNavigateChannel(0, { itemKey: nextSlotRef.current!.itemKey })}>pick-next</button>
           <button type="button" onClick={() => props.onNavigateChannel(0, -1)}>force-prev</button>
           <button type="button" onClick={() => props.onContinue("card-stopped")}>force-continue</button>
           <button type="button" onClick={() => props.onReverseBack("card-stopped")}>force-back</button>
@@ -2138,18 +2139,15 @@ describe("ExecArea launch guard", () => {
     expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("非末轮或有停止记录的任务只切换条目，不发运动", () => {
-    const { first } = queuePair("completed");
-    const task = execCardsRef.current[0]!;
-    task.run!.loopCountSet = 2;
-    const view = render(withMode(<ExecArea />));
+  it("中停后 C 不切条，D 只结束本条任务", () => {
+    queuePair();
+    render(withMode(<ExecArea />));
     nav("下一条");
-    faderSlotsRef.current[0] = first;
-    task.run!.loopCountSet = 1;
-    task.stopRequestedAt = 10;
-    view.rerender(withMode(<ExecArea />));
-    nav("下一条");
-    expect(selectChannelEntryMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText("force-next"));
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "F1 结束" }));
+    expect(closeMock).toHaveBeenCalledWith("card-stopped");
+    expect(stopCardMock).not.toHaveBeenCalled();
     expect(transitionMock.run).not.toHaveBeenCalled();
     expect(releaseSequenceMock).not.toHaveBeenCalled();
   });
@@ -2276,7 +2274,7 @@ describe("ExecArea launch guard", () => {
 
   const browseToSecond = () => {
     const view = render(withMode(<ExecArea />));
-    nav("下一条");
+    fireEvent.click(screen.getByText("pick-next"));
     view.rerender(withMode(<ExecArea />));
     return view;
   };

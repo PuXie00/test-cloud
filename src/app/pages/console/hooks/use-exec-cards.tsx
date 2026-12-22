@@ -20,7 +20,6 @@ import {
   execCardActionId,
   fallbackActionCardSeed,
   hasFreshMotionReport,
-  isExecCardAtRest,
   isExecCardInTransition,
   parseActionRunReports,
   settleSilentCards,
@@ -58,6 +57,8 @@ export type ExecCardRun = {
   loopCountSet: number;
   /** 轨迹运行到的位置（ms） */
   runTimeMs: number;
+  /** 上报缺失帧位置时，不能把显示用的 0 当成反向终点。 */
+  missingFrame?: true;
   reportedAt: number;
 };
 
@@ -112,7 +113,7 @@ type ExecCardsContextValue = {
   emergencyStopAll: () => void;
   /** 总停止成功后清掉全部任务卡；PLC 还在上报的停稳后再移除 */
   clearAll: () => void;
-  /** release=false：动作已经在别处释放过，只移除任务卡，不再下发停止 */
+  /** 只结束本地任务，不重复下发停止。 */
   close: (id: string, options?: { release?: boolean }) => void;
 };
 
@@ -127,6 +128,7 @@ type ExecCardsProviderProps = {
   resolveActionSeed?: (actionId: number) => ActionCardSeed;
   /** false 时不处理 Info|act（聚合状态不正常） */
   listenActionReports?: boolean;
+  idleObjectIds?: ReadonlySet<number>;
 };
 
 const RUN_SETTLE_CHECK_MS = 100;
@@ -142,8 +144,11 @@ export const ExecCardsProvider = ({
   children,
   resolveActionSeed = fallbackActionCardSeed,
   listenActionReports = true,
+  idleObjectIds,
 }: ExecCardsProviderProps) => {
   const [cards, setCards] = useState<ExecCard[]>([]);
+  const idleRef = useRef(idleObjectIds);
+  idleRef.current = idleObjectIds;
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
   const resolveActionSeedRef = useRef(resolveActionSeed);
@@ -170,17 +175,20 @@ export const ExecCardsProvider = ({
   const hasUnsettledCard = cards.some((card) => card.plcActive || card.status === "stopping");
   const missedReports = useRef(false);
   useEffect(() => {
-    if (panel.isHardwareEnabled() && !listenActionReports) {
-      missedReports.current = true;
+    if (!listenActionReports) {
+      missedReports.current = hasUnsettledCard;
       return;
     }
     if (!hasUnsettledCard) return;
     // 全场异常时订阅会暂停，不能用没有监听到的时间判定一条任务已停。恢复后先等一轮真实遥测。
-    const settleAfter = missedReports.current ? Date.now() + ACTION_RUN_STALE_MS : 0;
+    const listeningSince = missedReports.current ? Date.now() : 0;
+    const settleAfter = missedReports.current ? listeningSince + ACTION_RUN_STALE_MS : 0;
     missedReports.current = false;
     const timer = setInterval(() => {
-      if (Date.now() < settleAfter) return;
-      setCards((current) => settleSilentCards(current, Date.now()) ?? current);
+      const now = Date.now();
+      if (now < settleAfter) return;
+      const idle = idleRef.current;
+      setCards(current => settleSilentCards(current, now, listeningSince, idle) ?? current);
     }, RUN_SETTLE_CHECK_MS);
     return () => clearInterval(timer);
   }, [hasUnsettledCard, listenActionReports]);
@@ -339,26 +347,9 @@ export const ExecCardsProvider = ({
     );
   }, []);
 
-  /** 动作真正停下来之后才能关闭任务卡 */
-  const close = useCallback((id: string, options?: { release?: boolean }) => {
-    const card = cardsRef.current.find((entry) => entry.id === id);
-    if (!card || !canCloseExecCard(card)) return;
-    if (
-      options?.release !== false &&
-      card.sequenceHandle &&
-      !card.emergencyStopped &&
-      (card.status === "paused" || isExecCardAtRest(card))
-    ) {
-      // void stopSequence(
-      //   {
-      //     actionId: card.sequenceHandle.actionId,
-      //     trajectoryMode: card.trajectoryMode === true,
-      //     deviceId: card.sequenceHandle.deviceId ?? [],
-      //   },
-      //   getSequenceTransport(),
-      // ).catch(() => undefined);
-    }
-    setCards((current) => current.filter((entry) => entry.id !== id));
+  /** 停稳后结束只移除本地任务。按提交时的最新状态复核，避免误删刚恢复运行的任务。 */
+  const close = useCallback((id: string) => {
+    setCards(current => current.filter(card => card.id !== id || !canCloseExecCard(card)));
   }, []);
 
   const actions = useMemo<ExecCardActions>(

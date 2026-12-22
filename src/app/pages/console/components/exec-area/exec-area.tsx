@@ -274,6 +274,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!target?.entryId || target.chapterId !== from.chapterId || target.index !== from.index ||
         target.itemKey === from.itemKey || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
     // 仅 C 可触发运动。按队列项直选（包括紧邻的下一项）始终只浏览。
+    if (destination === 1 && attached.some(card => card.status === "stopped" && card.source.kind === "fader" && card.source.itemKey === from.itemKey)) return;
     if (destination === 1 && attached.length === 1 && canTransitionToNext(from, attached[0])) {
       void transitionToNext(from, target, attached[0]);
       return;

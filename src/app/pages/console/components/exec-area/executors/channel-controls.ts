@@ -18,7 +18,7 @@ export const canTransitionToNext = (slot: FaderSlotState, task: ExecCard | undef
 const isMoving = (task: ExecCard) =>
   task.status === "running" || task.status === "stopping" || task.plcActive === true;
 
-/** 屏幕和实体共用四键。B 始终针对当前条目，D 针对这一路实际在动的任务。 */
+/** 屏幕和实体共用四键。D 优先停止过渡或运动，停稳后才可结束当前任务。 */
 export function channelControls(
   slot: FaderSlotState, task: ExecCard | undefined, tasks: readonly ExecCard[], canRun: boolean,
   transfer?: ChannelTransfer,
@@ -30,17 +30,18 @@ export function channelControls(
   const isReady = slot.phase === "ready";
   const resume = (task?.status === "stopped" || task?.status === "paused") &&
     !isRunning && !isReady && !task.emergencyStopped;
+  const endTask = resume && task.status === "stopped" && !transitionPhase;
   const action = isRunning || isReady ? "go" : resume ? "continue" : "prepare";
   const otherTaskBlocks = tasks.some(card => card !== task && blocksChannelNavigation(card));
   const idle = !!slot.sequence && canRun && !slot.isBusy && !transitionPhase && !isRunning && !otherTaskBlocks;
   const browse = idle && (!task || !blocksChannelNavigation(task));
   const buttons = {
     A: browse && slot.queuePosition > 0,
-    C: browse && slot.queuePosition + 1 < slot.queueLength && !(transitionNext && transfer?.pending),
+    C: browse && !endTask && slot.queuePosition + 1 < slot.queueLength && !(transitionNext && transfer?.pending),
     B: idle && tasks.length <= 1 && !task?.emergencyStopped && task?.status !== "error" &&
       (!resume || canRerunExecCard(task)),
-    D: !!transitionPhase || (!!movingTask && !movingTask.emergencyStopped &&
+    D: (endTask && idle && tasks.length === 1) || !!transitionPhase || (!!movingTask && !movingTask.emergencyStopped &&
       (movingTask.status === "running" || movingTask.status === "paused")),
   };
-  return { buttons, action, movingTask, isRunning, otherTaskBlocks, canBrowse: browse, transitionNext, transitionPhase };
+  return { buttons, action, movingTask, endTask, isRunning, otherTaskBlocks, canBrowse: browse, transitionNext, transitionPhase };
 }

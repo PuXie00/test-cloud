@@ -36,7 +36,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
   const status = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
   const windows = usePanelWindows();
   const { faderSlots, setFaderValue, slotForProgramItem, occupiedSlotForSequence, preparedSlotForChannel } = useExecutorSlots();
-  const { cards, stop, setSpeed } = useExecCards();
+  const { cards, stop, close, setSpeed } = useExecCards();
   const { isLocked } = useConsoleMode();
   const canRun = usePermissions().can("control.run");
   const manual = useOptionalGoReady();
@@ -78,11 +78,11 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
           (slot.readyPhysicalSession === physicalSession && poseValid(slot))),
     };
   });
-  const current = useRef({ rows, onTrigger, onNavigate, onContinue, stop, setSpeed, setFaderValue, manualGoActive });
+  const current = useRef({ rows, onTrigger, onNavigate, onContinue, stop, close, setSpeed, setFaderValue, manualGoActive });
   const memory = useRef(new Map<string, PickupState>());
   const refresh = useRef<() => void>(() => {});
   useLayoutEffect(() => {
-    current.current = { rows, onTrigger, onNavigate, onContinue, stop, setSpeed, setFaderValue, manualGoActive };
+    current.current = { rows, onTrigger, onNavigate, onContinue, stop, close, setSpeed, setFaderValue, manualGoActive };
     refresh.current();
   });
   useEffect(() => {
@@ -155,7 +155,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
       if (!match) return;
       const control = match[1] as ChannelControl;
       const index = Number(match[2]) - 1;
-      const { rows, onTrigger, onNavigate, onContinue, stop, setSpeed, setFaderValue } = current.current;
+      const { rows, onTrigger, onNavigate, onContinue, stop, close, setSpeed, setFaderValue } = current.current;
       const row = rows[index];
       const sequence = row?.slot.sequence;
       if (!sequence || !channelFeedback(row, Date.now(), stopBlocked).commands[control]) return;
@@ -176,6 +176,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
         if (control === "A" || control === "C") press(() => onNavigate(index, control === "A" ? -1 : 1));
         else if (control === "D" && row.stopTransition) press(row.stopTransition);
         else if (control === "D" && movingTask) press(() => stop(movingTask.id));
+        else if (control === "D" && row.controls.endTask && task) press(() => close(task.id));
         else if (control === "B") {
           if (action === "continue" && task) press(() => onContinue(task.id));
           else press(() => onTrigger(index, sequence.id));

@@ -21,7 +21,7 @@ let api: ReturnType<typeof useExecCards>;
 
 const seed = (actionId: number): ActionCardSeed => ({
   name: `序列${actionId}`,
-  source: { kind: "fader", slotIndex: 0 },
+  source: { kind: "fader", slotIndex: 0, itemKey: "ch#item#" + actionId },
   speedPercent: 100,
   sequenceId: actionId,
   sequenceHandle: { actionId, deviceId: [1] },
@@ -170,11 +170,11 @@ describe("ExecCardsProvider PLC action run status", () => {
   });
 
   it("ends the card once the PLC no longer reports it, and leaves closing to the user", () => {
-    report([running()]);
+    report([running({ runTime: 59970 })]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|completed|3|1000"]);
+    expect(rows()).toEqual(["序列4|completed|3|59970"]);
     act(() => vi.advanceTimersByTime(60_000));
-    expect(rows()).toEqual(["序列4|completed|3|1000"]);
+    expect(rows()).toEqual(["序列4|completed|3|59970"]);
     act(() => api.close(api.cards[0]!.id));
     // 已经停下了，关闭不再下发停止
     expect(stopSequenceMock).not.toHaveBeenCalled();
@@ -187,12 +187,34 @@ describe("ExecCardsProvider PLC action run status", () => {
     expect(rows()).toEqual(["序列4|stopped|3|1000"]);
   });
 
-  it("revives an ended card when the PLC reports the action again", () => {
+  it("中途静默保留原任务，恢复上报时可继续更新", () => {
     report([running()]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|completed|3|1000"]);
+    expect(rows()).toEqual(["序列4|stopped|3|1000"]);
     report([running({ state: 1, runTime: 900 })]);
     expect(rows()).toEqual(["序列4|running|1|900"]);
+  });
+
+  it("断联前的末帧不能在恢复监听后自动释放任务", () => {
+    cleanup();
+    const view = (listen: boolean) => (
+      <ExecCardsProvider resolveActionSeed={seed} listenActionReports={listen}><Probe /></ExecCardsProvider>
+    );
+    const { rerender } = render(view(true));
+    report([running({ runTime: 60000 })]);
+    rerender(view(false));
+    act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS * 2));
+    expect(api.cards[0]?.status).toBe("running");
+    rerender(view(true));
+    act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
+    expect(api.cards[0]?.status).toBe("stopped");
+  });
+
+  it("反向执行缺失帧位置不能当成零帧结束", () => {
+    act(() => { api.launch({ ...seed(4), kind: "sequence", durationMs: null, reverse: true }); });
+    report([{ actionId: 4, state: 3, loopCount: 1, loopCountSet: 1 }]);
+    act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
+    expect(api.cards[0]?.status).toBe("stopped");
   });
 
   it("keeps the card running while reports keep arriving", () => {
@@ -232,6 +254,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     expect(rows()).toEqual(["序列4|stopped|3|1000"]);
     act(() => api.close(id));
     expect(rows()).toEqual([]);
+    expect(stopSequenceMock).toHaveBeenCalledOnce();
   });
 
   it("settles a locally launched card the PLC never reported shortly after stop", () => {

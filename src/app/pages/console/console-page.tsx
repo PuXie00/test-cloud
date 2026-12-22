@@ -13,7 +13,8 @@ import { BuildDebugLifecycle } from "./components/build-debug/build-debug-lifecy
 import { BuildDebugProvider } from "./components/build-debug/build-debug-provider";
 import { ConsoleModeProvider, useConsoleMode } from "./hooks/use-console-mode";
 import { ConsoleNavProvider, type ConsoleNavOptions } from "./hooks/use-console-nav";
-import { ControlledObjectsProvider } from "./hooks/use-controlled-objects";
+import { ControlledObjectsProvider, useControlledObjects } from "./hooks/use-controlled-objects";
+import { isIdleModelStatus } from "./components/monitor-grid/monitor-status";
 import { LogStreamProvider } from "./hooks/use-log-stream";
 import { useActionCardSeed } from "./hooks/action-card-seed";
 import { ExecCardsProvider } from "./hooks/use-exec-cards";
@@ -81,8 +82,12 @@ import { TripleConsoleContent } from "./components/triple-display/triple-console
 const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
   const resolveActionSeed = useActionCardSeed();
   const listening = useTelemetryListening();
+  const { snapshots } = useControlledObjects();
+  const idleObjectIds = useMemo(() => new Set(snapshots
+    .filter(snapshot => snapshot.live && isIdleModelStatus(snapshot.modelStatus))
+    .map(snapshot => snapshot.descriptor.id)), [snapshots]);
   return (
-    <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening}>
+    <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}>
       {children}
     </ExecCardsProvider>
   );
@@ -327,8 +332,8 @@ export const ConsolePage = () => (
                 <ProgramScopedProviders>
                   <ProjectStoreProvider>
                     <PlcRuntimeProvider>
-                      <ProjectExecCardsProvider>
-                        <ControlledObjectsProvider>
+                      <ControlledObjectsProvider>
+                        <ProjectExecCardsProvider>
                           <LogStreamProvider>
                             <ActionBuilderProvider>
                               <AlignmentChecklistProvider>
@@ -345,8 +350,8 @@ export const ConsolePage = () => (
                               </AlignmentChecklistProvider>
                             </ActionBuilderProvider>
                           </LogStreamProvider>
-                        </ControlledObjectsProvider>
-                      </ProjectExecCardsProvider>
+                        </ProjectExecCardsProvider>
+                      </ControlledObjectsProvider>
                     </PlcRuntimeProvider>
                   </ProjectStoreProvider>
                 </ProgramScopedProviders>

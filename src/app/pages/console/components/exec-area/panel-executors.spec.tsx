@@ -20,12 +20,13 @@ const setFaderValue = vi.fn();
 const cards: ExecCard[] = [];
 const coupled = new Set<number>();
 const stop = vi.fn();
+const close = vi.fn();
 const setSpeed = vi.fn();
 vi.mock("../../hooks/use-executor-slots", () => ({ useExecutorSlots: () => ({
   faderSlots: [slot], setFaderValue, slotForProgramItem: (key: string) => queue.get(key),
   occupiedSlotForSequence: () => false, preparedSlotForChannel: () => undefined,
 }) }));
-vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, setSpeed }) }));
+vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, close, setSpeed }) }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { document: {
   motion: { actionSequences: [{ id: 91, blocks: [{ kind: "pose", objectId: 7 }] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
 } } }) }));
@@ -162,7 +163,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   slot.phase = "idle";
   rerender(view(true));
   send("keydown", "A1"); send("keyup", "A1");
-  send("keydown", "D1"); send("keyup", "D1");
+  send("keydown", "D1");
   expect(trigger).toHaveBeenCalledTimes(3);
   expect(stop.mock.calls).toEqual([["current-task"], ["current-task"]]);
   send("keyup", "B1");
@@ -171,6 +172,14 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   Object.assign(slot, queue.values().next().value);
   rerender(view(true));
   expect(lamp("B1")).toEqual(panelLampColor("active"));
+  expect(lamp("C1")).toEqual(panelLampColor("unavailable"));
+  send("keydown", "D1");
+  expect(close).not.toHaveBeenCalled();
+  send("keyup", "D1");
+  expect(lamp("D1")).toEqual(panelLampColor("available"));
+  send("keydown", "D1"); send("keyup", "D1");
+  expect(close.mock.calls).toEqual([["current-task"]]);
+  expect(stop).toHaveBeenCalledTimes(2);
   send("keydown", "B1"); send("keyup", "B1");
   expect(resume.mock.calls).toEqual([["current-task"]]);
   expect(trigger).toHaveBeenCalledTimes(3);
