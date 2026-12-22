@@ -54,8 +54,7 @@ export const SequencePreviewBar = () => {
   const atEnd = totalMs > 0 && cursorMs >= totalMs;
   const playLabel = isPlaying ? "暂停" : atEnd ? "重新播放" : "播放";
   const hasTransition = !!timeline && timeline.transitionMs > 0;
-  const phase = timeline ? previewPhaseAt(timeline, cursorMs) : null;
-  const inTransition = phase?.phase === "transition";
+  const inTransition = timeline && previewPhaseAt(timeline, cursorMs).phase === "transition";
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -143,13 +142,7 @@ export const SequencePreviewBar = () => {
             过渡
           </span>
         ) : null}
-        <span>
-          {phase?.phase === "transition" && timeline
-            ? `${formatExecTime(phase.elapsedMs)} / ${formatExecTime(timeline.transitionMs)}`
-            : `${formatExecTime(phase?.phase === "program" ? phase.programMs : cursorMs)} / ${formatExecTime(
-                timeline?.programTotalMs ?? totalMs,
-              )}`}
-        </span>
+        <span>{formatExecTime(cursorMs)} / {formatExecTime(totalMs)}</span>
       </span>
       {PREVIEW_MULTIPLIERS.map((speed) => (
         <button

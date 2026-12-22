@@ -5,6 +5,7 @@ import { QuickGroupList } from "../../3d/overlays/QuickGroupMenu";
 import { SafetyGroupList } from "../../3d/overlays/SafetyGroupMenu";
 import { useSetupEditState } from "../../hooks/axis-motion";
 import { ExecArea } from "../exec-area/exec-area";
+import { TimecodeDisplay } from "../external-signals/timecode-display";
 import { ProgramPanel } from "../program-panel/program-panel";
 
 const GROUP_TABS = [
@@ -27,7 +28,7 @@ export const ControlWorkspace = () => {
 
         <div className="flex min-h-0 min-w-0 flex-col gap-1">
           <PanelMotionDisplay variant="workspace" />
-          <div className={`${placeholderClass} flex-[3]`}>timeCode</div>
+          <TimecodeDisplay variant="workspace" />
         </div>
 
         <section aria-label="分组" className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg bg-card">

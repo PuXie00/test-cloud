@@ -1,5 +1,6 @@
 import { toast } from "sonner";
 import { isCppAckFailed } from "@shared/csocket/ack";
+import { hasModelRunDirections, toModelJogDirection, type ModelRunDirections } from "@shared/panel/jog";
 import { setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import { DIMENSION_KEY_TO_VIRTUAL_AXIS } from "@/app/project/manual-jog";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
@@ -31,12 +32,6 @@ export const virtualAxisTypeFromDimKey = (dimKey: string): 0 | 1 | 2 | undefined
   return axis ? AXIS_TO_TYPE[axis] : undefined;
 };
 
-export const toModelJogDirection = (dir: 1 | -1 | 0): 0 | 1 | 2 => {
-  if (dir === 1) return 1;
-  if (dir === -1) return 2;
-  return 0;
-};
-
 export const jogMotionParams = (
   useDefault: boolean,
   velocity: number,
@@ -65,6 +60,7 @@ export const buildHomeMoveTargetItems = (deviceIds: readonly number[]): MoveTarg
 
 export const buildJogModelItems = (args: {
   deviceIds: readonly number[];
+  modelRunDirections?: ModelRunDirections;
   dimKey: string;
   dir: 1 | -1 | 0;
   useDefaultSpeed: boolean;
@@ -73,12 +69,13 @@ export const buildJogModelItems = (args: {
 }): JogModelItem[] => {
   const virtualAxisType = virtualAxisTypeFromDimKey(args.dimKey);
   if (virtualAxisType === undefined) return [];
-  const direction = toModelJogDirection(args.dir);
+  // 起动要有整组方向。停止只依赖按下时锁定的设备，不能被配置变更挡住。
+  if (virtualAxisType === 0 && args.dir !== 0 && !hasModelRunDirections(args.deviceIds, args.modelRunDirections)) return [];
   const motion = jogMotionParams(args.useDefaultSpeed, args.velocity, args.accelDecelTime);
   return args.deviceIds.map((deviceId) => ({
     deviceId,
     virtualAxisType,
-    direction,
+    direction: toModelJogDirection(args.dir, virtualAxisType, args.modelRunDirections?.[deviceId]),
     ...motion,
   }));
 };

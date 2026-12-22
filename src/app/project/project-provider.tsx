@@ -108,6 +108,9 @@ type ProjectContextValue = {
   error: string | null;
   refreshProjects: () => Promise<void>;
   openProject: (idOrFolderName: string) => Promise<CppAckResult | undefined>;
+  /** 每次 C++ 重新读取工程都有独立的应答，同一工程重开也不能复用上一次。 */
+  controllerOpen: Promise<CppAckResult> | null;
+  openOnController: (projectPath: string) => Promise<CppAckResult>;
   closeProject: () => Promise<void>;
   createProject: (name: string) => Promise<string | null>;
   saveCurrentProject: (opts?: {
@@ -247,6 +250,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
   authorNameRef.current = authorName;
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [currentProject, setCurrentProject] = useState<ProjectRecord | null>(null);
+  const [controllerOpen, setControllerOpen] = useState<Promise<CppAckResult> | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isRestoringVersion, setIsRestoringVersion] = useState(false);
@@ -476,6 +480,15 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     setError(null);
   }, []);
 
+  const openOnController = useCallback(async (projectPath: string) => {
+    const epoch = sessionLoadEpochRef.current;
+    const opening = window.csocketApi.openProject([{ projectPath }]);
+    setControllerOpen(opening);
+    const ack = await opening;
+    if (epoch === sessionLoadEpochRef.current && currentProjectRef.current) setLastOpenProjectAck(ack);
+    return ack;
+  }, []);
+
   const openProjectDocument = useCallback(
     async (idOrFolderName: string, recovered?: RecoveryState) => {
       const api = getProjectAPI();
@@ -539,11 +552,9 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       setDocumentRevision(revisionRef.current);
       setStoredCurrentFolderName(folderName);
       setError(null);
-      const csocketResult = await window.csocketApi.openProject([{ projectPath: summary.projectPath }]);
-      setLastOpenProjectAck(csocketResult);
-      return csocketResult;
+      return openOnController(summary.projectPath);
     },
-    [discardAutosave, resetAutosave, resetSessionHistory],
+    [discardAutosave, resetAutosave, resetSessionHistory, openOnController],
   );
 
   const resolveProjectRecovery = useCallback(async (action: RecoveryAction) => {
@@ -603,6 +614,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     }
     clearStoredCurrentFolderName();
     setLastOpenProjectAck(null);
+    setControllerOpen(null);
     resetAutosave();
     diskRevisionRef.current = null;
     restoredDraftsRef.current = null;
@@ -1528,6 +1540,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       error,
       refreshProjects,
       openProject,
+      controllerOpen,
+      openOnController,
       closeProject,
       createProject,
       saveCurrentProject,
@@ -1583,6 +1597,8 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       error,
       refreshProjects,
       openProject,
+      controllerOpen,
+      openOnController,
       closeProject,
       createProject,
       saveCurrentProject,

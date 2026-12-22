@@ -1,7 +1,7 @@
 import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mapping'
 import { PanelMotionSampler } from '../../shared/panel/motion'
 import type { PanelSensitivity } from '../../shared/panel/sensitivity'
-import { motionRatio } from '../../shared/panel/jog'
+import { frameMotionRatio } from '../../shared/panel/jog'
 import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
@@ -33,6 +33,7 @@ export class PanelSession {
   private snapshots = new KeySnapshots()
   private readonly motion: PanelMotionSampler
   private motionActive = false
+  private dmxSeq = 0
   private lastKeys = 0
   private lastHeartbeat = -Infinity
   private lastPoll = 0
@@ -104,6 +105,14 @@ export class PanelSession {
       return true
     }
     if (!this.fresh(now)) return false
+    // DMX 不参与按键续期，未完成授权和首次按键同步前不进入业务通道。
+    if (packet.length === 513) {
+      if (this.state === 'online') {
+        this.io.publish({ type: 'dmx', consoleId: this.consoleId, session: this.session,
+          seq: ++this.dmxSeq, packet: Uint8Array.from(packet) })
+      }
+      return false
+    }
     // 中间层在首次 MCU INPUT_REPORT 之前可以用仅含 0x02 的空缓存响应 key+request。
     if (packet.length === 256 && packet[0] === 0x02 && !packet.subarray(1).some(Boolean)) {
       if (this.state === 'online') this.offline('中间层正在等待 MCU 首次按键上报')
@@ -128,8 +137,8 @@ export class PanelSession {
     if (this.verified) {
       // 先分派锁定、停止等键边沿，再通知同帧的运动量。定时器只请求快照，不合成输入。
       const frame = this.motion.read(packet, now)
-      const [p, r, y] = frame.values
-      this.motionActive = frame.enabled.some(Boolean) || motionRatio(0, p) !== 0 || r !== 0 || y !== 0
+      this.motionActive = frame.enabled.some(Boolean) || frameMotionRatio(frame, 0) !== 0 ||
+        frame.values[1] !== 0 || frame.values[2] !== 0
       this.io.publish({ type: 'motion', frame })
     }
     return false

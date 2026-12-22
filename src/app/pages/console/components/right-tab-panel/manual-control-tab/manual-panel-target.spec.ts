@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MotionAxisParams } from "@/app/project/configuration-types";
+import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
 import type { ControlledObjectSnapshot, DimensionDescriptor } from "../../monitor-grid/monitor-data";
 import { manualPanelTarget } from "./manual-panel-target";
 import { unionDimensions } from "./shared-dimensions";
@@ -19,30 +19,106 @@ function page(): Parameters<typeof manualPanelTarget>[0] {
     projectId: "show", selectedIds: [1, 2], snapshots,
     dimensions: unionDimensions(snapshots.map(s => s.descriptor.dimensions)),
     objects: [
-      { id: 1, controlType: "singlePointMove" },
-      { id: 2, controlType: "dualTiltFourPointSwing", motionParams: {
-        p: { defaultMaxVelocity: 4, minAngle: -10, maxAngle: 10 } as MotionAxisParams,
+      { id: 1, controlType: "singlePointMove", modelRunDirection: 1, motionParams: {
+        h: { ...MOTION_DEFAULTS.move, speed: 9, accelTime: 1.5 },
+      } },
+      { id: 2, controlType: "dualTiltFourPointSwing", modelRunDirection: 2, motionParams: {
+        h: { ...MOTION_DEFAULTS.move, speed: 16, accelTime: 4 },
+        p: { ...MOTION_DEFAULTS.swingX, speed: 1.5, accelTime: 3, defaultMaxVelocity: 4, minAngle: -10, maxAngle: 10 },
+        y: { ...MOTION_DEFAULTS.swingY, speed: 0.1, accelTime: 2, defaultMaxVelocity: 3 },
       } },
     ],
     motors: [
       { controlledObjectId: 1, params: { maxAxisVelocity: 12 } },
       { controlledObjectId: 2, params: { maxAxisVelocity: 18 } },
     ],
-    params: () => ({ velocity: 20, accelDecelTime: 2.5 }),
+    customParams: () => ({ velocity: 20, accelDecelTime: 2.5 }),
     editingPose: false, entries: [], arm: vi.fn(), cancel: vi.fn(),
   };
 }
 
 describe("手动控制 P/R/Y 目标", () => {
-  it("按虚轴取支持的设备、最小速度上限和明确的点动参数", () => {
+  it("默认档保留每个参与模型的速度和时间，单个模型限速不影响同组其他模型", () => {
+    const p = page();
+    p.customParams = null;
+    const { axes } = manualPanelTarget(p)!;
+    expect(axes[0]?.deviceParams).toEqual({
+      1: { maxSpeed: 9, accelSeconds: 1.5 },
+      2: { maxSpeed: 16, accelSeconds: 4 },
+    });
+    expect(axes[1]?.deviceParams).toEqual({ 2: { maxSpeed: 1.5, accelSeconds: 3 } });
+    expect(axes[2]?.deviceParams).toEqual({ 2: { maxSpeed: 0.1, accelSeconds: 2 } });
+    p.motors[0].params.maxAxisVelocity = 8.99;
+    p.objects[1].motionParams!.p!.defaultMaxVelocity = 1.27;
+    const limited = manualPanelTarget(p)!.axes;
+    expect(limited[0]?.deviceParams).toEqual({
+      1: { maxSpeed: 8.9, accelSeconds: 1.5 },
+      2: { maxSpeed: 16, accelSeconds: 4 },
+    });
+    expect(limited[1]?.deviceParams?.[2].maxSpeed).toBe(1.2);
+    p.motors[0].params.maxAxisVelocity = 0.09;
+    expect(manualPanelTarget(p)?.axes[0]?.maxSpeed).toBe(0);
+  });
+
+  it("默认档 P 影子按各自速度和方向积分，R/Y 保持同一角度增量", () => {
+    const p = page();
+    p.customParams = null;
+    p.snapshots[0].descriptor.dimensions = [height, pitch, yaw];
+    p.snapshots[0].positions = { h: 100, p: 0, y: 0 };
+    p.objects[0].controlType = "dualTiltFourPointSwing";
+    p.objects[0].motionParams!.p = { ...MOTION_DEFAULTS.swingX, speed: 3, accelTime: 2, defaultMaxVelocity: 2 };
+    p.objects[0].motionParams!.y = { ...MOTION_DEFAULTS.swingY, speed: 1, accelTime: 1, defaultMaxVelocity: 2 };
+    const { axes } = manualPanelTarget(p)!;
+    expect(axes[1]?.deviceParams).toEqual({
+      1: { maxSpeed: 2, accelSeconds: 2 },
+      2: { maxSpeed: 1.5, accelSeconds: 3 },
+    });
+    expect(axes[2]?.deviceParams).toEqual({
+      1: { maxSpeed: 1, accelSeconds: 1 },
+      2: { maxSpeed: 0.1, accelSeconds: 2 },
+    });
+    axes[0]?.preview?.(0.1);
+    expect(p.arm).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "1", target: { v1: 99.1, v2: 0, v3: 0 } }),
+      expect.objectContaining({ objectId: "2", target: { v1: 101.6, v2: 2, v3: 3 } }),
+    ], "rel");
+    axes[1]?.preview?.(0.5);
+    expect(p.arm).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "1", target: { v2: 0.5 } }),
+      expect.objectContaining({ objectId: "2", target: { v2: 2.5 } }),
+    ], "rel");
+    axes[2]?.preview?.(-0.5);
+    expect(p.arm).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "1", target: { v3: -0.5 } }),
+      expect.objectContaining({ objectId: "2", target: { v3: 2.5 } }),
+    ], "rel");
+  });
+
+  it("默认档有参与模型缺少参数或参数无效时整轴禁用，其他轴仍可点动", () => {
+    const p = page();
+    p.customParams = null;
+    const motion = p.objects[0].motionParams!;
+    for (const invalid of [{ speed: 0 }, { speed: Infinity }, { accelTime: 0 }, { accelTime: NaN }]) {
+      motion.h = { ...MOTION_DEFAULTS.move, ...invalid };
+      expect(manualPanelTarget(p)?.axes[0]?.maxSpeed).toBe(0);
+    }
+    delete motion.h;
+    const axes = manualPanelTarget(p)!.axes;
+    expect(axes.map(axis => axis?.maxSpeed)).toEqual([0, 1.5, 0.1]);
+    expect(axes[0]?.deviceParams).toBeUndefined();
+    expect(axes[0]?.preview).toBeUndefined();
+  });
+
+  it("自定义档按虚轴取支持的设备，共用最小速度上限和明确的点动参数", () => {
     const p = page();
     const { axes } = manualPanelTarget(p)!;
+    expect(axes.every(axis => !axis?.deviceParams)).toBe(true);
     expect(axes[0]).toMatchObject({ label: "升降", ids: [1, 2], maxSpeed: 12, accelSeconds: 2.5, running: false });
     expect(axes[1]).toMatchObject({ label: "摆动 X", ids: [2], maxSpeed: 4 });
     expect(axes[2]).toMatchObject({ label: "摆动 Y", ids: [2], maxSpeed: 3 });
-    p.params = () => ({ velocity: 1, accelDecelTime: 1.5 });
+    p.customParams = () => ({ velocity: 1, accelDecelTime: 1.5 });
     expect(manualPanelTarget(p)?.axes[1]).toMatchObject({ maxSpeed: 1, accelSeconds: 1.5 });
-    p.params = () => ({ velocity: 0, accelDecelTime: 1.5 });
+    p.customParams = () => ({ velocity: 0, accelDecelTime: 1.5 });
     expect(manualPanelTarget(p)?.axes[1]?.maxSpeed).toBe(0);
   });
 
@@ -60,14 +136,18 @@ describe("手动控制 P/R/Y 目标", () => {
       objects: p.objects.slice(1) })?.key).not.toBe(initial.key);
   });
 
-  it("影子从已有目标或实位累加，同一批增量不丢失，按每个对象行程限幅", () => {
+  it("P 影子随各模型的运行方向从已有目标或实位累加，逐个限幅", () => {
     const p = page();
+    p.customParams = () => ({ velocity: 10, accelDecelTime: 2.5 });
     p.entries = [{ objectId: "1", current: {}, target: { v1: 40 } }];
     const { axes } = manualPanelTarget(p)!;
-    axes[0]?.preview?.(2);
+    expect(axes[0]?.modelRunDirections).toEqual({ 1: 1, 2: 2 });
+    expect(axes[1]?.modelRunDirections).toBeUndefined();
+    expect(axes[2]?.modelRunDirections).toBeUndefined();
+    axes[0]?.preview?.(0.1);
     expect(p.arm).toHaveBeenCalledWith([
-      expect.objectContaining({ objectId: "1", target: { v1: 42 } }),
-      expect.objectContaining({ objectId: "2", target: { v1: 102, v2: 2, v3: 3 } }),
+      expect.objectContaining({ objectId: "1", target: { v1: 39 } }),
+      expect.objectContaining({ objectId: "2", target: { v1: 101, v2: 2, v3: 3 } }),
     ], "rel");
     axes[1]?.preview?.(3);
     axes[1]?.preview?.(3);
@@ -76,10 +156,10 @@ describe("手动控制 P/R/Y 目标", () => {
     expect(p.arm).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "2", target: { v2: 10 } })], "rel");
     axes[1]?.preview?.(-40);
     expect(p.arm).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "2", target: { v2: -10 } })], "rel");
-    axes[0]?.preview?.(1);
+    axes[0]?.preview?.(0.1);
     expect(p.arm).toHaveBeenLastCalledWith([
-      expect.objectContaining({ objectId: "1", target: { v1: 43 } }),
-      expect.objectContaining({ objectId: "2", target: { v1: 103 } }),
+      expect.objectContaining({ objectId: "1", target: { v1: 38 } }),
+      expect.objectContaining({ objectId: "2", target: { v1: 102 } }),
     ], "rel");
     expect(p.cancel).not.toHaveBeenCalled();
   });

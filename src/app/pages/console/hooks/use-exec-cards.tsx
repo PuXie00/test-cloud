@@ -20,7 +20,6 @@ import {
   execCardActionId,
   fallbackActionCardSeed,
   hasFreshMotionReport,
-  isExecCardAtRest,
   isExecCardInTransition,
   parseActionRunReports,
   settleSilentCards,
@@ -44,7 +43,7 @@ export type ExecCardSource =
 export type ExecCardKind = "sequence";
 /**
  * stopping：已下发停止，PLC 还在上报（减速中）；stopped：PLC 不再上报，停在半路；
- * completed：运行中 PLC 不再上报，按正常结束算（见 settleSilentCards）。停下和结束都留给用户关闭。
+ * completed：正常结束。推子槽完成后只保留供 C 键使用的记录。
  */
 export type ExecCardStatus = "running" | "paused" | "stopping" | "stopped" | "completed" | "error";
 
@@ -58,6 +57,8 @@ export type ExecCardRun = {
   loopCountSet: number;
   /** 轨迹运行到的位置（ms） */
   runTimeMs: number;
+  /** 上报缺失帧位置时，不能把显示用的 0 当成反向终点。 */
+  missingFrame?: true;
   reportedAt: number;
 };
 
@@ -90,8 +91,19 @@ export type ExecCard = {
   dismissWhenSettled?: boolean;
 };
 
-type ExecCardsContextValue = {
+export type FaderCompletion = {
+  sequenceId: number;
+  reverse?: boolean;
+  deviceIds: readonly number[];
+};
+
+type TaskState = {
   cards: ExecCard[];
+  completedByItem: ReadonlyMap<string, FaderCompletion>;
+};
+
+type ExecCardsContextValue = TaskState & {
+  forgetCompletion: (itemKey: string) => void;
   launch: (input: {
     kind: ExecCardKind;
     name: string;
@@ -112,11 +124,11 @@ type ExecCardsContextValue = {
   emergencyStopAll: () => void;
   /** 总停止成功后清掉全部任务卡；PLC 还在上报的停稳后再移除 */
   clearAll: () => void;
-  /** release=false：动作已经在别处释放过，只移除任务卡，不再下发停止 */
+  /** 只结束本地任务，不重复下发停止。 */
   close: (id: string, options?: { release?: boolean }) => void;
 };
 
-type ExecCardActions = Omit<ExecCardsContextValue, "cards">;
+type ExecCardActions = Omit<ExecCardsContextValue, keyof TaskState>;
 
 const ExecCardsContext = createContext<ExecCardsContextValue | null>(null);
 const ExecCardActionsContext = createContext<ExecCardActions | null>(null);
@@ -127,6 +139,7 @@ type ExecCardsProviderProps = {
   resolveActionSeed?: (actionId: number) => ActionCardSeed;
   /** false 时不处理 Info|act（聚合状态不正常） */
   listenActionReports?: boolean;
+  idleObjectIds?: ReadonlySet<number>;
 };
 
 const RUN_SETTLE_CHECK_MS = 100;
@@ -142,8 +155,34 @@ export const ExecCardsProvider = ({
   children,
   resolveActionSeed = fallbackActionCardSeed,
   listenActionReports = true,
+  idleObjectIds,
 }: ExecCardsProviderProps) => {
-  const [cards, setCards] = useState<ExecCard[]>([]);
+  const [state, setState] = useState<TaskState>(() => ({ cards: [], completedByItem: new Map() }));
+  const { cards } = state;
+  const setCards = useCallback((update: (cards: ExecCard[]) => ExecCard[]) => {
+    setState(current => {
+      const next = update(current.cards);
+      if (next === current.cards) return current;
+      if (!current.completedByItem.size) return { ...current, cards: next };
+      let completed: Map<string, FaderCompletion> | undefined;
+      for (const card of next) {
+        if (card.source.kind === "fader" && current.completedByItem.has(card.source.itemKey)) {
+          (completed ??= new Map(current.completedByItem)).delete(card.source.itemKey);
+        }
+      }
+      return { cards: next, completedByItem: completed ?? current.completedByItem };
+    });
+  }, []);
+  const forgetCompletion = useCallback((itemKey: string) => {
+    setState(current => {
+      if (!current.completedByItem.has(itemKey)) return current;
+      const completedByItem = new Map(current.completedByItem);
+      completedByItem.delete(itemKey);
+      return { ...current, completedByItem };
+    });
+  }, []);
+  const idleRef = useRef(idleObjectIds);
+  idleRef.current = idleObjectIds;
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
   const resolveActionSeedRef = useRef(resolveActionSeed);
@@ -165,22 +204,40 @@ export const ExecCardsProvider = ({
           ) ?? current,
       );
     });
-  }, [listenActionReports]);
+  }, [listenActionReports, setCards]);
 
   const hasUnsettledCard = cards.some((card) => card.plcActive || card.status === "stopping");
   const missedReports = useRef(false);
   useEffect(() => {
-    if (panel.isHardwareEnabled() && !listenActionReports) {
-      missedReports.current = true;
+    if (!listenActionReports) {
+      missedReports.current = hasUnsettledCard;
       return;
     }
     if (!hasUnsettledCard) return;
     // 全场异常时订阅会暂停，不能用没有监听到的时间判定一条任务已停。恢复后先等一轮真实遥测。
-    const settleAfter = missedReports.current ? Date.now() + ACTION_RUN_STALE_MS : 0;
+    const listeningSince = missedReports.current ? Date.now() : 0;
+    const settleAfter = missedReports.current ? listeningSince + ACTION_RUN_STALE_MS : 0;
     missedReports.current = false;
     const timer = setInterval(() => {
-      if (Date.now() < settleAfter) return;
-      setCards((current) => settleSilentCards(current, Date.now()) ?? current);
+      const now = Date.now();
+      if (now < settleAfter) return;
+      const idle = idleRef.current;
+      setState(current => {
+        const settled = settleSilentCards(current.cards, now, listeningSince, idle);
+        if (!settled) return current;
+        // 同一次提交释放任务占用并留下过渡来源，避免 C 短暂变成普通切条。
+        const completedByItem = new Map(current.completedByItem);
+        const cards = settled.filter(card => {
+          if (card.source.kind !== "fader" || card.status !== "completed" || card.plcActive) return true;
+          if (card.sequenceId !== undefined && card.sequenceHandle?.actionId === card.sequenceId) {
+            completedByItem.set(card.source.itemKey, {
+              sequenceId: card.sequenceId, reverse: card.reverse, deviceIds: card.sequenceHandle.deviceId ?? [],
+            });
+          }
+          return false;
+        });
+        return { cards, completedByItem };
+      });
     }, RUN_SETTLE_CHECK_MS);
     return () => clearInterval(timer);
   }, [hasUnsettledCard, listenActionReports]);
@@ -215,7 +272,7 @@ export const ExecCardsProvider = ({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [stopLoop]);
+  }, [stopLoop, setCards]);
 
   useEffect(() => {
     if (hasActiveRunningCard(cards)) {
@@ -267,14 +324,14 @@ export const ExecCardsProvider = ({
       setCards((current) => addLaunchedCard(current, launched));
       return existing?.id ?? launched.id;
     },
-    [],
+    [setCards],
   );
 
   const pause = useCallback((id: string) => {
     setCards((current) =>
       current.map((card) => (card.id === id && card.status === "running" ? { ...card, status: "paused" } : card)),
     );
-  }, []);
+  }, [setCards]);
 
   /** 下发停止后进入停止中；PLC 不再上报才算真正停下来（见 settleSilentCards） */
   const stop = useCallback((id: string) => {
@@ -307,7 +364,7 @@ export const ExecCardsProvider = ({
           : entry,
       ),
     );
-  }, []);
+  }, [setCards]);
 
   const skipNext = useCallback(() => {}, []);
 
@@ -324,48 +381,33 @@ export const ExecCardsProvider = ({
     setCards((current) =>
       current.map((entry) => (entry.id === id ? { ...entry, speedPercent } : entry)),
     );
-  }, []);
+  }, [setCards]);
 
   // PLC 收到总停后统一清理动作，任务卡只更新本地状态。
   const emergencyStopAll = useCallback(() => {
-    setCards((current) =>
-      current.map((card) => ({ ...card, emergencyStopped: true, status: "error" })),
-    );
+    setState(current => ({
+      cards: current.cards.map(card => ({ ...card, emergencyStopped: true, status: "error" })),
+      completedByItem: new Map(),
+    }));
   }, []);
 
   const clearAll = useCallback(() => {
-    setCards((current) =>
-      current.flatMap((card) => (card.plcActive ? [{ ...card, dismissWhenSettled: true }] : [])),
-    );
+    setState(current => ({
+      cards: current.cards.flatMap(card => card.plcActive ? [{ ...card, dismissWhenSettled: true }] : []),
+      completedByItem: new Map(),
+    }));
   }, []);
 
-  /** 动作真正停下来之后才能关闭任务卡 */
-  const close = useCallback((id: string, options?: { release?: boolean }) => {
-    const card = cardsRef.current.find((entry) => entry.id === id);
-    if (!card || !canCloseExecCard(card)) return;
-    if (
-      options?.release !== false &&
-      card.sequenceHandle &&
-      !card.emergencyStopped &&
-      (card.status === "paused" || isExecCardAtRest(card))
-    ) {
-      // void stopSequence(
-      //   {
-      //     actionId: card.sequenceHandle.actionId,
-      //     trajectoryMode: card.trajectoryMode === true,
-      //     deviceId: card.sequenceHandle.deviceId ?? [],
-      //   },
-      //   getSequenceTransport(),
-      // ).catch(() => undefined);
-    }
-    setCards((current) => current.filter((entry) => entry.id !== id));
-  }, []);
+  /** 停稳后结束只移除本地任务。按提交时的最新状态复核，避免误删刚恢复运行的任务。 */
+  const close = useCallback((id: string) => {
+    setCards(current => current.filter(card => card.id !== id || !canCloseExecCard(card)));
+  }, [setCards]);
 
   const actions = useMemo<ExecCardActions>(
-    () => ({ launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close }),
-    [launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close],
+    () => ({ launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion }),
+    [launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion],
   );
-  const value = useMemo(() => ({ cards, ...actions }), [cards, actions]);
+  const value = useMemo(() => ({ ...state, ...actions }), [state, actions]);
 
   return (
     <ExecCardActionsContext.Provider value={actions}>

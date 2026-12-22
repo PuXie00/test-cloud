@@ -14,6 +14,7 @@ export const ACTION_RUN_TIME_UNIT_MS = 1;
  * 一个动作超过这么久没再上报，才视为真正停下来了。
  */
 export const ACTION_RUN_STALE_MS = 1000;
+const ACTION_RUN_SAMPLE_MS = 50;
 
 export type ActionRunReport = {
   actionId: number;
@@ -21,6 +22,7 @@ export type ActionRunReport = {
   loopCount: number;
   loopCountSet: number;
   runTimeMs: number;
+  missingFrame?: true;
 };
 
 /** PLC 上报了没有任务卡的动作时，用来补建任务卡的信息（来自序列和执行槽） */
@@ -56,6 +58,7 @@ const parseReport = (raw: unknown): ActionRunReport | null => {
     loopCount: isFiniteNumber(item.loopCount) ? item.loopCount : 0,
     loopCountSet: isFiniteNumber(item.loopCountSet) ? item.loopCountSet : 0,
     runTimeMs: isFiniteNumber(item.runTime) ? item.runTime * ACTION_RUN_TIME_UNIT_MS : 0,
+    ...(!isFiniteNumber(item.runTime) ? { missingFrame: true as const } : {}),
   };
 };
 
@@ -78,7 +81,7 @@ export const isExecCardInTransition = (card: ExecCard): boolean =>
 export const canCloseExecCard = (card: ExecCard): boolean =>
   !card.plcActive && card.status !== "running" && card.status !== "stopping";
 
-/** 停在半路（stopped）或正常结束（completed）：动作还占着，可以继续、反向回、下一条或关闭 */
+/** 停在半路或正常结束。推子槽的正常结束在结算时直接移出任务列表。 */
 export const isExecCardAtRest = (card: ExecCard): boolean =>
   card.status === "stopped" || card.status === "completed";
 
@@ -129,6 +132,7 @@ export const applyActionRunReports = (
       loopCount: report.loopCount,
       loopCountSet: report.loopCountSet,
       runTimeMs: report.runTimeMs,
+      ...(report.missingFrame ? { missingFrame: true } : {}),
       reportedAt: now,
     };
     const index = next.findIndex((card) => execCardActionId(card) === report.actionId);
@@ -194,20 +198,31 @@ export const hasFreshMotionReport = (card: ExecCard, now: number): boolean =>
   card.plcActive === true && isReported(card, now) &&
   (card.run?.state === ACTION_RUN_STATE.transition || card.run?.state === ACTION_RUN_STATE.running);
 
-/**
- * 运行中的动作不再上报：最后一次上报已在轨迹上、且不是无限循环，视为正常结束；
- * 回迹中、无限循环不会自己结束，是在别处被停下的。
- */
-const silentRunStatus = (card: ExecCard): "completed" | "stopped" =>
-  card.stopRequestedAt === undefined && card.run?.state === ACTION_RUN_STATE.running && card.run.loopCountSet !== 0
-    ? "completed" : "stopped";
+/** PLC 约每 50ms 上报，末帧可能缺失。按当前倍率给终点留两个采样周期的余量。 */
+const reachedEnd = (card: ExecCard, run: ExecCardRun) => {
+  if (card.totalMs === undefined || run.missingFrame || run.runTimeMs < 0) return false;
+  const end = card.reverse ? 0 : card.totalMs;
+  const tolerance = 2 * ACTION_RUN_SAMPLE_MS * (card.speedPercent / 100);
+  return Math.abs(end - run.runTimeMs) <= tolerance;
+};
+
+const silentRunStatus = (card: ExecCard, listeningSince: number): "completed" | "stopped" => {
+  const { run } = card;
+  if (card.stopRequestedAt !== undefined || card.emergencyStopped ||
+      run?.state !== ACTION_RUN_STATE.running || run.loopCountSet <= 0) return "stopped";
+  if (card.source.kind === "fader" &&
+      (run.loopCount !== run.loopCountSet || run.reportedAt < listeningSince || !reachedEnd(card, run))) return "stopped";
+  return "completed";
+};
 
 /**
- * PLC 不再上报的任务卡停下来，留给用户自己关闭：
+ * PLC 不再上报的任务卡停下来：
  * 运行中的按 silentRunStatus 分正常结束 / 已停止；停止中的视为已真正停下（从未上报过的，按停止请求后的静默时间算）。
  * 总停止后待清掉的（dismissWhenSettled）停下来就直接移除。
  */
-export const settleSilentCards = (cards: ExecCard[], now: number): ExecCard[] | null => {
+export const settleSilentCards = (
+  cards: ExecCard[], now: number, listeningSince = 0, idleObjectIds?: ReadonlySet<number>,
+): ExecCard[] | null => {
   let changed = false;
   const next = cards.flatMap((card): ExecCard[] => {
     if (isReported(card, now)) return [card];
@@ -216,6 +231,10 @@ export const settleSilentCards = (cards: ExecCard[], now: number): ExecCard[] | 
       card.status === "stopping" && now - (card.stopRequestedAt ?? 0) > ACTION_RUN_STALE_MS;
     const runSettled = wasActive && card.status === "running";
     if (!wasActive && !stopSettled) return [card];
+    // 动作上报先消失时，等相关模型也确认静止。总停仍由自己的清理流程处理。
+    if ((stopSettled || runSettled) && !card.dismissWhenSettled && !card.emergencyStopped &&
+        card.source.kind === "fader" && idleObjectIds &&
+        card.sequenceHandle?.deviceId?.some(id => !idleObjectIds.has(id))) return [card];
     changed = true;
     if (card.dismissWhenSettled) return [];
     return [
@@ -223,7 +242,7 @@ export const settleSilentCards = (cards: ExecCard[], now: number): ExecCard[] | 
         ...card,
         plcActive: false,
         ...(stopSettled ? { status: "stopped" as const } : {}),
-        ...(runSettled ? { status: silentRunStatus(card) } : {}),
+        ...(runSettled ? { status: silentRunStatus(card, listeningSince) } : {}),
       },
     ];
   });

@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { filterNewMasters } from "./plc-online";
-import { usePlcRuntime } from "./plc-runtime-provider";
+import { reportMasterScanFailure, usePlcRuntime } from "./plc-runtime-provider";
 import { useProjectStore } from "./use-project-store";
 
 type UseMasterScanOptions = {
@@ -25,7 +25,7 @@ export const useMasterScan = ({ canAdd = true }: UseMasterScanOptions = {}) => {
         }
         toast.success(masters.length === 0 ? "未发现主控" : "未发现新主控");
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : "扫描失败");
+        reportMasterScanFailure(err);
       }
     })();
   }, [canAdd, plcs, scanAll]);

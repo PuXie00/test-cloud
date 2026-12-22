@@ -1,4 +1,7 @@
-import { Keyboard } from "lucide-react";
+import { Keyboard, Radio } from "lucide-react";
+import { useConsoleDisplays } from "@/app/display/console-displays";
+import { sameSignalTarget, useExternalSignals } from "../../hooks/external-signals";
+import { TimecodeDisplay } from "../external-signals/timecode-display";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { statusText } from "@/app/panel/panel-diagnostics";
 import { panel } from "@/app/panel/panel-events";
@@ -49,6 +52,11 @@ const LatestLog = () => {
 
 export const ConsoleFooter = () => {
   const [clock, setClock] = useState(tickClock);
+  const { isTriple } = useConsoleDisplays();
+  const { rules, targets, status, setOpen } = useExternalSignals();
+  const active = rules.filter(rule => rule.enabled && targets.some(option =>
+    option.state !== "待修复" && sameSignalTarget(option.target, rule.target))).length;
+  const summary = { idle: "待确认", syncing: "同步中", synced: `${active} 已生效`, offline: "离线", error: "同步失败" };
 
   useEffect(() => {
     const id = setInterval(() => setClock(tickClock()), 1000);
@@ -59,7 +67,17 @@ export const ConsoleFooter = () => {
     <footer className="flex h-6 shrink-0 select-none items-center justify-between gap-4 bg-background px-3">
       <div className="flex shrink-0 items-center gap-2">
         <PanelStatusIcon />
-        <span className="font-mono text-mono-sm text-warning">规则引擎: 3 激活</span>
+        <button type="button" title="外部信号配置" onClick={() => setOpen(true)}
+          className="inline-flex h-6 items-center gap-1.5 rounded-sm px-1 text-body-sm text-foreground hover:bg-accent focus-visible:outline-1 focus-visible:outline-ring">
+          <Radio className="size-3.5" aria-hidden />
+          外部信号 {rules.length} 条
+          {(rules.length > 0 || status !== "idle" && status !== "synced") && (
+            <span className={status !== "synced" ? "text-warning" : active ? "text-show" : "text-muted-foreground"}>
+              · {summary[status]}
+            </span>
+          )}
+        </button>
+        {!isTriple && <TimecodeDisplay variant="compact" />}
       </div>
       <div className="flex min-w-0 items-center gap-4">
         {/* <span className="font-mono text-mono-sm text-muted-foreground">CPU: 12%</span> */}

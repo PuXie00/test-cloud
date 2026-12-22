@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import type { SignalExecutionResult, SignalTrigger } from "@shared/external-signals";
 import { usePermissions } from "@/app/auth/permissions";
 import { cn } from "@/app/components/ui/utils";
 import { buildBusyEntries } from "@/app/hot-standby/ha-busy";
 import { useHaProjectSync } from "@/app/hot-standby/ha-project-sync-provider";
-import { hasOtherManualHold, setManualHold } from "@/app/hot-standby/manual-hold-registry";
+import { getManualHoldIds, hasOtherManualHold, setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import {
   capturePreparedPoses,
   evaluateStartGate,
@@ -21,11 +22,13 @@ import { resolveMotionLaunchBlock } from "@/app/project/project-motion-readiness
 import { useProject } from "@/app/project/use-project";
 import { sequenceTotalMs } from "../../hooks/action-card-seed";
 import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
+import { useSignalExecutor } from "../../hooks/external-signals";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
 import { useChannelTransition } from "../../hooks/use-channel-transition";
+import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
-import { useExecCards, type ExecCard } from "../../hooks/use-exec-cards";
+import { useExecCards, type ExecCard, type FaderCompletion } from "../../hooks/use-exec-cards";
 import { useProgram } from "../../hooks/use-program";
 import {
   cancelPreparedSequence,
@@ -37,8 +40,9 @@ import {
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed-cap";
 import { useBuildDebug } from "../build-debug/build-debug-context";
+import { isIdleModelStatus } from "../monitor-grid/monitor-status";
 import { Executors } from "./executors/executors";
-import { canTransitionToNext, type ChannelDestination } from "./executors/channel-controls";
+import { transitionSource, type ChannelDestination } from "./executors/channel-controls";
 import { useChannelReplanDialog } from "./channel-replan-dialog";
 import { PreparedPoseDialog } from "./prepared-pose-dialog";
 import { panel } from "@/app/panel/panel-events";
@@ -114,8 +118,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const { faderSlots, adjacentFaderSlot, preparedSlotForChannel, invalidateSlotReady, slotForProgramItem, occupiedSlotForSequence, setSlotBusy, setSlotRunning, syncRunningSlots, markSlotReady, clearSlotReady, clearStalePhysicalPreparations } =
     useExecutorSlots();
   const canRun = usePermissions().can("control.run");
-  const { cards, launch, close } = useExecCards();
-  const { selectChannelEntry } = useProgram();
+  const { isLocked } = useConsoleMode();
+  const { cards, launch, close, completedByItem, forgetCompletion } = useExecCards();
+  const { program, currentChapterId, selectChannelEntry } = useProgram();
   const { currentProject } = useProject();
   const { coupledObjectIds } = useBuildDebug();
   const { snapshots } = useControlledObjects();
@@ -142,9 +147,19 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     !!physicalSession && physicalRef.current === physicalSession && !panel.getStatus().stopBlocked;
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
+  const { telemetryByObjectId, idleObjectIds } = useMemo(() => {
+    const poses = new Map<number, HpyPose>();
+    const idle = new Set<number>();
+    for (const snapshot of snapshots) {
+      const id = snapshot.descriptor.id;
+      if (snapshot.live && isIdleModelStatus(snapshot.modelStatus)) idle.add(id);
+      if (snapshot.positions) poses.set(id, hpyFromPositions(snapshot.positions));
+    }
+    return { telemetryByObjectId: poses, idleObjectIds: idle };
+  }, [snapshots]);
   const controls = {
-    projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards,
-    coupledObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
+    projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards, completedByItem,
+    coupledObjectIds, idleObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
   };
   const liveControl = useRef(controls);
   liveControl.current = controls;
@@ -155,6 +170,15 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const poseConfirmLockRef = useRef(false);
   const releasedForPreparation = useRef(new Set<string>());
   const pendingKeys = useRef(new Set<string>());
+  // 不同条目也可能共用模型。GO 下发前同步占用，保持到回执后的任务卡提交，避免同一批信号穿透。
+  const pendingStarts = useRef(new Map<string, { members: Set<number>; external: boolean }>());
+  useLayoutEffect(() => {
+    for (const key of pendingStarts.current.keys()) {
+      if (!pendingKeys.current.has(key)) pendingStarts.current.delete(key);
+    }
+  });
+  // GO 回执到 React 提交“运行中”之间，按准备记录同步挡住同一条的第二次 GO。
+  const consumed = useRef(new WeakSet<NonNullable<FaderSlotState["readyConfirmation"]>>());
   const acquireSlots = (...keys: string[]): boolean => {
     if (keys.some((key) => pendingKeys.current.has(key))) return false;
     keys.forEach((key) => {
@@ -176,14 +200,25 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
   }, [cards]);
 
-  const telemetryByObjectId = useMemo(() => {
-    const map = new Map<number, HpyPose>();
-    for (const snapshot of snapshots) {
-      if (!snapshot.positions) continue;
-      map.set(snapshot.descriptor.id, hpyFromPositions(snapshot.positions));
+  // 屏幕和 B 键共用。确认弹窗、释放旧任务和等待回执期间都可能收到新状态。
+  const preparationIssue = (members: Iterable<number>) => {
+    const live = liveControl.current;
+    for (const id of members) {
+      if (!live.coupledObjectIds.has(id)) return "未耦合";
+      if (live.peerBusy.has(id)) return "动作涉及的模型已被其他控台占用";
+      if (!live.idleObjectIds.has(id)) {
+        const name = live.document?.setup.controlledObjects.find(object => object.id === id)?.name;
+        return `${name ?? `模型 ${id}`} 未静止，无法准备`;
+      }
     }
-    return map;
-  }, [snapshots]);
+    return null;
+  };
+  const canPrepare = (members: Iterable<number>) => {
+    const issue = preparationIssue(members);
+    if (issue) toast.warning(issue);
+    return !issue;
+  };
+
   const telemetryRef = useRef(telemetryByObjectId);
   telemetryRef.current = telemetryByObjectId;
   const pendingPoseChecks = useRef(new Set<(poses: ReadonlyMap<number, HpyPose>) => void>());
@@ -239,11 +274,16 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!target?.entryId || target.chapterId !== from.chapterId || target.index !== from.index ||
         target.itemKey === from.itemKey || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
     // 仅 C 可触发运动。按队列项直选（包括紧邻的下一项）始终只浏览。
-    if (destination === 1 && attached.length === 1 && canTransitionToNext(from, attached[0])) {
-      void transitionToNext(from, target, attached[0]);
-      return;
+    if (destination === 1) {
+      if (attached.some(card => card.status === "stopped" && card.source.kind === "fader" && card.source.itemKey === from.itemKey)) return;
+      const previous = !attached.length && transitionSource(from, completedByItem);
+      if (previous) {
+        void transitionToNext(from, target, previous);
+        return;
+      }
     }
     if (from.phase === "ready") invalidateSlotReady(from.itemKey);
+    forgetCompletion(from.itemKey);
     selectChannelEntry(from.chapterId, index, target.entryId);
   };
 
@@ -307,7 +347,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return false;
     }
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    const members = authored ? [...sequenceObjectIds(authored)] : [];
+    if (!authored) return false;
+    const members = [...sequenceObjectIds(authored)];
+    if (!canPrepare(members)) return false;
     const atSend = telemetryRef.current;
     const preparedPoses = capturePreparedPoses(members, plannedFrom);
     const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
@@ -325,7 +367,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         ? faderToSpeedPercent(options.faderValue, speedCap.maxPercent)
         : undefined);
     let movedWhilePreparing = false;
+    let blockedWhilePreparing: string | null = null;
     const observe = (poses: ReadonlyMap<number, HpyPose>) => {
+      blockedWhilePreparing ??= preparationIssue(members);
       if (!movedWhilePreparing && !poseStillValid(poses)) movedWhilePreparing = true;
     };
     pendingPoseChecks.current.add(observe);
@@ -355,6 +399,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       toast.warning("通道状态已变化，请重新准备");
       return false;
     }
+    const blocked = blockedWhilePreparing ?? preparationIssue(members);
+    if (blocked) {
+      clearSlotReady(itemKey);
+      toast.warning(blocked);
+      return false;
+    }
     if (movedWhilePreparing || !poseStillValid(telemetryRef.current)) {
       clearSlotReady(itemKey);
       if (liveControl.current.faderSlots.some((slot) => slot.itemKey === itemKey && slot.sequence?.id === sequenceId)) {
@@ -368,6 +418,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     else if (speedCap.maxPercent !== null && speedCap.maxPercent < PROGRAMMED_SPEED_PERCENT) {
       toast.warning(`该动作最高只能 ${speedCap.maxPercent}%，低于编程速度`);
     }
+    forgetCompletion(itemKey);
     markSlotReady(
       itemKey,
       sequenceId,
@@ -376,7 +427,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       preparedPoses,
       speedCap.maxPercent,
       readied.speedPercent,
-      ...(physicalSession && panel.isHardwareEnabled() ? [physicalSession] as const : []),
+      ...(physicalSession && readied.plcConfirmed && isCurrentPhysicalSession() &&
+        members.every((id) => plannedFrom.has(id) && atSend.has(id)) ? [physicalSession] as const : []),
     );
     return { maxSpeedPercent: speedCap.maxPercent, speedPercent: readied.speedPercent };
   };
@@ -391,18 +443,33 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     sequenceId: number,
     startPlan: NearestStartPlan | null,
     ready: SlotReadied,
-    run?: { speedPercent: number; reverse: boolean },
-  ): Promise<boolean> => {
+    options: { run?: { speedPercent: number; reverse: boolean }; external?: boolean } = {},
+  ): Promise<SignalExecutionResult> => {
+    const { run, external } = options;
     const document = currentProject?.document;
     const generation = executionGeneration();
-    if (!document || generation === null || (panel.isHardwareEnabled() && !isCurrentPhysicalSession())) return false;
+    const needsSession = external || panel.isHardwareEnabled();
+    if (!document || generation === null || (needsSession && !isCurrentPhysicalSession())) {
+      return { status: "skipped", reason: "工程或主控状态已变化" };
+    }
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
+    if (!authored) return { status: "skipped", reason: "动作序列不存在" };
+    const members = sequenceObjectIds(authored);
+    for (const pending of pendingStarts.current.values()) {
+      if ((external || pending.external) && [...members].some(id => pending.members.has(id))) {
+        const reason = "动作涉及的设备正在启动";
+        if (!external) toast.warning(reason);
+        return { status: "skipped", reason };
+      }
+    }
+    pendingStarts.current.set(slot.itemKey, { members, external: !!external });
     const forcedReadySpeed =
-      authored?.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
+      authored.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
     const reverse = run?.reverse ?? slot.runOptions.reverse;
     const started = await goSequence({
       document,
       sequenceId,
+      ...(external ? { requirePlcAck: true } : {}),
       // 非强制用本次准备的调速上限换算：下一条连做时 slot 还是准备前的快照
       faderPercent:
         run?.speedPercent ??
@@ -412,10 +479,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       startPlan,
       maxSpeedPercent: ready.maxSpeedPercent,
     });
-    if (executionGeneration() !== generation || (panel.isHardwareEnabled() && !isCurrentPhysicalSession())) return false;
+    if (executionGeneration() !== generation || (needsSession && !isCurrentPhysicalSession())) {
+      return { status: "failed", reason: "启动期间发生总停或主控状态变化" };
+    }
     if (!started.ok) {
-      reportSequenceResult(started);
-      return false;
+      if (!external) reportSequenceResult(started);
+      return { status: "failed", reason: started.message };
     }
     clearSlotReady(slot.itemKey);
     setSlotRunning(slot.itemKey, true);
@@ -433,7 +502,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       reverse,
     });
     stopPreview();
-    return true;
+    return { status: "started" };
   };
 
   // 释放会停掉同一批物体，必须在准备或过渡运动前做。失败重试不重复释放。
@@ -464,7 +533,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return valid();
   };
 
-  const transitionToNext = async (from: FaderSlotState, to: FaderSlotState, previous: ExecCard) => {
+  const transitionToNext = async (from: FaderSlotState, to: FaderSlotState, previous: FaderCompletion) => {
     const document = currentProject?.document;
     const generation = executionGeneration();
     if (transferSequences.current || generation === null || !document || !to.sequence || !to.entryId ||
@@ -486,10 +555,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const keys = new Set([from.itemKey, to.itemKey]);
     if (held) keys.add(held.itemKey);
     const members = sequenceObjectIds(target);
-    for (const member of previous.sequenceHandle?.deviceId ?? []) members.add(member);
+    for (const member of previous.deviceIds) members.add(member);
     const prepared = held && sequences.find((entry) => entry.id === held.sequence?.id);
     if (prepared) for (const member of sequenceObjectIds(prepared)) members.add(member);
-    const affected = new Set([id]);
+    const affected = new Set([previous.sequenceId, id]);
     for (const sequence of sequences) {
       if ([...sequenceObjectIds(sequence)].some((member) => members.has(member))) affected.add(sequence.id);
     }
@@ -503,8 +572,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         live.manualGo?.entries.some((entry) => members.has(Number(entry.objectId))) ||
         live.cards.some((card) => {
           const actionId = execCardActionId(card);
-          return card.id !== previous.id && ((actionId !== undefined && affected.has(actionId)) ||
-            card.sequenceHandle?.deviceId?.some((member) => devices.has(member)));
+          return (actionId !== undefined && affected.has(actionId)) ||
+            card.sequenceHandle?.deviceId?.some((member) => devices.has(member));
         }) ||
         [...affected].some((sequenceId) => live.occupiedSlotForSequence(sequenceId, to.itemKey, held?.itemKey, keys));
     };
@@ -516,13 +585,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const isCurrent = () => {
       const live = liveControl.current;
       const slot = live.faderSlots[from.index];
-      const task = live.cards.find((card) => card.id === previous.id);
       return !ending && transferSequences.current === affected && generation === executionGeneration() &&
         (!panel.isHardwareEnabled() || isCurrentPhysicalSession()) && live.canRun &&
         live.projectId === currentProject.id && live.document?.motion === document.motion &&
         live.document.setup === document.setup && slot?.itemKey === from.itemKey &&
         live.adjacentFaderSlot(slot, 1)?.itemKey === to.itemKey &&
-        canTransitionToNext(slot, task) && task.run === previous.run && task.reverse === previous.reverse &&
+        transitionSource(slot, live.completedByItem) === previous &&
         !hasUncoupledSequenceMember(target, live.coupledObjectIds) && !conflicts();
     };
     let release: Promise<boolean> | undefined;
@@ -533,7 +601,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         beforeMove: async () => {
           if (!isCurrent()) return false;
           setManualHold(holdKey, [...members]);
-          release ??= releaseForPreparation(held, previous, isCurrent);
+          release ??= releaseForPreparation(held, undefined, isCurrent);
           return release;
         },
       });
@@ -550,8 +618,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       }
       const ready = await readySlot(to.itemKey, id, gate.plan, slotReadyOptions(to), telemetry, isCurrent);
       if (!ready || !isCurrent()) return;
-      close(previous.id, { release: false });
-      releasedForPreparation.current.delete(previous.id);
+      forgetCompletion(from.itemKey);
       selectChannelEntry(from.chapterId, from.index, to.entryId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "通道过渡失败");
@@ -640,10 +707,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         });
         if (!readied) return;
         const started = await goSlot(slot, sequenceId, startPlan, readied, {
-          speedPercent: card.speedPercent,
-          reverse,
+          run: { speedPercent: card.speedPercent, reverse },
         });
-        if (!started) clearSlotReady(slot.itemKey);
+        if (started.status !== "started") clearSlotReady(slot.itemKey);
       } finally {
         releaseSlots(slot.itemKey);
       }
@@ -661,6 +727,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       setPoseDialog(null);
       return;
     }
+    if (!canPrepare(sequenceObjectIds(entryRequest.input.sequence))) return;
     // 弹窗开着时设备动过（别的动作、手动）：按现在的位置重算，让操作者再确认一次
     const atOpen = capturePreparedPoses(
       sequenceObjectIds(entryRequest.input.sequence),
@@ -718,10 +785,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
     if (!document) return;
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    if (authored && hasUncoupledSequenceMember(authored, coupledObjectIds)) {
-      toast.warning("未耦合");
-      return;
-    }
+    if (authored && !canPrepare(sequenceObjectIds(authored))) return;
     const reverse = intent === "continue" ? card.reverse === true : card.reverse !== true;
     const referenceFrameMs = card.run?.runTimeMs;
     const options: StartGateOptions = {
@@ -766,6 +830,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
     let startPlan: NearestStartPlan | null = null;
     if (authored) {
+      if (!canPrepare(sequenceObjectIds(authored))) return;
       const gate = evaluateStartGate({
         sequence: authored,
         objects: document.setup.controlledObjects,
@@ -785,66 +850,99 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     void beginReady(slot, sequenceId, startPlan, cardId);
   };
 
-  const handleTriggerSequence = (slotIndex: number, sequenceId: number) => {
-    const slot = faderSlots[slotIndex];
-    const sequence = slot?.sequence;
-    if (!canRun || !slot || sequence?.id !== sequenceId || slot.isBusy || pendingKeys.current.has(slot.itemKey) || poseDialog || preparedPoseAlert) return;
+  /** 手动 B 可发起准备。外部信号只消费已确认的 GO，不切换条目、补准备或等待人工确认。 */
+  const triggerSlot = async (
+    slot: FaderSlotState,
+    sequenceId: number,
+    signal?: SignalTrigger,
+  ): Promise<SignalExecutionResult> => {
+    const skip = (reason: string, warn = false): SignalExecutionResult => {
+      if (warn && !signal) toast.warning(reason);
+      return { status: "skipped", reason };
+    };
+    if (!canRun) return skip("无动作运行权限");
+    if (signal && (isLocked || panel.isKeyLocked())) return skip("控台已锁定");
+    if (slot.isBusy || pendingKeys.current.has(slot.itemKey) || poseDialog || preparedPoseAlert) return skip("执行器忙或正在等待确认");
+    if (signal && slot.phase !== "ready") return skip("节目项未准备或已运行");
     const channelCards = cardsInChannel(slot);
     const prior = channelCards[0];
-    if (channelCards.length > 1 || (prior && blocksChannelNavigation(prior))) return;
-    if (slot.phase === "running" && (!prior || prior.status !== "completed")) return;
+    if (channelCards.length > 1 || (prior && (signal || blocksChannelNavigation(prior)))) return skip("通道已被占用");
+    if (slot.phase === "running" && (!prior || prior.status !== "completed")) return skip("节目项正在运行");
     if (sequenceClaimed(sequenceId, slot.itemKey, prior?.id, preparedSlotForChannel(slot)?.itemKey)) {
-      toast.warning("该动作已由其他任务占用");
-      return;
+      return skip("该动作已由其他任务占用", true);
     }
     const document = currentProject?.document;
     const issue = resolveMotionLaunchBlock(document, "sequence", sequenceId);
-    if (issue) {
-      toast.warning(issue.message);
-      return;
-    }
-    if (!document) return;
+    if (issue) return skip(issue.message, true);
+    if (!document) return skip("未打开工程");
 
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    if (authored && hasUncoupledSequenceMember(authored, coupledObjectIds)) {
-      toast.warning("未耦合");
-      return;
+    if (!authored) return skip("动作序列不存在");
+    if (hasUncoupledSequenceMember(authored, coupledObjectIds)) return skip("未耦合", true);
+
+    if (slot.phase !== "ready") {
+      readyFromSlot(slot, sequenceId, prior?.id);
+      return skip("节目项未准备");
     }
 
-    if (slot.phase === "ready") {
-      if (panel.isHardwareEnabled() && slot.readyPhysicalSession !== (physicalSession ?? undefined)) {
-        clearSlotReady(slot.itemKey);
-        toast.warning("主控状态已变化，请重新准备");
-        return;
+    const confirmation = slot.readyConfirmation;
+    if (confirmation && consumed.current.has(confirmation)) return skip("本次准备已使用");
+    if (signal) {
+      if (!confirmation || !isCurrentPhysicalSession() || slot.readyPhysicalSession !== physicalSession) {
+        return skip("当前主控未确认准备");
       }
-      if (
-        authored &&
-        slot.preparedPoses &&
-        !matchesCurrentPosition(
-          slot.preparedPoses,
-          document.setup.controlledObjects,
-          telemetryByObjectId,
-        )
-      ) {
-        setPreparedPoseAlert({ itemKey: slot.itemKey, sequenceId });
-        return;
+      if (confirmation.stopGeneration !== executionGeneration()) return skip("总停后需重新准备");
+      if (signal.timestamp < confirmation.at) return skip("信号早于准备完成");
+      const members = sequenceObjectIds(authored);
+      if (!slot.preparedPoses || [...members].some(id => !slot.preparedPoses?.[id] || !telemetryByObjectId.has(id))) {
+        return skip("缺少设备位置");
       }
-      if (!acquireSlots(slot.itemKey)) return;
-      void (async () => {
-        try {
-          await goSlot(slot, sequenceId, slot.startPlan, {
-            maxSpeedPercent: slot.maxSpeedPercent,
-            speedPercent: slot.readySpeedPercent,
-          });
-        } finally {
-          releaseSlots(slot.itemKey);
-        }
-      })();
-      return;
+      const devices = new Set(members);
+      for (const motor of document.setup.motors) {
+        if (motor.controlledObjectId !== null && members.has(motor.controlledObjectId)) devices.add(motor.id);
+      }
+      if ([...devices].some(id => peerBusy.has(id)) || getManualHoldIds().some(id => devices.has(id)) ||
+          manualGo?.entries.some(entry => members.has(Number(entry.objectId))) ||
+          cards.some(card => card.sequenceHandle?.deviceId?.some(id => devices.has(id)))) {
+        return skip("动作涉及的设备已被占用");
+      }
+    } else if (panel.isHardwareEnabled() && slot.readyPhysicalSession !== (physicalSession ?? undefined)) {
+      clearSlotReady(slot.itemKey);
+      return skip("主控状态已变化，请重新准备", true);
     }
-
-    readyFromSlot(slot, sequenceId, prior?.id);
+    if (slot.preparedPoses && !matchesCurrentPosition(slot.preparedPoses, document.setup.controlledObjects, telemetryByObjectId)) {
+      if (!signal) setPreparedPoseAlert({ itemKey: slot.itemKey, sequenceId });
+      return skip("设备位置已变化，请重新准备");
+    }
+    if (!acquireSlots(slot.itemKey)) return skip("执行器忙");
+    try {
+      const result = await goSlot(slot, sequenceId, slot.startPlan, {
+        maxSpeedPercent: slot.maxSpeedPercent,
+        speedPercent: slot.readySpeedPercent,
+      }, { external: !!signal });
+      if (confirmation && (result.status === "started" || (signal && result.status === "failed"))) consumed.current.add(confirmation);
+      // 中断或超时不能说明 PLC 没有收到 GO。下一次外部启动前必须显式重备。
+      if (signal && result.status === "failed") invalidateSlotReady(slot.itemKey);
+      return result;
+    } finally {
+      releaseSlots(slot.itemKey);
+    }
   };
+
+  const handleTriggerSequence = (slotIndex: number, sequenceId: number) => {
+    const slot = faderSlots[slotIndex];
+    if (slot?.sequence?.id === sequenceId) void triggerSlot(slot, sequenceId);
+  };
+
+  useSignalExecutor(async (target, event) => {
+    if (program.id !== target.programId || currentChapterId !== target.chapterId) {
+      return { status: "skipped", reason: "目标节目或章节未加载" };
+    }
+    const slot = faderSlots.find(item => item.chapterId === target.chapterId &&
+      item.entryId === target.entryId && item.sequence?.id === target.sequenceId);
+    if (!slot) return { status: "skipped", reason: "通道当前条目与触发目标不匹配" };
+    return triggerSlot(slot, target.sequenceId, event);
+  });
 
   /** 主动取消准备：先通知 PLC，成功后再清掉该节目项的已准备 */
   const handleCancelReady = (itemKey: string) => {
@@ -897,6 +995,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const transfer = {
     active: transition.active,
     pending: transferPending,
+    completedByItem,
     stop: () => { replan.cancel(); transition.stop(); },
   };
 

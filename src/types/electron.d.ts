@@ -1,6 +1,7 @@
 import type { RecordingAPI } from '../../shared/recording'
 import type { PanelApi } from '../../shared/panel/types'
 import type { ConsoleDisplaysAPI } from '../../shared/console-displays'
+import type { KeyboardAnchor, SystemKeyboardMode } from '../../shared/system-keyboard'
 /**
  * 渲染进程 Window API
  * 数据契约见 shared/project/types
@@ -31,11 +32,13 @@ import type {
   UpdateImportProgress,
   UpdatePickedFile,
   UpdateResult,
+  UpdateScanCandidate,
   UpdateStatus,
 } from '../../shared/update/types'
 import type { ActionDataSaveItem } from '../../shared/csocket/action-data-save'
 import type { SafetyGroupWriteItem } from '../../shared/csocket/safety-group'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
+import type { SignalRuleSet, SignalTrigger, TimecodeFrame } from '../../shared/external-signals'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
@@ -241,6 +244,11 @@ export type CsocketAPI = {
   onReadActionRun: (cb: (msg: CppAckResult) => void) => () => void
   onVerifyProject: (cb: (msg: CppAckResult) => void) => () => void
   onClockSync: (cb: (msg: CppAckResult) => void) => () => void
+  setSignalRules: (set: SignalRuleSet) => Promise<CppAckResult<{ ruleSetId: string }>>
+  getSignalConnected: () => Promise<boolean>
+  onSignalConnection: (cb: (connected: boolean) => void) => () => void
+  onSignalTrigger: (cb: (event: SignalTrigger) => void) => () => void
+  onTimecode: (cb: (frame: TimecodeFrame | null) => void) => () => void
   /** C++ 新写入的日志（Info|log） */
   onLog: (cb: (msg: CppAckResult<LogRecord>) => void) => () => void
   /** 授权状态变化（含 C++ 迟到的回复） */
@@ -279,8 +287,10 @@ export type UpdateAPI = {
   status: () => Promise<UpdateResult<UpdateStatus>>
   /** 弹出选择文件；取消时 code 为 CANCELLED */
   pickPackage: () => Promise<UpdateResult<UpdatePickedFile>>
+  /** 选择升级包目录，推荐本机可用的最高版本；取消时 code 为 CANCELLED。 */
+  scanDirectory: () => Promise<UpdateResult<UpdateScanCandidate>>
   /** 导入（解压、校验）选好的升级包，过程走 onImportProgress */
-  importPackage: (params: { filePath: string }) => Promise<UpdateResult<StoredUpdatePackage>>
+  importPackage: (params: { filePath: string; expectedVersion?: string }) => Promise<UpdateResult<StoredUpdatePackage>>
   /** 导入进度，null 表示导入结束；返回注销函数 */
   onImportProgress: (listener: (progress: UpdateImportProgress | null) => void) => () => void
   check: () => Promise<UpdateResult<UpdateCheckResult>>
@@ -294,6 +304,7 @@ export type UpdateAPI = {
 
 /** 工具域门面：window.toolAPI */
 export type ToolAPI = {
+  setSystemKeyboard?: (mode: SystemKeyboardMode, anchor?: KeyboardAnchor) => void
   confirm: (params: ConfirmToolParams) => Promise<boolean>
   /** 有没保存的修改：有时点窗口 ✕ 先发关闭请求，不直接关（测试 / 纯浏览器环境下没有） */
   setCloseGuard?: (guarded: boolean) => void

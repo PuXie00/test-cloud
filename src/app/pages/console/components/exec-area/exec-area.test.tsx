@@ -31,7 +31,9 @@ import {
   getProgramRepairIssues,
   resolveMotionLaunchBlock,
 } from "@/app/project/project-motion-readiness";
-import { ConsoleModeProvider } from "../../hooks/use-console-mode";
+import { ConsoleModeProvider, useConsoleMode } from "../../hooks/use-console-mode";
+import { SignalExecutorContext, type SignalExecutor } from "../../hooks/external-signals";
+import * as plcRuntime from "../../hooks/plc-runtime-provider";
 import type { ExecCard } from "../../hooks/use-exec-cards";
 import type { useChannelTransition } from "../../hooks/use-channel-transition";
 import type { PageItems } from "../../hooks/program-context";
@@ -42,7 +44,7 @@ import {
 } from "../../hooks/use-executor-slots";
 import type { ChapterItem, Program } from "../program-panel/program-data";
 import { FaderSlot } from "./executors/fader-slot";
-import { beginAllStop } from "../../hooks/all-stop-generation";
+import { beginAllStop, executionGeneration } from "../../hooks/all-stop-generation";
 
 const {
   toastWarning,
@@ -136,6 +138,7 @@ const {
   realSlotsRef: { current: false },
   execCardsRef: {
     current: [] as ExecCard[],
+    completed: new Map<string, import("../../hooks/use-exec-cards").FaderCompletion>(),
   },
   closeMock: vi.fn(),
   selectChannelEntryMock: vi.fn(),
@@ -156,6 +159,8 @@ const {
   snapshotsRef: {
     current: [{ descriptor: { id: 1 }, positions: { h: 10, p: 0, y: 0 } }] as Array<{
       descriptor: { id: number };
+      live?: boolean;
+      modelStatus?: number | null;
       positions: { h?: number; p?: number; y?: number } | null;
     }>,
   },
@@ -255,6 +260,8 @@ vi.mock("../../hooks/use-exec-cards", async () => {
     ...actual,
     useExecCards: () => ({
       cards: execCardsRef.current,
+      completedByItem: execCardsRef.completed,
+      forgetCompletion: (itemKey: string) => execCardsRef.completed.delete(itemKey),
       launch: launchMock,
       pause: vi.fn(),
       resume: vi.fn(),
@@ -339,6 +346,7 @@ vi.mock("./executors/executors", async () => {
         <>
           <actual.Executors {...props} />
           <button type="button" onClick={() => props.onNavigateChannel(0, 1)}>force-next</button>
+          <button type="button" onClick={() => props.onNavigateChannel(0, { itemKey: nextSlotRef.current!.itemKey })}>pick-next</button>
           <button type="button" onClick={() => props.onNavigateChannel(0, -1)}>force-prev</button>
           <button type="button" onClick={() => props.onContinue("card-stopped")}>force-continue</button>
           <button type="button" onClick={() => props.onReverseBack("card-stopped")}>force-back</button>
@@ -413,7 +421,7 @@ vi.mock("../../hooks/use-sequence-preview", () => ({
 vi.mock("../../hooks/use-controlled-objects", () => ({
   useOptionalControlledObjects: () => null,
   useControlledObjects: () => ({
-    snapshots: snapshotsRef.current,
+    snapshots: snapshotsRef.current.map(row => ({ live: true, modelStatus: 16, ...row })),
     getById: () => undefined,
     motorSnapshots: [],
   }),
@@ -598,6 +606,7 @@ afterEach(() => {
   stopPreviewMock.mockClear();
   previewSequenceIdRef.current = null;
   execCardsRef.current = [];
+  execCardsRef.completed.clear();
   realSlotsRef.current = false;
   closeMock.mockClear();
   selectChannelEntryMock.mockReset();
@@ -1208,6 +1217,162 @@ describe("FaderSlot sequence preview", () => {
   });
 });
 
+describe("外部信号 GO", () => {
+  const session = Symbol("主控会话");
+  const executor = { current: null as SignalExecutor | null };
+  const consoleView = (children: ReactNode = <ExecArea />) =>
+    withMode(<SignalExecutorContext.Provider value={executor}>{children}</SignalExecutorContext.Provider>);
+  const target = { programId: "program-a", chapterId: "ch-1", entryId: "entry-1", sequenceId: 15 };
+  const hit = (patch: Partial<typeof target> = {}, timestamp = Date.now()) =>
+    executor.current!({ ...target, ...patch }, { messageId: "event-1", ruleId: 1, ruleSetId: "set", timestamp });
+
+  beforeEach(() => {
+    vi.spyOn(plcRuntime, "usePhysicalPlcSession").mockReturnValue(session);
+    documentRef.current = makeDocument();
+    faderSlotsRef.current = [makeFaderSlot({ index: 0 }), makeFaderSlot({
+      index: 1, sequence: okSequenceItem.sequence, phase: "ready",
+      readyPhysicalSession: session,
+      readyConfirmation: { at: Date.now(), stopGeneration: executionGeneration()! },
+      preparedPoses: { 1: { h: 10, p: 0, y: 0 } },
+    })];
+  });
+
+  afterEach(() => {
+    vi.mocked(plcRuntime.usePhysicalPlcSession).mockRestore();
+    setManualHold("test-signal", null);
+  });
+
+  it("真实准备之后只启动绑定的当前条目，沿用准备参数并登记一次任务卡", async () => {
+    realSlotsRef.current = true;
+    readySequenceMock.mockImplementationOnce(async () => ({
+      ok: true as const, name: "正常序列", sequenceHandle: { actionId: 15 }, fingerprint: "fp-15",
+      speedPercent: 100, plcConfirmed: true,
+    }));
+    render(consoleView(
+      <ExecutorSlotsProvider pageItems={{ chapterId: "ch-1", startIndex: 0, sequences: [okSequenceItem] }}
+        sequenceFingerprints={{ 15: "fp-15" }}><ExecArea /></ExecutorSlotsProvider>,
+    ));
+    expect((await hit()).status).toBe("skipped");
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    await screen.findByRole("button", { name: "F2 GO" });
+    await act(async () => { expect(await hit()).toEqual({ status: "started" }); });
+    expect(goSequenceMock).toHaveBeenCalledWith(expect.objectContaining({
+      sequenceId: 15, requirePlcAck: true, startPlan: expect.objectContaining({ startMode: "at-start" }),
+    }));
+    expect(launchMock).toHaveBeenCalledWith(expect.objectContaining({ source: { kind: "fader", itemKey: F2_KEY, slotIndex: 1 } }));
+    expect((await hit()).status).toBe("skipped");
+    expect(goSequenceMock).toHaveBeenCalledOnce();
+    expect(readySequenceMock).toHaveBeenCalledOnce();
+  });
+
+  it("不换节目、章节、条目，也不启动未准备、仅占用或已运行的条目", async () => {
+    const view = render(consoleView());
+    for (const change of [{ programId: "else" }, { chapterId: "else" }, { entryId: "else" }, { sequenceId: 14 }]) {
+      expect((await hit(change)).status).toBe("skipped");
+    }
+    for (const phase of ["idle", "running"] as const) {
+      faderSlotsRef.current[1] = { ...faderSlotsRef.current[1], phase, hasHeldPreparation: true };
+      view.rerender(consoleView());
+      expect((await hit()).status).toBe("skipped");
+    }
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("准备前命中、手动占用、设备位置变化、断线重连和总停后均跳过，不弹窗不补跑", async () => {
+    const view = render(consoleView());
+    expect((await hit({}, 1)).status).toBe("skipped");
+    setManualHold("test-signal", [1]);
+    expect((await hit()).status).toBe("skipped");
+    setManualHold("test-signal", null);
+    const original = snapshotsRef.current;
+    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 200 } }];
+    view.rerender(consoleView());
+    expect((await hit()).status).toBe("skipped");
+    expect(screen.queryByRole("button", { name: "重新准备" })).toBeNull();
+    snapshotsRef.current = original;
+    vi.mocked(plcRuntime.usePhysicalPlcSession).mockReturnValue(Symbol("重连"));
+    view.rerender(consoleView());
+    expect((await hit()).status).toBe("skipped");
+    vi.mocked(plcRuntime.usePhysicalPlcSession).mockReturnValue(session);
+    view.rerender(consoleView());
+    beginAllStop()();
+    expect((await hit()).status).toBe("skipped");
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    expect(toastWarning).not.toHaveBeenCalled();
+  });
+
+  it("未耦合、无权限或锁屏时拒绝", async () => {
+    const Lock = () => <button onClick={useConsoleMode().lock}>锁屏</button>;
+    const view = render(<TestPermissionsProvider permissions={[]}>{consoleView()}</TestPermissionsProvider>);
+    expect((await hit()).status).toBe("skipped");
+    coupledObjectIdsRef.current = new Set();
+    view.rerender(consoleView());
+    expect((await hit()).status).toBe("skipped");
+    coupledObjectIdsRef.current = new Set([1]);
+    view.rerender(consoleView(<><ExecArea /><Lock /></>));
+    fireEvent.click(screen.getByText("锁屏"));
+    expect((await hit()).status).toBe("skipped");
+    expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["手动", "信号"])("%s 先到，回执前后都不重复消费同一准备", async (first) => {
+    render(consoleView());
+    await act(async () => {
+      const manual = () => capturedTriggers.onTriggerSequence!(1, 15);
+      const running = first === "手动" ? manual() : hit();
+      manual();
+      expect((await hit()).status).toBe("skipped");
+      await running;
+    });
+    expect((await hit()).status).toBe("skipped");
+    expect(goSequenceMock).toHaveBeenCalledOnce();
+    expect(launchMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(["手动", "信号"])("%s 与其他信号同一时刻启动，共用模型只下发一次，独立模型可以并行", async first => {
+    const doc = documentRef.current!;
+    doc.setup.controlledObjects.push({ ...fixtureObject(), id: 2, name: "O2" });
+    doc.motion.actionSequences.push({
+      ...doc.motion.actionSequences[1]!, id: 17,
+      blocks: [{ id: "other", kind: "pose", objectId: 2, atMs: 2000, pose: { v1: 10, v2: 0, v3: 0 } }],
+    });
+    snapshotsRef.current.push({ descriptor: { id: 2 }, positions: { h: 10, p: 0, y: 0 } });
+    coupledObjectIdsRef.current.add(2);
+    for (const [index, id, member] of [[2, 16, 1], [3, 17, 2]]) {
+      faderSlotsRef.current.push(makeFaderSlot({
+        index, sequence: { ...okSequenceItem.sequence, id }, phase: "ready", readyPhysicalSession: session,
+        readyConfirmation: { at: Date.now(), stopGeneration: executionGeneration()! },
+        preparedPoses: { [member]: { h: 10, p: 0, y: 0 } },
+      }));
+    }
+    render(consoleView());
+    await act(async () => {
+      const running = first === "手动" ? capturedTriggers.onTriggerSequence!(1, 15) : hit();
+      const conflict = hit({ entryId: "entry-2", sequenceId: 16 });
+      const parallel = hit({ entryId: "entry-3", sequenceId: 17 });
+      expect((await conflict).status).toBe("skipped");
+      expect((await parallel).status).toBe("started");
+      await running;
+    });
+    expect(goSequenceMock.mock.calls.map(([args]) => args.sequenceId)).toEqual([15, 17]);
+  });
+
+  it("启动回执失败时不建卡，本次准备失效", async () => {
+    goSequenceMock.mockResolvedValueOnce({ ok: false, toast: "error", message: "启动超时" } as never);
+    render(consoleView());
+    expect(await hit()).toEqual({ status: "failed", reason: "启动超时" });
+    expect((await hit()).status).toBe("skipped");
+    expect(invalidateSlotReadyMock).toHaveBeenCalledWith(F2_KEY);
+    expect(goSequenceMock).toHaveBeenCalledOnce();
+    expect(launchMock).not.toHaveBeenCalled();
+    expect(toastError).not.toHaveBeenCalled();
+  });
+});
+
 describe("ExecArea launch guard", () => {
   beforeEach(() => {
     documentRef.current = makeDocument();
@@ -1351,6 +1516,53 @@ describe("ExecArea launch guard", () => {
     expect(toastWarning).toHaveBeenCalledWith("未耦合");
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(markSlotReadyMock).not.toHaveBeenCalled();
+  });
+
+  it("多模型动作只允许全部在线且静止时准备，未停稳时按钮仍能按并提示具体模型", async () => {
+    const doc = makeDocument();
+    doc.setup.controlledObjects.push({ ...fixtureObject(), id: 2, name: "升降台 B" });
+    doc.motion.actionSequences[1]!.blocks.push({
+      id: "second", kind: "pose", objectId: 2, atMs: 2000, pose: { v1: 10, v2: 0, v3: 0 },
+    });
+    documentRef.current = doc;
+    coupledObjectIdsRef.current.add(2);
+    const first = snapshotsRef.current[0]!;
+    const view = render(withMode(<ExecArea />));
+    const prepare = () => screen.getByRole<HTMLButtonElement>("button", { name: "F2 准备" });
+    for (const state of [{ modelStatus: 17 }, { modelStatus: 18 }, { modelStatus: 19 }, { modelStatus: 50 },
+      { modelStatus: null }, { live: false }]) {
+      snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 0 }, ...state }];
+      view.rerender(withMode(<ExecArea />));
+      expect(prepare().disabled).toBe(false);
+      fireEvent.click(prepare());
+      expect(toastWarning).toHaveBeenLastCalledWith("升降台 B 未静止，无法准备");
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(readySequenceMock).not.toHaveBeenCalled();
+    }
+    snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 10 }, live: true, modelStatus: 16 }];
+    view.rerender(withMode(<ExecArea />));
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    fireEvent.click(prepare());
+    await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalledOnce());
+  });
+
+  it("准备回执前即使位置没变，模型曾报告运动也不能点亮 GO", async () => {
+    let finish!: () => void;
+    readySequenceMock.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({
+        ok: true, name: "正常序列", sequenceHandle: { actionId: 15 }, fingerprint: "fp-15", speedPercent: 100,
+      });
+    }));
+    const view = render(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    for (const modelStatus of [17, 16]) {
+      snapshotsRef.current[0]!.modelStatus = modelStatus;
+      view.rerender(withMode(<ExecArea />));
+    }
+    await act(async () => finish());
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("未静止"));
+    expect(markSlotReadyMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
   it("blocks GO and toasts when a member object is not coupled", () => {
@@ -1732,7 +1944,8 @@ describe("ExecArea launch guard", () => {
     originSlotRef.current = first;
     nextSlotRef.current = second;
     faderSlotsRef.current[0] = first;
-    execCardsRef.current = [{
+    if (status === "completed") execCardsRef.completed.set(first.itemKey, { sequenceId: 15, deviceIds: [1] });
+    execCardsRef.current = status === "completed" ? [] : [{
       id: "card-stopped", name: "正常序列", kind: "sequence", source: { kind: "fader", slotIndex: 0, itemKey: first.itemKey },
       durationMs: null, elapsedMs: 700, speedPercent: 80, status, startedAt: 0, emergencyStopped: false,
       sequenceId: 15, sequenceHandle: { actionId: 15 }, trajectoryMode: false,
@@ -1783,20 +1996,21 @@ describe("ExecArea launch guard", () => {
     first.nextTransition = { channelIndex: 0, fromEntryId: "first", toEntryId: "second", durationMs: 800, profilesByObject: {} };
     second.runOptions = { reverse: true, nearest: true, safeGroup: true };
     second.faderValue = 55;
-    execCardsRef.current[0]!.reverse = true;
+    execCardsRef.completed.get(first.itemKey)!.reverse = true;
     render(withMode(<ExecArea />));
     transitionNext();
     await waitFor(() => expect(selectChannelEntryMock).toHaveBeenCalledWith("ch-1", 0, "second"));
     expect(transitionMock.run).toHaveBeenCalledWith(expect.objectContaining({
       from: first, to: second, previous: expect.objectContaining({ reverse: true }),
     }));
-    expect(releaseSequenceMock).toHaveBeenCalledOnce();
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
     expect(readySequenceMock).toHaveBeenCalledWith(expect.objectContaining({
       sequenceId: 16, faderPercent: 55, safeGroup: 1, runDirection: false,
       startPlan: expect.objectContaining({ nearest: false, direction: -1, targetFrameMs: 2000 }),
     }));
     expect(markSlotReadyMock.mock.calls[0]?.[0]).toBe(second.itemKey);
-    expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false });
+    expect(closeMock).not.toHaveBeenCalled();
+    expect(execCardsRef.completed.has(first.itemKey)).toBe(false);
     expect(goSequenceMock).not.toHaveBeenCalled();
     expect(launchMock).not.toHaveBeenCalled();
   });
@@ -1820,11 +2034,11 @@ describe("ExecArea launch guard", () => {
     fireEvent.click(screen.getByText("force-next"));
     await waitFor(() => expect(markSlotReadyMock).toHaveBeenCalledOnce());
     expect(transitionMock.run).toHaveBeenCalledTimes(2);
-    expect(releaseSequenceMock).toHaveBeenCalledOnce();
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
     expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("过渡失败、未到起点时保留上一任务，重试不重复释放", async () => {
+  it("过渡失败或未到起点时保留完成记录，重试不下发停止", async () => {
     const { second } = queuePair("completed");
     transitionMock.run.mockImplementationOnce(async ({ beforeMove }) => { await beforeMove(); return false; });
     const view = render(withMode(<ExecArea />));
@@ -1838,7 +2052,7 @@ describe("ExecArea launch guard", () => {
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(selectChannelEntryMock).not.toHaveBeenCalled();
     expect(closeMock).not.toHaveBeenCalled();
-    expect(releaseSequenceMock).toHaveBeenCalledOnce();
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
   });
 
   it("总停使过渡确认失效，主控未收到解除或准备", async () => {
@@ -1877,7 +2091,7 @@ describe("ExecArea launch guard", () => {
     transitionNext();
     faderSlotsRef.current[1]!.phase = "idle";
     execCardsRef.current.push({
-      ...execCardsRef.current[0]!, id: "manual", status: "running", source: { kind: "external" },
+      ...runningCard({}), id: "manual", status: "running", source: { kind: "external" },
       sequenceId: 99, sequenceHandle: { actionId: 99, deviceId: [1] },
     });
     view.rerender(withMode(<ExecArea />));
@@ -1931,20 +2145,27 @@ describe("ExecArea launch guard", () => {
     expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("非末轮或有停止记录的任务只切换条目，不发运动", () => {
-    const { first } = queuePair("completed");
-    const task = execCardsRef.current[0]!;
-    task.run!.loopCountSet = 2;
-    const view = render(withMode(<ExecArea />));
+  it("中停后 C 不切条，D 只结束本条任务", () => {
+    queuePair();
+    render(withMode(<ExecArea />));
     nav("下一条");
-    faderSlotsRef.current[0] = first;
-    task.run!.loopCountSet = 1;
-    task.stopRequestedAt = 10;
-    view.rerender(withMode(<ExecArea />));
-    nav("下一条");
-    expect(selectChannelEntryMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText("force-next"));
+    expect(selectChannelEntryMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "F1 结束" }));
+    expect(closeMock).toHaveBeenCalledWith("card-stopped");
+    expect(stopCardMock).not.toHaveBeenCalled();
     expect(transitionMock.run).not.toHaveBeenCalled();
     expect(releaseSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("F1 正常完成后，F2 能准备同一动作，完成记录不占用序列", async () => {
+    queuePair("completed");
+    render(withMode(<ExecArea />));
+    expect(syncRunningSlotsMock).toHaveBeenLastCalledWith(new Set());
+    fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
+    await waitFor(() => expect(readySequenceMock).toHaveBeenCalledWith(expect.objectContaining({ sequenceId: 15 })));
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
+    expect(closeMock).not.toHaveBeenCalled();
   });
   const prepare = () => fireEvent.click(screen.getByRole("button", { name: "F1 准备" }));
   const renderQueue = (entryId = "first", canRun = true) => {
@@ -2069,7 +2290,7 @@ describe("ExecArea launch guard", () => {
 
   const browseToSecond = () => {
     const view = render(withMode(<ExecArea />));
-    nav("下一条");
+    fireEvent.click(screen.getByText("pick-next"));
     view.rerender(withMode(<ExecArea />));
     return view;
   };
@@ -2127,6 +2348,20 @@ describe("ExecArea launch guard", () => {
     await waitFor(() => expect(closeMock).toHaveBeenCalledWith("card-stopped", { release: false }));
     expect(releaseSequenceMock).toHaveBeenCalledTimes(2);
     expect(goSequenceMock).not.toHaveBeenCalled();
+  });
+
+  it("接入点确认前模型开始运动，保留旧任务且不下发准备", async () => {
+    queuePair();
+    snapshotsRef.current = [{ descriptor: { id: 1 }, positions: { h: 0, p: 0, y: 0 } }];
+    const view = browseToSecond();
+    prepare();
+    await screen.findByRole("heading", { name: "选择从哪里开始" });
+    snapshotsRef.current[0]!.modelStatus = 17;
+    view.rerender(withMode(<ExecArea />));
+    fireEvent.click(screen.getByRole("button", { name: /^准备 · 接入点/ }));
+    expect(toastWarning).toHaveBeenCalledWith(expect.stringContaining("未静止"));
+    expect(releaseSequenceMock).not.toHaveBeenCalled();
+    expect(readySequenceMock).not.toHaveBeenCalled();
   });
 
   it("does not release the stopped action before the operator confirms a changed start position", async () => {

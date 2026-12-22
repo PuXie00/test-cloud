@@ -86,6 +86,7 @@ export type PanelWorkerMessage =
   | { type: 'status'; status: PanelStatus }
   | { type: 'input'; input: PanelInput }
   | { type: 'motion'; frame: PanelMotionFrame }
+  | { type: 'dmx'; session: number; consoleId: string; seq: number; packet: Uint8Array }
   | { type: 'heartbeat'; session: number; consoleId: string }
   | { type: 'diagnostics'; snapshot: PanelWireSnapshot }
   | { type: 'firmware-result'; code: number }

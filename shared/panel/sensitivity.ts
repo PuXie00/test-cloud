@@ -17,7 +17,7 @@ export const PANEL_AXIS_SENSITIVITY: {
   readonly r: Readonly<PanelEncoderStandard>
   readonly y: Readonly<PanelEncoderStandard>
 } = {
-  // 只缩放中位死区外的行程，100% 时推到底达到点动速度；65% 时推到底约为点动速度的 48%。
+  // 只调死区外的响应曲线，各档推到底都能达到本次点动速度上限。
   p: { defaultPercent: 65 },
   r: { defaultPercent: 50, jogStepPercent: 5, previewPerCount: 0.1, fullScaleCps: 200 },
   y: { defaultPercent: 50, jogStepPercent: 5, previewPerCount: 0.1, fullScaleCps: 200 },

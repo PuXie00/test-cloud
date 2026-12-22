@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
+import { toast } from "sonner";
+import type { CppAckResult } from "@shared/csocket/types";
 import { ProjectProvider } from "@/app/project/project-provider";
 import {
   installMemoryProjectAPI,
@@ -15,6 +17,7 @@ import { useProject } from "@/app/project/use-project";
 import { panel } from "@/app/panel/panel-events";
 import type { PanelStatus } from "@shared/panel/types";
 import { PlcRuntimeProvider, usePlcRuntime } from "./plc-runtime-provider";
+import { useMasterScan } from "./use-master-scan";
 import { ProjectStoreProvider } from "./use-project-store";
 
 beforeEach(() => {
@@ -23,6 +26,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   uninstallMemoryProjectAPI();
   delete window.csocketApi;
 });
@@ -44,7 +48,7 @@ const installMasterStatusMocks = () => {
     };
   });
   const openProject = vi.fn(async () => ({ success: true, data: [] }));
-  const scanAllMaster = vi.fn(async () => ({
+  const scanAllMaster = vi.fn(async (): Promise<CppAckResult> => ({
     success: true,
     data: [{ ip: "10.0.0.1", plcModel: 1, axis: [] }],
   }));
@@ -65,6 +69,46 @@ const installMasterStatusMocks = () => {
 };
 
 describe("PlcRuntimeProvider master status", () => {
+  it("扫描超时显示警告并保留上次结果，正常返回空列表时才提示未发现主控", async () => {
+    const { scanAllMaster } = installMasterStatusMocks();
+    const warning = vi.spyOn(toast, "warning").mockReturnValue(3);
+    const error = vi.spyOn(toast, "error").mockReturnValue(1);
+    const success = vi.spyOn(toast, "success").mockReturnValue(2);
+    const { result } = renderHook(() => ({
+      project: useProject(), plc: usePlcRuntime(), manual: useMasterScan(),
+    }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.plc.scanAll(); });
+    const previous = result.current.plc.scan;
+    expect(previous.masters).toHaveLength(1);
+
+    for (const reply of [
+      { success: false, code: 103, data: [] },
+      { success: true, code: "103", data: [] },
+    ]) {
+      warning.mockClear();
+      scanAllMaster.mockResolvedValueOnce(reply);
+      await act(async () => result.current.manual.startScan());
+      expect(warning.mock.calls).toEqual([["扫描主控超时"]]);
+      expect(error).not.toHaveBeenCalled();
+      expect(success).not.toHaveBeenCalled();
+      expect(result.current.manual.resultsOpen).toBe(false);
+      expect(result.current.plc.scan).toEqual({ ...previous, error: "扫描主控超时" });
+    }
+
+    warning.mockClear();
+    scanAllMaster.mockResolvedValueOnce({ success: false, code: 1, message: "PLC 应答超时", data: [] });
+    await act(async () => result.current.manual.startScan());
+    expect(error.mock.calls).toEqual([["扫描失败"]]);
+    expect(warning).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+
+    scanAllMaster.mockResolvedValueOnce({ success: true, code: 0, data: [] });
+    await act(async () => result.current.manual.startScan());
+    expect(success).toHaveBeenCalledWith("未发现主控");
+    expect(result.current.plc.scan).toMatchObject({ error: null, masters: [], scanning: false });
+  });
+
   it("keeps physical Ready whatever the desk does while the PLC remains live, and invalidates it after a physical stop or a simulation switch", async () => {
     let publish!: (status: PanelStatus) => void;
     const setStopTargets = vi.fn();

@@ -4,7 +4,7 @@ import path from 'node:path'
 /**
  * 在软件里启动安装前记一笔，下次启动按当时的版本判断装没装成。
  * 安装程序是分离进程，软件退出后才装：Windows 静默安装出错不会有任何提示，
- * Linux 授权窗口被关掉、apt-get 失败后会重新打开旧版本，都得告诉人「没升级成」。
+ * 控台在程序替换或启动失败后自动恢复，由旧版本负责报告更新失败的原因。
  */
 export type PendingInstall = {
   fromVersion: string
@@ -48,7 +48,7 @@ export const UNKNOWN_INSTALL_FAILURE = '安装程序没有装完：可能被取�
 
 /**
  * 读上次在软件里安装的结果，读完删掉记录（只报一次）。
- * 现在是目标版本 → 装好了；还是原来的版本 → 没装成；都不是（之后又手动装过别的版本）→ 不报。
+ * 控台由独立助手确认新程序启动成功后再消费记录。若恢复失败，不能只凭当前版本号判定成功。
  * resultFile 是平台安装步骤留下的退出码（Linux），describeExit 把它说成人话。
  */
 export const takeInstallOutcome = async (input: {
@@ -59,16 +59,18 @@ export const takeInstallOutcome = async (input: {
 }): Promise<InstallOutcome | null> => {
   const text = await readText(input.pendingFile)
   if (text === null) return null
+  const pending = parsePending(text)
   const resultText = input.resultFile ? await readText(input.resultFile) : null
+  if (input.resultFile && pending?.toVersion === input.currentVersion && resultText === null) return null
   await clearPendingInstall(input.pendingFile)
   if (input.resultFile) await fs.rm(input.resultFile, { force: true })
 
-  const pending = parsePending(text)
   if (!pending) return null
-  if (input.currentVersion === pending.toVersion) return { ok: true, pending }
-  if (input.currentVersion !== pending.fromVersion) return null
+  const code = resultText !== null && /^\d+$/.test(resultText.trim()) ? Number(resultText.trim()) : Number.NaN
+  if (input.currentVersion === pending.toVersion) {
+    if (!input.resultFile || code === 0) return { ok: true, pending }
+  } else if (input.currentVersion !== pending.fromVersion) return null
 
-  const code = resultText === null ? Number.NaN : Number.parseInt(resultText.trim(), 10)
   const reason =
     Number.isInteger(code) && input.describeExit ? input.describeExit(code) : UNKNOWN_INSTALL_FAILURE
   return { ok: false, pending, reason }

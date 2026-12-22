@@ -6,6 +6,7 @@ import electron from 'vite-plugin-electron/simple'
 import pkg from './package.json'
 import tailwindcss from '@tailwindcss/vite'
 import lucideBuildIcons from './scripts/vite-lucide-icons'
+import { isReleaseTarget, RELEASE_TARGETS } from './shared/release-targets.mjs'
 
 export function buildMainDefaults(fileEnv: Record<string, string>) {
   // 控台编号和板卡授权参数由各台设备的运行环境提供。
@@ -18,10 +19,14 @@ export function buildMainDefaults(fileEnv: Record<string, string>) {
 
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
-  rmSync('dist-electron', { recursive: true, force: true })
-
   const isServe = command === 'serve'
   const isBuild = command === 'build'
+  const target = isBuild && mode !== 'test' ? process.env.YZAPP_RELEASE_TARGET : undefined
+  if (isBuild && mode !== 'test' && !isReleaseTarget(target)) {
+    throw new Error('请通过 build:win、build:linux:single 或 build:linux:three 选择发行版本')
+  }
+  const edition = isReleaseTarget(target) ? RELEASE_TARGETS[target] : undefined
+  rmSync('dist-electron', { recursive: true, force: true })
 
   // 环境 = mode：开发 development（pnpm dev）/ 测试 staging / 正式 production（vite build 默认）
   // 读 .env、.env.local、.env.[mode]、.env.[mode].local，打包机 shell 里的同名变量优先
@@ -29,8 +34,9 @@ export default defineConfig(({ command, mode }) => {
   // 工程文件格式版本：打包时写进主进程和界面（__YZ_PROJECT_SCHEMA_VERSION__），不放进 __YZ_ENV__，现场的系统环境变量改不了它
   const projectSchemaVersion = JSON.stringify(fileEnv.YZ_PROJECT_SCHEMA_VERSION ?? '1')
   const yzEnv = buildMainDefaults(fileEnv)
+  if (edition) yzEnv.IS_HARDWARE = String(edition.hardware)
   const isDebugBuild = fileEnv.IS_DEBUG === 'true'
-  const isDev = fileEnv.IS_DEV === 'true'
+  const isDev = !edition && fileEnv.IS_DEV === 'true'
   const sourcemap = isServe || !!process.env.VSCODE_DEBUG
 
   // 正式构建：完全移除 console + debugger；调试构建：保留所有 console
@@ -61,6 +67,7 @@ export default defineConfig(({ command, mode }) => {
             index: 'electron/main/index.ts',
             'ai-server': 'electron/ai-server/index.ts',
             'hardware-service': 'electron/hardware-service/index.ts',
+            'keyboard-service': 'electron/keyboard-service/index.ts',
           },
           onstart(args) {
             if (process.env.VSCODE_DEBUG) {
@@ -80,7 +87,8 @@ export default defineConfig(({ command, mode }) => {
               },
             },
             define: {
-              __THREE_SCREEN_BUILD__: JSON.stringify(fileEnv.IS_THREE_SCREEN === 'false'),
+              __RELEASE_TARGET__: JSON.stringify(target ?? null),
+              __THREE_SCREEN_BUILD__: JSON.stringify(edition?.threeScreen ?? (fileEnv.IS_THREE_SCREEN === 'false')),
               __IGNORE_THREE_SCREEN_DETECTION__: JSON.stringify(fileEnv.IGNORE_THREE_SCREEN_DETECTION === 'true'),
               __BUILD_DEBUG__: JSON.stringify(isDebugBuild),
               __YZ_ENV__: JSON.stringify(yzEnv),

@@ -8,11 +8,13 @@ import type {
   UpdateManifest,
   UpdateRelation,
   UpdateResult,
+  UpdateScanCandidate,
   UpdateStatus,
   UpdateTarget,
 } from '../../../shared/update/types'
-import { compareVersions } from '../../../shared/update/version'
+import { compareVersions, isValidVersion } from '../../../shared/update/version'
 import { clearPendingInstall, writePendingInstall } from './install-record'
+import { InstallPreparationError } from './installers'
 import { downloadFile, fetchLatest, type FetchLike } from './online'
 import type { ImportProgressListener, UpdatePackageStore } from './package-store'
 
@@ -27,7 +29,7 @@ export type UpdateServiceDeps = {
   /** 本机的平台和架构 */
   target: UpdateTarget
   /** 这个平台、这种安装方式不能在软件里装的原因（开发态都不行），能装为 null */
-  installUnsupportedReason: string | null
+  installUnsupportedReason: () => string | null
   store: UpdatePackageStore
   /** 在线更新地址，null 表示没配 */
   onlineUrl: string | null
@@ -36,6 +38,9 @@ export type UpdateServiceDeps = {
   fetch: FetchLike
   /** 有轴在动时返回提示，能装时返回 null（主进程 Info|axis 缓存） */
   motionBlock: () => string | null
+  /** 与按键板固件维护互斥，并阻止安装开始后再触发运动。 */
+  beginSoftwareUpdate: () => boolean
+  cancelSoftwareUpdate: () => void
   /** 启动安装（分离进程，软件退出后它还在），见 installers.ts */
   launchInstaller: (pkg: InstallLaunch) => Promise<void>
   /** 启动安装前记一笔，下次启动看装没装成（install-record.ts） */
@@ -54,6 +59,7 @@ export type UpdateServiceDeps = {
 export type InstallLaunch = {
   version: string
   installerPath: string
+  archiveSize: number
   /** 存好的升级包目录（manifest.json、manifest.sig、安装程序） */
   packageDir: string
 }
@@ -64,9 +70,22 @@ const fail = <T>(code: string, message: string): UpdateResult<T> => ({ ok: false
 export class UpdateService {
   private download: { progress: UpdateDownloadProgress; controller: AbortController } | null = null
   private importing: UpdateImportProgress | null = null
-  private installing = false
+  private installingVersion: string | null = null
+  private busy = false
+  private quitting = false
 
   constructor(private readonly deps: UpdateServiceDeps) {}
+
+  /** 在第一次异步读盘或联网前锁定操作，避免多个窗口同时修改或安装同一包。 */
+  private async exclusive<T>(run: () => Promise<UpdateResult<T>>): Promise<UpdateResult<T>> {
+    if (this.busy) return fail('BUSY', '正在处理软件更新，请稍候')
+    this.busy = true
+    try {
+      return await run()
+    } finally {
+      if (!this.quitting) this.busy = false
+    }
+  }
 
   private relationOf(version: string): UpdateRelation {
     const diff = compareVersions(version, this.deps.currentVersion)
@@ -85,11 +104,13 @@ export class UpdateService {
 
   async status(): Promise<UpdateResult<UpdateStatus>> {
     const manifests = await this.deps.store.list()
+    const unsupported = this.deps.installUnsupportedReason()
     return ok({
       currentVersion: this.deps.currentVersion,
       target: this.deps.target,
-      installSupported: this.deps.installUnsupportedReason === null,
-      installUnsupportedReason: this.deps.installUnsupportedReason,
+      installSupported: unsupported === null,
+      installUnsupportedReason: unsupported,
+      installingVersion: this.installingVersion,
       signingKeyConfigured: this.deps.store.signingKeyConfigured,
       onlineUrl: this.deps.onlineUrl,
       packages: manifests.map((m) => this.toStored(m)),
@@ -98,9 +119,16 @@ export class UpdateService {
     })
   }
 
-  /** 导入升级包（读进本机、解压、校验）。几百 MB 的包要好几秒，过程通过 onImportProgress 推给界面 */
-  async importPackage(file: string): Promise<UpdateResult<StoredUpdatePackage>> {
-    if (this.importing) return fail('BUSY', '正在导入另一个升级包，等它完成再选')
+  scanDirectory(directory: string): Promise<UpdateResult<UpdateScanCandidate>> {
+    return this.exclusive(() => this.deps.store.scanDirectory(directory, this.deps.currentVersion))
+  }
+
+  importPackage(file: string, expectedVersion?: string): Promise<UpdateResult<StoredUpdatePackage>> {
+    return this.exclusive(() => this.importAndPrune(file, expectedVersion))
+  }
+
+  /** 手动选择、目录推荐和在线下载都走同一套完整校验。 */
+  private async importAndPrune(file: string, expectedVersion?: string): Promise<UpdateResult<StoredUpdatePackage>> {
     const fileName = path.basename(file)
     let lastStage: UpdateImportProgress['stage'] | null = null
     let lastPush = 0
@@ -115,7 +143,7 @@ export class UpdateService {
       }
     }
     try {
-      const imported = await this.deps.store.importPackage(file, report)
+      const imported = await this.deps.store.importPackage(file, report, expectedVersion)
       if (!imported.ok) return imported
       await this.deps.store.prune(this.deps.currentVersion, KEEP_PACKAGES)
       return ok(this.toStored(imported.data))
@@ -134,8 +162,11 @@ export class UpdateService {
   }
 
   /** 下载服务器上的最新版本并导入；本机已经有就直接返回 */
-  async downloadLatest(): Promise<UpdateResult<StoredUpdatePackage>> {
-    if (this.download) return fail('BUSY', '正在下载')
+  downloadLatest(): Promise<UpdateResult<StoredUpdatePackage>> {
+    return this.exclusive(() => this.downloadAndImport())
+  }
+
+  private async downloadAndImport(): Promise<UpdateResult<StoredUpdatePackage>> {
     const baseUrl = this.deps.onlineUrl
     if (!baseUrl) return fail('NO_SERVER', '没有配置更新服务器（YZ_UPDATE_URL）')
     if (!this.deps.store.signingKeyConfigured) {
@@ -178,7 +209,7 @@ export class UpdateService {
         },
       })
       if (!downloaded.ok) return downloaded
-      return await this.importPackage(dest)
+      return await this.importAndPrune(dest, latest.version)
     } finally {
       await fs.rm(dest, { force: true }).catch(() => undefined)
       this.download = null
@@ -194,31 +225,53 @@ export class UpdateService {
    * 安装本机的某个版本（比当前新是升级，比当前旧是回退）。成功后软件退出，安装程序装完再打开。
    * 有轴在动时不装：要停掉 C++，设备会断开主机。
    */
-  async install(version: string): Promise<UpdateResult<null>> {
-    if (this.installing) return fail('BUSY', '正在启动安装')
-    if (this.deps.installUnsupportedReason !== null) return fail('UNSUPPORTED', this.deps.installUnsupportedReason)
-    if (version === this.deps.currentVersion) return fail('SAME_VERSION', `已经是 v${version}`)
-    if (this.download) return fail('BUSY', '正在下载升级包，下载完或取消后再安装')
-    if (this.importing) return fail('BUSY', '正在导入升级包，导入完再安装')
+  install(version: string): Promise<UpdateResult<null>> {
+    return this.exclusive(async () => {
+      this.installingVersion = version
+      try {
+        return await this.installStored(version)
+      } finally {
+        if (!this.quitting) this.installingVersion = null
+      }
+    })
+  }
+
+  private async installStored(version: string): Promise<UpdateResult<null>> {
+    const reason = this.deps.installUnsupportedReason()
+    if (reason !== null) return fail('UNSUPPORTED', reason)
+    if (!isValidVersion(version)) return fail('BAD_REQUEST', '安装版本号格式错误')
+    if (this.relationOf(version) === 'current') return fail('SAME_VERSION', `已经是 v${version}`)
     const verified = await this.deps.store.verifyStored(version)
     if (!verified.ok) return verified
     const blocked = this.deps.motionBlock()
     if (blocked) return fail('AXIS_MOVING', blocked)
+    if (!this.deps.beginSoftwareUpdate()) return fail('BUSY', '按键板正在维护，完成后再更新软件')
 
-    this.installing = true
-    const { installerPath } = verified.data
+    const { installerPath, manifest } = verified.data
     try {
       await writePendingInstall(this.deps.pendingInstallFile, {
         fromVersion: this.deps.currentVersion,
         toVersion: version,
         startedAt: new Date().toISOString(),
       })
-      // 先把安装拉起来，起不来就什么都不动；它会等软件退出后再装
-      await this.deps.launchInstaller({ version, installerPath, packageDir: path.dirname(installerPath) })
+      const moving = this.deps.motionBlock()
+      if (moving) return fail('AXIS_MOVING', moving)
+      await this.deps.launchInstaller({
+        version,
+        installerPath,
+        packageDir: path.dirname(installerPath),
+        archiveSize: manifest.installer.size,
+      })
+      this.quitting = true
     } catch (err) {
-      this.installing = false
-      await clearPendingInstall(this.deps.pendingInstallFile).catch(() => undefined)
-      return fail('LAUNCH_FAILED', `安装程序没能启动：${err instanceof Error ? err.message : String(err)}`)
+      if (err instanceof InstallPreparationError) return fail(err.code, err.message)
+      console.error('[update] 启动安装失败', err)
+      return fail('LAUNCH_FAILED', '安装程序没能启动，请检查安装权限和磁盘空间')
+    } finally {
+      if (!this.quitting) {
+        this.deps.cancelSoftwareUpdate()
+        await clearPendingInstall(this.deps.pendingInstallFile).catch(() => undefined)
+      }
     }
     this.deps.stopRuntimes()
     this.deps.quit()

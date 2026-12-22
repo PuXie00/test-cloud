@@ -26,11 +26,38 @@ function lampsValid(payload: unknown): payload is PanelLamp[] {
 let service: PanelSupervisor | undefined
 let stop: PanelStop | undefined
 let jog: PanelJog | undefined
+let dmxActive = false
+let installingSoftware = false
+let softwareUpdateGeneration = 0
 let trustedStopSender: ((event: IpcMainInvokeEvent) => boolean) | undefined
+
+/** 仅在有效帧流结束时清一次基准，不能用全零帧代替断开。 */
+function resetPanelDmx() {
+  if (!dmxActive) return
+  dmxActive = false
+  getCsocketApiService().sendPanelDmx(null)
+}
+
+/** 软件安装和按键板维护互斥。启动安装失败时恢复输入，旧运动请求仍需作废。 */
+export function beginSoftwareUpdate(): boolean {
+  if (installingSoftware || service?.firmwareMotionBlocked) return false
+  installingSoftware = true
+  softwareUpdateGeneration++
+  jog?.reset()
+  resetPanelDmx()
+  return true
+}
+
+export function cancelSoftwareUpdate(): void {
+  installingSoftware = false
+}
 
 export const panelMotionFence = () => {
   const fence = stop?.fence ?? { blocked: false, generation: 0 }
-  return { blocked: fence.blocked || !!service?.firmwareMotionBlocked, generation: fence.generation + (service?.firmwareGeneration ?? 0) }
+  return {
+    blocked: installingSoftware || fence.blocked || !!service?.firmwareMotionBlocked,
+    generation: fence.generation + (service?.firmwareGeneration ?? 0) + softwareUpdateGeneration,
+  }
 }
 
 export const panelStopGeneration = () => stop?.fence.generation ?? 0
@@ -80,10 +107,14 @@ export function registerPanelHandlers(
     !!stopControl.scope.project && stopControl.scope.project === getCurrentProjectName()
   const stopControl = new PanelStop(() => {
     motion.reset()
+    resetPanelDmx()
     broadcastStatus(manager.status)
   })
   function broadcastStatus(status: typeof manager.status) {
-    if (status.state !== 'online' || status.keyLocked !== false) motion.reset()
+    if (status.state !== 'online' || status.keyLocked !== false) {
+      motion.reset()
+      resetPanelDmx()
+    }
     const { blocked, generation } = stopControl.fence
     publish(PANEL_CHANNELS.status, { ...status, stopBlocked: blocked, stopGeneration: generation })
   }
@@ -108,6 +139,11 @@ export function registerPanelHandlers(
       if (allowed()) motion.frame(frame)
       else motion.reset()
       publish(PANEL_CHANNELS.motion, frame)
+    },
+    packet => {
+      if (!allowed()) return resetPanelDmx()
+      dmxActive = true
+      getCsocketApiService().sendPanelDmx(packet)
     },
   )
   if (enabled) onCurrentProjectChange(info => {
@@ -145,12 +181,14 @@ export function registerPanelHandlers(
     const accepted = trustedSender(event) && typeof active === 'boolean'
     if (accepted) {
       motion.reset()
+      if (active) resetPanelDmx()
       stopControl.diagnostic = active as boolean
       manager.setDiagnostic(active as boolean)
     }
     event.returnValue = accepted
   })
   const maintenanceBlock = (): string | undefined => {
+    if (installingSoftware) return '正在安装软件更新'
     if (stopControl.fence.blocked) return '正在总停止'
     const project = getCurrentProjectName()
     const ids = project ? stopControl.knownTargets : []
@@ -220,6 +258,7 @@ export function registerPanelHandlers(
 /** 主窗口刷新或渲染进程退出后灯光先清空，下一次加载后按新上下文重建。 */
 export function resetPanelRenderer(): void {
   jog?.reset()
+  resetPanelDmx()
   stop?.resetRenderer()
   service?.setDiagnostic(false)
   if (service) service.setLights(service.status.session, [])

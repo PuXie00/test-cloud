@@ -106,6 +106,11 @@ export const CSOCKET_CHANNELS = {
   readActionRun: 'csocket:event:read-action-run',
   verifyProject: 'csocket:event:verify-project',
   clockSync: 'csocket:event:clock-sync',
+  setSignalRules: 'csocket:set-signal-rules',
+  getSignalConnected: 'csocket:get-signal-connected',
+  signalConnection: 'csocket:event:signal-connection',
+  signalTrigger: 'csocket:event:signal-trigger',
+  timecode: 'csocket:event:timecode',
   logPush: 'csocket:event:log',
   licensePush: 'csocket:event:license',
 } as const

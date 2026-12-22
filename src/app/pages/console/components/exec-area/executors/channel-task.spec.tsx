@@ -7,7 +7,6 @@ import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { ProjectContext } from "@/app/project/project-provider";
-import { ACTION_RUN_STATE } from "../../../hooks/exec-card-run-status";
 import { ConsoleModeProvider } from "../../../hooks/use-console-mode";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
@@ -53,6 +52,7 @@ describe("通道四键", () => {
     expect(key("GO").title).toBe("B1 · GO");
     rerender(view({ ...props, task }));
     expect(key("继续").title).toBe("B1 · 继续");
+    expect(key("结束").title).toBe("D1 · 结束任务");
     rerender(view({ ...props, hardwareOnline: false }));
     expect(key("准备").title).toBe("");
     expect(key("上一条").title).toBe("选中上一条动作");
@@ -121,13 +121,15 @@ describe("通道四键", () => {
     expect(props.onGo).not.toHaveBeenCalled();
   });
 
-  it("停点留在原条，浏览另一条显示准备，返回后可继续；反向回只在选项内", () => {
+  it("中途停稳后 B 继续、D 结束、C 禁用，反向回保留在选项内", () => {
     const props = controls();
     const { rerender } = render(view({ ...props, task }));
     expect(key("继续").disabled).toBe(false);
-    expect(key("停止").disabled).toBe(true);
+    expect(key("结束").disabled).toBe(false);
+    expect(key("下一条").disabled).toBe(true);
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("7500");
     fireEvent.click(key("下一条"));
+    expect(props.onNavigate).not.toHaveBeenCalled();
     rerender(view({ ...props, slot: { ...slot, sequence: slot.nextSequence, nextSequence: null, queuePosition: 2, itemKey: "entry-c" } }));
     expect(key("准备").disabled).toBe(false);
     expect(screen.queryByRole("progressbar")).toBeNull();
@@ -142,6 +144,9 @@ describe("通道四键", () => {
     expect(props.onReverse).toHaveBeenCalledOnce();
     expect(props.onClose).not.toHaveBeenCalled();
     expect(props.onGo).not.toHaveBeenCalled();
+    fireEvent.click(key("结束"));
+    expect(props.onClose).toHaveBeenCalledOnce();
+    expect(props.onStop).not.toHaveBeenCalled();
   });
 
   it("自然结束可重备当前条，关闭任务不调用导航，故障任务只能在停稳后关闭", () => {
@@ -168,7 +173,7 @@ describe("通道四键", () => {
   it("通道忙碌或用户只读时不能浏览和启动，空通道没有按键", () => {
     const props = controls();
     const { rerender } = render(view({ ...props, task, slot: { ...slot, isBusy: true } }));
-    for (const label of ["上一条", "下一条", "继续", "停止"]) expect(key(label).disabled).toBe(true);
+    for (const label of ["上一条", "下一条", "继续", "结束"]) expect(key(label).disabled).toBe(true);
     rerender(view(props, false));
     for (const label of ["上一条", "下一条", "准备", "停止"]) expect(key(label).disabled).toBe(true);
     rerender(view({ ...props, slot: { ...slot, sequence: null, queueLength: 0 } }));
@@ -216,12 +221,12 @@ describe("推子槽上的通道过渡", () => {
       ],
       channelTransitions: [],
     };
-    const finished: ExecCard = {
-      ...task, status: "completed", sequenceId: 1, sequenceHandle: { actionId: 1 },
-      run: { state: ACTION_RUN_STATE.running, runTimeMs: 16000, loopCount: 1, loopCountSet: 1, reportedAt: 2 },
+    const transfer = {
+      active: null, pending: false, stop: vi.fn(),
+      completedByItem: new Map([[slot.itemKey, { sequenceId: 1, deviceIds: [1] }]]),
     };
     const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
-    render(<ProjectContext.Provider value={project}>{view({ ...controls(), slot: queued, task: finished })}</ProjectContext.Provider>);
+    render(<ProjectContext.Provider value={project}>{view({ ...controls(), slot: queued, transfer })}</ProjectContext.Provider>);
     expect(key("过渡到下一条").title).toBe("过渡到「主吊杆回位」起点 · 10.0 s · 默认，准备后等待 GO");
     fireEvent.click(button("F1 切换序列，当前第 2 条，共 3 条"));
     expect(screen.getByText("第 1→2 条过渡：开幕 → 主吊杆入场 · 首尾同位，不运动")).toBeTruthy();

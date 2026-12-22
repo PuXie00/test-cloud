@@ -1,0 +1,4 @@
+build/linux/portable-update.cjs text eol=lf
+build/linux/yzStartApps.sh text eol=lf
+test/yz-start-apps.sh text eol=lf
+test/portable-update-integration.cjs text eol=lf

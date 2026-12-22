@@ -20,7 +20,7 @@ const card = (overrides: Partial<ExecCard> = {}): ExecCard => ({
   id: "card",
   kind: "sequence",
   name: "开幕升降",
-  source: { kind: "fader", slotIndex: 0 },
+  source: { kind: "fader", slotIndex: 0, itemKey: "ch#item#4" },
   durationMs: null,
   elapsedMs: 0,
   speedPercent: 100,
@@ -188,10 +188,23 @@ describe("settleSilentCards", () => {
   const run = { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 0, reportedAt };
   const silentAt = reportedAt + ACTION_RUN_STALE_MS + 1;
 
-  it("ends a running card the PLC no longer reports, and keeps it in the list", () => {
-    const next = settleSilentCards([card({ run, plcActive: true })], silentAt);
+  it("最后一轮接近正向终点且模型静止才能完成", () => {
+    const task = card({ run: { ...run, runTimeMs: 1950 }, totalMs: 2000, plcActive: true });
+    expect(settleSilentCards([task], silentAt, 0, new Set())).toBeNull();
+    const next = settleSilentCards([task], silentAt, 0, new Set([1]));
     expect(next).toHaveLength(1);
-    expect(next?.[0]).toMatchObject({ status: "completed", plcActive: false, run });
+    expect(next?.[0]).toMatchObject({ status: "completed", plcActive: false, run: task.run });
+  });
+
+  it("反向终点在零帧，非末轮、半途、停止请求或断联前的上报都保留停点", () => {
+    const task = card({ run, totalMs: 2000, reverse: true, plcActive: true });
+    expect(settleSilentCards([task], silentAt)?.[0]?.status).toBe("completed");
+    expect(settleSilentCards([task], silentAt, reportedAt + 1)?.[0]?.status).toBe("stopped");
+    for (const stopped of [
+      { ...task, run: { ...run, loopCountSet: 2 } },
+      { ...task, run: { ...run, runTimeMs: 1200 } },
+      { ...task, stopRequestedAt: reportedAt },
+    ]) expect(settleSilentCards([stopped], silentAt)?.[0]?.status).toBe("stopped");
   });
 
   it("counts an endless loop or a transition that goes silent as stopped, not ended", () => {

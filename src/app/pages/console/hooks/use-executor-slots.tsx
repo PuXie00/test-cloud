@@ -18,6 +18,7 @@ import {
   type SlotRunOptions,
 } from "@/app/project/program-item-run-options";
 import type { ActionSequence } from "../components/program-panel/program-data";
+import { executionGeneration } from "./all-stop-generation";
 import { faderToSpeedPercent } from "./speed-cap";
 
 export { DEFAULT_SLOT_RUN_OPTIONS, type SlotRunOptions } from "@/app/project/program-item-run-options";
@@ -72,6 +73,8 @@ export type FaderSlotState = {
   /** 准备时下发的速度（百分比）：强制轨迹的 1006 在准备时就按它发了，GO 沿用它；只在已准备时有 */
   readySpeedPercent: number | null;
   readyPhysicalSession?: symbol;
+  /** 只在 PLC 确认准备后生成。总停前或准备完成前的信号不能启动本次准备。 */
+  readyConfirmation?: { at: number; stopGeneration: number };
 };
 
 type SlotReadyRecord = {
@@ -84,6 +87,7 @@ type SlotReadyRecord = {
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
   physicalSession?: symbol;
+  confirmation?: FaderSlotState["readyConfirmation"];
 };
 
 /** 准备时算出的调速上限；GO 后准备记录清掉了，运行中仍按它封顶 */
@@ -273,6 +277,7 @@ export const ExecutorSlotsProvider = ({
       maxSpeedPercent,
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
       readyPhysicalSession: ready?.physicalSession,
+      readyConfirmation: phase === "ready" ? ready?.confirmation : undefined,
     };
   }, [queues, chapterId, pageItems.channelNotes, pageItems.channelTransitions, sequenceFingerprints, entrySettings, faderValues, runningSlots,
     busySlots, readyBySlot, speedCapBySlot]);
@@ -371,9 +376,11 @@ export const ExecutorSlotsProvider = ({
       readySpeedPercent: number | null = null,
       physicalSession?: symbol,
     ) => {
+      const stopGeneration = executionGeneration();
+      const confirmation = physicalSession && stopGeneration !== null ? { at: Date.now(), stopGeneration } : undefined;
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, physicalSession, settings: entrySettings?.get(itemKey) },
+        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,

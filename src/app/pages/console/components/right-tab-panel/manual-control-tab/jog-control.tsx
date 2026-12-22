@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDisplayDocument } from "@/app/display/display-document";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Checkbox } from "@/app/components/ui/checkbox";
 import { Slider } from "@/app/components/ui/slider";
@@ -15,9 +15,8 @@ import {
   DIMENSION_KEY_TO_VIRTUAL_AXIS,
   normalizeManualJog,
 } from "@/app/project/manual-jog";
-import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
-import { resolveJogAxisMaxVelocity } from "@/app/project/virtual-axis-max-velocity";
-import type { VirtualAxisId } from "@/app/project/project-document-types";
+import type { VirtualAxisId, VirtualAxisJogParams } from "@/app/project/project-document-types";
+import { PANEL_JOG_MIN_SPEED } from "@shared/panel/jog";
 import type { DimensionDescriptor } from "../../monitor-grid/monitor-data";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
@@ -32,7 +31,7 @@ import {
 } from "../../../hooks/viewport-jog-keys";
 import { virtualAxisLabel } from "../../action-builder/virtual-axis-edit";
 import { dimensionAxis } from "./shared-dimensions";
-import { manualPanelTarget } from "./manual-panel-target";
+import { manualPanelTarget, modelJogSpeed, modelRunDirectionsOf } from "./manual-panel-target";
 
 type JogControlProps = {
   dimensions: DimensionDescriptor[];
@@ -47,13 +46,13 @@ type JogControlProps = {
   editingPose?: boolean;
 };
 
-type AxisJogParams = {
-  velocity: number;
-  accelDecelTime: number;
-};
+/** 按住按钮的指针、按钮上的方向键，或 3D 视图有焦点时的按键点动（不占指针） */
+type JogTrigger = number | "ArrowUp" | "ArrowDown" | typeof VIEWPORT_KEY_TRIGGER;
+
+const VIEWPORT_KEY_TRIGGER = "viewport";
 
 type JogHoldSnapshot = {
-  pointerId: number;
+  trigger: JogTrigger;
   deviceIds: number[];
   dimKey: string;
   useDefaultSpeed: boolean;
@@ -61,60 +60,75 @@ type JogHoldSnapshot = {
   accelDecelTime: number;
 };
 
-const isAngleAxis = (unit: string): boolean => unit.includes("°");
-
 const speedUnit = (unit: string): string => `${unit}/s`;
-
-const velocityRangeFallback = (unit: string): { min: number; max: number } =>
-  isAngleAxis(unit) ? { min: 0, max: 30 } : { min: 0, max: 200 };
 
 const axisOfKey = (dimKey: string): VirtualAxisId => DIMENSION_KEY_TO_VIRTUAL_AXIS[dimKey] ?? "v1";
 
 const axisFor = (dim: DimensionDescriptor): VirtualAxisId => axisOfKey(dim.key);
 
-/** 3D 视图里按键点动不占指针，用这个 id 和按钮的按住区分 */
-const KEY_HOLD_POINTER_ID = -1;
-
 type JogButtonsProps = {
   dimKey: string;
   disabled: boolean;
-  onJogStart: (dimKey: string, dir: 1 | -1, pointerId: number) => void;
-  onJogStop: (dimKey: string, pointerId: number) => void;
+  onJogStart: (dimKey: string, dir: 1 | -1, trigger: JogTrigger) => void;
+  onJogStop: (dimKey: string, trigger: JogTrigger | "keyboard") => void;
 };
 
 const jogButtonClass =
   "inline-flex h-9 flex-1 items-center justify-center rounded-sm text-background bg-foreground hover:bg-foreground/80 disabled:pointer-events-none disabled:opacity-40";
 
-const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps) => (
-  <div className="flex min-w-0 flex-1 gap-2">
-    <button
-      type="button"
-      aria-label="负向点动"
-      onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, -1, event.pointerId); }}
-      onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
-      onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
-      onPointerLeave={(event) => onJogStop(dimKey, event.pointerId)}
-      onLostPointerCapture={(event) => onJogStop(dimKey, event.pointerId)}
-      disabled={disabled}
-      className={jogButtonClass}
+const verticalButtons = [
+  { label: "向上点动", Icon: ArrowUp, dir: 1, shortcut: "ArrowUp" },
+  { label: "向下点动", Icon: ArrowDown, dir: -1, shortcut: "ArrowDown" },
+] as const;
+const horizontalButtons = [
+  { label: "负向点动", Icon: ChevronLeft, dir: -1, shortcut: undefined },
+  { label: "正向点动", Icon: ChevronRight, dir: 1, shortcut: undefined },
+] as const;
+
+const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps) => {
+  const vertical = DIMENSION_KEY_TO_VIRTUAL_AXIS[dimKey] === "v1";
+  const buttons = vertical ? verticalButtons : horizontalButtons;
+  return (
+    <div
+      className="flex min-w-0 flex-1 gap-2"
+      onKeyDown={(event) => {
+        if (!vertical || disabled || event.defaultPrevented || event.nativeEvent.isComposing ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.target !== event.currentTarget.ownerDocument.activeElement) return;
+        const button = verticalButtons.find(item => item.shortcut === event.key);
+        if (!button) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) onJogStart(dimKey, button.dir, button.shortcut);
+      }}
+      onKeyUp={(event) => {
+        if (!vertical || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onJogStop(dimKey, event.key);
+      }}
+      onBlur={() => onJogStop(dimKey, "keyboard")}
     >
-      <ChevronLeft className="h-5 w-5" aria-hidden />
-    </button>
-    <button
-      type="button"
-      aria-label="正向点动"
-      onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, 1, event.pointerId); }}
-      onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
-      onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
-      onPointerLeave={(event) => onJogStop(dimKey, event.pointerId)}
-      onLostPointerCapture={(event) => onJogStop(dimKey, event.pointerId)}
-      disabled={disabled}
-      className={jogButtonClass}
-    >
-      <ChevronRight className="h-5 w-5" aria-hidden />
-    </button>
-  </div>
-);
+      {buttons.map(({ label, Icon, dir, shortcut }) => (
+        <button
+          key={label}
+          type="button"
+          aria-label={label}
+          aria-keyshortcuts={shortcut}
+          onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, dir, event.pointerId); }}
+          onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
+          onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
+          onPointerLeave={(event) => onJogStop(dimKey, event.pointerId)}
+          onLostPointerCapture={(event) => onJogStop(dimKey, event.pointerId)}
+          disabled={disabled}
+          className={jogButtonClass}
+        >
+          <Icon className="h-5 w-5" aria-hidden />
+        </button>
+      ))}
+    </div>
+  );
+};
 
 export const JogControl = ({
   dimensions,
@@ -134,8 +148,8 @@ export const JogControl = ({
     [document?.setup.manualJog],
   );
 
-  const buildDraft = useCallback((): Record<string, AxisJogParams> => {
-    const next: Record<string, AxisJogParams> = {};
+  const buildDraft = useCallback((): Record<string, VirtualAxisJogParams> => {
+    const next: Record<string, VirtualAxisJogParams> = {};
     for (const dim of dimensions) {
       const axis = axisFor(dim);
       next[dim.key] = manualJog[axis] ?? DEFAULT_MANUAL_JOG[axis]!;
@@ -143,7 +157,7 @@ export const JogControl = ({
     return next;
   }, [dimensions, manualJog]);
 
-  const [draft, setDraft] = useState<Record<string, AxisJogParams>>(buildDraft);
+  const [draft, setDraft] = useState<Record<string, VirtualAxisJogParams>>(buildDraft);
   const [useDefaultSpeed, setUseDefaultSpeed] = useState(true);
 
   const { selectedId, multiSelectedIds } = useSelection();
@@ -167,16 +181,24 @@ export const JogControl = ({
   const selectedObjects = selectedIds
     .map((id) => objects.find((item) => item.id === id))
     .filter((item): item is NonNullable<typeof item> => item != null);
+  const modelRunDirections = modelRunDirectionsOf(selectedObjects);
+  const jogTargetKey = JSON.stringify([currentProject?.id, selectedIds, modelRunDirections, dimensionKey]);
 
-  // 实体按幅度调速，默认档也必须使用明确的项目参数，不能用速度 0 请求主控默认值。
+  const customParams = (dim: DimensionDescriptor) =>
+    draft[dim.key] ?? manualJog[axisFor(dim)] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
+  const customSpeed = (dim: DimensionDescriptor) => {
+    const axis = axisFor(dim);
+    const ids = deviceIdsForAxis(axis);
+    const models = selectedObjects.filter(item => ids.includes(item.id));
+    return modelJogSpeed(models, motors, axis, customParams(dim).velocity);
+  };
+
+  // 实体点动需要明确的满行程速度，默认档从对应虚轴的模型参数读取。
   const goReady = useOptionalGoReady();
   usePanelMotionTarget(disabled || !currentProject || !goReady ? null : manualPanelTarget({
     projectId: currentProject.id, selectedIds, snapshots, objects: selectedObjects, motors,
     dimensions, editingPose, entries: goReady.state.entries, arm: goReady.arm, cancel: goReady.cancel,
-    params: (dim) => {
-      const axis = axisFor(dim);
-      return (!useDefaultSpeed && draft[dim.key]) || manualJog[axis] || DEFAULT_MANUAL_JOG[axis]!;
-    },
+    customParams: useDefaultSpeed ? null : customParams,
   }));
 
   const stopHoldingJog = useCallback(() => {
@@ -184,48 +206,42 @@ export const JogControl = ({
     if (!snapshot) return;
     jogHoldRef.current = null;
     endScreenJog();
-    void sendJogModel(
-      buildJogModelItems({
-        deviceIds: snapshot.deviceIds,
-        dimKey: snapshot.dimKey,
-        dir: 0,
-        useDefaultSpeed: snapshot.useDefaultSpeed,
-        velocity: snapshot.velocity,
-        accelDecelTime: snapshot.accelDecelTime,
-      }),
-    );
+    void sendJogModel(buildJogModelItems({ ...snapshot, dir: 0 }));
   }, []);
 
   /** 返回是否起动了点动 */
-  const handleJogStart = (dimKey: string, dir: 1 | -1, pointerId: number): boolean => {
+  const handleJogStart = (dimKey: string, dir: 1 | -1, trigger: JogTrigger): boolean => {
     if (disabled || jogHoldRef.current) return false;
     const dim = dimensions.find((item) => item.key === dimKey);
     if (!dim) return false;
-    const params = draft[dimKey] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
+    const velocity = useDefaultSpeed ? 0 : customSpeed(dim).velocity;
+    if (!useDefaultSpeed && !velocity) return false;
     const snapshot: JogHoldSnapshot = {
-      pointerId,
+      trigger,
       deviceIds: deviceIdsForAxis(axisFor(dim)),
       dimKey,
       useDefaultSpeed,
-      velocity: params.velocity,
-      accelDecelTime: params.accelDecelTime,
+      velocity,
+      accelDecelTime: customParams(dim).accelDecelTime,
     };
-    const items = buildJogModelItems({ ...snapshot, dir });
+    const items = buildJogModelItems({ ...snapshot, dir, modelRunDirections });
     if (items.length === 0 || !tryStartScreenJog()) return false;
     jogHoldRef.current = snapshot;
     void sendJogModel(items);
     return true;
   };
 
-  const handleJogStop = (dimKey: string, pointerId: number) => {
-    if (jogHoldRef.current?.dimKey !== dimKey || jogHoldRef.current.pointerId !== pointerId) return;
-    stopHoldingJog();
+  const handleJogStop = (dimKey: string, trigger: JogTrigger | "keyboard") => {
+    const hold = jogHoldRef.current;
+    if (hold?.dimKey !== dimKey) return;
+    // 按钮组失焦（"keyboard"）只停按钮上方向键起的点动，3D 视图里按住的键另由画布管
+    const buttonKey = typeof hold.trigger === "string" && hold.trigger !== VIEWPORT_KEY_TRIGGER;
+    if (trigger === "keyboard" ? buttonKey : hold.trigger === trigger) stopHoldingJog();
   };
 
-  // 3D 视图有焦点时按键点动：每根虚轴一对键，起停和按住屏幕上的按钮一样；换了物体就停
+  // 3D 视图有焦点时按键点动：每根虚轴一对键，起停和按住屏幕上的按钮一样；换了物体或运行方向就停
   const keyJogRef = useRef({ start: handleJogStart, stop: handleJogStop });
   keyJogRef.current = { start: handleJogStart, stop: handleJogStop };
-  const selectionKey = selectedIds.join(",");
   const keyJogTarget = useMemo((): ViewportJogTarget | null => {
     if (disabled) return null;
     const target: ViewportJogTarget = {};
@@ -233,13 +249,13 @@ export const JogControl = ({
       const keys = VIRTUAL_AXIS_JOG_KEYS[axisOfKey(dimKey)];
       for (const [key, dir] of [[keys.positive, 1], [keys.negative, -1]] as const) {
         target[key] ??= () =>
-          keyJogRef.current.start(dimKey, dir, KEY_HOLD_POINTER_ID)
-            ? () => keyJogRef.current.stop(dimKey, KEY_HOLD_POINTER_ID)
+          keyJogRef.current.start(dimKey, dir, VIEWPORT_KEY_TRIGGER)
+            ? () => keyJogRef.current.stop(dimKey, VIEWPORT_KEY_TRIGGER)
             : null;
       }
     }
     return target;
-  }, [disabled, dimensionKey, selectionKey]);
+  }, [disabled, dimensionKey, jogTargetKey]);
   useViewportJogTarget(keyJogTarget);
 
   useEffect(() => {
@@ -257,7 +273,7 @@ export const JogControl = ({
       hostDocument.removeEventListener("visibilitychange", onVisibilityChange);
       stopHoldingJog();
     };
-  }, [hostDocument, stopHoldingJog]);
+  }, [hostDocument, jogTargetKey, stopHoldingJog]);
 
   // 点动中物体变为不可操作（如离线）时按钮会被禁用、收不到松开，主动停下
   useEffect(() => {
@@ -270,7 +286,7 @@ export const JogControl = ({
   }, [dimensionKey, manualJog]);
 
   const commit = useCallback(
-    async (next: Record<string, AxisJogParams>) => {
+    async (next: Record<string, VirtualAxisJogParams>) => {
       const jog = normalizeManualJog(document?.setup.manualJog);
       for (const dim of dimensions) {
         jog[axisFor(dim)] = next[dim.key];
@@ -302,22 +318,11 @@ export const JogControl = ({
           {dimensions.length > 0 && <div>
             {dimensions.map((dim) => {
               const axisLabel = virtualAxisLabel(axisFor(dim));
-              const value = draft[dim.key] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
-              const jogMax = resolveJogAxisMaxVelocity(
-                axisFor(dim),
-                selectedObjects.map((item) => ({
-                  id: item.id,
-                  enabledVirtualAxes: ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE[item.controlType],
-                  motionParams: item.motionParams,
-                })),
-                motors,
-              );
-              const fallback = velocityRangeFallback(dim.unit);
-              const range = {
-                min: 0,
-                max: jogMax ?? fallback.max,
-              };
-              const displayVelocity = Math.min(value.velocity, range.max);
+              const value = customParams(dim);
+              const { max, velocity: displayVelocity } = customSpeed(dim);
+              // 旧工程可能保存了 0。保留零位供改值，不能直接以 0 起动而触发主控默认速度。
+              const min = displayVelocity && max > PANEL_JOG_MIN_SPEED ? PANEL_JOG_MIN_SPEED : 0;
+              const fixedSpeed = max <= PANEL_JOG_MIN_SPEED && displayVelocity === max;
               return (
                 <div
                   key={dim.key}
@@ -329,7 +334,7 @@ export const JogControl = ({
                     </span>
                     <JogButtons
                       dimKey={dim.key}
-                      disabled={disabled}
+                      disabled={disabled || (!useDefaultSpeed && !displayVelocity)}
                       onJogStart={handleJogStart}
                       onJogStop={handleJogStop}
                     />
@@ -340,22 +345,22 @@ export const JogControl = ({
                         <span className="w-6 shrink-0 text-body-sm text-muted-foreground">速度</span>
                         <Slider
                           value={[displayVelocity]}
-                          min={range.min}
-                          max={range.max}
-                          step={1}
-                          disabled={settingsDisabled}
+                          min={min}
+                          max={Math.max(PANEL_JOG_MIN_SPEED, max)}
+                          step={PANEL_JOG_MIN_SPEED}
+                          disabled={settingsDisabled || fixedSpeed}
                           aria-label={`${axisLabel} ${dim.label} 速度`}
                           className="flex-1"
                           onValueChange={(next) =>
                             setDraft((prev) => ({
                               ...prev,
-                              [dim.key]: { ...prev[dim.key]!, velocity: next[0] ?? range.min },
+                              [dim.key]: { ...prev[dim.key]!, velocity: next[0] ?? PANEL_JOG_MIN_SPEED },
                             }))
                           }
                           onValueCommit={(next) => {
                             const nextDraft = {
                               ...draft,
-                              [dim.key]: { ...draft[dim.key]!, velocity: next[0] ?? range.min },
+                              [dim.key]: { ...draft[dim.key]!, velocity: next[0] ?? PANEL_JOG_MIN_SPEED },
                             };
                             setDraft(nextDraft);
                             void commit(nextDraft);

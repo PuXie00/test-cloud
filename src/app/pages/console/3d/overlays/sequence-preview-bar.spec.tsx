@@ -109,7 +109,21 @@ describe("SequencePreviewBar", () => {
     expect(stopPreview).not.toHaveBeenCalled();
   });
 
-  it("marks the transition segment and switches to program time after it", () => {
+  it("从头预览时，右侧读数连续累计过渡和序列时长", () => {
+    const timeline = {
+      plan: null, transitionMs: 3000, direction: 1 as const,
+      programStartMs: 0, programTotalMs: 12000, totalMs: 15000,
+    };
+    preview.current = { ...preview.current, timeline, totalMs: timeline.totalMs, cursorMs: 3000 };
+    const { rerender } = render(<SequencePreviewBar />);
+    expect(screen.getByText("00:03.0 / 00:15.0")).toBeTruthy();
+    expect(screen.getByRole("slider", { name: "预览进度" }).getAttribute("max")).toBe("15000");
+    preview.current = { ...preview.current, cursorMs: 15000 };
+    rerender(<SequencePreviewBar />);
+    expect(screen.getByText("00:15.0 / 00:15.0")).toBeTruthy();
+  });
+
+  it("就近预览时，只累计过渡和剩余序列时长，过渡标记随阶段切换", () => {
     const timeline = {
       plan: null,
       transitionMs: 3000,
@@ -122,7 +136,7 @@ describe("SequencePreviewBar", () => {
     const { rerender } = render(<SequencePreviewBar />);
     const label = screen.getByText("过渡");
     expect(label.classList.contains("invisible")).toBe(false);
-    expect(screen.getByText(/00:01\.2 \/ 00:03\.0/)).toBeTruthy();
+    expect(screen.getByText("00:01.2 / 00:11.0")).toBeTruthy();
     const segment = screen.getByTestId("preview-transition-segment") as HTMLElement;
     expect(segment.style.width).toBe(`${(3000 / 11000) * 100}%`);
 
@@ -132,7 +146,7 @@ describe("SequencePreviewBar", () => {
     expect(screen.getByText("过渡")).toBe(label);
     expect(label.classList.contains("invisible")).toBe(true);
     expect(label.getAttribute("aria-hidden")).toBe("true");
-    expect(screen.getByText("00:04.5 / 00:12.0")).toBeTruthy();
+    expect(screen.getByText("00:03.5 / 00:11.0")).toBeTruthy();
   });
 
   it("offers 1× to 10× and clicking 10× calls setMultiplier(10)", () => {

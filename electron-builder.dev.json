@@ -22,13 +22,6 @@
       ]
     },
     {
-      "from": "Runtime",
-      "to": "Runtime",
-      "filter": [
-        "**/*"
-      ]
-    },
-    {
       "from": "AiAgent",
       "to": "AiAgent",
       "filter": [
@@ -57,13 +50,7 @@
         ]
       }
     ],
-    "artifactName": "${productName}_${version}.${ext}",
-    "extraFiles": [
-      {
-        "from": "YXZ.exe",
-        "to": "YXZ.exe"
-      }
-    ]
+    "artifactName": "${productName}_${version}.${ext}"
   },
   "nsis": {
     "include": "build/installer.nsh",
@@ -80,37 +67,17 @@
     "icon": "public/favicon.png",
     "category": "Utility",
     "target": [
-      "deb"
-    ],
-    "extraFiles": [
-      {
-        "from": "YXZ",
-        "to": "YXZ"
-      }
+      "dir"
     ],
     "extraResources": [
       {
-        "from": "build/linux/yz-install-update",
-        "to": "linux/yz-install-update"
-      },
-      {
-        "from": "build/linux/verify-update.cjs",
-        "to": "linux/verify-update.cjs"
+        "from": "build/linux/portable-update.cjs",
+        "to": "linux/portable-update.cjs"
       },
       {
         "from": "shared/update/signing-key.ts",
         "to": "linux/signing-key.ts"
       }
-    ]
-  },
-  "deb": {
-    "afterInstall": "build/linux/after-install.tpl",
-    "fpm": [
-      "build/linux/yzapp.install-update.policy=/usr/share/polkit-1/actions/yzapp.install-update.policy"
-    ],
-    "recommends": [
-      "pkexec | policykit-1",
-      "libappindicator3-1"
     ]
   }
 }

@@ -3,7 +3,10 @@ import { toast } from 'sonner'
 import type { PanelMotionFrame } from '@shared/panel/motion'
 import { PANEL_AXIS_SENSITIVITY } from '@shared/panel/sensitivity'
 import type { PanelLamp } from '@shared/panel/types'
-import { motionAxes, motionRatio, PANEL_JOG_LEASE_MS, PanelGesture, type PanelJogAxis } from '@shared/panel/jog'
+import {
+  frameMotionRatio, motionAxes, PANEL_JOG_LEASE_MS, PanelGesture,
+  type ModelRunDirections, type MotorDirections, type PanelJogAxis, type PanelJogDeviceParams,
+} from '@shared/panel/jog'
 import { hasOtherManualHold, setManualHold } from '@/app/hot-standby/manual-hold-registry'
 import { tryStartPanelJog, endPanelJog } from '@/app/pages/console/hooks/jog-start-throttle'
 import { panel } from './panel-events'
@@ -14,9 +17,13 @@ export type PanelMotionAxis = {
   label: string
   detail?: string
   ids: number[]
+  modelRunDirections?: ModelRunDirections
+  motorDirections?: MotorDirections
+  deviceParams?: PanelJogDeviceParams
   maxSpeed: number
   accelSeconds: number
   running: boolean
+  /** P 传带方向的比例 × 采样秒数，由模型按各自速度积分。R/Y 传旋钮的角度增量。 */
   preview?: (delta: number) => void
   onJogStart?: () => void
 }
@@ -51,7 +58,9 @@ export const usePanelMotion = () => useSyncExternalStore(subscribe, () => displa
 // 不把遥测中的运动状态放进标识，起动后的正常反馈不能中断本次按住。
 function targetKey(target: PanelMotionTarget | null) {
   return target && JSON.stringify([target.kind, target.key, target.rangeProtect,
-    target.axes.map(axis => axis && [axis.ids, axis.maxSpeed, axis.accelSeconds])])
+    target.axes.map(axis => axis && [
+      axis.ids, axis.modelRunDirections, axis.motorDirections, axis.deviceParams, axis.maxSpeed, axis.accelSeconds,
+    ])])
 }
 
 function updateLamps(axes: DisplayAxis[], target: PanelMotionTarget | null, frame?: PanelMotionFrame) {
@@ -122,7 +131,7 @@ class MotionInput {
       return { label: axis?.label ?? '', detail, enabled: frame.enabled[i], running, value: frame.values[i] }
     }) : []
     const axis = this.hold?.axis
-    const low = axis !== undefined && axis !== 0 && frame?.values[axis] === 0
+    const low = axis !== undefined && frame && frameMotionRatio(frame, axis) === 0
     publish({ axes, notice: low ? controls[axis] + ' 零位低速，松开停止' : this.notice })
     if (target || this.usedLights) updateLamps(axes, target, frame)
     this.usedLights = !!target
@@ -180,6 +189,9 @@ class MotionInput {
       ok = await send(current ? { type: 'update', token: hold.token, seq } : {
         type: 'start', token: hold.token, seq, session, generation: panel.getStatus().stopGeneration ?? 0,
         axis, kind: target.kind, rangeProtect: !!target.rangeProtect,
+        modelRunDirections: spec.modelRunDirections,
+        motorDirections: spec.motorDirections,
+        deviceParams: spec.deviceParams,
         ids: [...spec.ids], maxSpeed: spec.maxSpeed, accelSeconds: spec.accelSeconds,
       })
     } catch (error) {
@@ -203,7 +215,7 @@ class MotionInput {
     clearTimeout(this.timeout)
     if (!this.gesture.read(frame, now)) return this.reset()
     this.last = frame
-    if (frame.enabled.some(Boolean) || motionAxes.some(i => motionRatio(i, frame.values[i]))) {
+    if (frame.enabled.some(Boolean) || motionAxes.some(i => frameMotionRatio(frame, i))) {
       this.timeout = setTimeout(this.reset, PANEL_JOG_LEASE_MS - (now - frame.at))
     }
 
@@ -216,12 +228,10 @@ class MotionInput {
         const release = frame.enabled[0] ? '松开使能并回中' : '请松开旋钮后重新按下'
         this.cancel(frame.enabled.filter(Boolean).length > 1 ? '请只按一路使能' : this.notice ?? release)
       }
-      else {
-        const neutral = !motionRatio(axis, frame.values[axis])
-        // 初按不动。只有已起动的旋钮在零位继续续期，P 回中仍立即停。
-        if (neutral && (axis === 0 || !this.hold)) this.release()
-        else if (this.hold && this.hold.axis !== axis) this.cancel('请松开使能')
-        else void this.jog(frame, axis)
+      else if (this.hold && this.hold.axis !== axis) this.cancel('请松开使能')
+      else if (this.hold || frameMotionRatio(frame, axis)) {
+        // 初按零位不启动，已点动时回零继续对同一目标发调速和续期请求。
+        void this.jog(frame, axis)
       }
     } else {
       this.release()
@@ -232,7 +242,7 @@ class MotionInput {
           if (!this.gesture.canPreview(i) || !spec?.preview || spec.running) continue
           // P 连续积分，旋钮只累加新到的计数，停转后的速率尾段不移动影子。
           const knob = i === 1 ? 'r' : 'y'
-          const delta = i === 0 ? motionRatio(i, frame.values[i]) * spec.maxSpeed *
+          const delta = i === 0 ? frameMotionRatio(frame, i) *
             Math.min(100, frame.at - prev.at) / 1000 :
             frame.deltas[i - 1] * PANEL_AXIS_SENSITIVITY[knob].previewPerCount * ((frame.sensitivity?.[knob] ?? 100) / 100)
           if (delta) spec.preview(delta)

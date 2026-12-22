@@ -20,21 +20,207 @@ function setup(axis: PanelJogAxis = 0) {
   }
   const start = (options: Partial<Extract<PanelJogRequest, { type: 'start' }>> = {}) => jog.request({
     type: 'start', token: 'hold', seq, session: 2, generation: 10, axis,
-    kind: 'model', ids: [5, 8], maxSpeed: 20, accelSeconds: 2, rangeProtect: true, ...options,
+    modelRunDirections: axis === 0 && options.kind !== 'motor' ? { 5: 2, 8: 2 } : undefined,
+    motorDirections: options.kind === 'motor' ? { 5: 1, 8: 1 } : undefined,
+    kind: 'model', ids: [5, 8], maxSpeed: 20, accelSeconds: options.kind === 'motor' ? 0 : 2, rangeProtect: true, ...options,
   }, 10)
   const update = () => jog.request({ type: 'update', token: 'hold', seq }, 10)
   const ready = (value = 100) => { sample(false, 0); sample(true, 0); sample(true, value) }
   return { api, jog, sample, ready, start, update, fault }
 }
 
+it('P 混选正反向模型逐台换算，上推、回中低速、下推和松开均保留原目标', async () => {
+  const { api, ready, start, sample, update } = setup()
+  ready(100)
+  expect(await start({ ids: [8, 5], modelRunDirections: { 5: 2, 8: 1 } })).toBe(true)
+  for (const value of [0, -100]) {
+    vi.advanceTimersByTime(200)
+    sample(true, value)
+    expect(await update()).toBe(true)
+  }
+  sample(false, -100)
+  const commands = api.jogModel.mock.calls.map(([items]) =>
+    items.map(({ deviceId, direction, velocity }: { deviceId: number; direction: number; velocity: number }) =>
+      [deviceId, direction, velocity]))
+  expect(commands).toEqual([
+    [[8, 2, 20], [5, 1, 20]],
+    [[8, 2, 0.1], [5, 1, 0.1]],
+    [[8, 1, 20], [5, 2, 20]],
+    [[8, 0, 0], [5, 0, 0]],
+  ])
+})
+
+it('模型虚轴 1 缺少任一运行方向或方向非法时整组拒绝起动', async () => {
+  const { api, ready, start } = setup()
+  ready()
+  expect(await start({ modelRunDirections: undefined })).toBe(false)
+  expect(await start({ modelRunDirections: { 5: 1 } })).toBe(false)
+  // @ts-expect-error 模拟 IPC 收到约定范围外的运行方向。
+  expect(await start({ modelRunDirections: { 5: 1, 8: 3 } })).toBe(false)
+  expect(api.jogModel).not.toHaveBeenCalled()
+})
+
+it.each([0, 1, 2] as const)('模型虚轴 %i 同一幅度逐台取满程速度和加减速时间，起动后参数锁定', async axis => {
+  const { api, ready, start, sample, update } = setup(axis)
+  const deviceParams = { 5: { maxSpeed: 6.09, accelSeconds: 2 }, 8: { maxSpeed: 10, accelSeconds: 4 } }
+  ready(100)
+  expect(await start({ ids: [8, 5], deviceParams })).toBe(true)
+  expect(api.jogModel.mock.calls[0][0]).toEqual([
+    { deviceId: 8, virtualAxisType: axis, direction: 1, velocity: 10, acceleration: 2.5, deceleration: 2.5 },
+    { deviceId: 5, virtualAxisType: axis, direction: 1, velocity: 6, acceleration: 3, deceleration: 3 },
+  ])
+  deviceParams[8].maxSpeed = 1
+  deviceParams[8].accelSeconds = 1
+  vi.advanceTimersByTime(200)
+  sample(true, 50)
+  expect(await update()).toBe(true)
+  const base = axis === 0 ? 0 : 0.1
+  const speed = (max: number) => Math.round((base + (max - base) * motionRatio(axis, 50)) * 10) / 10
+  expect(api.jogModel.mock.calls[1][0]).toMatchObject([
+    { deviceId: 8, velocity: speed(10), acceleration: speed(10) / 4, deceleration: speed(10) / 4 },
+    { deviceId: 5, velocity: speed(6), acceleration: speed(6) / 2, deceleration: speed(6) / 2 },
+  ])
+})
+
+it('电机 P 混选时按每台实轴的方向、默认速度和主控默认加减速点动', async () => {
+  const { api, sample, update, start } = setup()
+  const frame = { sensitivity: { p: 100, r: 50, y: 50 } }
+  sample(false, 0, frame)
+  sample(true, 0, frame)
+  sample(true, 52.5, frame)
+  const motorDirections = { 5: 0, 8: 1 } as const
+  const deviceParams = { 5: { maxSpeed: 100, accelSeconds: 0 }, 8: { maxSpeed: 60, accelSeconds: 0 } }
+  expect(await start({ kind: 'motor', motorDirections, deviceParams })).toBe(true)
+  expect(api.jogMotor.mock.calls[0][0]).toEqual([
+    { deviceId: 5, rangeProtectEnable: 1, direction: 2, velocity: 50, acceleration: 0, deceleration: 0 },
+    { deviceId: 8, rangeProtectEnable: 1, direction: 1, velocity: 30, acceleration: 0, deceleration: 0 },
+  ])
+  for (const value of [0, -100]) {
+    vi.advanceTimersByTime(200)
+    sample(true, value, frame)
+    expect(await update()).toBe(true)
+  }
+  expect(api.jogMotor.mock.calls[1][0]).toMatchObject([{ direction: 2, velocity: 0.1 }, { direction: 1, velocity: 0.1 }])
+  expect(api.jogMotor.mock.calls[2][0]).toMatchObject([{ direction: 1, velocity: 100 }, { direction: 2, velocity: 60 }])
+})
+
+it('自定义电机加减速度不随推幅变化，停止时参数全部为零', async () => {
+  const { api, ready, start, sample, update } = setup()
+  const params = { maxSpeed: 23.3, accelSeconds: 0, acceleration: 120 }
+  ready()
+  expect(await start({ kind: 'motor', deviceParams: { 5: params, 8: params } })).toBe(true)
+  vi.advanceTimersByTime(200)
+  sample(true, 0)
+  expect(await update()).toBe(true)
+  sample(false, 0)
+  for (const i of [0, 1]) {
+    expect(api.jogMotor.mock.calls.map(([items]) => items[i])).toMatchObject([
+      { direction: 1, velocity: 23.3, acceleration: 120, deceleration: 120 },
+      { direction: 1, velocity: 0.1, acceleration: 120, deceleration: 120 },
+      { direction: 0, velocity: 0, acceleration: 0, deceleration: 0 },
+    ])
+  }
+})
+
+it('首台始终为 0.1 时仍为其他目标调速，快速过零须整组降速应答后才反向', async () => {
+  const { api, ready, start, sample, update } = setup()
+  const deviceParams = { 5: { maxSpeed: 0.1, accelSeconds: 0 }, 8: { maxSpeed: 10, accelSeconds: 0 } }
+  ready(50)
+  expect(await start({ kind: 'motor', deviceParams })).toBe(true)
+  vi.advanceTimersByTime(200)
+  sample(true, 100)
+  expect(await update()).toBe(true)
+  expect(api.jogMotor.mock.calls[1][0]).toMatchObject([{ velocity: 0.1 }, { velocity: 10 }])
+  let ack!: (result: { success: boolean }) => void
+  api.jogMotor.mockReturnValueOnce(new Promise(resolve => { ack = resolve }))
+  vi.advanceTimersByTime(50)
+  sample(true, 0)
+  await update()
+  vi.advanceTimersByTime(150)
+  sample(true, -100)
+  const changing = update()
+  expect(api.jogMotor.mock.calls[2][0]).toMatchObject([{ direction: 1, velocity: 0.1 }, { direction: 1, velocity: 0.1 }])
+  vi.advanceTimersByTime(200)
+  sample(true, -100)
+  expect(await update()).toBe(true)
+  expect(api.jogMotor).toHaveBeenCalledTimes(3)
+  ack({ success: true })
+  expect(await changing).toBe(true)
+  sample(true, -100)
+  expect(await update()).toBe(true)
+  expect(api.jogMotor.mock.calls[3][0]).toMatchObject([{ direction: 2, velocity: 0.1 }, { direction: 2, velocity: 10 }])
+})
+
+it('任一实轴方向或逐台参数缺失、非法均拒绝整组，不回退到公共参数', async () => {
+  const { api, ready, start } = setup()
+  ready()
+  const motor = { kind: 'motor' } as const
+  const p = { maxSpeed: 10, accelSeconds: 0 }
+  expect(await start({ ...motor, motorDirections: undefined })).toBe(false)
+  expect(await start({ ...motor, motorDirections: { 5: 0 } })).toBe(false)
+  // @ts-expect-error 模拟非法电机方向
+  expect(await start({ ...motor, motorDirections: { 5: 0, 8: 2 } })).toBe(false)
+  expect(await start({ ...motor, deviceParams: { 5: p } })).toBe(false)
+  for (const invalid of [{ maxSpeed: 0.09 }, { maxSpeed: NaN }, { accelSeconds: -1 }, { acceleration: 1.1 },
+    { acceleration: 0 }, { acceleration: 65536 }, { acceleration: Infinity }]) {
+    expect(await start({ ...motor, deviceParams: { 5: p, 8: { ...p, ...invalid } } })).toBe(false)
+  }
+  const m = { maxSpeed: 1, accelSeconds: 2 }
+  expect(await start({ deviceParams: { 8: m } })).toBe(false)
+  expect(await start({ deviceParams: { 5: m, 8: p } })).toBe(false)
+  expect(await start({ deviceParams: { 5: m, 8: { ...m, acceleration: 5 } } })).toBe(false)
+  expect(api.jogMotor).not.toHaveBeenCalled()
+  expect(api.jogModel).not.toHaveBeenCalled()
+})
+
 it('P 的死区和比例曲线在两端对称，旋钮慢转也有正速度', () => {
   expect(motionRatio(0, 5)).toBe(0)
-  expect(motionRatio(0, 50)).toBeCloseTo(0.287, 2)
+  expect(motionRatio(0, -50)).toBe(-motionRatio(0, 50))
   expect(motionRatio(0, -100)).toBe(-1)
   expect(motionRatio(1, 5)).toBeGreaterThan(0)
 })
 
-it.each([0, 1, 2] as const)('虚轴 %i 只从本路取速度，P 回中停，旋钮回零降到原方向低速', async axis => {
+it.each([0, 1, 2] as const)('轴 %i 非零速度以 0.1 起步，调速只发送一位小数，低于最低速度时拒绝起动', async axis => {
+  const { api, ready, sample, start, update } = setup(axis)
+  ready(axis === 0 ? -6 : -0.5)
+  expect(await start({ maxSpeed: 0.099 })).toBe(false)
+  expect(api.jogModel).not.toHaveBeenCalled()
+  expect(await start({ maxSpeed: 2.99, accelSeconds: 3 })).toBe(true)
+  expect(api.jogModel.mock.calls[0][0][0]).toMatchObject({
+    direction: 2, velocity: 0.1, acceleration: 0.1 / 3, deceleration: 0.1 / 3,
+  })
+  for (const value of [51, 75, 100]) {
+    vi.advanceTimersByTime(200)
+    sample(true, -value)
+    expect(await update()).toBe(true)
+  }
+  const velocities = api.jogModel.mock.calls.map(([items]) => items[0].velocity)
+  expect(velocities).toHaveLength(4)
+  expect(velocities.at(-1)).toBe(2.9)
+  for (const speed of velocities) expect(Number.isInteger(speed * 10)).toBe(true)
+  sample(false, 0)
+  expect(api.jogModel.mock.calls.at(-1)?.[0][0]).toMatchObject({ direction: 0, velocity: 0 })
+})
+
+it('P 的实体调速读取同帧灵敏度，相同一位小数的速度不重复发送', async () => {
+  const { api, sample, start, update } = setup()
+  const frame = { sensitivity: { p: 10, r: 50, y: 50 } }
+  sample(false, 0, frame)
+  sample(true, 0, frame)
+  sample(true, 43, frame)
+  expect(await start({ kind: 'motor', maxSpeed: 2.5, accelSeconds: 0 })).toBe(true)
+  expect(api.jogMotor.mock.calls[0][0][0]).toMatchObject({ direction: 1, velocity: 0.4, acceleration: 0 })
+  vi.advanceTimersByTime(200)
+  sample(true, 44, frame)
+  expect(await update()).toBe(true)
+  expect(api.jogMotor).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(200)
+  sample(true, 100, frame)
+  expect(await update()).toBe(true)
+  expect(api.jogMotor.mock.calls[1][0][0].velocity).toBe(2.5)
+})
+
+it.each([0, 1, 2] as const)('虚轴 %i 只从本路取速度，回零降到原方向低速，松开使能才停止', async axis => {
   const { api, sample, start, update, ready } = setup(axis)
   ready(-25)
   expect(await start()).toBe(true)
@@ -50,12 +236,13 @@ it.each([0, 1, 2] as const)('虚轴 %i 只从本路取速度，P 回中停，旋
   expect(api.jogModel.mock.calls[1][0][0]).toMatchObject({ direction: 2, velocity: 20, acceleration: 10, deceleration: 10 })
   vi.advanceTimersByTime(200)
   sample(true, 0)
-  expect(await update()).toBe(axis !== 0)
-  expect(api.jogModel.mock.calls[2][0][0]).toMatchObject(axis === 0 ?
-    { direction: 0, velocity: 0 } : { direction: 2, velocity: 1 })
+  expect(await update()).toBe(true)
+  expect(api.jogModel.mock.calls[2][0][0]).toMatchObject({ direction: 2, velocity: 0.1 })
+  sample(false, 0)
+  expect(api.jogModel.mock.calls[3][0][0]).toMatchObject({ direction: 0, velocity: 0 })
 })
 
-it.each([1, 2] as const)('旋钮 %i 初按不动，快速过零保留一次原向低速，再反向调速，松开立即停', async axis => {
+it.each([0, 1, 2] as const)('轴 %i 初按不动，快速过零保留一次原向低速，再反向调速，松开立即停', async axis => {
   const { api, ready, start, sample, update } = setup(axis)
   ready(0)
   expect(await start()).toBe(false)
@@ -67,11 +254,11 @@ it.each([1, 2] as const)('旋钮 %i 初按不动，快速过零保留一次原�
     expect(await update()).toBe(true)
   }
   const commands = () => api.jogModel.mock.calls.map(([items]) => [items[0].direction, items[0].velocity])
-  expect(commands()).toEqual([[1, expect.any(Number)], [1, 1], [2, 20]])
+  expect(commands()).toEqual([[1, expect.any(Number)], [1, 0.1], [2, 20]])
   vi.advanceTimersByTime(200)
   sample(true, 0)
   expect(await update()).toBe(true)
-  expect(commands().at(-1)).toEqual([2, 1])
+  expect(commands().at(-1)).toEqual([2, 0.1])
   for (let i = 0; i < 8; i++) {
     vi.advanceTimersByTime(50)
     sample(true, 0)
@@ -82,6 +269,22 @@ it.each([1, 2] as const)('旋钮 %i 初按不动，快速过零保留一次原�
   expect(commands().at(-1)).toEqual([0, 0])
 })
 
+it('实轴 P 在整个中位死区维持原方向低速，继续同向推杆可加速，停止键立即停', async () => {
+  const { api, ready, sample, start, update } = setup()
+  ready(-100)
+  expect(await start({ kind: 'motor', accelSeconds: 0 })).toBe(true)
+  for (const value of [-5, 0, 5, -5, -100]) {
+    vi.advanceTimersByTime(200)
+    sample(true, value)
+    expect(await update()).toBe(true)
+  }
+  expect(api.jogMotor.mock.calls.map(([items]) => [items[0].direction, items[0].velocity]))
+    .toEqual([[2, 20], [2, 0.1], [2, 20]])
+  sample(true, 0, { stops: [true, false, false] })
+  expect(api.jogMotor.mock.calls[3][0][0]).toMatchObject({ direction: 0, velocity: 0 })
+  expect(await update()).toBe(false)
+})
+
 it('限速小于 1 时过零不越限，异常归零立即停且不得在原手势内续动', async () => {
   const { api, ready, start, sample, update } = setup(2)
   ready(-100)
@@ -89,16 +292,20 @@ it('限速小于 1 时过零不越限，异常归零立即停且不得在原手�
   vi.advanceTimersByTime(200)
   sample(true, 0)
   expect(await update()).toBe(true)
-  expect(api.jogModel).toHaveBeenCalledOnce()
+  expect(api.jogModel).toHaveBeenCalledTimes(2)
   expect(api.jogModel.mock.calls[0][0][0]).toMatchObject({ direction: 2, velocity: 0.6 })
+  expect(api.jogModel.mock.calls[1][0][0]).toMatchObject({ direction: 2, velocity: 0.1 })
   sample(true, 0, { invalid: true })
-  expect(api.jogModel.mock.calls[1][0][0]).toMatchObject({ direction: 0, velocity: 0 })
+  expect(api.jogModel.mock.calls[2][0][0]).toMatchObject({ direction: 0, velocity: 0 })
   sample(true, 30)
   expect(await update()).toBe(false)
 })
 
-it.each(['通过', '拒绝', '提前松开'])('过零降速应答%s，只有应答成功并持续按住才能在新输入上换向', async reason => {
-  const { api, sample, ready, start, update, fault } = setup(1)
+it.each([
+  [0, '通过'], [0, '拒绝'], [0, '提前松开'],
+  [1, '通过'], [1, '拒绝'], [1, '提前松开'],
+] as const)('轴 %i 过零降速应答%s，只有应答成功并持续按住才能在新输入上换向', async (axis, reason) => {
+  const { api, sample, ready, start, update, fault } = setup(axis)
   ready(80)
   expect(await start()).toBe(true)
   let ack!: (result: { success: boolean; message?: string }) => void
@@ -106,7 +313,7 @@ it.each(['通过', '拒绝', '提前松开'])('过零降速应答%s，只有应�
   vi.advanceTimersByTime(200)
   sample(true, 0)
   const slowing = update()
-  expect(api.jogModel.mock.calls[1][0][0]).toMatchObject({ direction: 1, velocity: 1 })
+  expect(api.jogModel.mock.calls[1][0][0]).toMatchObject({ direction: 1, velocity: 0.1 })
   for (let i = 1; i <= 8; i++) {
     vi.advanceTimersByTime(50)
     sample(true, -i * 10)

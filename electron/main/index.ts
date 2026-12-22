@@ -1,13 +1,16 @@
 import { panelWorkerEnv } from './app-env'
-import { app, BrowserWindow, Menu, screen } from 'electron'
+import { app, BrowserWindow, dialog, Menu, screen } from 'electron'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { configureGraphics } from './graphics'
+import { startSystemKeyboard } from './system-keyboard'
 import { getCsocketApiService, registerCppSocketHandlers, shutdownCppSocket } from './cSocket'
+import { isCppRuntimeRunning } from './cSocket/process'
 import { registerAuthHandlers } from './auth'
 import { registerAssetHandlers } from './asset'
 import { registerKinematicsHandlers, shutdownKinematics } from './kinematics'
+import { isKinematicsRunning } from './kinematics/process'
 import { registerRecordingHandlers } from './recording'
 import { attachCloseGuard, registerToolHandlers } from './tool'
 import { registerConfigHandlers } from './getConfig'
@@ -16,9 +19,13 @@ import { attachAiBridgeWindow, registerAiBridgeHandlers, shutdownAiBridge } from
 import { shutdownAiAgent, startAiAgent } from './ai-agent'
 import { startRendererServer, stopRendererServer } from './renderer-server'
 import { registerUpdateHandlers, reportLastInstallOnStartup } from './update/index'
+import { checkPortableStartup, confirmPortableStartup } from './update/portable-startup'
 import { registerHaHandlers, shutdownHa } from './ha'
-import { interruptPanelJog, observePanelStop, panelMotionFence, panelStopGeneration, resetPanelRenderer, registerPanelHandlers, shutdownPanel } from './panel'
-import { isThreeScreenBuild } from './display-build'
+import {
+  beginSoftwareUpdate, cancelSoftwareUpdate, interruptPanelJog, observePanelStop, panelMotionFence,
+  panelStopGeneration, resetPanelRenderer, registerPanelHandlers, shutdownPanel,
+} from './panel'
+import { isThreeScreenBuild, releaseTarget } from './display-build'
 import { initialMainWindowLayout } from './display-layout'
 import { attachDisplayWindows } from './display-windows'
 
@@ -42,12 +49,33 @@ configureGraphics(app)
 // Set application name for Windows 10+ notifications
 if (process.platform === 'win32') app.setAppUserModelId(app.getName())
 
+const appDir = path.dirname(process.execPath)
+let trialNonce: string | undefined
+if (app.isPackaged && process.platform === 'linux') {
+  trialNonce = process.env.YZAPP_UPDATE_TRIAL
+  delete process.env.YZAPP_UPDATE_TRIAL
+  try {
+    const state = checkPortableStartup(appDir, trialNonce)
+    if (state === 'busy') process.exit(0)
+    if (state === 'restored') {
+      Object.assign(process.env, panelWorkerEnv())
+      app.relaunch({ execPath: process.execPath })
+      process.exit(0)
+    }
+  } catch (error) {
+    console.error('[update] 启动恢复失败', error)
+    if (!trialNonce) dialog.showErrorBox('更新恢复未完成', '请保留程序目录和 .yz-update 内的备份，联系维护人员。')
+    process.exit(1)
+  }
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
 }
 
 
+const attachSystemKeyboard = startSystemKeyboard()
 let win: BrowserWindow | null = null
 let rendererUrl = VITE_DEV_SERVER_URL || ''
 const preload = path.join(__dirname, '../preload/index.mjs')
@@ -80,6 +108,7 @@ async function createWindow() {
   win.setMenuBarVisibility(false)
   attachAiBridgeWindow(win)
   attachCloseGuard(win)
+  attachSystemKeyboard?.(win, () => rendererUrl)
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) resetPanelRenderer()
   })
@@ -117,10 +146,29 @@ async function createWindow() {
     }
   }
 
-  // 主窗口加载完成后显示
+  // 试启动期间只允许一次确认，不因页面重载重复写入。
+  let checkingStartup = false
   win.webContents.on('did-finish-load', () => {
     win?.webContents.send('main-process-message', new Date().toLocaleString())
-    
+    if (trialNonce) {
+      if (checkingStartup) return
+      checkingStartup = true
+      void confirmPortableStartup({
+        appDir, nonce: trialNonce, version: app.getVersion(), target: releaseTarget,
+        healthy: async () => Boolean(win && !win.isDestroyed() && isCppRuntimeRunning() &&
+          isKinematicsRunning() && await win.webContents.executeJavaScript('Boolean(document.querySelector("#root > *"))')),
+      }).then(() => {
+        trialNonce = undefined
+        cancelSoftwareUpdate()
+        showMainWindow()
+        void reportLastInstallOnStartup()
+      }).catch(error => {
+        console.error('[update] 试启动失败', error)
+        app.exit(1)
+      })
+      return
+    }
+
     // 生产环境下等待渲染完成后显示
     if (!VITE_DEV_SERVER_URL) {
       setTimeout(() => {
@@ -143,6 +191,7 @@ app.whenReady().then(async () => {
   })
   registerProjectHandlers()
   registerAssetHandlers()
+  if (trialNonce) beginSoftwareUpdate()
   const panel = registerPanelHandlers(() => win, () => rendererUrl, panelWorkerEnv)
   getCsocketApiService().setPanelStatusSource(() => panel.status.state, panelMotionFence, panelStopGeneration, interruptPanelJog)
   registerCppSocketHandlers(observePanelStop)
@@ -158,7 +207,7 @@ app.whenReady().then(async () => {
   // 然后创建主窗口（在后台加载）
   createWindow()
   // 上次在软件里升级没装成（还是旧版本）时说明原因
-  void reportLastInstallOnStartup()
+  if (!trialNonce) void reportLastInstallOnStartup()
 })
 
 // 关窗可能因未保存的修改而取消。等所有窗口确认关闭后再停服务，避免重复清理。

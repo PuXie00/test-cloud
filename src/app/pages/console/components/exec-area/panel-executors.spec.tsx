@@ -18,18 +18,20 @@ const slot = { chapterId: "ch", index: 0, sequence: { id: 91 }, itemKey: "ch#0#9
 const queue = new Map<string, FaderSlotState>();
 const setFaderValue = vi.fn();
 const cards: ExecCard[] = [];
+const coupled = new Set<number>();
 const stop = vi.fn();
+const close = vi.fn();
 const setSpeed = vi.fn();
 vi.mock("../../hooks/use-executor-slots", () => ({ useExecutorSlots: () => ({
   faderSlots: [slot], setFaderValue, slotForProgramItem: (key: string) => queue.get(key),
   occupiedSlotForSequence: () => false, preparedSlotForChannel: () => undefined,
 }) }));
-vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, setSpeed }) }));
+vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, close, setSpeed }) }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { document: {
-  motion: { actionSequences: [{ id: 91, blocks: [] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
+  motion: { actionSequences: [{ id: 91, blocks: [{ kind: "pose", objectId: 7 }] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
 } } }) }));
 vi.mock("@/app/project/project-motion-readiness", () => ({ resolveMotionLaunchBlock: () => null }));
-vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set() }) }));
+vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set(coupled) }) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -70,6 +72,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
     act(() => receive({ type, control, value, session: epoch, consoleId: "desk" }));
   send("keyup", "KeyboardLock", 0);
   expect(lamp("Go")).toEqual(panelLampColor("unavailable"));
+  // 动作 91 的模型 7 尚未耦合，B 仍亮并转交屏幕共用的准备回调。
   expect(lamp("B1")).toEqual(panelLampColor("available"));
   send("keydown", "B1", 1, 7);
   send("keydown", "A1"); send("keydown", "A1");
@@ -83,6 +86,12 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   expect(trigger.mock.calls).toEqual([[0, 91]]);
   slot.phase = "ready";
   slot.readyPhysicalSession = session;
+  rerender(view(true));
+  expect(lamp("B1")).toEqual(panelLampColor("unavailable"));
+  send("keyup", "B1");
+  send("keydown", "B1");
+  expect(trigger).toHaveBeenCalledTimes(1);
+  coupled.add(7);
   rerender(view(true));
   send("keydown", "B1");
   expect(trigger).toHaveBeenCalledTimes(1);
@@ -154,7 +163,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   slot.phase = "idle";
   rerender(view(true));
   send("keydown", "A1"); send("keyup", "A1");
-  send("keydown", "D1"); send("keyup", "D1");
+  send("keydown", "D1");
   expect(trigger).toHaveBeenCalledTimes(3);
   expect(stop.mock.calls).toEqual([["current-task"], ["current-task"]]);
   send("keyup", "B1");
@@ -163,11 +172,19 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   Object.assign(slot, queue.values().next().value);
   rerender(view(true));
   expect(lamp("B1")).toEqual(panelLampColor("active"));
+  expect(lamp("C1")).toEqual(panelLampColor("unavailable"));
+  send("keydown", "D1");
+  expect(close).not.toHaveBeenCalled();
+  send("keyup", "D1");
+  expect(lamp("D1")).toEqual(panelLampColor("available"));
+  send("keydown", "D1"); send("keyup", "D1");
+  expect(close.mock.calls).toEqual([["current-task"]]);
+  expect(stop).toHaveBeenCalledTimes(2);
   send("keydown", "B1"); send("keyup", "B1");
   expect(resume.mock.calls).toEqual([["current-task"]]);
   expect(trigger).toHaveBeenCalledTimes(3);
-  cards[0] = { ...cards[0]!, status: "completed",
-    run: { state: 3, reportedAt: 10, loopCount: 1, loopCountSet: 1, runTimeMs: 1000 } };
+  cards.length = 0;
+  transfer.completedByItem = new Map([[slot.itemKey, { sequenceId: 91, deviceIds: [1] }]]);
   slot.nextSequence = currentSlot.sequence;
   rerender(view(true, null));
   send("keydown", "C1"); send("keyup", "C1");

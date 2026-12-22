@@ -43,6 +43,11 @@ function fillMainDisplay(main: BrowserWindow, bounds: DisplayRect) {
   placeWindow(main, bounds, true)
 }
 
+// 左右屏各自按系统逻辑尺寸计算，放大后仍给工作区留出至少 1600 × 900。
+function largeScreenZoom({ width, height }: DisplayRect) {
+  return Math.max(1, Math.min(1.1, width / 1600, height / 900))
+}
+
 export function attachDisplayWindows(main: BrowserWindow) {
   const edition = isThreeScreenBuild ? 'triple' : 'single'
   const file = path.join(app.getPath('userData'), 'console-displays.json')
@@ -53,6 +58,27 @@ export function attachDisplayWindows(main: BrowserWindow) {
   let lowerFullscreen = false
   const children = new Map<ChildRole, BrowserWindow>()
   const badges = new Set<BrowserWindow>()
+
+  const applyMainZoom = () => main.webContents.setZoomFactor(bounds ? largeScreenZoom(bounds.left) : 1)
+  if (isThreeScreenBuild) {
+    main.webContents.setZoomMode('isolated')
+    // 主窗口先配置屏幕再导航，首次加载和刷新都会重置先前设定的倍率。
+    main.webContents.on('dom-ready', applyMainZoom)
+  }
+
+  const placeChild = (role: ChildRole, child: BrowserWindow, area: DisplayRect) => {
+    placeWindow(child, area, role === 'right' || lowerFullscreen)
+    if (role === 'right') {
+      child.webContents.setZoomFactor(largeScreenZoom(area))
+      return
+    }
+    // 按系统逻辑尺寸为竖屏保留 600 × 960 的操作区，避免已缩放的小屏重复放大。
+    const { width, height } = area
+    const zoom = lowerFullscreen && height > width
+      ? Math.max(1, Math.min(2, width / 600, height / 960))
+      : 1
+    child.webContents.setZoomFactor(zoom)
+  }
 
   const closeChildren = () => {
     const windows = [...children.values()]
@@ -85,11 +111,13 @@ export function attachDisplayWindows(main: BrowserWindow) {
       }
       if (bounds) {
         fillMainDisplay(main, bounds.left)
-        for (const [role, child] of children) placeWindow(child, bounds[role], role === 'right' || lowerFullscreen)
+        applyMainZoom()
+        for (const [role, child] of children) placeChild(role, child, bounds[role])
       }
     } else {
       bounds = null
       closeChildren()
+      if (previous?.mode === 'triple') applyMainZoom()
       if (isThreeScreenBuild && displays.length > 0) {
         const current = screen.getDisplayMatching(main.getBounds())
         const assignedLeft = previous?.assignment?.left ?? saved?.left
@@ -140,6 +168,8 @@ export function attachDisplayWindows(main: BrowserWindow) {
     if (!role || !bounds) { child.destroy(); return }
     children.set(role, child)
     child.setMenu(null)
+    // 两个辅助窗口同为 about:blank，按窗口分别设置缩放。
+    child.webContents.setZoomMode('isolated')
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     child.webContents.on('will-navigate', event => event.preventDefault())
     child.on('closed', () => {
@@ -155,7 +185,7 @@ export function attachDisplayWindows(main: BrowserWindow) {
     })
     child.showInactive()
     // Windows 首次显示窄窗时可能按任务栏工作区裁切，在原生窗口可见后再定位。
-    placeWindow(child, bounds[role], role === 'right' || lowerFullscreen)
+    placeChild(role, child, bounds[role])
   })
 
   // 主窗口刷新时 portal 整体重建，旧窗口不应触发「手动关窗」回退。

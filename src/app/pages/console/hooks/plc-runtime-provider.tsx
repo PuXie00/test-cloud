@@ -13,6 +13,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
+import { LOG_RESULT } from "@shared/csocket/operation-log";
 import type { PlcMasterStatus } from "@shared/csocket/plc-master-status";
 import {
   composePlcRuntime,
@@ -66,6 +67,13 @@ type PlcRuntimeContextValue = {
 };
 
 const PlcRuntimeContext = createContext<PlcRuntimeContextValue | null>(null);
+
+class MasterScanTimeout extends Error {}
+
+export const reportMasterScanFailure = (err: unknown) => {
+  if (err instanceof MasterScanTimeout) toast.warning(err.message);
+  else toast.error(err instanceof Error ? err.message : "扫描失败");
+};
 
 const describeScanFailure = (result: unknown): string => {
   const code = (result as { code?: unknown } | null | undefined)?.code;
@@ -236,6 +244,7 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
         const send = window.csocketApi?.scanAllMaster;
         if (!send) throw new Error("控制服务不可用");
         const result = await send([]);
+        if (Number(result?.code) === LOG_RESULT.timeout) throw new MasterScanTimeout("扫描主控超时");
         if (!isCppAckOk(result) || !Array.isArray(result.data)) {
           throw new Error(describeScanFailure(result));
         }
@@ -245,11 +254,11 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
         }
         return masters;
       } catch (err) {
-        const message = err instanceof Error && err.message ? err.message : "扫描失败";
+        const error = err instanceof Error && err.message ? err : new Error("扫描失败");
         if (mountedRef.current) {
-          setScan((prev) => ({ ...prev, scanning: false, error: message }));
+          setScan((prev) => ({ ...prev, scanning: false, error: error.message }));
         }
-        throw new Error(message);
+        throw error;
       } finally {
         scanInFlightRef.current = null;
       }

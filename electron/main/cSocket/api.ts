@@ -18,6 +18,7 @@ import type {
   CppEnvelope,
 } from '../../../shared/csocket/types'
 import { isCppAckOk } from '../../../shared/csocket/ack'
+import { isSignalRuleSet, readSignalTrigger, readTimecode } from '../../../shared/external-signals'
 import {
   PlcMasterStatusStore,
   shouldClearPlcMasterStatus,
@@ -40,6 +41,7 @@ import type { PanelStatus } from '../../../shared/panel/types'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
 import {
+  LOG_RESULT,
   normalizeLogPush,
   type LogAlarmReviewParams,
   type LogQueryParams,
@@ -50,7 +52,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import type BetterSqlite3 from 'better-sqlite3'
 import { getProjectDir } from '../project/paths'
-import { getCurrentProjectName } from '../project/service'
+import { getCurrentProjectId, getCurrentProjectName } from '../project/service'
 import {
   LOG_DB_FILE,
   queryLogs,
@@ -281,7 +283,8 @@ export class CsocketApiService {
   wireClientEvents(): void {
     if (this.wired) return
     this.wired = true
-    this.axisDetailBase.setConnected(this.client.getStatus().state === 'connected')
+    let connected = this.getSignalConnected()
+    this.axisDetailBase.setConnected(connected)
 
     this.client.onMessage((payload) => {
 	//console.log('payload', JSON.stringify(payload));
@@ -297,6 +300,15 @@ export class CsocketApiService {
       const msg = envelope.result
       const optCmd = envelope.OptCmd
       if (!optCmd) return
+      if (optCmd === 'Info|timecode') {
+        this.broadcast(CSOCKET_CHANNELS.timecode, readTimecode(msg))
+        return
+      }
+      if (optCmd === 'Info|signalTrigger') {
+        const trigger = readSignalTrigger(envelope)
+        if (trigger) this.broadcast(CSOCKET_CHANNELS.signalTrigger, trigger)
+        return
+      }
       if (optCmd === 'HA|info' || optCmd === 'HA|recv' || optCmd === 'HA|haRecv') {
         this.haHooks?.push(optCmd, msg)
         return
@@ -378,8 +390,14 @@ export class CsocketApiService {
     })
 
     this.client.onStatus((status) => {
-      if (status.state !== 'connected') this.interruptPanelJog?.()
-      this.axisDetailBase.setConnected(status.state === 'connected')
+      const next = status.state === 'connected'
+      if (connected !== next) {
+        connected = next
+        if (!connected) this.broadcast(CSOCKET_CHANNELS.timecode, null)
+        this.broadcast(CSOCKET_CHANNELS.signalConnection, connected)
+      }
+      if (!connected) this.interruptPanelJog?.()
+      this.axisDetailBase.setConnected(connected)
       this.statusSink?.connection(status.state)
       this.haHooks?.connection(status.state)
       if (shouldClearPlcMasterStatus(status.state)) {
@@ -405,6 +423,35 @@ export class CsocketApiService {
   // 获取websocket状态
   getStatus(): CsocketConnectionState {
     return this.client.getStatus()
+  }
+
+  getSignalConnected(): boolean {
+    return this.client.getStatus().state === 'connected'
+  }
+
+  /** 判定条件和按键板输入只交本机运行时，不参与热备指令转发。 */
+  async setSignalRules(set: unknown): Promise<CppAckResult<{ ruleSetId: string }>> {
+    if (!isSignalRuleSet(set)) {
+      return { success: false, code: 'INVALID_RULE_SET', message: '外部信号规则无效' }
+    }
+    const sent = await this.client.send({
+      OptCmd: 'Signal|setRules', addr: '', params: [set], projectId: getCurrentProjectId() ?? this.ctx.projectId,
+    }, { waitAck: true })
+    if (!sent.ok) return { success: false, code: sent.code, message: sent.message }
+    const { success, code, message, data } = sent.data
+    if (!success) return { success, code, message }
+    const item = data?.[0]
+    if (data?.length !== 1 || !item || typeof item !== 'object' || !('ruleSetId' in item) || item.ruleSetId !== set.ruleSetId) {
+      return { success: false, code: 'INVALID_RULE_ACK', message: '控制服务未确认当前规则批次' }
+    }
+    return { success, code, message, data: [{ ruleSetId: set.ruleSetId }] }
+  }
+
+  /** 硬件服务专用，不暴露渲染端 IPC。每帧直接写同一条连接，断线不排队补发。 */
+  sendPanelDmx(packet: Uint8Array | null): void {
+    if (!this.getSignalConnected() || (packet !== null && packet.length !== 513)) return
+    const params = packet ? [{ startCode: packet[0], channels: Array.from(packet.subarray(1)) }] : []
+    void this.client.send({ OptCmd: 'Signal|dmx512', addr: '', params }, { waitAck: false })
   }
 
   // 热备的钩子出错不能耽误指令：拦不拦按没开热备处理，同步失败只记日志
@@ -609,6 +656,7 @@ export class CsocketApiService {
   // 扫描全部主控
   async scanAllMaster(items?: unknown[], opts?: CsocketSendOpts) {
     const result = await this.sendBuilt('Info|scan', '0x104E', items ?? [], opts)
+    if (Number(result.code) === LOG_RESULT.timeout) return { ...result, success: false }
     if (result.data) {
       const data = result.data?.map((item: any) => {
         return {

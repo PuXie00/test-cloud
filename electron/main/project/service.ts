@@ -40,6 +40,7 @@ import type {
 import { fail, ok } from './types'
 
 let currentProjectName: string | null = null
+let currentProjectId: string | undefined
 
 /** 当前打开的工程（名称、meta.id）；主备热备用它判断两边是不是同一个工程 */
 export type CurrentProjectInfo = { name: string; id: string }
@@ -56,6 +57,7 @@ export const onCurrentProjectChange = (
 }
 
 const notifyCurrentProject = (info: CurrentProjectInfo | null): void => {
+  currentProjectId = info?.id
   for (const listener of currentProjectListeners) {
     try {
       listener(info)
@@ -68,6 +70,7 @@ const notifyCurrentProject = (info: CurrentProjectInfo | null): void => {
 const countArray = (value: unknown): number => (Array.isArray(value) ? value.length : 0)
 
 export const getCurrentProjectName = (): string | null => currentProjectName
+export const getCurrentProjectId = (): string | undefined => currentProjectId
 
 export type ProjectDocumentProblem = 'SCHEMA_TOO_NEW' | 'INVALID_DOCUMENT'
 

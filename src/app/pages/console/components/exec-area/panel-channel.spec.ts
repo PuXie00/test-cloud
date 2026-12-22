@@ -9,10 +9,22 @@ const motion = { status: "running", plcActive: true, run: { state: 3, reportedAt
 function row(patch: Partial<FaderSlotState> = {}, task?: ExecCard, canRun = true) {
   const slot = { sequence: { id: 1 }, phase: "idle", isBusy: false, queuePosition: 0, queueLength: 3,
     ...patch } as FaderSlotState;
-  return { slot, task, controls: channelControls(slot, task, task ? [task] : [], canRun), motionAllowed: canRun, mayStop: true };
+  return { slot, task, controls: channelControls(slot, task, task ? [task] : [], canRun), prepareAllowed: true, motionAllowed: canRun, mayStop: true };
 }
 
 describe("physical channel feedback", () => {
+  it("有动作时即使尚未获准运动也可以按 B 请求准备，保留总停、权限和动作有效性限制", () => {
+    const idle = { ...row(), motionAllowed: false };
+    const feedback = channelFeedback(idle, 500);
+    expect(feedback.lights.B).toBe("available");
+    expect(feedback.commands).toMatchObject({ B: true, Fader: false });
+    expect(feedback.go).toBe(false);
+    expect(channelFeedback(idle, 500, true).commands.B).toBe(false);
+    expect(channelFeedback({ ...idle, prepareAllowed: false }, 500).commands.B).toBe(false);
+    expect(channelFeedback(row({}, undefined, false), 500).commands.B).toBe(false);
+    const resume = row({ phase: "running" }, { ...motion, status: "stopped", plcActive: false });
+    expect(channelFeedback({ ...resume, motionAllowed: false }, 500).commands.B).toBe(false);
+  });
   it("A/C follow previous and next, B prepares then runs, independent GO needs ready", () => {
     const first = channelFeedback(row(), 500);
     expect(first.commands).toEqual({ A: false, C: true, B: true, D: false, Fader: false });
@@ -48,7 +60,8 @@ describe("physical channel feedback", () => {
       expect(state.controls.action).toBe(status === "completed" ? "prepare" : "continue");
       const feedback = channelFeedback(state, 500);
       expect(feedback.go).toBe(false);
-      expect(feedback.commands).toMatchObject({ B: true, C: status !== "paused", D: false });
+      expect(feedback.commands).toMatchObject({ B: true, C: status === "completed", D: status === "stopped" });
+      expect(channelFeedback(state, 500, true).commands.D).toBe(false);
       expect(feedback.lights.B).toBe(status === "completed" ? "available" : "active");
     }
   });

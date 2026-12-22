@@ -1,16 +1,10 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
-  ArrowDown,
-  ArrowDownToLine,
-  ArrowUp,
-  ArrowUpToLine,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   SlidersHorizontal,
 } from "lucide-react";
@@ -26,10 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/pop
 import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
-import { endScreenJog, tryStartScreenJog } from "../../hooks/jog-start-throttle";
-import { MOTOR_JOG_KEYS, useViewportJogTarget, type ViewportJogTarget } from "../../hooks/viewport-jog-keys";
-import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
-import { useDebugPanelMotion } from "./debug-panel-motion";
+import { useDebugJogControls } from "./debug-jog-controls";
 import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
 import { panel } from "@/app/panel/panel-events";
 import { useProject } from "@/app/project/use-project";
@@ -71,7 +62,6 @@ import {
   applyCommTestMotor,
   applyDebugMotionParams,
   applyEnableMotor,
-  applyJogMotor,
   applyLightSlaveMotor,
   applyMoveAbsMotor,
   applyResetAlarmMotor,
@@ -88,7 +78,6 @@ import {
   DEFAULT_DEBUG_MOTION_PARAMS,
   type DebugMotionParams,
 } from "./build-debug-types";
-import { JogButton } from "./jog-button";
 
 type BuildDebugBarProps = {
   layout?: "bar" | "panel";
@@ -111,8 +100,6 @@ const formOpBtnClass =
 
 const panelActionClass =
   "inline-flex h-10 min-w-0 items-center justify-center rounded-sm px-2 text-body-sm font-semibold disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-11";
-const panelJogClass =
-  "min-w-0 gap-1 rounded-sm border-0 bg-foreground font-semibold text-background hover:bg-foreground/80";
 
 const dangerBtnClass =
   "inline-flex h-10 items-center rounded-md bg-destructive px-2.5 text-body-sm font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:opacity-40 [@media(pointer:coarse)]:h-11";
@@ -688,16 +675,6 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     ? [primaryMotorId] : batchIds;
   const setPositionDisabled = setPositionTargetIds.length === 0;
   const feedbackKey = [projectId, selectedIds.join(","), batchIds.join(",")].join("/");
-  useDebugPanelMotion({
-    ids: setPositionTargetIds,
-    selection: feedbackKey,
-    plcSession,
-    panelSession: panelStatus.session,
-    rangeProtect: limitRange,
-    available: panelStatus.state === "online" && !panelStatus.stopBlocked && projectId != null &&
-      selectedIds.length === batchIds.length &&
-      can("build.debug") && !paramsOpen && !paramsApplying && !setPositionApplying && !pendingCommand,
-  });
   const [feedback, setFeedback] = useState<{ key: string; text: string } | null>(null);
   const feedbackGeneration = useRef(0);
   const panelTargets = panelLayout ? feedbackKey : null;
@@ -722,30 +699,17 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
       throw error;
     });
   };
-  const startJog = (direction: 1 | -1) => {
-    if (!tryStartScreenJog()) return false;
-    void observeCommand("点动", applyJogMotor(setPositionTargetIds, direction, limitRange)).catch(() => {});
-    return true;
-  };
-  const stopJog = () => {
-    endScreenJog();
-    void observeCommand("停止点动", applyJogMotor(setPositionTargetIds, 0, limitRange)).catch(() => {});
-  };
-  // 3D 视图有焦点时按上下键点动，起停和按住点动按钮一样；停的是起动时那批电机，换了电机就停
-  const keyJogRef = useRef({ startJog, stopJog });
-  keyJogRef.current = { startJog, stopJog };
-  const keyJogTarget = useMemo((): ViewportJogTarget | null => {
-    if (setPositionDisabled) return null;
-    const hold = (direction: 1 | -1) => () => {
-      const { startJog: start, stopJog: stop } = keyJogRef.current;
-      return start(direction) ? stop : null;
-    };
-    const target: ViewportJogTarget = {};
-    target[MOTOR_JOG_KEYS.positive] = hold(1);
-    target[MOTOR_JOG_KEYS.negative] = hold(-1);
-    return target;
-  }, [setPositionDisabled, feedbackKey]);
-  useViewportJogTarget(keyJogTarget);
+  const jog = useDebugJogControls({
+    ids: setPositionTargetIds,
+    selection: feedbackKey,
+    plcSession,
+    panelSession: panelStatus.session,
+    rangeProtect: limitRange,
+    panelLayout, stopGeneration, observeCommand,
+    screenAllowed: can("build.debug") && !paramsOpen && !paramsApplying && !setPositionApplying && !pendingCommand,
+    available: panelStatus.state === "online" && !panelStatus.stopBlocked && projectId != null &&
+      selectedIds.length === batchIds.length,
+  });
   const [dynamicOps, setDynamicOps] = useState<DisplayOperation[]>([]);
 
   useEffect(() => {
@@ -1136,45 +1100,6 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     </button>
   );
 
-  const positiveJog = (
-    <JogButton
-      dataGuide="console-real-axis-jog"
-      key={panelTargets ? `positive/${panelTargets}` : undefined}
-      className={panelLayout ? panelJogClass : undefined}
-      ariaLabel={limitRange ? "限位点动正向" : "点动正向"}
-      disabled={setPositionDisabled}
-      onHoldStart={() => startJog(1)}
-      onHoldEnd={stopJog}
-    >
-      {panelLayout ? (
-        <ChevronRight className="size-5" aria-hidden />
-      ) : limitRange ? (
-        <ArrowDownToLine className="h-4 w-4" aria-hidden />
-      ) : (
-        <ArrowDown className="h-4 w-4" aria-hidden />
-      )}
-    </JogButton>
-  );
-
-  const negativeJog = (
-    <JogButton
-      key={panelTargets ? `negative/${panelTargets}` : undefined}
-      className={panelLayout ? panelJogClass : undefined}
-      ariaLabel={limitRange ? "限位点动反向" : "点动反向"}
-      disabled={setPositionDisabled}
-      onHoldStart={() => startJog(-1)}
-      onHoldEnd={stopJog}
-    >
-      {panelLayout ? (
-        <ChevronLeft className="size-5" aria-hidden />
-      ) : limitRange ? (
-        <ArrowUpToLine className="h-4 w-4" aria-hidden />
-      ) : (
-        <ArrowUp className="h-4 w-4" aria-hidden />
-      )}
-    </JogButton>
-  );
-
   const moveModes = (
     <ToggleGroup
       type="single"
@@ -1477,11 +1402,12 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
         <div role="group" aria-label="点动控制" className="overflow-hidden rounded-md">
           <div className={cn(heading, "justify-between gap-2")}>
             <span>点动控制</span>
-            {limitControl}
+            <div className="flex items-center gap-3 text-body-sm">{limitControl}{jog.toggle}</div>
           </div>
           <div className={cn(body, "grid grid-cols-2 gap-2 [&>.panel-motion]:col-span-2")}>
-            <PanelMotionDisplay variant="debug" />
-            {negativeJog}{positiveJog}
+            {jog.meter}
+            {jog.buttons}
+            {jog.fields}
           </div>
         </div>
         <fieldset disabled={setPositionDisabled} aria-label="位置移动" className="min-w-0 overflow-hidden rounded-md">
@@ -1519,9 +1445,9 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
         {paramsPopover}
         {stopButton}
         {originButton}
-        <PanelMotionDisplay variant="debug" />
-        {positiveJog}
-        {negativeJog}
+        {jog.meter}
+        {jog.buttons}
+        {jog.toggle}
         <Popover
           modal={false}
           open={moveOpen}
@@ -1601,6 +1527,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
           )}
         </button>
       </div>
+      {jog.fields}
       {expanded ? (
         <>
           {/* Row2：限制范围 + 安全/复位 */}

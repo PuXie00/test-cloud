@@ -6,15 +6,15 @@ export type ViewportJogKey = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight
 
 type JogKeyPair = { positive: ViewportJogKey; negative: ViewportJogKey };
 
-/** 虚轴点动（控制页、动作页）：虚轴1 ↑ 正向 ↓ 负向，虚轴2 → 正 ← 负，虚轴3 句号正、逗号负 */
+/** 虚轴点动（控制页、动作页）：虚轴1 ↑ 向上 ↓ 向下，虚轴2 → 正 ← 负，虚轴3 句号正、逗号负 */
 export const VIRTUAL_AXIS_JOG_KEYS: Record<VirtualAxisId, JogKeyPair> = {
   v1: { positive: "ArrowUp", negative: "ArrowDown" },
   v2: { positive: "ArrowRight", negative: "ArrowLeft" },
   v3: { positive: "Period", negative: "Comma" },
 };
 
-/** 调试页电机点动：跟按钮图标一致，↓ 正向、↑ 反向（吊点电机正向往下放） */
-export const MOTOR_JOG_KEYS: JogKeyPair = { positive: "ArrowDown", negative: "ArrowUp" };
+/** 调试页电机点动：跟点动按钮一致，↑ 向上（1）、↓ 向下（-1） */
+export const MOTOR_JOG_KEYS: JogKeyPair = { positive: "ArrowUp", negative: "ArrowDown" };
 
 type KeyLike = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
 

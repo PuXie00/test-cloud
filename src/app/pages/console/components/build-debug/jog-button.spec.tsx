@@ -15,7 +15,7 @@ it("releases the motor held at press time when its own display closes", () => {
   const second = vi.fn();
   const button = (stop: () => void) => (
     <DisplayDocumentContext.Provider value={doc}>
-      <JogButton ariaLabel="点动" onHoldStart={() => {}} onHoldEnd={stop}>+</JogButton>
+      <JogButton direction={1} ariaLabel="点动" onHoldStart={() => {}} onHoldEnd={stop}>+</JogButton>
     </DisplayDocumentContext.Provider>
   );
   const view = render(button(first), { container: doc.body.appendChild(doc.createElement("div")) });
@@ -34,7 +34,7 @@ const renderJog = (props: { disabled?: boolean } = {}) => {
   const onHoldStart = vi.fn();
   const onHoldEnd = vi.fn();
   const view = render(
-    <JogButton ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} {...props}>
+    <JogButton direction={1} ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} {...props}>
       +
     </JogButton>,
   );
@@ -89,13 +89,13 @@ describe("JogButton 按住时被拿掉也要停", () => {
     const onHoldStart = vi.fn();
     const onHoldEnd = vi.fn();
     const { rerender } = render(
-      <JogButton ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd}>
+      <JogButton direction={1} ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd}>
         +
       </JogButton>,
     );
     fireEvent.pointerDown(screen.getByRole("button", { name: "点动正向" }));
     rerender(
-      <JogButton ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} disabled>
+      <JogButton direction={1} ariaLabel="点动正向" onHoldStart={onHoldStart} onHoldEnd={onHoldEnd} disabled>
         +
       </JogButton>,
     );

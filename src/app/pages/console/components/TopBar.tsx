@@ -8,6 +8,7 @@ import { useAuth } from "@/app/auth/use-auth";
 import { usePermissions } from "@/app/auth/permissions";
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { AppMenuPanel } from "@/app/components/ics/app-menu-panel";
+import { useExternalSignals } from "../hooks/external-signals";
 import { EmergencyStopButton } from "@/app/components/ics/emergency-stop-button";
 import { ProjectCenterDialog } from "@/app/components/project-center";
 import { NewProjectDialog } from "@/app/components/project-center/new-project-dialog";
@@ -79,6 +80,7 @@ export const TopBar = ({
   const [confirmDirection, setConfirmDirection] = useState<"enter" | "exit">("enter");
   const { can, canAny, isAdmin } = usePermissions();
   const { views } = useConsoleDisplays();
+  const signals = useExternalSignals();
   const { isAuthenticated } = useAuth();
   const { openSwitchUser, logoutInPlace, switchUserOpen } = useConsoleLogin();
   const navigate = useNavigate();
@@ -455,6 +457,7 @@ export const TopBar = ({
         onVersionHistory={() => void handleProjectManage(true)}
         onImportExport={() => void handleImportExport()}
         onOperationLog={() => setOperationLogOpen(true)}
+        onSignals={() => signals.setOpen(true)}
         onAssetManage={() => setAssetOpen(true)}
         onPermissionsConfig={() => setPermissionsOpen(true)}
         onCollabManage={() => setCollabOpen(true)}

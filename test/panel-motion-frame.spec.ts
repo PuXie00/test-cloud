@@ -27,14 +27,14 @@ describe('实体 P/R/Y 原子输入', () => {
     frame[72] = frame[73] = 100
     expect(turn(40000, 60000, 0)).toEqual({
       consoleId: 'desk', session: 7, seq: 1, at: expect.any(Number),
-      values: [-66.75, 0, 0], deltas: [0, 0], sensitivity: { p: 65, r: 50, y: 50 },
+      values: [-100, 0, 0], deltas: [0, 0], sensitivity: { p: 65, r: 50, y: 50 },
       enabled: [true, false, true], stops: [false, true, false], invalid: true,
     })
     frame[70] = frame[77] = frame[75] = 0
     frame[74] = frame[52] = frame[78] = 1
     frame[71] = 127
     expect(turn(40001, 59999, 10)).toMatchObject({
-      seq: 2, values: [66.75, 0, 0], deltas: [0, 0],
+      seq: 2, values: [100, 0, 0], deltas: [0, 0],
       enabled: [false, true, false], stops: [true, false, true],
     })
     frame[71] = 0
@@ -124,7 +124,7 @@ describe('实体 P/R/Y 原子输入', () => {
     expect(gesture.armed).toBeUndefined()
   })
 
-  it('独立灵敏度缩放 P 有效行程与 R/Y 显示，不改编码器原始增量', () => {
+  it('P 报告实际行程，R/Y 按各自灵敏度换算显示，保留原始增量', () => {
     const sensitivity = { p: 10, r: 25, y: 75 }
     const { frame, turn } = axes(sensitivity)
     frame.writeInt8(-5, 71)
@@ -132,13 +132,13 @@ describe('实体 P/R/Y 原子输入', () => {
     frame.writeInt8(6, 71)
     const report = turn(1, 99, 50)
     expect(report.sensitivity).toEqual(sensitivity)
-    expect(report.values).toEqual([5.1, 1.25, -3.75])
+    expect(report.values).toEqual([6, 1.25, -3.75])
     expect(report.deltas).toEqual([1, -1])
     expect(motionRatio(0, report.values[0])).toBeGreaterThan(0)
     frame.writeInt8(-6, 71)
-    expect(turn(1, 99, 100).values[0]).toBe(-5.1)
+    expect(turn(1, 99, 100).values[0]).toBe(-6)
     frame.writeInt8(100, 71)
-    expect(turn(1, 99, 150).values).toEqual([14.5, 0, 0])
+    expect(turn(1, 99, 150).values).toEqual([100, 0, 0])
   })
 
   it('低灵敏度按计数保留小数，按住改设置后必须松开才能再动', () => {
@@ -158,6 +158,21 @@ describe('实体 P/R/Y 原子输入', () => {
     frame[74] = 1
     turn(15, 0, 400)
     expect(turn(14, 0, 450).values[1]).toBe(-5)
+  })
+
+  it('摇杆灵敏度异常时作废手势，禁止按超范围曲线调速', () => {
+    const { frame, turn } = axes()
+    const gesture = new PanelGesture()
+    const neutral = turn(0, 0, 0)
+    gesture.read(neutral, neutral.at)
+    frame[70] = 1
+    const held = turn(0, 0, 50)
+    gesture.read(held, held.at)
+    expect(gesture.armed).toBe(0)
+    frame[71] = 10
+    const invalid = { ...turn(0, 0, 100), sensitivity: { ...full, p: 200 } }
+    expect(gesture.read(invalid, invalid.at)).toBe(false)
+    expect(gesture.armed).toBeUndefined()
   })
 
   it('按住 P 调整灵敏度后，即使回中也须重新按下', () => {
