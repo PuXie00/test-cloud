@@ -7,7 +7,6 @@ import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { ProjectContext } from "@/app/project/project-provider";
-import { ACTION_RUN_STATE } from "../../../hooks/exec-card-run-status";
 import { ConsoleModeProvider } from "../../../hooks/use-console-mode";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
@@ -222,12 +221,12 @@ describe("推子槽上的通道过渡", () => {
       ],
       channelTransitions: [],
     };
-    const finished: ExecCard = {
-      ...task, status: "completed", sequenceId: 1, sequenceHandle: { actionId: 1 },
-      run: { state: ACTION_RUN_STATE.running, runTimeMs: 16000, loopCount: 1, loopCountSet: 1, reportedAt: 2 },
+    const transfer = {
+      active: null, pending: false, stop: vi.fn(),
+      completedByItem: new Map([[slot.itemKey, { sequenceId: 1, deviceIds: [1] }]]),
     };
     const project = { currentProject: { id: "p", document } } as unknown as ContextType<typeof ProjectContext>;
-    render(<ProjectContext.Provider value={project}>{view({ ...controls(), slot: queued, task: finished })}</ProjectContext.Provider>);
+    render(<ProjectContext.Provider value={project}>{view({ ...controls(), slot: queued, transfer })}</ProjectContext.Provider>);
     expect(key("过渡到下一条").title).toBe("过渡到「主吊杆回位」起点 · 10.0 s · 默认，准备后等待 GO");
     fireEvent.click(button("F1 切换序列，当前第 2 条，共 3 条"));
     expect(screen.getByText("第 1→2 条过渡：开幕 → 主吊杆入场 · 首尾同位，不运动")).toBeTruthy();

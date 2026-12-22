@@ -81,7 +81,7 @@ export const isExecCardInTransition = (card: ExecCard): boolean =>
 export const canCloseExecCard = (card: ExecCard): boolean =>
   !card.plcActive && card.status !== "running" && card.status !== "stopping";
 
-/** 停在半路（stopped）或正常结束（completed）：动作还占着，可以继续、反向回、下一条或关闭 */
+/** 停在半路或正常结束。推子槽的正常结束在结算时直接移出任务列表。 */
 export const isExecCardAtRest = (card: ExecCard): boolean =>
   card.status === "stopped" || card.status === "completed";
 

@@ -1,19 +1,20 @@
-import { ACTION_RUN_STATE, blocksChannelNavigation, canRerunExecCard } from "../../../hooks/exec-card-run-status";
+import { blocksChannelNavigation, canRerunExecCard } from "../../../hooks/exec-card-run-status";
 import type { useChannelTransition } from "../../../hooks/use-channel-transition";
-import type { ExecCard } from "../../../hooks/use-exec-cards";
+import type { ExecCard, FaderCompletion } from "../../../hooks/use-exec-cards";
 import type { FaderSlotState } from "../../../hooks/use-executor-slots";
 
 export type ChannelDestination = -1 | 1 | { itemKey: string };
-export type ChannelTransfer = Pick<ReturnType<typeof useChannelTransition>, "active" | "stop"> & { pending: boolean };
+export type ChannelTransfer = Pick<ReturnType<typeof useChannelTransition>, "active" | "stop"> & {
+  pending: boolean;
+  completedByItem?: ReadonlyMap<string, FaderCompletion>;
+};
 
-/** 静默只表示 PLC 不再上报。只有本条最后一轮正常结束才让 C 发起过渡，实位由过渡执行时再校验。 */
-export const canTransitionToNext = (slot: FaderSlotState, task: ExecCard | undefined): task is ExecCard =>
-  !!slot.sequence && !!slot.nextSequence && task?.status === "completed" &&
-  task.source.kind === "fader" && task.source.itemKey === slot.itemKey &&
-  task.sequenceId === slot.sequence.id && task.sequenceHandle?.actionId === slot.sequence.id &&
-  !blocksChannelNavigation(task) && !task.dismissWhenSettled && task.stopRequestedAt === undefined &&
-  task.run?.state === ACTION_RUN_STATE.running && task.run.loopCountSet > 0 &&
-  task.run.loopCount === task.run.loopCountSet;
+/** 完成记录只参与 C 键过渡，不占用模型、动作或推子槽。 */
+export const transitionSource = (slot: FaderSlotState, completedByItem?: ReadonlyMap<string, FaderCompletion>) => {
+  const completion = completedByItem?.get(slot.itemKey);
+  return slot.nextSequence && slot.phase === "idle" && completion?.sequenceId === slot.sequence?.id
+    ? completion : undefined;
+};
 
 const isMoving = (task: ExecCard) =>
   task.status === "running" || task.status === "stopping" || task.plcActive === true;
@@ -23,7 +24,7 @@ export function channelControls(
   slot: FaderSlotState, task: ExecCard | undefined, tasks: readonly ExecCard[], canRun: boolean,
   transfer?: ChannelTransfer,
 ) {
-  const transitionNext = tasks.length === 1 && canTransitionToNext(slot, task);
+  const transitionNext = !tasks.length && !!transitionSource(slot, transfer?.completedByItem);
   const transitionPhase = transfer?.active && transfer.active.itemKey === slot.itemKey ? transfer.active.phase : undefined;
   const movingTask = task && isMoving(task) ? task : tasks.find(isMoving);
   const isRunning = !!movingTask || (!task && slot.phase === "running");

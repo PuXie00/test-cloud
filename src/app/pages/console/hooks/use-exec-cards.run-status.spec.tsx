@@ -169,16 +169,19 @@ describe("ExecCardsProvider PLC action run status", () => {
     expect(rows()).toEqual(["开幕|running|3|300"]);
   });
 
-  it("ends the card once the PLC no longer reports it, and leaves closing to the user", () => {
+  it("正常完成后释放动作，只留下 C 键记录，重新执行和总停都会清除记录", () => {
+    const itemKey = "ch#item#4";
     report([running({ runTime: 59970 })]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|completed|3|59970"]);
-    act(() => vi.advanceTimersByTime(60_000));
-    expect(rows()).toEqual(["序列4|completed|3|59970"]);
-    act(() => api.close(api.cards[0]!.id));
-    // 已经停下了，关闭不再下发停止
-    expect(stopSequenceMock).not.toHaveBeenCalled();
     expect(rows()).toEqual([]);
+    expect(api.completedByItem.get(itemKey)).toMatchObject({ sequenceId: 4, deviceIds: [1] });
+    report([running({ runTime: 60000 })]);
+    expect(api.completedByItem.size).toBe(0);
+    act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
+    expect(api.completedByItem.size).toBe(1);
+    act(() => api.emergencyStopAll());
+    expect(api.completedByItem.size).toBe(0);
+    expect(stopSequenceMock).not.toHaveBeenCalled();
   });
 
   it("counts an endless loop that goes silent as stopped, since it never ends by itself", () => {
@@ -191,6 +194,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     report([running()]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     expect(rows()).toEqual(["序列4|stopped|3|1000"]);
+    expect(api.completedByItem.size).toBe(0);
     report([running({ state: 1, runTime: 900 })]);
     expect(rows()).toEqual(["序列4|running|1|900"]);
   });
@@ -208,6 +212,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     rerender(view(true));
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     expect(api.cards[0]?.status).toBe("stopped");
+    expect(api.completedByItem.size).toBe(0);
   });
 
   it("反向执行缺失帧位置不能当成零帧结束", () => {
@@ -215,6 +220,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     report([{ actionId: 4, state: 3, loopCount: 1, loopCountSet: 1 }]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     expect(api.cards[0]?.status).toBe("stopped");
+    expect(api.completedByItem.size).toBe(0);
   });
 
   it("keeps the card running while reports keep arriving", () => {
@@ -255,6 +261,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     act(() => api.close(id));
     expect(rows()).toEqual([]);
     expect(stopSequenceMock).toHaveBeenCalledOnce();
+    expect(api.completedByItem.size).toBe(0);
   });
 
   it("settles a locally launched card the PLC never reported shortly after stop", () => {

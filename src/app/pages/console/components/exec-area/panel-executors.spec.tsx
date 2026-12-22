@@ -183,8 +183,8 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   send("keydown", "B1"); send("keyup", "B1");
   expect(resume.mock.calls).toEqual([["current-task"]]);
   expect(trigger).toHaveBeenCalledTimes(3);
-  cards[0] = { ...cards[0]!, status: "completed",
-    run: { state: 3, reportedAt: 10, loopCount: 1, loopCountSet: 1, runTimeMs: 1000 } };
+  cards.length = 0;
+  transfer.completedByItem = new Map([[slot.itemKey, { sequenceId: 91, deviceIds: [1] }]]);
   slot.nextSequence = currentSlot.sequence;
   rerender(view(true, null));
   send("keydown", "C1"); send("keyup", "C1");

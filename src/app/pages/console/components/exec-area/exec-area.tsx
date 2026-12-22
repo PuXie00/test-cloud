@@ -28,7 +28,7 @@ import { useChannelTransition } from "../../hooks/use-channel-transition";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
-import { useExecCards, type ExecCard } from "../../hooks/use-exec-cards";
+import { useExecCards, type ExecCard, type FaderCompletion } from "../../hooks/use-exec-cards";
 import { useProgram } from "../../hooks/use-program";
 import {
   cancelPreparedSequence,
@@ -42,7 +42,7 @@ import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed
 import { useBuildDebug } from "../build-debug/build-debug-context";
 import { isIdleModelStatus } from "../monitor-grid/monitor-status";
 import { Executors } from "./executors/executors";
-import { canTransitionToNext, type ChannelDestination } from "./executors/channel-controls";
+import { transitionSource, type ChannelDestination } from "./executors/channel-controls";
 import { useChannelReplanDialog } from "./channel-replan-dialog";
 import { PreparedPoseDialog } from "./prepared-pose-dialog";
 import { panel } from "@/app/panel/panel-events";
@@ -119,7 +119,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     useExecutorSlots();
   const canRun = usePermissions().can("control.run");
   const { isLocked } = useConsoleMode();
-  const { cards, launch, close } = useExecCards();
+  const { cards, launch, close, completedByItem, forgetCompletion } = useExecCards();
   const { program, currentChapterId, selectChannelEntry } = useProgram();
   const { currentProject } = useProject();
   const { coupledObjectIds } = useBuildDebug();
@@ -158,7 +158,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return { telemetryByObjectId: poses, idleObjectIds: idle };
   }, [snapshots]);
   const controls = {
-    projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards,
+    projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards, completedByItem,
     coupledObjectIds, idleObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
   };
   const liveControl = useRef(controls);
@@ -274,12 +274,16 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!target?.entryId || target.chapterId !== from.chapterId || target.index !== from.index ||
         target.itemKey === from.itemKey || target.isBusy || pendingKeys.current.has(target.itemKey)) return;
     // 仅 C 可触发运动。按队列项直选（包括紧邻的下一项）始终只浏览。
-    if (destination === 1 && attached.some(card => card.status === "stopped" && card.source.kind === "fader" && card.source.itemKey === from.itemKey)) return;
-    if (destination === 1 && attached.length === 1 && canTransitionToNext(from, attached[0])) {
-      void transitionToNext(from, target, attached[0]);
-      return;
+    if (destination === 1) {
+      if (attached.some(card => card.status === "stopped" && card.source.kind === "fader" && card.source.itemKey === from.itemKey)) return;
+      const previous = !attached.length && transitionSource(from, completedByItem);
+      if (previous) {
+        void transitionToNext(from, target, previous);
+        return;
+      }
     }
     if (from.phase === "ready") invalidateSlotReady(from.itemKey);
+    forgetCompletion(from.itemKey);
     selectChannelEntry(from.chapterId, index, target.entryId);
   };
 
@@ -414,6 +418,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     else if (speedCap.maxPercent !== null && speedCap.maxPercent < PROGRAMMED_SPEED_PERCENT) {
       toast.warning(`该动作最高只能 ${speedCap.maxPercent}%，低于编程速度`);
     }
+    forgetCompletion(itemKey);
     markSlotReady(
       itemKey,
       sequenceId,
@@ -528,7 +533,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     return valid();
   };
 
-  const transitionToNext = async (from: FaderSlotState, to: FaderSlotState, previous: ExecCard) => {
+  const transitionToNext = async (from: FaderSlotState, to: FaderSlotState, previous: FaderCompletion) => {
     const document = currentProject?.document;
     const generation = executionGeneration();
     if (transferSequences.current || generation === null || !document || !to.sequence || !to.entryId ||
@@ -550,10 +555,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const keys = new Set([from.itemKey, to.itemKey]);
     if (held) keys.add(held.itemKey);
     const members = sequenceObjectIds(target);
-    for (const member of previous.sequenceHandle?.deviceId ?? []) members.add(member);
+    for (const member of previous.deviceIds) members.add(member);
     const prepared = held && sequences.find((entry) => entry.id === held.sequence?.id);
     if (prepared) for (const member of sequenceObjectIds(prepared)) members.add(member);
-    const affected = new Set([id]);
+    const affected = new Set([previous.sequenceId, id]);
     for (const sequence of sequences) {
       if ([...sequenceObjectIds(sequence)].some((member) => members.has(member))) affected.add(sequence.id);
     }
@@ -567,8 +572,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         live.manualGo?.entries.some((entry) => members.has(Number(entry.objectId))) ||
         live.cards.some((card) => {
           const actionId = execCardActionId(card);
-          return card.id !== previous.id && ((actionId !== undefined && affected.has(actionId)) ||
-            card.sequenceHandle?.deviceId?.some((member) => devices.has(member)));
+          return (actionId !== undefined && affected.has(actionId)) ||
+            card.sequenceHandle?.deviceId?.some((member) => devices.has(member));
         }) ||
         [...affected].some((sequenceId) => live.occupiedSlotForSequence(sequenceId, to.itemKey, held?.itemKey, keys));
     };
@@ -580,13 +585,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const isCurrent = () => {
       const live = liveControl.current;
       const slot = live.faderSlots[from.index];
-      const task = live.cards.find((card) => card.id === previous.id);
       return !ending && transferSequences.current === affected && generation === executionGeneration() &&
         (!panel.isHardwareEnabled() || isCurrentPhysicalSession()) && live.canRun &&
         live.projectId === currentProject.id && live.document?.motion === document.motion &&
         live.document.setup === document.setup && slot?.itemKey === from.itemKey &&
         live.adjacentFaderSlot(slot, 1)?.itemKey === to.itemKey &&
-        canTransitionToNext(slot, task) && task.run === previous.run && task.reverse === previous.reverse &&
+        transitionSource(slot, live.completedByItem) === previous &&
         !hasUncoupledSequenceMember(target, live.coupledObjectIds) && !conflicts();
     };
     let release: Promise<boolean> | undefined;
@@ -597,7 +601,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         beforeMove: async () => {
           if (!isCurrent()) return false;
           setManualHold(holdKey, [...members]);
-          release ??= releaseForPreparation(held, previous, isCurrent);
+          release ??= releaseForPreparation(held, undefined, isCurrent);
           return release;
         },
       });
@@ -614,8 +618,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       }
       const ready = await readySlot(to.itemKey, id, gate.plan, slotReadyOptions(to), telemetry, isCurrent);
       if (!ready || !isCurrent()) return;
-      close(previous.id, { release: false });
-      releasedForPreparation.current.delete(previous.id);
+      forgetCompletion(from.itemKey);
       selectChannelEntry(from.chapterId, from.index, to.entryId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "通道过渡失败");
@@ -992,6 +995,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const transfer = {
     active: transition.active,
     pending: transferPending,
+    completedByItem,
     stop: () => { replan.cancel(); transition.stop(); },
   };
 
