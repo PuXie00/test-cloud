@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { isCppAckFailed } from "@shared/csocket/ack";
 import { cn } from "@/app/components/ui/utils";
 import type { PlcOnline } from "@/app/pages/console/hooks/plc-online";
-import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { reportMasterScanFailure, usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 
 type OnlineMeta = { label: string; dotClass: string; textClass: string };
@@ -48,9 +48,7 @@ export const MasterConnectionSummary = ({
   const hasDiff = online.kind === "online" && online.hasDiff;
 
   const handleScan = () => {
-    void scanAll().catch((err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "扫描失败");
-    });
+    void scanAll().catch(reportMasterScanFailure);
   };
 
   const handlePlcReset = () => {

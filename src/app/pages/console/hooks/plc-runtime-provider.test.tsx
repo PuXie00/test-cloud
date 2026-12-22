@@ -69,8 +69,9 @@ const installMasterStatusMocks = () => {
 };
 
 describe("PlcRuntimeProvider master status", () => {
-  it("手动扫描超时只提示超时，保留上次结果，正常返回空列表时才提示未发现主控", async () => {
+  it("扫描超时显示警告并保留上次结果，正常返回空列表时才提示未发现主控", async () => {
     const { scanAllMaster } = installMasterStatusMocks();
+    const warning = vi.spyOn(toast, "warning").mockReturnValue(3);
     const error = vi.spyOn(toast, "error").mockReturnValue(1);
     const success = vi.spyOn(toast, "success").mockReturnValue(2);
     const { result } = renderHook(() => ({
@@ -82,21 +83,27 @@ describe("PlcRuntimeProvider master status", () => {
     expect(previous.masters).toHaveLength(1);
 
     for (const reply of [
-      { success: false, code: "ACK_TIMEOUT" },
       { success: false, code: 103, data: [] },
-      { success: false, message: "PLC 应答超时", data: [] },
       { success: true, code: "103", data: [] },
     ]) {
-      error.mockClear();
+      warning.mockClear();
       scanAllMaster.mockResolvedValueOnce(reply);
       await act(async () => result.current.manual.startScan());
-      expect(error.mock.calls).toEqual([["扫描主控超时"]]);
+      expect(warning.mock.calls).toEqual([["扫描主控超时"]]);
+      expect(error).not.toHaveBeenCalled();
       expect(success).not.toHaveBeenCalled();
       expect(result.current.manual.resultsOpen).toBe(false);
       expect(result.current.plc.scan).toEqual({ ...previous, error: "扫描主控超时" });
     }
 
-    scanAllMaster.mockResolvedValueOnce({ success: true, data: [] });
+    warning.mockClear();
+    scanAllMaster.mockResolvedValueOnce({ success: false, code: 1, message: "PLC 应答超时", data: [] });
+    await act(async () => result.current.manual.startScan());
+    expect(error.mock.calls).toEqual([["扫描失败"]]);
+    expect(warning).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+
+    scanAllMaster.mockResolvedValueOnce({ success: true, code: 0, data: [] });
     await act(async () => result.current.manual.startScan());
     expect(success).toHaveBeenCalledWith("未发现主控");
     expect(result.current.plc.scan).toMatchObject({ error: null, masters: [], scanning: false });

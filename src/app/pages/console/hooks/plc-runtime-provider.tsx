@@ -15,7 +15,6 @@ import { toast } from "sonner";
 import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
 import { LOG_RESULT } from "@shared/csocket/operation-log";
 import type { PlcMasterStatus } from "@shared/csocket/plc-master-status";
-import type { CppAckResult } from "@shared/csocket/types";
 import {
   composePlcRuntime,
   hasMasterScanTriggerChange,
@@ -69,17 +68,17 @@ type PlcRuntimeContextValue = {
 
 const PlcRuntimeContext = createContext<PlcRuntimeContextValue | null>(null);
 
-const readScannedMasters = (result: CppAckResult | undefined): ScannedMaster[] => {
-  const code = result?.code;
-  if (code === "ACK_TIMEOUT" || code === "TIMEOUT" || Number(code) === LOG_RESULT.timeout ||
-      (!result?.success && /超时|timed?\s*out/i.test(result?.message ?? ""))) {
-    throw new Error("扫描主控超时");
-  }
-  if (isCppAckOk(result) && Array.isArray(result.data)) return result.data as ScannedMaster[];
-  if (code === "NOT_CONNECTED" || code === "DISCONNECTED" || code === "SEND_FAILED") {
-    throw new Error("扫描失败：控制服务未连接");
-  }
-  throw new Error("扫描失败");
+class MasterScanTimeout extends Error {}
+
+export const reportMasterScanFailure = (err: unknown) => {
+  if (err instanceof MasterScanTimeout) toast.warning(err.message);
+  else toast.error(err instanceof Error ? err.message : "扫描失败");
+};
+
+const describeScanFailure = (result: unknown): string => {
+  const code = (result as { code?: unknown } | null | undefined)?.code;
+  if (code === "NOT_CONNECTED" || code === "SEND_FAILED") return "扫描失败：控制服务未连接";
+  return "扫描失败";
 };
 
 export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
@@ -244,17 +243,22 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       try {
         const send = window.csocketApi?.scanAllMaster;
         if (!send) throw new Error("控制服务不可用");
-        const masters = readScannedMasters(await send([]));
+        const result = await send([]);
+        if (Number(result?.code) === LOG_RESULT.timeout) throw new MasterScanTimeout("扫描主控超时");
+        if (!isCppAckOk(result) || !Array.isArray(result.data)) {
+          throw new Error(describeScanFailure(result));
+        }
+        const masters = result.data as ScannedMaster[];
         if (mountedRef.current) {
           setScan({ masters, at: Date.now(), scanning: false, error: null });
         }
         return masters;
       } catch (err) {
-        const message = err instanceof Error && err.message ? err.message : "扫描失败";
+        const error = err instanceof Error && err.message ? err : new Error("扫描失败");
         if (mountedRef.current) {
-          setScan((prev) => ({ ...prev, scanning: false, error: message }));
+          setScan((prev) => ({ ...prev, scanning: false, error: error.message }));
         }
-        throw new Error(message);
+        throw error;
       } finally {
         scanInFlightRef.current = null;
       }

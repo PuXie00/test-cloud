@@ -41,6 +41,7 @@ import type { PanelStatus } from '../../../shared/panel/types'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
 import {
+  LOG_RESULT,
   normalizeLogPush,
   type LogAlarmReviewParams,
   type LogQueryParams,
@@ -525,9 +526,6 @@ export class CsocketApiService {
         if(result.ok && result.data) {
           if (forward && isCppAckOk(result.data)) this.haSent(forward, 'acked')
           resolve(result.data)
-        } else if (id === 'Info|scan' && !result.ok) {
-          // 扫描需要区分等待应答超时与控制服务断开。
-          resolve({ success: false, code: result.code, message: result.message })
         } else {
           resolve({ success: false,code: 'SEND_FAILED',message: 'SEND_FAILED' })
         }
@@ -658,18 +656,21 @@ export class CsocketApiService {
   // 扫描全部主控
   async scanAllMaster(items?: unknown[], opts?: CsocketSendOpts) {
     const result = await this.sendBuilt('Info|scan', '0x104E', items ?? [], opts)
-    // 超时回执也可能带空数组，只有成功时才转换扫描结果。
-    if (!result.success) return result
-    if (!Array.isArray(result.data)) return { ...result, success: false, code: result.code ?? 'SCAN_FAILED' }
-    const data = result.data.map((item: any) => ({
-      ip: item.ip as string,
-      plcModel: item.plcModel as number,
-      axis: [
-        ...item.axisC.map((axis: any, index: number) => ({ busNo: 0, slaveNo: index, gourdNo: axis.gourdNo })),
-        ...item.axisD.map((axis: any, index: number) => ({ busNo: 1, slaveNo: index + item.axisC.length, gourdNo: axis.gourdNo })),
-      ],
-    }))
-    return { ...result, data }
+    if (Number(result.code) === LOG_RESULT.timeout) return { ...result, success: false }
+    if (result.data) {
+      const data = result.data?.map((item: any) => {
+        return {
+          ip: item.ip as string,
+          plcModel: item.plcModel as number,
+          axis: [...item.axisC.map((axis: any,index: number) => ({ busNo: 0, slaveNo: index, gourdNo: axis.gourdNo })), ...item.axisD.map((axis: any,index: number) => ({ busNo: 1, slaveNo: index + item.axisC.length, gourdNo: axis.gourdNo }))],
+        }
+      })
+      result.data = data
+      result.success = true
+      return result
+    }
+    return {success: false,code: 'SCAN_FAILED',message: 'SCAN_FAILED'}
+    // return {success: false,data:[{ ip: '192.168.1.30', plcModel: 4, axis: [{ busNo: 0, slaveNo: 0, gourdNo: 253 },{ busNo: 0, slaveNo: 1, gourdNo: 253 },{ busNo: 1, slaveNo: 2, gourdNo: 253 },{ busNo: 1, slaveNo: 3, gourdNo: 253 }] }]}
   }
   // plc下载工程：主控里有轴在运动就不下发（按 Info|axis 缓存判断）
   downloadPlcProject(items: unknown[], opts?: CsocketSendOpts): Promise<SendData> {

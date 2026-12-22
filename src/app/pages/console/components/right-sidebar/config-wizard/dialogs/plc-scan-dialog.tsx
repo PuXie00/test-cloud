@@ -14,7 +14,7 @@ import {
   toScannedAxes,
   type RealAxis,
 } from "@/app/pages/console/hooks/plc-online";
-import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { reportMasterScanFailure, usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 
 type PlcScanDialogProps = {
@@ -105,9 +105,7 @@ export const PlcScanDialog = ({ open, onOpenChange }: PlcScanDialogProps) => {
   const canApply = picked.length > 0 && !adding && !scan.scanning;
 
   const handleRescan = () => {
-    void scanAll().catch((err: unknown) => {
-      toast.error(err instanceof Error ? err.message : "扫描失败");
-    });
+    void scanAll().catch(reportMasterScanFailure);
   };
 
   const handleApply = async () => {
