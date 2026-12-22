@@ -19,11 +19,8 @@ import { LogStreamProvider } from "./hooks/use-log-stream";
 import { useActionCardSeed } from "./hooks/action-card-seed";
 import { ExecCardsProvider } from "./hooks/use-exec-cards";
 import { useAllStop } from "./hooks/use-all-stop";
-import { ExecutorSlotsProvider, programItemKey, type SlotRunOptions } from "./hooks/use-executor-slots";
-import { compactSlotRunOptions, resolveSlotRunOptions } from "@/app/project/program-item-run-options";
-import { sequenceReadyFingerprint } from "./hooks/sequence-execution";
-import { ProgramProvider, useProgram } from "./hooks/use-program";
-import { useProject } from "@/app/project/use-project";
+import { ProgramProvider } from "./hooks/use-program";
+import { ProgramScopedProviders } from "./program-scoped-providers";
 import { usePermissions } from "@/app/auth/permissions";
 import { AiConsoleViewSync } from "@/app/ai-bridge/ai-console-view-sync";
 import { SelectionProvider } from "./hooks/selection-provider";
@@ -35,7 +32,6 @@ import { TopBar } from "./components/TopBar";
 import { Viz3DActionIssueSync } from "./3d/Viz3DActionIssueSync";
 import { Viz3DActionPreviewSync } from "./3d/Viz3DActionPreviewSync";
 import { Viz3DPoseHandleSync } from "./3d/Viz3DPoseHandleSync";
-import { Viz3DProvider } from "./3d/Viz3DProvider";
 import { Viz3DObjectSync } from "./3d/Viz3DObjectSync";
 import { Viz3DProjectModelsSync } from "./3d/Viz3DProjectModelsSync";
 import { Viz3DMotorSelectionSync } from "./3d/Viz3DMotorSelectionSync";
@@ -90,46 +86,6 @@ const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
     <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}>
       {children}
     </ExecCardsProvider>
-  );
-};
-
-const ProgramScopedProviders = ({ children }: { children: ReactNode }) => {
-  const { program, pageItems, setItemRunOptions } = useProgram();
-  const { currentProject } = useProject();
-  const sequences = currentProject?.document?.motion.actionSequences;
-  const entrySettings = useMemo(() => {
-    const settings = new Map<string, string>();
-    for (const chapter of program.chapters) {
-      chapter.items.forEach((item) => {
-        const key = programItemKey(chapter.id, item.entryId, item.sequence.id);
-        settings.set(key, JSON.stringify(resolveSlotRunOptions(item.runOptions)));
-      });
-    }
-    return settings;
-  }, [program.chapters]);
-  const sequenceFingerprints = useMemo(() => {
-    const fingerprints: Record<number, string> = {};
-    for (const sequence of sequences ?? []) {
-      fingerprints[sequence.id] = sequenceReadyFingerprint(sequence);
-    }
-    return fingerprints;
-  }, [sequences]);
-  const handleSlotRunOptionsChange = useCallback(
-    (chapterId: string, itemIndex: number, runOptions: SlotRunOptions, entryId?: string) => {
-      setItemRunOptions(chapterId, itemIndex, compactSlotRunOptions(runOptions), entryId);
-    },
-    [setItemRunOptions],
-  );
-  return (
-    <ExecutorSlotsProvider
-      key={currentProject?.id ?? "no-project"}
-      pageItems={pageItems}
-      entrySettings={entrySettings}
-      sequenceFingerprints={sequenceFingerprints}
-      onSlotRunOptionsChange={handleSlotRunOptionsChange}
-    >
-      {children}
-    </ExecutorSlotsProvider>
   );
 };
 
@@ -255,68 +211,66 @@ const ConsoleInner = () => {
 
   return (
     <ControlLayoutProvider>
-      <Viz3DProvider>
-        <ConsoleNavProvider
-          activeNav={activeNav}
-          navigate={requestNav}
-        >
-          <SequencePreviewProvider>
-            <GoReadyProvider>
-              <ViewportSlotProvider>
-            <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-body-md text-foreground">
-              <TopBar onStop={handleAllStop} />
+      <ConsoleNavProvider
+        activeNav={activeNav}
+        navigate={requestNav}
+      >
+        <SequencePreviewProvider>
+          <GoReadyProvider>
+            <ViewportSlotProvider>
+              <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-body-md text-foreground">
+                <TopBar onStop={handleAllStop} />
 
-              <main className="flex min-h-0 flex-1 overflow-hidden gap-1 pr-1">
-                {!isShow && (
-                  <LeftSidebar
-                    active={activeNav}
-                    onChange={requestNav}
-                    className="h-full shrink-0"
+                <main className="flex min-h-0 flex-1 overflow-hidden gap-1 pr-1">
+                  {!isShow && (
+                    <LeftSidebar
+                      active={activeNav}
+                      onChange={requestNav}
+                      className="h-full shrink-0"
+                    />
+                  )}
+
+                  <ConsoleContent
+                    activeNav={activeNav}
+                    isShow={isShow}
+                    devicesRightTab={devicesRightTab}
+                    onDevicesTabChange={setDevicesRightTab}
                   />
-                )}
+                </main>
 
-                <ConsoleContent
-                  activeNav={activeNav}
-                  isShow={isShow}
-                  devicesRightTab={devicesRightTab}
-                  onDevicesTabChange={setDevicesRightTab}
-                />
-              </main>
-
-              <ConsoleFooter />
-              <LockScreen />
-              <LoginOverlay />
-              <Viz3DObjectSync />
-              <Viz3DProjectModelsSync />
-              <Viz3DMotorSelectionSync />
-              <Viz3DConsoleNavSync />
-              <Viz3DTelemetrySync />
-              <Viz3DHoistTravelSync />
-              <Viz3DSequencePreviewSync />
-              <Viz3DActionPreviewSync />
-              <Viz3DPoseHandleSync />
-              <Viz3DActionIssueSync />
-              <Viz3DVirtualAxisLabelSync />
-              <Viz3DGoShadowSync />
-              <Viz3DMembershipDimSync />
-              <Viz3DTransformSync />
-              <Viz3DSelectionSync />
-              <ActionBuilderSelectionSync />
-              <SequenceCollisionBridge />
-              <UnsavedLeaveGuard guardRef={leaveGuardRef} />
-              <StructureSelectionBridge />
-              <PlaceholderSelectionSync />
-              <AxisMotionEditLockSync />
-              <ActionRunEditLockSync />
-              <HaStatusSync />
-              <BuildDebugLifecycle />
-              <AiConsoleViewSync devicesTab={devicesRightTab} />
-            </div>
-              </ViewportSlotProvider>
-            </GoReadyProvider>
-          </SequencePreviewProvider>
-        </ConsoleNavProvider>
-      </Viz3DProvider>
+                <ConsoleFooter />
+                <LockScreen />
+                <LoginOverlay />
+                <Viz3DObjectSync />
+                <Viz3DProjectModelsSync />
+                <Viz3DMotorSelectionSync />
+                <Viz3DConsoleNavSync />
+                <Viz3DTelemetrySync />
+                <Viz3DHoistTravelSync />
+                <Viz3DSequencePreviewSync />
+                <Viz3DActionPreviewSync />
+                <Viz3DPoseHandleSync />
+                <Viz3DActionIssueSync />
+                <Viz3DVirtualAxisLabelSync />
+                <Viz3DGoShadowSync />
+                <Viz3DMembershipDimSync />
+                <Viz3DTransformSync />
+                <Viz3DSelectionSync />
+                <ActionBuilderSelectionSync />
+                <SequenceCollisionBridge />
+                <UnsavedLeaveGuard guardRef={leaveGuardRef} />
+                <StructureSelectionBridge />
+                <PlaceholderSelectionSync />
+                <AxisMotionEditLockSync />
+                <ActionRunEditLockSync />
+                <HaStatusSync />
+                <BuildDebugLifecycle />
+                <AiConsoleViewSync devicesTab={devicesRightTab} />
+              </div>
+            </ViewportSlotProvider>
+          </GoReadyProvider>
+        </SequencePreviewProvider>
+      </ConsoleNavProvider>
     </ControlLayoutProvider>
   );
 };

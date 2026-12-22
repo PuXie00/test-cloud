@@ -82,7 +82,12 @@ const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
 
 
-// 显示主窗口并关闭启动页
+function logWindow(event: string) {
+  if (app.isPackaged && process.platform === 'linux') {
+    process.stderr.write(`[window pid=${process.pid} +${Math.round(process.uptime() * 1000)}ms] ${event}\n`)
+  }
+}
+
 function showMainWindow() {
   if (win) {
     win.show()
@@ -99,11 +104,18 @@ async function createWindow() {
       platform: process.platform, isPackaged: app.isPackaged, isThreeScreenBuild,
     }),
     show: false,
+    backgroundColor: '#0e1416',
     autoHideMenuBar: true,
     icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     webPreferences: {
       preload,
     },
+  })
+  logWindow('created')
+  win.once('show', () => logWindow('shown'))
+  win.webContents.once('dom-ready', () => logWindow('dom-ready'))
+  win.webContents.on('did-fail-load', (_event, code, _description, _url, mainFrame) => {
+    if (mainFrame) logWindow(`load failed code=${code}`)
   })
   win.setMenuBarVisibility(false)
   attachAiBridgeWindow(win)
@@ -112,20 +124,24 @@ async function createWindow() {
   win.webContents.on('did-start-navigation', details => {
     if (details.isMainFrame && !details.isSameDocument) resetPanelRenderer()
   })
-  win.webContents.on('render-process-gone', resetPanelRenderer)
+  win.webContents.on('render-process-gone', (_event, details) => {
+    logWindow(`renderer stopped reason=${details.reason} code=${details.exitCode}`)
+    resetPanelRenderer()
+  })
   win.on('closed', resetPanelRenderer)
   attachDisplayWindows(win)
 
-  // ── 渲染进程崩溃 / 白屏自动恢复 ──
-  // const reloadPage = () => {
-  //   if (!win || win.isDestroyed()) return
-  //   if (VITE_DEV_SERVER_URL) {
-  //     win.loadURL(VITE_DEV_SERVER_URL)
-  //   } else {
-  //     win.loadURL(await startRendererServer(RENDERER_DIST))
-  //   }
-  // }
-
+  // 正常启动在首帧就绪时显示。升级试启动仍须等健康检查通过。
+  let presented = false
+  const presentOnce = () => {
+    if (presented || trialNonce || VITE_DEV_SERVER_URL) return
+    presented = true
+    showMainWindow()
+  }
+  win.once('ready-to-show', () => {
+    logWindow('first frame')
+    presentOnce()
+  })
 
   if (VITE_DEV_SERVER_URL) { // #298
     win.loadURL(VITE_DEV_SERVER_URL)
@@ -149,6 +165,7 @@ async function createWindow() {
   // 试启动期间只允许一次确认，不因页面重载重复写入。
   let checkingStartup = false
   win.webContents.on('did-finish-load', () => {
+    logWindow('loaded')
     win?.webContents.send('main-process-message', new Date().toLocaleString())
     if (trialNonce) {
       if (checkingStartup) return
@@ -169,12 +186,8 @@ async function createWindow() {
       return
     }
 
-    // 生产环境下等待渲染完成后显示
-    if (!VITE_DEV_SERVER_URL) {
-      setTimeout(() => {
-        showMainWindow()
-      }, 800)
-    }
+    // 部分窗口管理器没有上报首帧时，在载入完成后显示。
+    presentOnce()
   })
 
 }
