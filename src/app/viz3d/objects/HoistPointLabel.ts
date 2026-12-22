@@ -17,7 +17,10 @@ const UNBOUND_BG = "#1d2326";
 const UNBOUND_FG = "#dee3e6";
 const BOUND_BG = "#4cd6fb";
 const BOUND_FG = "#003642";
-const SELECTED_BORDER = "#4cd6fb";
+/** 选中的轴用浅色框：已绑定的标签本身是青色，青色框和它分不开 */
+export const HOIST_SELECTED_COLOR = "#dee3e6";
+/** 选中框和标签之间留一圈深色，框在青色、深色标签上都看得清 */
+const SELECTED_GAP = "#0e1416";
 
 type LabelStyle = { bound: boolean; selected: boolean };
 
@@ -150,24 +153,27 @@ export class HoistPointLabel implements Disposable {
     this.texture.scaleTo(canvasW, canvasH);
     ctx.clearRect(0, 0, canvasW, canvasH);
 
-    const border = this.style.selected ? 4 * DPR2 : 0;
-    const margin = 6 * DPR;
+    const frame = this.style.selected ? 14 * DPR : 0;
+    const gap = this.style.selected ? 7 * DPR : 0;
+    const margin = 6 * DPR + frame + gap;
     const badgeH = canvasH - margin * 2;
     const badgeW = badgeH * ASPECT;
     const badgeX = (canvasW - badgeW) / 2;
     const badgeY = margin;
 
     if (this.style.selected) {
-      ctx.fillStyle = SELECTED_BORDER;
-      drawRoundedRect(
-        ctx,
-        badgeX - border,
-        badgeY - border,
-        badgeW + border * 2,
-        badgeH + border * 2,
-        14 * DPR,
-      );
-      ctx.fill();
+      for (const [color, grow] of [[HOIST_SELECTED_COLOR, frame + gap], [SELECTED_GAP, gap]] as const) {
+        ctx.fillStyle = color;
+        drawRoundedRect(
+          ctx,
+          badgeX - grow,
+          badgeY - grow,
+          badgeW + grow * 2,
+          badgeH + grow * 2,
+          12 * DPR + grow,
+        );
+        ctx.fill();
+      }
     }
 
     const bg = this.style.bound ? BOUND_BG : UNBOUND_BG;

@@ -4,6 +4,8 @@ import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { resolveFieldEditKey, setInputValueAsUser } from "@/app/components/ui/field-edit";
 import { Input } from "@/app/components/ui/input";
 import { roundToInputPrecision } from "@/app/components/ui/input-numeric";
+import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { virtualAxisAdjustments, virtualAxisLabel, virtualAxisStep } from "./action-builder/virtual-axis-edit";
 import { RelativeAdjustmentButtons } from "./relative-adjustment-buttons";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import {
@@ -15,17 +17,17 @@ import {
 } from "@/app/project/display-length-units";
 
 const AXIS_PRECISION = 1;
-const FINE_ADJUSTMENTS = [0.1, 0.2, 0.5, 1, 2, 5] as const;
-const SIGNED_ADJUSTMENTS = [...FINE_ADJUSTMENTS, ...FINE_ADJUSTMENTS.map((value) => -value)];
 
-export function RelativeAxisRow({ label, unit, step, disabled, resetOnCommit = false, onCommit }: {
-  label: string;
+/** 一行虚轴的相对输入：手动控制「维度控制」和动作页位姿编辑共用 */
+export function RelativeAxisRow({ axis, unit, disabled, resetOnCommit = false, onCommit }: {
+  axis: VirtualAxisId;
   unit?: string;
-  step: number;
   disabled?: boolean;
   resetOnCommit?: boolean;
   onCommit: (offset: number) => void;
 }) {
+  const label = virtualAxisLabel(axis);
+  const step = virtualAxisStep(axis);
   const display = useSessionDisplayLengthUnit();
   const readOnly = useReadOnlyScope();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -98,7 +100,7 @@ export function RelativeAxisRow({ label, unit, step, disabled, resetOnCommit = f
         className="font-mono text-mono-sm tabular-nums"
       />
       <RelativeAdjustmentButtons
-        deltas={SIGNED_ADJUSTMENTS}
+        deltas={virtualAxisAdjustments(axis)}
         label={`${label} 微调`}
         disabled={disabled || readOnly}
         onAdjust={(value) => onCommit(toCanonical(value))}

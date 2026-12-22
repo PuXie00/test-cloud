@@ -22,8 +22,15 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { useOptionalGoReady } from "../../../hooks/go-ready-provider";
-import { buildJogModelItems, sendJogModel } from "../../../hooks/manual-commands";
-import { endScreenJog, tryStartScreenJog } from "../../../hooks/jog-start-throttle";
+import { buildJogModelItems, sendJogModel, type JogModelItem } from "../../../hooks/manual-commands";
+import { JOG_READY, jogRefusalReason } from "../../../hooks/jog-clearance";
+import {
+  endScreenJog,
+  JOG_WAIT_LIMIT_MS,
+  noteJogReleased,
+  onWaitingJogCancelled,
+  tryStartScreenJog,
+} from "../../../hooks/jog-start-throttle";
 import {
   useViewportJogTarget,
   VIRTUAL_AXIS_JOG_KEYS,
@@ -36,8 +43,12 @@ import { manualPanelTarget, modelJogSpeed, modelRunDirectionsOf } from "./manual
 type JogControlProps = {
   dimensions: DimensionDescriptor[];
   motionDisplay?: ReactNode;
+  /** 按键板的异常和操作提示，放在标题栏 */
+  motionNotice?: ReactNode;
   /** 禁用点动按钮 */
   disabled?: boolean;
+  /** 不接按键板；不传时跟随 disabled。离线时按钮禁用，摇杆和旋钮仍可调影子 */
+  panelDisabled?: boolean;
   /** 禁用默认速度、速度、加减速时间设置 */
   settingsDisabled?: boolean;
   /** 点动这些物体；不传时跟随全局选择 */
@@ -53,11 +64,17 @@ const VIEWPORT_KEY_TRIGGER = "viewport";
 
 type JogHoldSnapshot = {
   trigger: JogTrigger;
+  /** 按下时选中的物体：正在回原、GO 的一起停 */
+  selectedIds: readonly number[];
+  /** 其中有这根虚轴、要点动的 */
   deviceIds: number[];
   dimKey: string;
   useDefaultSpeed: boolean;
   velocity: number;
   accelDecelTime: number;
+  items: JogModelItem[];
+  /** 已经发出点动；为 false 时还在等回原、GO 停稳，松开就作罢 */
+  started: boolean;
 };
 
 const speedUnit = (unit: string): string => `${unit}/s`;
@@ -133,7 +150,9 @@ const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps
 export const JogControl = ({
   dimensions,
   motionDisplay,
+  motionNotice,
   disabled = false,
+  panelDisabled = disabled,
   settingsDisabled = false,
   objectIds,
   editingPose = false,
@@ -165,6 +184,7 @@ export const JogControl = ({
   const { objects, motors } = useProjectStore();
   const display = useSessionDisplayLengthUnit();
   const jogHoldRef = useRef<JogHoldSnapshot | null>(null);
+  const [waitNotice, setWaitNotice] = useState<string | null>(null);
 
   const selectedIds =
     objectIds ??
@@ -195,9 +215,10 @@ export const JogControl = ({
 
   // 实体点动需要明确的满行程速度，默认档从对应虚轴的模型参数读取。
   const goReady = useOptionalGoReady();
-  usePanelMotionTarget(disabled || !currentProject || !goReady ? null : manualPanelTarget({
+  usePanelMotionTarget(panelDisabled || !currentProject || !goReady ? null : manualPanelTarget({
     projectId: currentProject.id, selectedIds, snapshots, objects: selectedObjects, motors,
     dimensions, editingPose, entries: goReady.state.entries, arm: goReady.arm, cancel: goReady.cancel,
+    clearForJog: goReady.clearForJog, isYielding: goReady.isYielding,
     customParams: useDefaultSpeed ? null : customParams,
   }));
 
@@ -205,9 +226,66 @@ export const JogControl = ({
     const snapshot = jogHoldRef.current;
     if (!snapshot) return;
     jogHoldRef.current = null;
+    setWaitNotice(null);
+    if (!snapshot.started) return;
     endScreenJog();
+    noteJogReleased("model", snapshot.items[0]!.virtualAxisType, snapshot.deviceIds);
     void sendJogModel(buildJogModelItems({ ...snapshot, dir: 0 }));
   }, []);
+
+  /** 主控拒绝起动时，用最新状态说明为什么不能动 */
+  const explainRef = useRef<(hold: JogHoldSnapshot) => string | undefined>(() => undefined);
+  explainRef.current = ({ deviceIds, items }) => jogRefusalReason(
+    deviceIds.flatMap((id) => {
+      const snapshot = getById(id);
+      return snapshot ? [{ id, name: snapshot.descriptor.name, modelStatus: snapshot.modelStatus }] : [];
+    }),
+    items[0]!.virtualAxisType,
+  );
+
+  /** 所选物体正在回原或 GO 时先停下，停稳后再发点动。返回这次按住是否还有效 */
+  const clearForJog = goReady?.clearForJog;
+  const proceed = useCallback((hold: JogHoldSnapshot): boolean => {
+    const clearance = clearForJog?.(hold.selectedIds) ?? JOG_READY;
+    if (clearance.state === "blocked") {
+      toast.warning(clearance.notice);
+      return false;
+    }
+    if (clearance.state === "wait") {
+      setWaitNotice(clearance.notice);
+      return true;
+    }
+    if (!tryStartScreenJog()) return false;
+    hold.started = true;
+    setWaitNotice(null);
+    void sendJogModel(hold.items, () => explainRef.current(hold));
+    return true;
+  }, [clearForJog]);
+
+  // 遥测只在数值变化时到，等停稳时自己定时再问。松开、按了停止或等太久就作罢，不会再起动
+  const waiting = waitNotice !== null;
+  useEffect(() => {
+    if (!waiting) return;
+    const giveUp = () => {
+      if (jogHoldRef.current?.started) return;
+      jogHoldRef.current = null;
+      setWaitNotice(null);
+    };
+    const until = Date.now() + JOG_WAIT_LIMIT_MS;
+    const timer = setInterval(() => {
+      const hold = jogHoldRef.current;
+      if (!hold || hold.started) return;
+      if (Date.now() >= until) {
+        toast.warning("设备还没停稳，检查后重按");
+        giveUp();
+      } else if (!proceed(hold)) giveUp();
+    }, 100);
+    const offCancel = onWaitingJogCancelled(giveUp);
+    return () => {
+      clearInterval(timer);
+      offCancel();
+    };
+  }, [waiting, proceed]);
 
   /** 返回是否起动了点动 */
   const handleJogStart = (dimKey: string, dir: 1 | -1, trigger: JogTrigger): boolean => {
@@ -216,18 +294,18 @@ export const JogControl = ({
     if (!dim) return false;
     const velocity = useDefaultSpeed ? 0 : customSpeed(dim).velocity;
     if (!useDefaultSpeed && !velocity) return false;
-    const snapshot: JogHoldSnapshot = {
-      trigger,
+    const command = {
       deviceIds: deviceIdsForAxis(axisFor(dim)),
       dimKey,
       useDefaultSpeed,
       velocity,
       accelDecelTime: customParams(dim).accelDecelTime,
     };
-    const items = buildJogModelItems({ ...snapshot, dir, modelRunDirections });
-    if (items.length === 0 || !tryStartScreenJog()) return false;
-    jogHoldRef.current = snapshot;
-    void sendJogModel(items);
+    const items = buildJogModelItems({ ...command, dir, modelRunDirections });
+    if (items.length === 0) return false;
+    const hold: JogHoldSnapshot = { ...command, trigger, selectedIds, items, started: false };
+    if (!proceed(hold)) return false;
+    jogHoldRef.current = hold;
     return true;
   };
 
@@ -303,8 +381,11 @@ export const JogControl = ({
   return (
     <div data-guide="console-controlled-object-jog" role="group" aria-label="点动控制" className="px-3">
       <div className="rounded-md overflow-hidden">
-        <div className="flex h-9 items-center justify-between bg-muted px-3">
-          <span>点动控制</span>
+        <div className="flex h-9 items-center justify-between gap-2 bg-muted px-3">
+          <span className="shrink-0">点动控制</span>
+          {waitNotice ? (
+            <span role="status" title={waitNotice} className="min-w-0 flex-1 truncate text-body-sm text-warning">{waitNotice}</span>
+          ) : motionNotice}
           <Checkbox
             checked={useDefaultSpeed}
             disabled={settingsDisabled}

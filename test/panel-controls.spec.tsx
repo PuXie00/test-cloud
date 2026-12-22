@@ -35,7 +35,7 @@ vi.mock('@/app/pages/console/hooks/use-program',()=>({useProgram:()=>({
   program:{chapters:[{id:'1'},{id:'2'}]}, currentChapterId:context.chapter,setCurrentChapter:context.setCurrentChapter,
 })}))
 vi.mock('@/app/pages/console/hooks/go-ready-provider',()=>({useGoReady:()=>({
-  state:{phase:context.manual?'armed':'idle',entries:context.manual?[{objectId:'5',dispatched:false}]:[]},plan:{},go:context.go,
+  state:{phase:context.manual?'armed':'idle',entries:context.manual?[{objectId:'5',dispatched:false}]:[]},plan:{},go:context.go,goBlock:()=>null,
 })}))
 vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePhysicalPlcSession:()=>1}))
 vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({switchUserOpen:context.switchUser})}))

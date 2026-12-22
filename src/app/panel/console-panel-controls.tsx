@@ -47,7 +47,7 @@ function ActivePanelControls({
   const { can } = usePermissions()
   const { activeNav, navigate } = useConsoleNav()
   const { monitorPanelVisible, toggleMonitorPanel } = useControlLayout()
-  const { state: manual, plan, go } = useGoReady()
+  const { state: manual, plan, go, goBlock } = useGoReady()
   const physicalSession = usePhysicalPlcSession()
   const manualPending = pendingGoEntries(manual.entries)
   const manualSending = useRef(false)
@@ -86,7 +86,8 @@ function ActivePanelControls({
     return () => { active = false }
   }, [status.pendingStop, status.stopGeneration, status.session, projectName, receiveStop])
   const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
-    !plan.error && manualPending.length > 0 && status.state === 'online' && !status.keyLocked && !status.stopBlocked
+    !plan.error && manualPending.length > 0 && !goBlock() &&
+    status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
 
   const index = program.chapters.findIndex(chapter => chapter.id === currentChapterId)

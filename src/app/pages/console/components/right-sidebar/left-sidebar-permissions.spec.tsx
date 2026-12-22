@@ -25,14 +25,13 @@ describe("按权限显示页面入口", () => {
     expect(screen.queryByRole("button", { name: /动作/ })).toBeNull();
   });
 
-  it("有进入搭建和动作页时都显示", () => {
+  it("有进入动作和搭建页时都显示，动作紧跟控制，搭建在最后", () => {
     render(
       <TestPermissionsProvider permissions={["build.view", "action.view"]}>
         <LeftSidebar active="control" onChange={vi.fn()} />
       </TestPermissionsProvider>,
     );
-    expect(screen.getByRole("button", { name: /搭建/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /动作/ })).toBeTruthy();
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["控制", "动作", "搭建"]);
   });
 
   it("搭建只读：只有工程结构和规则页签", () => {

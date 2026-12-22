@@ -243,12 +243,9 @@ const relativeControls = (axisLabel: string) =>
 const applyRelativePreset = (axisLabel: string, preset: string) =>
   fireEvent.click(relativeControls(axisLabel).getByRole("button", { name: preset }));
 
-const expectRelativePresets = (axisLabel: string) => {
-  const row = relativeControls(axisLabel);
-  for (const increment of [0.1, 0.2, 0.5, 1, 2, 5]) {
-    expect(row.getByRole("button", { name: `+${increment}` })).not.toBeNull();
-    expect(row.getByRole("button", { name: `−${increment}` })).not.toBeNull();
-  }
+const expectRelativePresets = (axisLabel: string, presets: string[]) => {
+  const row = within(screen.getByRole("group", { name: `${axisLabel} 微调` }));
+  expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual(presets);
 };
 
 
@@ -465,15 +462,15 @@ describe("SequencePropertiesPanel edits", () => {
     builderState.current.getTimelineObject = () => ({ rangeByAxis: { v1: { min: 0, max: 1.25 } } });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    expectRelativePresets("虚轴1");
+    expectRelativePresets("虚轴1", ["−100", "−50", "−1", "+1", "+50", "+100"]);
 
-    applyRelativePreset("虚轴1", "+0.5");
+    applyRelativePreset("虚轴1", "+1");
     expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
       expect.objectContaining({ pose: { v1: 1.25, v2: 2, v3: 3 } }),
     );
-    applyRelativePreset("虚轴1", "−0.5");
+    applyRelativePreset("虚轴1", "−1");
     expect(handlers.onReplaceBlock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pose: { v1: 0.5, v2: 2, v3: 3 } }),
+      expect.objectContaining({ pose: { v1: 0, v2: 2, v3: 3 } }),
     );
     expect(handlers.onReplaceBlock).toHaveBeenCalledTimes(2);
   });
@@ -1000,17 +997,17 @@ describe("SequencePropertiesPanel multi-pose", () => {
     );
     renderPanel({ sequence: current, selection: { kind: "multi-block", blockIds: ["pose", "other"] } });
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    expectRelativePresets("虚轴1");
+    expectRelativePresets("虚轴1", ["−100", "−50", "−1", "+1", "+50", "+100"]);
 
-    applyRelativePreset("虚轴1", "+0.5");
-    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: 0.5 });
+    applyRelativePreset("虚轴1", "+1");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: 1 });
     expect(current.blocks).toMatchObject([
-      { id: "pose", pose: { v1: 1.5, v2: 2 } },
+      { id: "pose", pose: { v1: 2, v2: 2 } },
       { id: "other", pose: { v2: 5 } },
     ]);
     expect(current.blocks[1]).not.toHaveProperty("pose.v1");
-    applyRelativePreset("虚轴1", "−0.5");
-    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: -0.5 });
+    applyRelativePreset("虚轴1", "−1");
+    expect(apply).toHaveBeenLastCalledWith(["pose", "other"], { mode: "rel", axis: "v1", value: -1 });
     expect(current.blocks[0]).toMatchObject({ pose: { v1: 1, v2: 2 } });
   });
 

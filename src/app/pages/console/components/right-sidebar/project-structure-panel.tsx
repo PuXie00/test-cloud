@@ -46,6 +46,7 @@ import type { InsertMotorsPosition } from "@/app/pages/console/hooks/setup-opera
 import { useMasterScan } from "@/app/pages/console/hooks/use-master-scan";
 import { useObjectDeletion } from "@/app/pages/console/hooks/use-object-deletion";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { usePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import { objectHasUnboundAxes } from "@/app/pages/console/hooks/binding-utils";
 import { idsInRange, resolveSelectionMode, toggleSelectionId } from "@/app/pages/console/hooks/selection-range";
 import { useSelection } from "@/app/pages/console/hooks/use-selection";
@@ -501,7 +502,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   );
 
   const requestDelete = useCallback(
-    (target: DeleteTarget) => {
+    (target: DeleteTarget, alwaysConfirm = false) => {
       if (deletionLock(target)) return;
       if (target.kind === "object") {
         requestObjectDelete(target.objectId);
@@ -515,7 +516,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       const impact = computeDeleteImpact(target, { objects, motors, plcs });
       if (!impact) return;
 
-      if (deleteImpactRequiresConfirmation(impact)) {
+      if (alwaysConfirm || deleteImpactRequiresConfirmation(impact)) {
         setPendingDelete({ target, impact });
         return;
       }
@@ -569,29 +570,36 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     [objectDeletion],
   );
 
-  /** Delete 键：主控 / 受控物体 / 电机（含多选） */
-  const handleStructureDeleteKey = useCallback(
-    (node: StructureTreeNode) => {
-      if (isPlcNode(node)) {
-        requestDelete({ kind: "plc", plcId: node.plc.id });
-        return;
-      }
-      if (isLinkedCoNode(node)) {
-        requestObjectDelete(node.object.id);
-        return;
-      }
-      if (isMotorNode(node)) {
-        requestDelete(resolveMotorDeleteTarget(node.motor.id));
-      }
+  /** 删除键作用于高亮的选择，优先级和属性面板一致 */
+  const selectionDeleteTarget = useMemo((): DeleteTarget | null => {
+    if (multiSelectedMotorIds.length > 0) return resolveMotorDeleteTarget(multiSelectedMotorIds[0]!);
+    if (treeFocus?.kind === "master") return { kind: "plc", plcId: treeFocus.id };
+    if (treeFocus?.kind === "motor") return { kind: "motor", motorId: treeFocus.id };
+    if (multiSelectedIds.length > 0) return { kind: "objects", objectIds: multiSelectedIds };
+    if (treeFocus?.kind === "controlled-object") return { kind: "objects", objectIds: [treeFocus.id] };
+    return null;
+  }, [multiSelectedIds, multiSelectedMotorIds, resolveMotorDeleteTarget, treeFocus]);
+
+  /** 键盘 Delete：有选择时删选择（焦点可能停在刚取消选中的行上），没有选择时删聚焦的行 */
+  const handleDeleteKey = useCallback(
+    (node: StructurePanelNode) => {
+      // 点待加入实轴时高亮的是它的主控，不能当成要删主控
+      if (isDiscoveredMotorNode(node)) return;
+      if (selectionDeleteTarget) requestDelete(selectionDeleteTarget);
+      else if (isPlcNode(node)) requestDelete({ kind: "plc", plcId: node.plc.id });
+      else if (isPendingCo(node) || isLinkedCoNode(node)) requestObjectDelete(node.object.id);
+      else if (isMotorNode(node)) requestDelete({ kind: "motor", motorId: node.motor.id });
     },
-    [requestDelete, requestObjectDelete, resolveMotorDeleteTarget],
+    [requestDelete, requestObjectDelete, selectionDeleteTarget],
   );
 
-  const handlePendingObjectDeleteKey = useCallback(
-    (node: PendingCoNode) => {
-      requestObjectDelete(node.object.id);
-    },
-    [requestObjectDelete],
+  // 面板「删除」键不产生键盘事件，要单独登记。它看高亮的选择，不要求焦点在树里：轴运动启停会重建各行、丢掉焦点。
+  // 因此一律先确认；焦点在 3D 画布时归画布处理。
+  usePanelEditorCommand(
+    treeScrollRef,
+    "Delete",
+    selectionDeleteTarget !== null && !deletionLock(selectionDeleteTarget),
+    () => { if (selectionDeleteTarget) requestDelete(selectionDeleteTarget, true); },
   );
 
   /** 加入一根实轴时，同口排在它前面的待加入实轴一起加入，电机才能按口内顺序对上实轴 */
@@ -1012,15 +1020,26 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     );
   };
 
+  /** 连选的起点在接着连选时不变：选过头了再点近一点的行，就缩回到那一行 */
+  const rangeAnchorRef = useRef<number | null>(null);
+  const selectRange = (orderedIds: readonly number[], selected: readonly number[], id: number) => {
+    const kept = rangeAnchorRef.current;
+    const anchor = kept !== null && selected.includes(kept) ? kept : selected.at(-1);
+    const ids = idsInRange(orderedIds, anchor, id);
+    rangeAnchorRef.current = anchor != null && ids.includes(anchor) ? anchor : id;
+    return ids;
+  };
+
   const handleObjectSelect = (id: number, event: MouseEvent | KeyboardEvent) => {
     const mode = resolveSelectionMode(event);
+    if (mode !== "range") rangeAnchorRef.current = null;
     if (mode === "replace") {
       select(id);
       setTreeFocus({ kind: "controlled-object", id });
       return;
     }
     const ids = mode === "toggle" ? toggleSelectionId(multiSelectedIds, id)
-      : idsInRange(orderedObjectIds, multiSelectedIds.at(-1), id);
+      : selectRange(orderedObjectIds, multiSelectedIds, id);
     replaceSelection(ids);
     const focus = ids.includes(id) ? id : ids.at(-1);
     setTreeFocus(focus == null ? null : { kind: "controlled-object", id: focus });
@@ -1057,6 +1076,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     }
     // motor — 单击选中（再点不取消）；未连接限制仅在调试 Tab
     const motorMode = resolveSelectionMode(event);
+    if (motorMode !== "range") rangeAnchorRef.current = null;
     if (motorMode === "toggle") {
       const ids = toggleSelectionId(multiSelectedMotorIds, node.motor.id);
       replaceMotorSelection(ids);
@@ -1065,11 +1085,10 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return;
     }
     if (motorMode === "range") {
-      const anchor =
-        multiSelectedMotorIds[multiSelectedMotorIds.length - 1] ??
-        (treeFocus?.kind === "motor" ? treeFocus.id : null);
-      const next = idsInRange(orderedMotorIds, anchor, node.motor.id);
-      replaceMotorSelection(next);
+      const selected = multiSelectedMotorIds.length === 0 && treeFocus?.kind === "motor"
+        ? [treeFocus.id]
+        : multiSelectedMotorIds;
+      replaceMotorSelection(selectRange(orderedMotorIds, selected, node.motor.id));
       setTreeFocus({ kind: "motor", id: node.motor.id });
       return;
     }
@@ -1105,7 +1124,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                   selectedIds={selectedIds}
                   onClearSelection={clearTreeSelection}
                   onSelect={(node, event) => handleObjectSelect(node.object.id, event)}
-                  onDelete={canEdit ? handlePendingObjectDeleteKey : undefined}
+                  onDelete={canEdit ? handleDeleteKey : undefined}
                   renderLabel={renderObjectLabel}
                   renderIcon={() => <Box className="h-3.5 w-3.5" aria-hidden />}
                   renderContextMenu={canEdit ? (node) => (
@@ -1199,7 +1218,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
                 selectedIds={selectedIds}
                 onClearSelection={clearTreeSelection}
                 onSelect={handleStructureSelect}
-                onDelete={canEdit ? handleStructureDeleteKey : undefined}
+                onDelete={canEdit ? handleDeleteKey : undefined}
                 renderLabel={renderStructureLabel}
                 renderIcon={renderStructureIcon}
                 renderExtra={renderStructureExtra}

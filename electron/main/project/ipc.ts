@@ -22,6 +22,7 @@ import {
   deleteProject,
   listProjects,
   openProject,
+  renameProject,
   saveProject,
   saveProjectAs,
 } from './service'
@@ -35,6 +36,7 @@ import type {
   HistoryRestoreParams,
   ImportProjectParams,
   OpenProjectParams,
+  RenameProjectParams,
   SaveAsProjectParams,
   SaveProjectParams,
 } from './types'
@@ -70,6 +72,10 @@ export const registerProjectHandlers = (): void => {
 
   ipcMain.handle('project:save-as', async (_event, params: SaveAsProjectParams) =>
     saveProjectAs(params),
+  )
+
+  ipcMain.handle('project:rename', async (_event, params: RenameProjectParams) =>
+    renameProject(params),
   )
 
   ipcMain.handle('project:delete', async (_event, params: DeleteProjectParams) =>

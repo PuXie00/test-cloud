@@ -83,7 +83,7 @@ describe("pose axes passing through", () => {
     const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "p1" });
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
     const v1 = within(screen.getByRole("group", { name: "虚轴1 相对控制" }));
-    const adjustment = v1.getByRole<HTMLButtonElement>("button", { name: "+0.5" });
+    const adjustment = v1.getByRole<HTMLButtonElement>("button", { name: "+1" });
     expect(adjustment.disabled).toBe(true);
     fireEvent.click(adjustment);
     expect(onReplaceBlock).not.toHaveBeenCalled();

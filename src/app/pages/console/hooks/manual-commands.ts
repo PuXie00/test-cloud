@@ -3,6 +3,7 @@ import { isCppAckFailed } from "@shared/csocket/ack";
 import { hasModelRunDirections, toModelJogDirection, type ModelRunDirections } from "@shared/panel/jog";
 import { setManualHold } from "@/app/hot-standby/manual-hold-registry";
 import { DIMENSION_KEY_TO_VIRTUAL_AXIS } from "@/app/project/manual-jog";
+import { cancelWaitingJog } from "./jog-start-throttle";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { buildMoveTargetItem, type MoveTargetItem } from "./go-ready";
 
@@ -102,6 +103,7 @@ export const sendEnableModel = async (
 export const sendStopModel = async (deviceIds: readonly number[]): Promise<void> => {
   const items = buildStopItems(deviceIds);
   if (items.length === 0) return;
+  cancelWaitingJog();
   setManualHold("model-jog", null);
   const api = window.csocketApi;
   if (!api?.stopModel) {
@@ -128,21 +130,28 @@ export const sendResetModel = async (deviceIds: readonly number[]): Promise<void
   }
 };
 
-export const sendHomeModel = async (deviceIds: readonly number[]): Promise<void> => {
+/** 返回指令是否已被接受 */
+export const sendHomeModel = async (deviceIds: readonly number[]): Promise<boolean> => {
   const items = buildHomeMoveTargetItems(deviceIds);
-  if (items.length === 0) return;
+  if (items.length === 0) return false;
   const api = window.csocketApi;
   if (!api?.moveTargetModel) {
     toast.error(DISCONNECTED);
-    return;
+    return false;
   }
   const result = await api.moveTargetModel(items);
   if (isCppAckFailed(result)) {
     toast.error(String(result.message || "回原指令失败"));
+    return false;
   }
+  return true;
 };
 
-export const sendJogModel = async (items: readonly JogModelItem[]): Promise<void> => {
+/** explain 在起动被拒时说明设备当前为什么不能动，补在主控给的原因后面 */
+export const sendJogModel = async (
+  items: readonly JogModelItem[],
+  explain?: () => string | undefined,
+): Promise<void> => {
   if (items.length === 0) return;
   // 主备热备：按住点动的物体算本机在用，松开（方向 0）就不算
   const moving = items.filter((item) => item.direction !== 0).map((item) => item.deviceId);
@@ -150,6 +159,8 @@ export const sendJogModel = async (items: readonly JogModelItem[]): Promise<void
   const api = window.csocketApi;
   const result = await api.jogModel([...items]);
   if (isCppAckFailed(result)) {
-    toast.error(String(result.message || "点动指令失败"));
+    const message = String(result.message || "点动指令失败");
+    const reason = explain?.();
+    toast.error(reason ? `${message}：${reason}` : message);
   }
 };

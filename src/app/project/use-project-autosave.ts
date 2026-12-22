@@ -52,6 +52,16 @@ export const useProjectAutosave = (
     return task;
   }, []);
 
+  /** 工程改名排进同一队列：等正在写的存档完成再改，之后的存档归到新名字下 */
+  const move = useCallback((from: string, rename: () => Promise<string>) => {
+    const task = queue.current.then(async () => {
+      const name = await rename();
+      if (storedProject.current === from) storedProject.current = name;
+    });
+    queue.current = task.catch(() => {});
+    return task;
+  }, []);
+
   useEffect(() => {
     const api = hasProjectAPI() ? getProjectAPI().recovery : undefined;
     if (!api || !projectName || capturedRevision.current === revision) return;
@@ -100,5 +110,5 @@ export const useProjectAutosave = (
     };
   }, [blocked, projectName, revision]);
 
-  return { status, reset, discard };
+  return { status, reset, discard, move };
 };

@@ -17,22 +17,25 @@ export class SelectionBoxManager {
   constructor(
     private readonly getObject: TransformNodeLookup,
     colorHex: string,
+    /** 轴的选中框不跟主色走：已绑定的轴标签就是主色 */
+    private readonly motorColorHex: string,
   ) {
     this.colorHex = colorHex;
   }
 
   syncObjects(ids: string[], lookup?: TransformNodeLookup): void {
-    this.syncBoxSet(ids, this.boxes, lookup ?? this.getObject);
+    this.syncBoxSet(ids, this.boxes, lookup ?? this.getObject, this.colorHex);
   }
 
   syncMotors(ids: string[], lookup: TransformNodeLookup): void {
-    this.syncBoxSet(ids, this.motorBoxes, lookup);
+    this.syncBoxSet(ids, this.motorBoxes, lookup, this.motorColorHex);
   }
 
   private syncBoxSet(
     ids: string[],
     boxes: Map<string, GreasedLineMesh>,
     lookup: TransformNodeLookup,
+    colorHex: string,
   ): void {
     const next = new Set(ids);
 
@@ -51,7 +54,7 @@ export class SelectionBoxManager {
       if (!object) {
         continue;
       }
-      boxes.set(id, createSelectionBoxHelper(object, this.colorHex, id));
+      boxes.set(id, createSelectionBoxHelper(object, colorHex, id));
     }
   }
 
@@ -70,9 +73,6 @@ export class SelectionBoxManager {
   setColor(colorHex: string): void {
     this.colorHex = colorHex;
     for (const box of this.boxes.values()) {
-      setBoxHelperColor(box, colorHex);
-    }
-    for (const box of this.motorBoxes.values()) {
       setBoxHelperColor(box, colorHex);
     }
   }

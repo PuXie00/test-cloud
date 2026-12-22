@@ -133,6 +133,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const [transferPending, setTransferPending] = useState(false);
   const holdKey = "channel-transition-" + useId();
   const manualGo = useOptionalGoReady()?.state;
+  // 离线影子要重新准备才能 GO，没有占用设备，不挡节目
+  const manualTargets = manualGo?.entries.filter((entry) => !entry.offline);
   const { snapshot: ha } = useHaProjectSync();
   const peerBusy = useMemo(() => new Set(
     buildBusyEntries(ha.peerHolders, currentProject?.document?.setup ?? null).map((entry) => entry.id),
@@ -159,7 +161,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   }, [snapshots]);
   const controls = {
     projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards, completedByItem,
-    coupledObjectIds, idleObjectIds, peerBusy, manualGo, adjacentFaderSlot, occupiedSlotForSequence,
+    coupledObjectIds, idleObjectIds, peerBusy, manualTargets, adjacentFaderSlot, occupiedSlotForSequence,
   };
   const liveControl = useRef(controls);
   liveControl.current = controls;
@@ -569,7 +571,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const conflicts = () => {
       const live = liveControl.current;
       return hasOtherManualHold(holdKey, devices) || [...members].some((member) => live.peerBusy.has(member)) ||
-        live.manualGo?.entries.some((entry) => members.has(Number(entry.objectId))) ||
+        live.manualTargets?.some((entry) => members.has(Number(entry.objectId))) ||
         live.cards.some((card) => {
           const actionId = execCardActionId(card);
           return (actionId !== undefined && affected.has(actionId)) ||
@@ -902,7 +904,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         if (motor.controlledObjectId !== null && members.has(motor.controlledObjectId)) devices.add(motor.id);
       }
       if ([...devices].some(id => peerBusy.has(id)) || getManualHoldIds().some(id => devices.has(id)) ||
-          manualGo?.entries.some(entry => members.has(Number(entry.objectId))) ||
+          manualTargets?.some(entry => members.has(Number(entry.objectId))) ||
           cards.some(card => card.sequenceHandle?.deviceId?.some(id => devices.has(id)))) {
         return skip("动作涉及的设备已被占用");
       }

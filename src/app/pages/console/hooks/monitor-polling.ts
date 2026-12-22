@@ -98,30 +98,35 @@ const collectAxisExtras = (liveItem: AxisInfoPollingItem): Record<string, number
   return extras;
 };
 
+const positionsOf = (item: ModelInfoPollingItem | undefined): MonitorPositions | null => {
+  const h = finite(item?.virtualAxisHPosition);
+  const p = finite(item?.virtualAxisPPosition);
+  const y = finite(item?.virtualAxisYPosition);
+  if (h === null && p === null && y === null) return null;
+  return {
+    ...(h !== null ? { h } : {}),
+    ...(p !== null ? { p } : {}),
+    ...(y !== null ? { y } : {}),
+  };
+};
+
 export const buildObjectSnapshots = (
   objects: readonly ControlledObject[],
   liveById: ReadonlyMap<number, ModelInfoPollingItem>,
+  /** 断开前最后收到的遥测，只给离线的物体定影子起点 */
+  lastById?: ReadonlyMap<number, ModelInfoPollingItem>,
 ): ControlledObjectSnapshot[] =>
   objects.map((object) => {
     const liveItem = liveById.get(object.id);
     if (!liveItem) {
       const descriptor = wizardObjectToMonitorDescriptor(object, "offline");
-      return buildStaticMonitorSnapshot(descriptor);
+      return { ...buildStaticMonitorSnapshot(descriptor), lastPositions: positionsOf(lastById?.get(object.id)) };
     }
     const status = classifyModelStatus(liveItem.modelStatus ?? 0);
     const descriptor = wizardObjectToMonitorDescriptor(object, status);
     const snapshot = buildStaticMonitorSnapshot(descriptor);
-    const h = finite(liveItem.virtualAxisHPosition);
-    const p = finite(liveItem.virtualAxisPPosition);
-    const y = finite(liveItem.virtualAxisYPosition);
-    const positions: MonitorPositions | null =
-      h !== null || p !== null || y !== null
-        ? {
-            ...(h !== null ? { h } : {}),
-            ...(p !== null ? { p } : {}),
-            ...(y !== null ? { y } : {}),
-          }
-        : null;
+    const positions = positionsOf(liveItem);
+    const { h, p, y } = positions ?? {};
     const dims = descriptor.dimensions;
     return {
       ...snapshot,
@@ -129,9 +134,9 @@ export const buildObjectSnapshots = (
       positions,
       values: {
         ...snapshot.values,
-        ...(h !== null && dims[0] ? { [dims[0].key]: h } : {}),
-        ...(p !== null && dims[1] ? { [dims[1].key]: p } : {}),
-        ...(y !== null && dims[2] ? { [dims[2].key]: y } : {}),
+        ...(h !== undefined && dims[0] ? { [dims[0].key]: h } : {}),
+        ...(p !== undefined && dims[1] ? { [dims[1].key]: p } : {}),
+        ...(y !== undefined && dims[2] ? { [dims[2].key]: y } : {}),
       },
       speed: 0,
       torquePercent: 0,

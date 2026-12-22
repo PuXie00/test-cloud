@@ -6,6 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/app/components/ui/dialog";
+import { isComposingKey } from "@/app/components/ui/field-edit";
 import { Input } from "@/app/components/ui/input";
 
 type NewProjectDialogProps = {
@@ -70,7 +71,7 @@ export const NewProjectDialog = ({
             onChange={(e) => setName(e.target.value)}
             placeholder="输入工程名称"
             disabled={busy}
-            onKeyDown={(e) => e.key === "Enter" && void handleCreate()}
+            onKeyDown={(e) => e.key === "Enter" && !isComposingKey(e) && void handleCreate()}
           />
           {error && <p className="text-body-sm text-destructive">{error}</p>}
         </div>

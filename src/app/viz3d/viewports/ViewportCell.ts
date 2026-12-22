@@ -349,24 +349,29 @@ export class ViewportCell {
     this.controls.applyWheelZoom(deltaY);
   }
 
-  panAndZoomTouch(dx: number, dy: number, zoomFactor: number, heightPx: number): void {
-    if (heightPx <= 0) return;
+  /** 触摸平移：画面跟着手指走；跟随物体时不平移 */
+  panTouch(dx: number, dy: number, heightPx: number): void {
+    if (heightPx <= 0 || this.followTarget || (dx === 0 && dy === 0)) return;
     this.flyTo.cancel();
     const camera = this.camera;
-    if (!this.followTarget && (dx || dy)) {
-      const halfHeight = this.isOrthographic()
-        ? Math.abs(camera.orthoTop ?? this.orthoHalfHeight)
-        : camera.radius * Math.tan(camera.fov / 2);
-      const scale = 2 * halfHeight / heightPx;
-      const m = camera.getViewMatrix().m;
-      const offset = new Vector3(
-        (-dx * m[0] + dy * m[1]) * scale,
-        (-dx * m[4] + dy * m[5]) * scale,
-        (-dx * m[8] + dy * m[9]) * scale,
-      );
-      camera.setTarget(camera.target.add(offset), false, false, true);
-    }
-    this.controls.applyZoomFactor(zoomFactor);
+    const halfHeight = this.isOrthographic()
+      ? Math.abs(camera.orthoTop ?? this.orthoHalfHeight)
+      : camera.radius * Math.tan(camera.fov / 2);
+    const scale = 2 * halfHeight / heightPx;
+    const m = camera.getViewMatrix().m;
+    const offset = new Vector3(
+      (-dx * m[0] + dy * m[1]) * scale,
+      (-dx * m[4] + dy * m[5]) * scale,
+      (-dx * m[8] + dy * m[9]) * scale,
+    );
+    camera.setTarget(camera.target.add(offset), false, false, true);
+  }
+
+  /** 触摸捏合缩放；间距没变时不打断聚焦过渡 */
+  zoomTouch(factor: number): void {
+    if (factor === 1) return;
+    this.flyTo.cancel();
+    this.controls.applyZoomFactor(factor);
   }
 
   /**

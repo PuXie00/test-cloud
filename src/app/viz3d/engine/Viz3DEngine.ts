@@ -59,6 +59,7 @@ import { TelemetryController } from "../state/TelemetryController";
 import { SceneManager } from "./SceneManager";
 import { domGetCssVar, readThemeColors } from "./ThemeBridge";
 import { SceneObject } from "../objects/SceneObject";
+import { HOIST_SELECTED_COLOR } from "../objects/HoistPointLabel";
 import { SceneObjectRegistry } from "../objects/SceneObjectRegistry";
 import {
   shouldShowTransformCenterMarker,
@@ -911,20 +912,26 @@ export class Viz3DEngine implements Disposable {
     this.viewportManager?.setOrbitEnabled(enabled);
   }
 
-  /** 双指手势始终作用于第一根手指按下时激活的格。 */
-  panAndZoomTouch(dx: number, dy: number, zoomFactor: number): void {
+  /**
+   * 双指拖动转视角、捏合缩放，始终作用于第一根手指按下时激活的格。
+   * 转动的方向、灵敏度同鼠标拖转；正交 / 跟随时同样不转，仍可缩放。
+   */
+  orbitAndZoomTouch(dx: number, dy: number, zoomFactor: number): void {
+    const cell = this.viewportManager?.getActiveCell();
+    if (!cell) return;
+    cell.orbitTouch(dx, dy);
+    cell.zoomTouch(zoomFactor);
+  }
+
+  /** 三指及以上平移：同双指只作用于第一根手指按下时激活的格 */
+  panTouch(dx: number, dy: number): void {
     const cell = this.viewportManager?.getActiveCell();
     if (!cell) return;
     const rect = this.getCellRect(cell.id);
-    if (rect) cell.panAndZoomTouch(dx, dy, zoomFactor, rect.height);
+    if (rect) cell.panTouch(dx, dy, rect.height);
   }
 
-  /** 三指转视角：同双指只作用于第一根手指按下时激活的格；方向、灵敏度同鼠标拖转，正交 / 跟随时同样不转 */
-  orbitTouch(dx: number, dy: number): void {
-    this.viewportManager?.getActiveCell().orbitTouch(dx, dy);
-  }
-
-  /** 记下当前格的视角，返回退回这一刻的函数（第三根手指落下时撤回双指已做的平移缩放） */
+  /** 记下当前格的视角，返回退回这一刻的函数（第三根手指落下时撤回双指已做的转动和缩放） */
   captureTouchView(): (() => void) | null {
     const cell = this.viewportManager?.getActiveCell();
     if (!cell) return null;
@@ -958,6 +965,11 @@ export class Viz3DEngine implements Disposable {
 
   hitsTransformHandle(canvasX: number, canvasY: number): boolean {
     return this.transformController?.hitsHandle(canvasX, canvasY) ?? false;
+  }
+
+  /** 正按着移动 / 旋转工具的箭头、方块或环（不含中心圆环） */
+  isTransformHandleDragging(): boolean {
+    return this.transformController?.isPreciseHandleDragging() ?? false;
   }
 
   setTransformMode(mode: TransformMode): void {
@@ -2026,6 +2038,7 @@ export class Viz3DEngine implements Disposable {
     this.selectionBoxManager = new SelectionBoxManager(
       objectBoundsLookup,
       primaryColorHex(this.colors),
+      HOIST_SELECTED_COLOR,
     );
     this.selectionManager = new SelectionManager((ids) => {
       const visibleIds = ids.filter((id) => registry.get(id));

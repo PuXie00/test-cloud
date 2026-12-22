@@ -97,7 +97,8 @@ const formatRoundedText = (
   precision: number,
   trimTrailingZeros: boolean,
 ): string => {
-  const fixed = value.toFixed(precision);
+  // 舍入后是 0 就不带负号：静止的轴速度在 0 附近抖动，不能显示成 -0
+  const fixed = value.toFixed(precision).replace(/^-(?=0(?:\.0*)?$)/, "");
   if (!trimTrailingZeros) {
     return fixed;
   }

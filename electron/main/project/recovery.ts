@@ -100,8 +100,9 @@ export const completePendingRestore = async (name: string): Promise<void> => {
 const run = async <T>(name: string, operation: (completed: RecoveryState | null) => Promise<T>): Promise<ProjectResult<T>> => {
   try {
     if (typeof name !== 'string' || name.trim() !== name || validateProjectName(name)) return fail('INVALID_NAME', '工程名无效')
-    if (!(await pathExists(getProjectDir(name)))) return fail('NOT_FOUND', '找不到该工程')
     return await inFileQueue(recoveryDir(name), async () => {
+      // 排队期间工程可能已改名，写入会重新建出只有存档的旧目录
+      if (!(await pathExists(getProjectDir(name)))) return fail('NOT_FOUND', '找不到该工程')
       return ok(await operation(await finishRestore(name)))
     })
   } catch (err) {

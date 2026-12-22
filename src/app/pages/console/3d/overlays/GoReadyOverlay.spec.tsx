@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GoPlan } from "../../hooks/go-motion";
+import type { MoveRun } from "../../hooks/move-run";
 import { GoReadyOverlay } from "./GoReadyOverlay";
 
 const { state } = vi.hoisted(() => ({
@@ -11,25 +12,37 @@ const { state } = vi.hoisted(() => ({
     go: vi.fn(),
     cancel: vi.fn(),
     setTiming: vi.fn(),
+    dismissRuns: vi.fn(),
+    reprepare: vi.fn(),
+    goBlock: null as string | null,
+    runs: [] as MoveRun[],
+    armed: true,
   },
 }));
 
 vi.mock("../../hooks/go-ready-provider", () => ({
   useGoReady: () => ({
-    state: {
+    state: state.armed ? {
       phase: "armed",
       mode: "abs",
       entries: [
         { objectId: "1", target: { v1: 400 }, current: { v1: 0 } },
         { objectId: "9", target: { v1: 350 }, current: { v1: 10 } },
       ],
-    },
+    } : { phase: "idle", mode: "abs", entries: [] },
+    goBlock: () => state.goBlock,
+    reprepare: state.reprepare,
+    runs: state.runs,
+    dismissRuns: state.dismissRuns,
     go: state.go,
     cancel: state.cancel,
     timing: state.timing,
     setTiming: state.setTiming,
     plan: state.plan,
   }),
+}));
+vi.mock("../../hooks/use-controlled-objects", () => ({
+  useControlledObjects: () => ({ getById: () => ({ positions: { h: 100 } }) }),
 }));
 vi.mock("../../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: "sequences" }) }));
 vi.mock("../../hooks/use-project-store", () => ({
@@ -52,7 +65,10 @@ const plan = (overrides: Partial<GoPlan> = {}): GoPlan => ({
 beforeEach(() => {
   state.plan = plan();
   state.timing = { kind: "default" };
-  for (const fn of [state.go, state.cancel, state.setTiming]) fn.mockClear();
+  state.goBlock = null;
+  state.runs = [];
+  state.armed = true;
+  for (const fn of [state.go, state.cancel, state.setTiming, state.dismissRuns, state.reprepare]) fn.mockClear();
 });
 afterEach(cleanup);
 
@@ -89,6 +105,39 @@ describe("GO bar", () => {
     expect(screen.getByText("太短了，最短 2.1 s")).not.toBeNull();
     expect((screen.getByRole("button", { name: "全部物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByLabelText("指定时长")).not.toBeNull();
+  });
+});
+
+describe("GO 条的离线和运行状态", () => {
+  const moving: MoveRun = {
+    objectId: "1", kind: "go", startedAt: Date.now(), target: { v1: 400 }, rotation: null, plannedMs: 8000, phase: "moving",
+    axes: [{ axis: "v1", to: 400, travel: 400, vad: { velocity: 100, acceleration: 50, deceleration: 50 } }],
+  };
+
+  it("未连接时不能 GO 并写明原因，连上后先重新准备", () => {
+    state.goBlock = "未连接主控，不能 GO";
+    const view = render(<GoReadyOverlay />);
+    expect((screen.getByRole("button", { name: "全部物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("未连接主控，不能 GO")).not.toBeNull();
+    state.goBlock = "影子是离线时设的，重新准备后才能 GO";
+    view.rerender(<GoReadyOverlay />);
+    expect(screen.queryByRole("button", { name: "全部物体 GO" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重新准备" }));
+    expect(state.reprepare).toHaveBeenCalledOnce();
+    expect(state.go).not.toHaveBeenCalled();
+  });
+
+  it("走起来后换成进度，没到位的结果留到手动收起", () => {
+    state.armed = false;
+    state.runs = [moving];
+    const view = render(<GoReadyOverlay />);
+    expect(screen.getByRole("progressbar", { name: "GO 进度" }).getAttribute("aria-valuenow")).toBe("25");
+    expect(screen.queryByRole("button")).toBeNull();
+    state.runs = [{ ...moving, phase: "stopped", endedAt: moving.startedAt + 3200, endRatio: 0.25 }];
+    view.rerender(<GoReadyOverlay />);
+    expect(screen.getByRole("status").textContent).toBe("GO 已停止，未到位（25%）3.2 s");
+    fireEvent.click(screen.getByRole("button", { name: "收起结果" }));
+    expect(state.dismissRuns).toHaveBeenCalledOnce();
   });
 });
 

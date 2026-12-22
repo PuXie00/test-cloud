@@ -16,6 +16,13 @@ export const AXIS_MODE_TABS = [
 /** 虚轴 1 步进 1，虚轴 2、3 步进 0.1 */
 export const virtualAxisStep = (axis: VirtualAxisId): number => (axis === "v1" ? 1 : 0.1);
 
+const COARSE_ADJUSTMENTS = [-100, -50, -1, 1, 50, 100] as const;
+const FINE_ADJUSTMENTS = [-5, -1, -0.1, 0.1, 1, 5] as const;
+
+/** 相对微调的六个按钮，按显示单位：虚轴 1 用大步，虚轴 2、3 用小步 */
+export const virtualAxisAdjustments = (axis: VirtualAxisId): readonly number[] =>
+  axis === "v1" ? COARSE_ADJUSTMENTS : FINE_ADJUSTMENTS;
+
 export const virtualAxisLabel = (axis: VirtualAxisId): string =>
   `虚轴${VIRTUAL_AXIS_IDS.indexOf(axis) + 1}`;
 

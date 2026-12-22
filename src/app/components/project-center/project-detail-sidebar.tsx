@@ -1,4 +1,4 @@
-import { ArchiveRestore, Copy, Download, History, Loader2, PackagePlus, Play, Trash2 } from "lucide-react";
+import { ArchiveRestore, Copy, Download, History, Loader2, PackagePlus, Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { canOpenProject, formatVersionLabel } from "@/app/project/project-compat";
 import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
@@ -8,6 +8,7 @@ type ProjectDetailSidebarProps = {
   opening?: boolean;
   onOpen: () => void;
   /** 下面几项没有对应权限时不传，按钮不显示 */
+  onRename?: () => void;
   onSaveAs?: () => void;
   onExport?: () => void;
   onDelete?: () => void;
@@ -26,6 +27,7 @@ export const ProjectDetailSidebar = ({
   project,
   opening = false,
   onOpen,
+  onRename,
   onSaveAs,
   onExport,
   onDelete,
@@ -57,7 +59,15 @@ export const ProjectDetailSidebar = ({
     <aside className="custom-scrollbar flex w-[300px] shrink-0 flex-col gap-5 overflow-y-auto border-l border-border bg-muted/30 p-6">
       <div>
         <p className="text-label-caps text-muted-foreground">工程详情</p>
-        <h2 className="mt-1 text-heading-lg font-semibold text-primary">{project.name}</h2>
+        <div className="mt-1 flex items-start gap-1">
+          <h2 className="min-w-0 flex-1 break-words py-2 text-heading-lg font-semibold text-primary">{project.name}</h2>
+          {onRename && openable ? (
+            <button type="button" aria-label="重命名工程" title="重命名工程" disabled={busy || opening}
+              onClick={onRename} className="grid size-10 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40">
+              <Pencil className="size-4" aria-hidden />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <dl className="flex flex-col gap-2 text-body-sm">

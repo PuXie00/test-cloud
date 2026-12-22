@@ -28,7 +28,7 @@ vi.mock('@/app/pages/console/hooks/use-log-stream', () => ({ useLogStream: () =>
 vi.mock('@/app/pages/console/hooks/use-program', () => ({ useProgram: () => ({ program: { name: '', chapters: [] } }) }))
 vi.mock('@/app/pages/console/hooks/use-console-nav', () => ({ useConsoleNav: () => ({ activeNav: 'control' }) }))
 vi.mock('@/app/pages/console/hooks/go-ready-provider', () => ({
-  useGoReady: () => ({ state: { phase: 'idle', entries: [] }, plan: {} }),
+  useGoReady: () => ({ state: { phase: 'idle', entries: [] }, plan: {}, goBlock: () => null }),
 }))
 vi.mock('@/app/pages/console/hooks/plc-runtime-provider', () => ({
   usePlcRuntime: () => ({ systemStatus: { kind: 'normal' } }), usePhysicalPlcSession: () => null,

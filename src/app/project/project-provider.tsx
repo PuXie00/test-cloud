@@ -118,6 +118,8 @@ type ProjectContextValue = {
     coverPngBase64?: string | null;
   }) => Promise<void>;
   saveProjectAs: (newName: string) => Promise<void>;
+  /** 改工程目录名；当前打开的工程原地换名，不重新载入，动作草稿和撤销记录保留 */
+  renameProject: (folderName: string, newName: string) => Promise<void>;
   deleteProject: (folderName: string) => Promise<void>;
   importProject: (overwrite?: boolean) => Promise<void>;
   exportProject: (folderName?: string) => Promise<string | null>;
@@ -224,6 +226,8 @@ const failHistory = (reason: string): ProjectHistoryResult => ({
   changed: false,
   reason,
 });
+
+export const RENAME_UNSAVED_REASON = "请先保存当前工程，再改名";
 
 const EDIT_LOCK_TOAST_ID = "project-edit-lock";
 
@@ -335,7 +339,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       return { name: current.folderName, capture: dirty || capture.drafts.length > 0 ? capture : null };
     },
   );
-  const { status: autosaveStatus, reset: resetAutosave, discard: discardAutosave } = autosave;
+  const { status: autosaveStatus, reset: resetAutosave, discard: discardAutosave, move: moveAutosave } = autosave;
 
   const discardProjectRecovery = useCallback(async (onSwitch = false) => {
     const name = currentProjectRef.current?.folderName;
@@ -819,6 +823,64 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     },
     [selectedProject, refreshProjects, openProject],
   );
+
+  const renameProject = useCallback(async (folderName: string, newName: string) => {
+    const api = getProjectAPI();
+    const params = { name: folderName, newName: newName.trim() };
+    if (params.newName === folderName) return;
+    const current = currentProjectRef.current;
+    if (current?.folderName !== folderName || !current.document) {
+      unwrapResult(await api.rename(params));
+      await refreshProjects();
+      return;
+    }
+
+    if (isSavingRef.current || isRestoringVersionRef.current || recoveryInProgress.current) {
+      throw new ProjectIpcError("PROJECT_BUSY", "请等当前工程操作完成");
+    }
+    if (historyRef.current.activeTransaction) {
+      throw new ProjectIpcError("EDIT_IN_PROGRESS", "请先完成当前编辑");
+    }
+    // 改名后 C++ 要按新目录重新打开工程，读到的是盘上的内容
+    if (currentConfigurationStateRef.current?.id !== historyRef.current.savedStateId) {
+      throw new ProjectIpcError("UNSAVED", RENAME_UNSAVED_REASON);
+    }
+    if (setupLockRef.current || runningSequenceIdsRef.current.size > 0) {
+      throw new ProjectIpcError("PROJECT_BUSY", "请先停止正在运行的动作");
+    }
+    const { document, versionHistory } = current;
+    let projectPath = "";
+    isRestoringVersionRef.current = true;
+    setIsRestoringVersion(true);
+    try {
+      await moveAutosave(folderName, async () => {
+        const summary = unwrapResult(await api.rename(params));
+        projectPath = summary.projectPath;
+        const next = summaryToRecord(
+          summary,
+          { ...document, meta: { ...document.meta, name: summary.name } },
+          versionHistory,
+        );
+        projectsRef.current = projectsRef.current.map((p) => p.folderName === folderName ? next : p);
+        currentProjectRef.current = next;
+        if (restoredDraftsRef.current?.name === folderName) {
+          restoredDraftsRef.current = { ...restoredDraftsRef.current, name: summary.name };
+        }
+        if (discardOnSwitchRef.current === folderName) discardOnSwitchRef.current = summary.name;
+        setStoredCurrentFolderName(summary.name);
+        setProjects(projectsRef.current);
+        setCurrentProject(next);
+        return summary.name;
+      });
+    } finally {
+      isRestoringVersionRef.current = false;
+      setIsRestoringVersion(false);
+    }
+    setError(null);
+    void openOnController(projectPath).catch(() => {
+      toast.warning("工程已改名，但控制服务没有重新打开它，请再打开一次工程");
+    });
+  }, [moveAutosave, openOnController, refreshProjects]);
 
   const deleteProject = useCallback(
     async (folderName: string) => {
@@ -1546,6 +1608,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       createProject,
       saveCurrentProject,
       saveProjectAs,
+      renameProject,
       deleteProject,
       importProject,
       exportProject,
@@ -1603,6 +1666,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       createProject,
       saveCurrentProject,
       saveProjectAs,
+      renameProject,
       deleteProject,
       importProject,
       exportProject,

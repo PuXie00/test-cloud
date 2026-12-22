@@ -3,7 +3,7 @@ import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-doc
 import type { ControlledObjectSnapshot } from "../../monitor-grid/monitor-data";
 import {
   clampToAxisRange,
-  positionsToAxisValues,
+  shadowBaseValues,
   type AxisRange,
   type GoReadyEntry,
 } from "../../../hooks/go-ready";
@@ -14,6 +14,7 @@ import { virtualAxisRangeFor, type AxisRangeSource } from "./dimension-axis-rang
  * 维度控制的批量编辑规则，和动作页「多选位姿」一致：
  * - 显示所选物体虚轴的并集（按虚轴 id，不是按位置）
  * - 绝对：各物体值相同时显示该值，不同时显示 --；物体的值 = 已设的 GO 目标，没设目标就是当前监控位置
+ *   （离线时没有监控位置，从断开前最后的位置或安装姿态起，见 shadowBaseValues）
  * - 相对：输入从 0 开始，确认后保留增量；每次写入优先使用已设 GO 目标为基准，否则使用当前位置
  * - 单位只有在所有会被写入的物体一致时才显示
  * - 绝对输入的上下限是各物体行程的交集，写入时再按每个物体自己的行程截断
@@ -122,7 +123,7 @@ export const sharedAxisValue = (
     writableParticipants(participants, axis).map(
       (item) =>
         armedTargetsByObjectId[item.objectId]?.[axis] ??
-        positionsToAxisValues(item.snapshot.positions)[axis],
+        shadowBaseValues(item.snapshot, item.axes)[axis],
     ),
   );
 
@@ -151,7 +152,7 @@ export const buildDimensionEntries = (
 
   for (const item of writableParticipants(participants, axis)) {
     const armed = armedTargetsByObjectId[item.objectId];
-    const current = positionsToAxisValues(item.snapshot.positions);
+    const current = shadowBaseValues(item.snapshot, item.axes);
     const target: VirtualAxisValues = {};
 
     if (mode === "rel") {

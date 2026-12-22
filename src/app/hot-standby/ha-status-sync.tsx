@@ -38,6 +38,8 @@ export const HaStatusSync = () => {
     }
     if (goState.phase !== "idle") {
       for (const entry of goState.entries) {
+        // 离线影子只是编程用的目标，没有占用设备
+        if (entry.offline) continue;
         const id = Number(entry.objectId);
         if (Number.isInteger(id)) deviceIds.add(id);
       }

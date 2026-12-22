@@ -58,7 +58,6 @@ import {
   AXIS_MODE_TABS,
   intersectAxisRange,
   virtualAxisLabel,
-  virtualAxisStep,
   type AxisEditMode,
 } from "../virtual-axis-edit";
 import { VirtualAxisRow } from "../virtual-axis-row";
@@ -375,9 +374,8 @@ const PoseAxesEditor = ({
               {mode === "rel" ? (
                 <RelativeAxisRow
                   key={display}
-                  label={label}
+                  axis={axis}
                   unit={unit}
-                  step={virtualAxisStep(axis)}
                   disabled={passing && !hasPreview}
                   resetOnCommit
                   onCommit={(value) => handleCommit(axis, value)}
@@ -629,9 +627,8 @@ const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
           return (
             <RelativeAxisRow
               key={`${axis}:${relativeInputKey}`}
-              label={virtualAxisLabel(axis)}
+              axis={axis}
               unit={unit}
-              step={virtualAxisStep(axis)}
               disabled={values.every((value) => value === undefined)}
               resetOnCommit
               onCommit={(next) => handleApply(axis, next)}

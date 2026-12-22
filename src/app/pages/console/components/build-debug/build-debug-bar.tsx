@@ -1,10 +1,9 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
-  ChevronDown,
   ChevronUp,
   SlidersHorizontal,
 } from "lucide-react";
@@ -570,7 +569,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   const panelLayout = layout === "panel";
   const doc = useDisplayDocument();
   const display = useSessionDisplayLengthUnit();
-  // 设原点、设定位移改的是电机的位置基准，要「零点与标定」
+  // 设原点改的是电机的位置基准，要「零点与标定」
   const { can } = usePermissions();
   const canCalibrate = can("build.calibrate");
   const plcSession = usePhysicalPlcSession();
@@ -611,22 +610,23 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     displayPositionOf,
   } = useBuildDebug();
 
-  const [expanded, setExpanded] = useState(false);
   const inFlight = useRef<MotorPanelCommand | null>(null);
   const [sendingCommand, setSendingCommand] = useState<MotorPanelCommand | null>(null);
   const [resetRequest, setResetRequest] = useState<{
     motorIds: number[]; session: symbol | null; projectId: typeof projectId; stopGeneration?: number;
   } | null>(null);
   const pendingCommand = resetRequest ? "Reset" : sendingCommand;
-  const [moveOpen, setMoveOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<"absolute" | "relative">("absolute");
   const [targetValue, setTargetValue] = useState("0");
   const targetInputRef = useRef<HTMLInputElement>(null);
+  const targetInputId = useId();
+  /** 这次位移发给谁：目标电机或主控会话变了就换新值 */
+  const moveTargetRef = useRef("");
   const [limitRange, setLimitRange] = useState(false);
   const [paramsOpen, setParamsOpen] = useState(false);
-  const [setPositionOpen, setSetPositionOpen] = useState(false);
-  const [setPositionValue, setSetPositionValue] = useState("0");
-  const [setPositionApplying, setSetPositionApplying] = useState(false);
+  const [originOpen, setOriginOpen] = useState(false);
+  const [originValue, setOriginValue] = useState("0");
+  const [originApplying, setOriginApplying] = useState(false);
   const [defaultVelocity, setDefaultVelocity] = useState(() =>
     formatMotionDisplay("defaultVelocity"),
   );
@@ -667,7 +667,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   useEffect(() => {
     if (resetRequest && !resetTargetsCurrent) setResetRequest(null);
   }, [resetRequest, resetTargetsCurrent]);
-  const motorStates = expanded || panelLayout ? batchIds.map(telemetryOf) : [];
+  const motorStates = batchIds.map(telemetryOf);
   const hasMotorAlarm = motorStates.some(({ status, values }) => status === "error" || Boolean(values.driveAlarmCode));
   const motorsPowered = motorStates.length > 0 &&
     motorStates.every(({ status }) => status === "idle" || status === "moving");
@@ -675,18 +675,18 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     ? [primaryMotorId] : batchIds;
   const setPositionDisabled = setPositionTargetIds.length === 0;
   const feedbackKey = [projectId, selectedIds.join(","), batchIds.join(",")].join("/");
+  moveTargetRef.current = `${feedbackKey}/${stopGeneration ?? ""}`;
   const [feedback, setFeedback] = useState<{ key: string; text: string } | null>(null);
   const feedbackGeneration = useRef(0);
-  const panelTargets = panelLayout ? feedbackKey : null;
+  // 位置移动常驻：换了目标电机、主控重连或总停后，上一组的目标值不能留给下一组
   useEffect(() => {
-    if (panelTargets === null) return;
+    setTargetValue("0");
+    setOriginOpen(false);
+    if (!panelLayout) return;
     feedbackGeneration.current++;
     setFeedback(null);
-    setTargetValue("0");
-    setSetPositionValue("0");
-    setSetPositionOpen(false);
     setParamsOpen(false);
-  }, [panelTargets, plcSession, stopGeneration]);
+  }, [feedbackKey, panelLayout, plcSession, stopGeneration]);
   const observeCommand = (label: string, command: Promise<void>) => {
     if (!panelLayout) return command;
     const generation = ++feedbackGeneration.current;
@@ -706,7 +706,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     panelSession: panelStatus.session,
     rangeProtect: limitRange,
     panelLayout, stopGeneration, observeCommand,
-    screenAllowed: can("build.debug") && !paramsOpen && !paramsApplying && !setPositionApplying && !pendingCommand,
+    screenAllowed: can("build.debug") && !paramsOpen && !paramsApplying && !originApplying && !pendingCommand,
     available: panelStatus.state === "online" && !panelStatus.stopBlocked && projectId != null &&
       selectedIds.length === batchIds.length,
   });
@@ -742,8 +742,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
       setAllMotionParams(new Map());
       blurActiveField(doc);
       setParamsOpen(false);
-      setMoveOpen(false);
-      setSetPositionOpen(false);
+      setOriginOpen(false);
     }
   }, [hasTarget, doc]);
 
@@ -807,36 +806,26 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   }, [opsDisabled, paramsOpen, doc]);
 
   useEffect(() => {
-    if (setPositionDisabled && moveOpen) {
+    if (setPositionDisabled && originOpen) {
       blurActiveField(doc);
-      setMoveOpen(false);
+      setOriginOpen(false);
     }
-  }, [setPositionDisabled, moveOpen, doc]);
-
-  useEffect(() => {
-    if ((opsDisabled && batchDisabled) && setPositionOpen) {
-      blurActiveField(doc);
-      setSetPositionOpen(false);
-    }
-  }, [opsDisabled, batchDisabled, setPositionOpen, doc]);
+  }, [setPositionDisabled, originOpen, doc]);
 
   const closeParamsPopover = () => {
     closeAfterFieldCommit(doc, () => setParamsOpen(false));
   };
 
-  const closeMovePopover = () => {
-    closeAfterFieldCommit(doc, () => setMoveOpen(false));
+  const closeOriginPopover = () => {
+    closeAfterFieldCommit(doc, () => setOriginOpen(false));
   };
 
-  const closeSetPositionPopover = () => {
-    closeAfterFieldCommit(doc, () => setSetPositionOpen(false));
-  };
-
-  const executeMove = (displayValue: number, options?: { close?: boolean }) => {
-    if (setPositionTargetIds.length === 0) return false;
+  const handleMoveExecute = () => {
+    if (setPositionTargetIds.length === 0) return;
+    const displayValue = parseFloat(targetValue);
     if (!Number.isFinite(displayValue)) {
       toast.warning("请输入有效数值");
-      return false;
+      return;
     }
     const deltaOrAbs = roundToTenthMm(toDebugCanonicalValue(displayValue, display));
     const items =
@@ -847,20 +836,15 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
             canonicalMm: relativeMoveTargetMm(displayPositionOf(motorId), deltaOrAbs),
           }));
     const movement = observeCommand("位置移动", applyMoveAbsMotor(items, limitRange));
-    const generation = feedbackGeneration.current;
+    const target = moveTargetRef.current;
+    // 相对位移发出后归零，免得再点一次又走一段；期间换了目标或改了数值就不动它
     void movement
       .then(() => {
-        if (!panelLayout && options?.close !== false) closeMovePopover();
-        if (panelLayout && moveMode === "relative" && generation === feedbackGeneration.current) {
+        if (moveMode === "relative" && target === moveTargetRef.current) {
           setTargetValue((current) => current === targetValue ? "0" : current);
         }
       })
       .catch(() => {});
-    return true;
-  };
-
-  const handleMoveExecute = () => {
-    executeMove(parseFloat(targetValue));
   };
 
   const handleRelativeQuickMove = (deltaMm: number) => {
@@ -875,39 +859,25 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     });
   };
 
+  /** 设原点：把电机当前位置记成填写的值，默认 0 */
   const handleSetOrigin = async () => {
     if (!canCalibrate) return;
     if (setPositionTargetIds.length === 0) return;
-    const ok = await window.toolAPI.confirm({
-      title: "位置归零",
-      message: `将 ${setPositionTargetIds.length} 台电机位置归零（设原点）？`,
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await observeCommand("设原点", applySetPositionMotor(setPositionTargetIds, 0));
-    } catch {
-      // silent
-    }
-  };
-
-  const handleSetPositionExecute = async () => {
-    if (!canCalibrate) return;
-    if (setPositionTargetIds.length === 0) return;
-    const displayVal = parseFloat(setPositionValue);
+    const displayVal = parseFloat(originValue);
     if (!Number.isFinite(displayVal)) {
       toast.warning("请输入有效位置");
       return;
     }
     const canonical = roundToTenthMm(toDebugCanonicalValue(displayVal, display));
-    setSetPositionApplying(true);
+    setOriginApplying(true);
     try {
-      await observeCommand("设定位移", applySetPositionMotor(setPositionTargetIds, canonical));
-      closeSetPositionPopover();
-    } catch {
-      // silent
+      await observeCommand("设原点", applySetPositionMotor(setPositionTargetIds, canonical));
+      closeOriginPopover();
+    } catch (error) {
+      // 下屏有状态行报失败；单屏没有，弹提示
+      if (!panelLayout) toast.error(error instanceof Error ? error.message : "设原点失败");
     } finally {
-      setSetPositionApplying(false);
+      setOriginApplying(false);
     }
   };
 
@@ -1088,18 +1058,6 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     </button>
   );
 
-  const originButton = canCalibrate && (
-    <button
-      data-guide="console-real-axis-origin"
-      type="button"
-      disabled={setPositionDisabled}
-      onClick={() => void handleSetOrigin()}
-      className={barBtnClass}
-    >
-      设原点
-    </button>
-  );
-
   const moveModes = (
     <ToggleGroup
       type="single"
@@ -1113,7 +1071,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
         }
       }}
       variant="outline"
-      className="w-full border"
+      className={cn("w-full border", !panelLayout && "[@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:[&>*]:h-full")}
       aria-label="移动方式"
     >
       <ToggleGroupItem
@@ -1133,10 +1091,11 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
 
   const targetInput = (
     <Input
-      key={panelTargets ? `${panelTargets}/${moveMode}` : undefined}
+      key={`${feedbackKey}/${moveMode}`}
       ref={targetInputRef}
+      id={targetInputId}
       type="number"
-      disabled={panelLayout && setPositionDisabled}
+      disabled={setPositionDisabled}
       showStepper
       step={positionStep}
       precision={positionPrecision}
@@ -1160,7 +1119,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   const quickDeltas = moveMode === "relative" && (
     <RelativeAdjustmentButtons
       className={panelLayout ? "grid-cols-3 min-[400px]:grid-cols-6" : undefined}
-      disabled={panelLayout && setPositionDisabled}
+      disabled={setPositionDisabled}
       deltas={RELATIVE_MOVE_QUICK_DELTAS_MM}
       label="相对微调"
       onAdjust={handleRelativeQuickMove}
@@ -1173,9 +1132,9 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     <button
       data-guide="console-real-axis-move-confirm"
       type="button"
-      disabled={panelLayout && setPositionDisabled}
+      disabled={setPositionDisabled}
       onClick={handleMoveExecute}
-      className={panelLayout ? cn(panelActionClass, "bg-primary text-primary-foreground hover:bg-primary/85") : "inline-flex h-9 justify-center items-center rounded-md bg-primary px-3 text-body-sm font-semibold text-primary-foreground"}
+      className={cn(panelActionClass, "bg-primary text-primary-foreground hover:bg-primary/85", !panelLayout && "rounded-md px-4")}
     >
       执行
     </button>
@@ -1190,26 +1149,28 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     </Checkbox>
   );
 
-  const setPosition = canCalibrate && (
+  const originButton = canCalibrate && (
     <Popover
       modal={false}
-      open={setPositionOpen}
+      open={originOpen}
       onOpenChange={(open) => {
         if (!open) {
-          closeSetPositionPopover();
+          closeOriginPopover();
           return;
         }
-        setSetPositionOpen(true);
+        // 每次打开都从 0 起，上次填的值不会误写成这次的原点
+        setOriginValue("0");
+        setOriginOpen(true);
       }}
     >
       <PopoverTrigger asChild>
         <button
+          data-guide="console-real-axis-origin"
           type="button"
           disabled={setPositionDisabled}
-          aria-label="设定位移（需参数）"
           className={cn(barBtnClass, "gap-1")}
         >
-          设定位移
+          设原点
           <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
         </button>
       </PopoverTrigger>
@@ -1223,54 +1184,49 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
         className="w-72 border-border/60 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]"
       >
         <div className="bg-muted px-3 py-2">
-          <p className="text-label-caps text-muted-foreground">设定位移</p>
+          <p className="text-label-caps text-muted-foreground">设原点</p>
           <p className="mt-0.5 font-mono text-mono-sm tabular-nums text-foreground">
             {panelLayout || setPositionTargetIds.length > 1
               ? `${setPositionTargetIds.length} 台电机`
               : motorLabel}
           </p>
         </div>
-        <div className="space-y-3 bg-background p-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-body-sm text-muted-foreground">
-              位置 ({positionUnit})
-            </span>
-            <Input
-              type="number"
-              showStepper
-              step={positionStep}
-              precision={positionPrecision}
-              value={setPositionValue}
-              disabled={setPositionApplying}
-              aria-label={`设定位移 ${positionUnit}`}
-              onChange={(event) => setSetPositionValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void handleSetPositionExecute();
-                }
-              }}
-              className="text-right font-mono text-mono-sm tabular-nums"
-            />
-          </label>
-          <p className="text-body-sm text-muted-foreground">位置为 0 时等价设原点</p>
-        </div>
+        <label className="flex flex-col gap-1 bg-background p-3">
+          <span className="text-body-sm text-muted-foreground">当前位置设为 ({positionUnit})</span>
+          <Input
+            type="number"
+            showStepper
+            step={positionStep}
+            precision={positionPrecision}
+            value={originValue}
+            disabled={originApplying}
+            aria-label={`当前位置设为 ${positionUnit}`}
+            onChange={(event) => setOriginValue(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void handleSetOrigin();
+              }
+            }}
+            className="text-right font-mono text-mono-sm tabular-nums"
+          />
+        </label>
         <div className="flex justify-end gap-2 bg-muted px-3 py-2">
           <button
             type="button"
-            disabled={setPositionApplying}
-            onClick={closeSetPositionPopover}
-            className="inline-flex h-9 items-center rounded-md border border-border px-3 text-body-sm text-foreground hover:bg-accent disabled:opacity-40"
+            disabled={originApplying}
+            onClick={closeOriginPopover}
+            className="inline-flex h-9 items-center rounded-md border border-border px-3 text-body-sm text-foreground hover:bg-accent disabled:opacity-40 [@media(pointer:coarse)]:h-11"
           >
             取消
           </button>
           <button
             type="button"
-            disabled={setPositionApplying}
-            onClick={() => void handleSetPositionExecute()}
-            className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:opacity-40"
+            disabled={originApplying}
+            onClick={() => void handleSetOrigin()}
+            className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:opacity-40 [@media(pointer:coarse)]:h-11"
           >
-            执行
+            确定
           </button>
         </div>
       </PopoverContent>
@@ -1425,8 +1381,8 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
         <div role="group" aria-label="调试操作" className="overflow-hidden rounded-md">
           <div className={heading}>调试操作</div>
           <div className={cn(body, "grid min-w-0 grid-cols-2 gap-2 [&>button]:min-w-0 [&>button]:justify-center [&>button]:rounded-sm")}>
-            {originButton}{setPosition}
-            {paramsPopover}{checkButton}{lightButton}
+            {originButton}{paramsPopover}
+            {checkButton}{lightButton}
             {extraOperations}
           </div>
         </div>
@@ -1438,120 +1394,47 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     );
   }
 
+  // 从上到下：点动、位置移动、上电与报警、设置与检测。同一行等宽，按键位置固定
+  const row = "grid grid-cols-4 gap-2 [&>button]:min-w-0 [&>button]:justify-center";
   return (
     <div data-panel-command-scope className={cn("flex shrink-0 flex-col gap-2 px-3 py-2", className)}>
-      {/* Row1：高频 */}
-      <div className="flex min-h-10 flex-wrap items-center gap-2 [&>.panel-motion]:w-56">
-        {paramsPopover}
-        {stopButton}
-        {originButton}
-        {jog.meter}
+      <div role="group" aria-label="点动控制" className="flex min-h-10 flex-wrap items-center gap-2 [&>.panel-motion]:w-56">
         {jog.buttons}
+        {jog.meter}
         {jog.toggle}
-        <Popover
-          modal={false}
-          open={moveOpen}
-          onOpenChange={(open) => {
-            if (!open) {
-              closeMovePopover();
-              return;
-            }
-            if (moveMode === "relative") setTargetValue("0");
-            setMoveOpen(true);
-          }}
-        >
-          <PopoverTrigger asChild>
-            <button
-              data-guide="console-real-axis-move"
-              type="button"
-              disabled={setPositionDisabled}
-              aria-label="位置移动"
-              className={barBtnClass}
-            >
-              位置移动
-            </button>
-          </PopoverTrigger>
-          <PopoverContent
-            data-guide="console-real-axis-move-dialog"
-            side="top"
-            align="center"
-            sideOffset={8}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-            }}
-            className="w-[22rem] max-w-[calc(100vw-1rem)] border-border/60 bg-card p-0 shadow-[0_4px_24px_rgba(0,0,0,0.4)]"
-          >
-            <div className="bg-muted px-3 py-2">
-              <p className="text-label-caps text-muted-foreground">位置移动</p>
-            </div>
-            <div className="space-y-3 bg-background p-3">
-              <div className="flex flex-col gap-1">
-                <span className="text-body-sm text-muted-foreground">移动方式</span>
-                {moveModes}
-              </div>
-              <label className="flex flex-col gap-1">
-                <span className="text-body-sm text-muted-foreground">
-                  {moveMode === "absolute"
-                    ? `目标位置 (${positionUnit})`
-                    : `待执行位移 (${positionUnit})`}
-                </span>
-                {targetInput}
-              </label>
-              {quickDeltas}
-            </div>
-            <div className="flex justify-end gap-2 bg-muted px-3 py-2">
-              <button
-                type="button"
-                onClick={closeMovePopover}
-                className="inline-flex h-9 items-center rounded-md border border-border px-3 text-body-sm text-foreground hover:bg-accent"
-              >
-                取消
-              </button>
-              {executeButton}
-            </div>
-          </PopoverContent>
-        </Popover>
-        <button
-          data-guide="console-real-axis-more"
-          type="button"
-          aria-expanded={expanded}
-          aria-label={expanded ? "收起更多操作" : "展开更多操作"}
-          onClick={() => setExpanded((prev) => !prev)}
-          className={cn(barBtnClass, "ml-auto gap-1")}
-        >
-          更多
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-          ) : (
-            <ChevronUp className="h-3.5 w-3.5" aria-hidden />
-          )}
-        </button>
+        {limitControl}
+        <div className="ml-auto w-32 [&>button]:w-full [&>button]:justify-center">{stopButton}</div>
       </div>
       {jog.fields}
-      {expanded ? (
-        <>
-          {/* Row2：限制范围 + 安全/复位 */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-border/40 pt-2">
-            {limitControl}
-            <div className="mx-1 hidden h-6 w-px bg-border/60 sm:block" aria-hidden />
-            {setPosition}
-            {resetButton}
-            {clearAlarmButton}
-            {lightButton}
-            {enableButton}
-            {disableButton}
-            {checkButton}
-          </div>
-          {/* Row4：描述文件 variableOperation（≤4） */}
-          {dynamicOps.length > 0 ? (
-            <div className="flex flex-wrap items-center border-t border-border/40 pt-2">
-              <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                {extraOperations}
-              </div>
-            </div>
-          ) : null}
-        </>
-      ) : null}
+      <fieldset
+        data-guide="console-real-axis-move-dialog"
+        disabled={setPositionDisabled}
+        aria-label="位置移动"
+        className="min-w-0 space-y-2 border-t border-border/40 pt-2"
+      >
+        <div className="grid grid-cols-[auto_8rem_minmax(0,1fr)_auto_8rem] items-center gap-2">
+          <label
+            data-guide="console-real-axis-move"
+            htmlFor={targetInputId}
+            className="text-body-sm text-muted-foreground"
+          >
+            位置移动
+          </label>
+          {moveModes}
+          {targetInput}
+          <span className="text-body-sm text-muted-foreground">{positionUnit}</span>
+          {executeButton}
+        </div>
+        {quickDeltas}
+      </fieldset>
+      <div role="group" aria-label="电机操作" className={cn(row, "border-t border-border/40 pt-2")}>
+        {enableButton}{disableButton}{resetButton}{clearAlarmButton}
+      </div>
+      <div role="group" aria-label="调试操作" className={row}>
+        {originButton}{paramsPopover}{checkButton}{lightButton}
+      </div>
+      {/* 描述文件 variableOperation（≤4） */}
+      {dynamicOps.length > 0 ? <div className={row}>{extraOperations}</div> : null}
       {resetDialog}
     </div>
   );

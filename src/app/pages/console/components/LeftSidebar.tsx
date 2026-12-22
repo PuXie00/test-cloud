@@ -8,7 +8,7 @@ import { cn } from "@/app/components/ui/utils";
 
 export type LeftNavId = "control" | "devices" | "sequences";
 
-/** 「控制」人人可进；搭建、动作要「进入」权限 */
+/** 控制、动作在演出过程中配套使用，排在一起；搭建放最后。「控制」人人可进，动作、搭建要「进入」权限 */
 const NAV_ITEMS: {
   id: LeftNavId;
   icon: typeof SlidersHorizontal;
@@ -23,18 +23,18 @@ const NAV_ITEMS: {
     guide: "console-control-navigation",
   },
   {
-    id: "devices",
-    icon: Cpu,
-    label: "搭建",
-    guide: "console-build-navigation",
-    permission: "build.view",
-  },
-  {
     id: "sequences",
     icon: List,
     label: "动作",
     guide: "console-action-navigation",
     permission: "action.view",
+  },
+  {
+    id: "devices",
+    icon: Cpu,
+    label: "搭建",
+    guide: "console-build-navigation",
+    permission: "build.view",
   },
 ];
 

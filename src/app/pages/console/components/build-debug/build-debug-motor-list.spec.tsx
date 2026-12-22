@@ -176,13 +176,13 @@ describe("三屏调试列表", () => {
 });
 
 describe("调试页电机列表 · 短前缀", () => {
-  it("在线电机：p: 位置 / s: 速度 / t: 温度 / m: 力矩 / w: 称重", () => {
+  it("在线电机：p: 位置 / v: 速度 / t: 温度 / m: 力矩 / w: 称重", () => {
     renderList();
     const row = screen.getByRole("button", { name: "M11" });
-    expect(readouts(row)).toEqual(["p: 1234.5", "s: 12.3", "t: 36°", "m: 40%", "w: 88"]);
+    expect(readouts(row)).toEqual(["p: 1234.5", "v: 12.3", "t: 36°", "m: 40%", "w: 88"]);
     // 全称留在 title 里
     expect(within(row).getByTitle("位置").textContent).toBe("p: 1234.5");
-    expect(within(row).getByTitle("速度").textContent).toBe("s: 12.3");
+    expect(within(row).getByTitle("速度").textContent).toBe("v: 12.3");
   });
 
   it("各列左对齐", () => {
@@ -200,7 +200,7 @@ describe("调试页电机列表 · 短前缀", () => {
   it("位置、速度随会话单位换算，精度不变", () => {
     renderList("m");
     const row = screen.getByRole("button", { name: "M11" });
-    expect(readouts(row).slice(0, 2)).toEqual(["p: 1.2345", "s: 0.0123"]);
+    expect(readouts(row).slice(0, 2)).toEqual(["p: 1.2345", "v: 0.0123"]);
   });
 
   it("离线电机不显示数据", () => {

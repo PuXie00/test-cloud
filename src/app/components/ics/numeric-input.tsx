@@ -22,6 +22,8 @@ import {
 } from "./numeric-input-utils";
 
 const DRAG_THRESHOLD_PX = 3;
+/** 手指点按时会滑动几像素；按鼠标的阈值会把点按当成拖动，改了数值又不弹出数字键盘 */
+const TOUCH_DRAG_THRESHOLD_PX = 10;
 
 export type NumericInputJoin = "single" | "first" | "middle" | "last";
 
@@ -201,7 +203,8 @@ export const NumericInput = ({
     const deltaPx = event.clientX - scrub.startX;
     if (event.pointerType === "touch" && !scrub.moved &&
         Math.abs(deltaPx) <= Math.abs(event.clientY - scrub.startY)) return;
-    if (Math.abs(deltaPx) < DRAG_THRESHOLD_PX && !scrub.moved) {
+    const threshold = event.pointerType === "touch" ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX;
+    if (Math.abs(deltaPx) < threshold && !scrub.moved) {
       return;
     }
 
@@ -218,6 +221,12 @@ export const NumericInput = ({
     // 触屏竖向手势可能被列表接管；抬指前只预览，系统取消时无须回写一个旧值。
     scrub.currentValue = event.pointerType === "touch" ? normalize(raw) : commitValue(raw, false);
     setScrubValue(scrub.currentValue);
+  };
+
+  // 触摸抬指即进入键入，浏览器随后才在原位置补发 mousedown。落在输入框旁的空白或单位上时，
+  // 默认动作会移走焦点，键入随即结束，数字键盘也跟着关闭。
+  const keepEditingFocus = (event: MouseEvent<HTMLDivElement>) => {
+    if (editing && event.target !== inputRef.current) event.preventDefault();
   };
 
   const finishScrub = (event: PointerEvent<HTMLDivElement>, submit: boolean) => {
@@ -310,6 +319,7 @@ export const NumericInput = ({
           )}
           data-scrubbing={scrubValue !== null ? "true" : undefined}
           data-editing={editing ? "true" : undefined}
+          onMouseDown={keepEditingFocus}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={(event) => finishScrub(event, true)}

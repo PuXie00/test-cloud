@@ -11,6 +11,7 @@ export const MANUAL_OPERATIONS = [
   "jog",
   "jogSettings",
   "dimension",
+  "go",
   "savePose",
 ] as const;
 
@@ -20,7 +21,8 @@ export type ManualOperation = (typeof MANUAL_OPERATIONS)[number];
 const BLOCKED_OPERATIONS_BY_STATUS: Partial<
   Record<ControlledObjectStatus, readonly ManualOperation[]>
 > = {
-  offline: MANUAL_OPERATIONS,
+  // 离线编程：影子只改目标、位姿只写工程，都不下发指令；其余要等连上主控
+  offline: MANUAL_OPERATIONS.filter((operation) => operation !== "dimension" && operation !== "savePose"),
 };
 
 export const NO_SELECTION_NOTICE = "请先选择受控物体";
@@ -40,7 +42,7 @@ export type ManualControlTarget = {
 };
 
 export type ManualControlAvailability = {
-  /** 有物体状态不满足时的提示，如「升降灯架-01 离线，无法操作」；未选物体时为 NO_SELECTION_NOTICE */
+  /** 有物体状态不满足时的提示，如「升降灯架-01 离线，只能调影子、存位姿」；未选物体时为 NO_SELECTION_NOTICE */
   notice: string | null;
   allowed: (operation: ManualOperation) => boolean;
 };
@@ -72,7 +74,8 @@ export const resolveManualControlAvailability = (
   }
   if (blocked.size === 0) return { notice: null, allowed: () => true };
   const reasons = [...namesByStatus].map(([status, names]) => formatStatusReason(status, names));
-  const effect = blocked.size === MANUAL_OPERATIONS.length ? "无法操作" : "部分操作不可用";
+  const effect = blocked.size === MANUAL_OPERATIONS.length ? "无法操作"
+    : namesByStatus.has("offline") ? "只能调影子、存位姿" : "部分操作不可用";
   return {
     notice: `${reasons.join("；")}，${effect}`,
     allowed: (operation) => !blocked.has(operation),

@@ -523,104 +523,6 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
             ) : null}
           </div>
 
-          <div className="space-y-3">
-            <p className="text-label-caps text-muted-foreground">3D 模型</p>
-            <div className="flex min-h-9 items-center gap-3">
-              <span className="w-24 shrink-0 text-body-sm text-muted-foreground">模型形状</span>
-              <div className="min-w-0 flex-1">
-                <Select
-                  aria-label="模型形状"
-                  placeholder="--"
-                  value={sharedShape === MIXED ? undefined : sharedShape}
-                  onValueChange={(next) => handleShapePresetChange(next as ShapePresetId)}
-                  options={shapeOptions}
-                />
-              </div>
-            </div>
-
-            {shapeDefinition ? (
-              <div className="space-y-1">
-                <span className="text-body-sm text-muted-foreground">尺寸</span>
-                <NumericInputGroup>
-                  {shapeDefinition.fields.map((field) => {
-                    const shared = getSharedValue(
-                      selectedObjects.map((object) =>
-                        readDimension(object, field.key, field.defaultValue),
-                      ),
-                    );
-                    const mixed = shared === MIXED;
-                    return (
-                      <UnitAwareNumericInput
-                        key={field.key}
-                        prefix={field.label}
-                        aria-label={field.label}
-                        mixed={mixed}
-                        value={mixed ? 0 : (shared as number)}
-                        onChange={(next) => handleDimensionChange(field.key, next)}
-                        onCommit={(next) => handleDimensionChange(field.key, next)}
-                        unit={field.unit}
-                        step={1}
-                        precision={1}
-                      />
-                    );
-                  })}
-                </NumericInputGroup>
-              </div>
-            ) : sharedShape === MIXED ? (
-              <p className="text-body-sm text-muted-foreground">形状不一致，无法批量改尺寸</p>
-            ) : null}
-
-            <div className="space-y-1">
-              <span className="text-body-sm text-muted-foreground">坐标</span>
-              <NumericInputGroup>
-                {DISPLAY_AXES.map(({ scene, letter, color }) => {
-                  const shared = sharedPos[scene];
-                  const mixed = shared === MIXED;
-                  return (
-                    <UnitAwareNumericInput
-                      key={scene}
-                      prefix={letter}
-                      prefixColor={color}
-                      aria-label={`位置 ${letter}`}
-                      mixed={mixed}
-                      value={mixed ? 0 : (shared as number)}
-                      onChange={(next) => handlePositionChange(scene, next)}
-                      onCommit={(next) => handlePositionChange(scene, next)}
-                      unit="mm"
-                      step={1}
-                      precision={1}
-                    />
-                  );
-                })}
-              </NumericInputGroup>
-            </div>
-
-            <div className="space-y-1">
-              <span className="text-body-sm text-muted-foreground">颜色</span>
-              <ObjectColorField
-                key={objectIds.join(",")}
-                value={sharedColor === MIXED ? null : sharedColor}
-                onPreview={(color) => {
-                  for (const { id } of selectedObjects) engine.previewObjectColor(String(id), color);
-                }}
-                // 有模型的物体选颜色时顺带打开模型染色，与单选一致
-                onChange={(color) =>
-                  patchAll((object) => (object.modelId ? { color, tintModel: true } : { color }))
-                }
-                tintModel={
-                  modelObjects.length === 0
-                    ? undefined
-                    : sharedTintModel === MIXED
-                      ? null
-                      : sharedTintModel
-                }
-                onTintModelChange={(tintModel) =>
-                  patchAll((object) => (object.modelId ? { tintModel } : {}))
-                }
-              />
-            </div>
-          </div>
-
           {sharedMotionAxes.length > 0 ? (
             <div className="space-y-3">
               <p className="text-label-caps text-muted-foreground">运动参数</p>
@@ -814,6 +716,104 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
               })}
             </div>
           ) : null}
+
+          <div className="space-y-3">
+            <p className="text-label-caps text-muted-foreground">3D 模型</p>
+            <div className="flex min-h-9 items-center gap-3">
+              <span className="w-24 shrink-0 text-body-sm text-muted-foreground">模型形状</span>
+              <div className="min-w-0 flex-1">
+                <Select
+                  aria-label="模型形状"
+                  placeholder="--"
+                  value={sharedShape === MIXED ? undefined : sharedShape}
+                  onValueChange={(next) => handleShapePresetChange(next as ShapePresetId)}
+                  options={shapeOptions}
+                />
+              </div>
+            </div>
+
+            {shapeDefinition ? (
+              <div className="space-y-1">
+                <span className="text-body-sm text-muted-foreground">尺寸</span>
+                <NumericInputGroup>
+                  {shapeDefinition.fields.map((field) => {
+                    const shared = getSharedValue(
+                      selectedObjects.map((object) =>
+                        readDimension(object, field.key, field.defaultValue),
+                      ),
+                    );
+                    const mixed = shared === MIXED;
+                    return (
+                      <UnitAwareNumericInput
+                        key={field.key}
+                        prefix={field.label}
+                        aria-label={field.label}
+                        mixed={mixed}
+                        value={mixed ? 0 : (shared as number)}
+                        onChange={(next) => handleDimensionChange(field.key, next)}
+                        onCommit={(next) => handleDimensionChange(field.key, next)}
+                        unit={field.unit}
+                        step={1}
+                        precision={1}
+                      />
+                    );
+                  })}
+                </NumericInputGroup>
+              </div>
+            ) : sharedShape === MIXED ? (
+              <p className="text-body-sm text-muted-foreground">形状不一致，无法批量改尺寸</p>
+            ) : null}
+
+            <div className="space-y-1">
+              <span className="text-body-sm text-muted-foreground">坐标</span>
+              <NumericInputGroup>
+                {DISPLAY_AXES.map(({ scene, letter, color }) => {
+                  const shared = sharedPos[scene];
+                  const mixed = shared === MIXED;
+                  return (
+                    <UnitAwareNumericInput
+                      key={scene}
+                      prefix={letter}
+                      prefixColor={color}
+                      aria-label={`位置 ${letter}`}
+                      mixed={mixed}
+                      value={mixed ? 0 : (shared as number)}
+                      onChange={(next) => handlePositionChange(scene, next)}
+                      onCommit={(next) => handlePositionChange(scene, next)}
+                      unit="mm"
+                      step={1}
+                      precision={1}
+                    />
+                  );
+                })}
+              </NumericInputGroup>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-body-sm text-muted-foreground">颜色</span>
+              <ObjectColorField
+                key={objectIds.join(",")}
+                value={sharedColor === MIXED ? null : sharedColor}
+                onPreview={(color) => {
+                  for (const { id } of selectedObjects) engine.previewObjectColor(String(id), color);
+                }}
+                // 有模型的物体选颜色时顺带打开模型染色，与单选一致
+                onChange={(color) =>
+                  patchAll((object) => (object.modelId ? { color, tintModel: true } : { color }))
+                }
+                tintModel={
+                  modelObjects.length === 0
+                    ? undefined
+                    : sharedTintModel === MIXED
+                      ? null
+                      : sharedTintModel
+                }
+                onTintModelChange={(tintModel) =>
+                  patchAll((object) => (object.modelId ? { tintModel } : {}))
+                }
+              />
+            </div>
+          </div>
         </div>
       </CollapsePanel>
 

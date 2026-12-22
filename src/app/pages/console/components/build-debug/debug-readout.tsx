@@ -13,12 +13,12 @@ import { MOCK_STATE_IDS, type BuildMotorTelemetry } from "./build-debug-types";
 export type DebugReadoutMeta = { prefix: string; label: string };
 
 /**
- * 调试页实时数据的短前缀：「p: 位置」「s: 速度」…，窄列和 3D 徽章里都放得下。
- * 力矩取 m、温度取 t（力矩 M、摄氏温度 t 的习惯符号，统一小写），全称放在 title。
+ * 调试页实时数据的短前缀：「p: 位置」「v: 速度」…，窄列和 3D 徽章里都放得下。
+ * 速度取 v（s 是位移的符号）、力矩取 m、温度取 t（都是习惯符号，统一小写），全称放在 title。
  */
 export const DEBUG_READOUTS: Readonly<Record<string, DebugReadoutMeta>> = {
   [MOCK_STATE_IDS.actualPosition]: { prefix: "p", label: "位置" },
-  [MOCK_STATE_IDS.actualSpeed]: { prefix: "s", label: "速度" },
+  [MOCK_STATE_IDS.actualSpeed]: { prefix: "v", label: "速度" },
   [MOCK_STATE_IDS.actualTemperature]: { prefix: "t", label: "温度" },
   [MOCK_STATE_IDS.actualTorque]: { prefix: "m", label: "力矩" },
   [MOCK_STATE_IDS.actualWeight]: { prefix: "w", label: "称重" },

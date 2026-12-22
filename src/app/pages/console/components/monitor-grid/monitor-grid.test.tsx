@@ -187,7 +187,7 @@ describe("MonitorGrid", () => {
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
   });
 
-  it("uses the physical Select switch to toggle objects and motor rows until released", () => {
+  it("uses the physical Select switch like Shift to select a range of objects and motor rows until released", () => {
     let input!: (event: PanelInput) => void;
     const status: PanelStatus = { state: "online", session: 1, consoleId: "desk", keyLocked: false };
     let publish!: (status: PanelStatus) => void;
@@ -222,12 +222,12 @@ describe("MonitorGrid", () => {
       expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
       fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
       fireEvent.click(screen.getByText("测试物体"));
-      expect(replaceSelectionMock).toHaveBeenLastCalledWith([]);
+      expect(replaceSelectionMock).toHaveBeenLastCalledWith([1]);
       fireEvent.click(screen.getByRole("button", { name: "电机" }));
       fireEvent.click(screen.getByText("8"));
       expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
       fireEvent.click(screen.getByText("7"));
-      expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
+      expect(selection.replaceMotors).toHaveBeenLastCalledWith([7]);
       setSelect(false);
       fireEvent.click(screen.getByText("8"));
       expect(selection.replaceMotors).toHaveBeenLastCalledWith([8]);

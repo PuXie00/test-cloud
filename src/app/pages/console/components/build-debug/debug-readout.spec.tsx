@@ -16,9 +16,9 @@ import {
 afterEach(() => cleanup());
 
 describe("调试页数据短前缀", () => {
-  it("位置 p、速度 s、温度 t、力矩 m，全称留作 title", () => {
+  it("位置 p、速度 v、温度 t、力矩 m，全称留作 title", () => {
     expect(POSITION_READOUT).toEqual({ prefix: "p", label: "位置" });
-    expect(SPEED_READOUT).toEqual({ prefix: "s", label: "速度" });
+    expect(SPEED_READOUT).toEqual({ prefix: "v", label: "速度" });
     expect(TEMPERATURE_READOUT).toEqual({ prefix: "t", label: "温度" });
     expect(TORQUE_READOUT).toEqual({ prefix: "m", label: "力矩" });
   });
@@ -67,6 +67,15 @@ describe("数值格式不变", () => {
     expect(formatDebugSpeedReadout(telemetry({ actualSpeed: 12.34 }), "mm")).toBe("12.3");
     expect(formatDebugSpeedReadout(telemetry({ actualSpeed: 1500 }), "m")).toBe("1.5");
     expect(formatDebugSpeedReadout(telemetry({}), "mm")).toBe("—");
+  });
+
+  it("速度带方向的负号；静止时在 0 附近抖动不显示 -0", () => {
+    const speed = (actualSpeed: number, unit: "mm" | "m" = "mm") =>
+      formatDebugSpeedReadout({ status: "moving", values: { actualSpeed } }, unit);
+    expect(speed(-123.4)).toBe("-123.4");
+    expect(speed(-0.1)).toBe("-0.1");
+    expect(speed(-0.04)).toBe("0");
+    expect(speed(-0.04, "m")).toBe("0");
   });
 });
 

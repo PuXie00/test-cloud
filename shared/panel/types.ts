@@ -37,7 +37,7 @@ export interface PanelWireSnapshot {
   input?: {
     hardware: number; major: number; minor: number; cached: boolean; pressed: string[]
     faders: number[]; fader27: number; fader28: number; encoders: number[]; joystick: number[]
-    /** 已验证报文的 P/R/Y 幅度，按输入到达时间计算，独立于诊断刷新周期。 */
+    /** 已验证报文的 P/R/Y 原始幅度，按输入到达时间计算，独立于诊断刷新周期。 */
     motionValues?: PanelMotionFrame['values']
   }
   dmx?: { sequence: number; receivedAt: number; startCode: number; channels: number[] }

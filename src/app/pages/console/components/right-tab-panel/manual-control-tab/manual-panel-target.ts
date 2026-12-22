@@ -2,10 +2,13 @@ import type { PanelMotionAxis, PanelMotionTarget } from "@/app/panel/panel-motio
 import { VIRTUAL_AXES } from "@/app/project/manual-jog";
 import { normalizeModelRunDirection } from "@/app/project/hoist-point-defaults";
 import type { VirtualAxisId, VirtualAxisJogParams } from "@/app/project/project-document-types";
+import { roundProjectCoordinate } from "@/app/project/project-quantity";
 import { motionAxisIdForVirtualAxis } from "@/app/project/virtual-axis-mapping";
 import { virtualAxisMaxVelocityOf, type MotorVelocitySource } from "@/app/project/virtual-axis-max-velocity";
 import { panelJogSpeedLimit, v1JogSign, type ModelRunDirections, type PanelJogDeviceParams } from "@shared/panel/jog";
-import { positionsToAxisValues, type GoReadyEntry } from "../../../hooks/go-ready";
+import { isOfflineSnapshot, shadowBaseValues, type GoReadyEntry } from "../../../hooks/go-ready";
+import { jogRefusalReason, modelJogClearance, type JogClearance } from "../../../hooks/jog-clearance";
+import { readJogCoast } from "../../../hooks/jog-start-throttle";
 import type { ControlledObjectSnapshot, DimensionDescriptor } from "../../monitor-grid/monitor-data";
 import { isIdleModelStatus } from "../../monitor-grid/monitor-status";
 import type { ControlledObject } from "../../right-sidebar/config-wizard/config-wizard-types";
@@ -25,6 +28,9 @@ type ManualPanelInput = {
   entries: readonly GoReadyEntry[];
   arm: (entries: GoReadyEntry[], mode: "rel") => void;
   cancel: (ids: string[]) => void;
+  /** 所选物体正在 GO 或回原时先停下，停稳才放行 */
+  clearForJog?: (ids: readonly number[]) => JogClearance;
+  isYielding?: (id: number) => boolean;
 };
 
 export function modelRunDirectionsOf(models: ManualPanelInput["objects"]): ModelRunDirections {
@@ -69,12 +75,14 @@ function modelJogParams(
   return { maxSpeed, accelSeconds, deviceParams };
 }
 
-/** 只描述当前手动页允许操作的对象；按住、调速与松开由面板统一处理。 */
+/** 只描述当前手动页允许操作的对象；按住、调速与松开由面板统一处理。离线时只给影子，不给点动。 */
 export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | null {
   const { selectedIds, snapshots, objects, motors, editingPose } = input;
   if (!selectedIds.length || selectedIds.length !== snapshots.length || selectedIds.length !== objects.length) return null;
-  if (snapshots.some((item, i) => !item.live || item.descriptor.id !== selectedIds[i] ||
-    objects[i].id !== selectedIds[i] || item.descriptor.status === "offline")) return null;
+  if (snapshots.some((item, i) => item.descriptor.id !== selectedIds[i] || objects[i].id !== selectedIds[i])) return null;
+  const offline = snapshots.some(isOfflineSnapshot);
+  // 有遥测但状态码不认识，不清楚设备能不能动，也不给影子
+  if (!offline && snapshots.some(item => !item.live || item.descriptor.status === "offline")) return null;
 
   const participants = buildDimensionParticipants(snapshots, objects);
   const targets = Object.fromEntries(input.entries.map(entry => [entry.objectId, entry.target]));
@@ -92,22 +100,32 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
     const { maxSpeed = 0, accelSeconds = 0, deviceParams } =
       modelJogParams(models, motors, axis, input.customParams?.(dim)) ?? {};
     // 只接受明确的静止或普通运动，排除未耦合、耦合中、不可打断和故障状态。
-    const available = group.every(({ snapshot }) => isIdleModelStatus(snapshot.modelStatus) || snapshot.modelStatus === 17);
-    const canJog = available && maxSpeed > 0 && Number.isFinite(accelSeconds) && accelSeconds > 0;
-    // 第一次设目标时其它轴要保留实位。任一物体缺基准就不生成这一组影子。
+    // 正在停的（19）只在本台刚松开点动或正为点动让路时算数，按住可以等到停稳。
+    const available = !offline && group.every(({ snapshot }) => {
+      const { modelStatus, descriptor: { id } } = snapshot;
+      return isIdleModelStatus(modelStatus) || modelStatus === 17 ||
+        (modelStatus === 19 && (readJogCoast("model", id) !== undefined || !!input.isYielding?.(id)));
+    });
+    const hasSpeed = maxSpeed > 0 && Number.isFinite(accelSeconds) && accelSeconds > 0;
+    const canJog = available && hasSpeed;
+    // 第一次设目标时其它轴要保留起点。任一物体缺基准就不生成这一组影子。
     const complete = group.every(({ objectId, axes, snapshot }) => {
-      const current = positionsToAxisValues(snapshot.positions);
+      const current = shadowBaseValues(snapshot, axes);
       return axes.every(key => Number.isFinite(targets[objectId]?.[key] ?? current[key]));
     });
+    const axisIndex = VIRTUAL_AXES.indexOf(axis);
+    const states = group.map(({ snapshot: { descriptor: { id, name }, modelStatus } }) => ({ id, name, modelStatus }));
     const preview = (delta: number) => {
       if (!Number.isFinite(delta) || !delta) return;
-      // P 按每台速度和方向积分，再沿各自行程限幅。R/Y 已按编码器计数换算角度。
+      // P 按每台速度和方向积分。R/Y 已换算成角度，目标对齐一位小数，GO 和保存的就是界面上看到的值。
+      // 两者都沿各自行程限幅。
       const entries = group.flatMap(item => {
         const id = item.snapshot.descriptor.id;
-        const value = modelRunDirections
-          ? delta * (deviceParams?.[id].maxSpeed ?? maxSpeed) * v1JogSign(modelRunDirections[id])
-          : delta;
-        return buildDimensionEntries([item], { mode: "rel", axis, value }, targets).entries;
+        const write = modelRunDirections
+          ? { mode: "rel", axis, value: delta * (deviceParams?.[id].maxSpeed ?? maxSpeed) * v1JogSign(modelRunDirections[id]) } as const
+          : { mode: "abs", axis, value: roundProjectCoordinate(
+              (targets[item.objectId]?.[axis] ?? shadowBaseValues(item.snapshot, item.axes)[axis]!) + delta) } as const;
+        return buildDimensionEntries([item], write, targets).entries;
       });
       if (entries.length !== group.length) return;
       // 同一帧可能有多次输入。按刚写入的目标累加，不等待下一次 React 提交。
@@ -123,9 +141,17 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
       maxSpeed: canJog ? maxSpeed : 0,
       accelSeconds,
       running: group.some(({ snapshot }) => snapshot.modelStatus === 17),
+      refusal: offline ? "所选物体离线，连上后才能点动" : jogRefusalReason(states, axisIndex),
+      clear: () => {
+        // 选中的一组一起停，免得点动其中一台时别的还在往回走
+        const moves = input.clearForJog?.(selectedIds);
+        return moves && moves.state !== "ready" ? moves : modelJogClearance(states, axisIndex);
+      },
       onJogStart: manualIds.length ? () => input.cancel(manualIds) : undefined,
-      preview: !editingPose && available && complete && (axis !== "v1" || canJog) ? preview : undefined,
+      preview: !editingPose && (offline || available) && complete && (axis !== "v1" || hasSpeed) ? preview : undefined,
     };
   });
-  return { kind: "model", key: `model/${input.projectId}/${selectedIds.join(",")}/${editingPose ? "pose" : "manual"}`, axes };
+  const mode = editingPose ? "pose" : "manual";
+  // 联机、离线切换时换目标，按住的手势不跨过去
+  return { kind: "model", key: `model/${input.projectId}/${selectedIds.join(",")}/${mode}${offline ? "/offline" : ""}`, axes };
 }

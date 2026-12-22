@@ -68,12 +68,17 @@ describe("向导用到的工程操作", () => {
     );
   });
 
-  it("不带选项时沿用原来按形状命名和默认控制类型", async () => {
+  it("不带选项时按形状命名，新建成单点移动，工程里已有的物体不变", async () => {
     const result = await openProject();
+    const before = result.current.store.objects;
     await act(async () => {
       result.current.store.addObjectFromShape("cube");
     });
-    expect(result.current.store.objects.at(-1)?.name).toMatch(/^立方体-\d+$/);
+    const created = result.current.store.objects.at(-1)!;
+    expect(created.name).toMatch(/^立方体-\d+$/);
+    expect(created.controlType).toBe("singlePointMove");
+    expect(created.axes).toHaveLength(1);
+    expect(result.current.store.objects.slice(0, -1)).toEqual(before);
   });
 
   it("自动绑定把空闲电机绑到吊点，并且一次撤销全部还原", async () => {

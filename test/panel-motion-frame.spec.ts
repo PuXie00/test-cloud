@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { motionRatio, PanelGesture } from '../shared/panel/jog'
+import { PanelWireDiagnostics } from '../electron/hardware-service/wire-diagnostics'
 import { PanelMotionSampler } from '../shared/panel/motion'
 import type { PanelSensitivity } from '../shared/panel/sensitivity'
 
@@ -27,7 +28,7 @@ describe('实体 P/R/Y 原子输入', () => {
     frame[72] = frame[73] = 100
     expect(turn(40000, 60000, 0)).toEqual({
       consoleId: 'desk', session: 7, seq: 1, at: expect.any(Number),
-      values: [-100, 0, 0], deltas: [0, 0], sensitivity: { p: 65, r: 50, y: 50 },
+      values: [-100, 0, 0], rawValues: [-100, 0, 0], deltas: [0, 0], sensitivity: { p: 65, r: 50, y: 50 },
       enabled: [true, false, true], stops: [false, true, false], invalid: true,
     })
     frame[70] = frame[77] = frame[75] = 0
@@ -41,7 +42,60 @@ describe('实体 P/R/Y 原子输入', () => {
     expect(turn(40001, 59999, 110).values).toEqual([0, 0, 0])
   })
 
-  it.each([1, 2] as const)('旋钮 %i 按住调到 30%% 后持续保持，反拧减速，松开清零且不带入影子', axis => {
+  it.each([1, 2] as const)('旋钮 %i 按住拧到 50 就是满幅，再拧保持，反拧一格即减速，拧回起点输出为零', axis => {
+    const { frame, turn } = axes()
+    const read = (offset: number, now: number) => turn((65530 + offset) % 65536, (65540 - offset) % 65536, now)
+    const sign = axis === 1 ? 1 : -1
+    read(0, 0)
+    frame[axis === 1 ? 74 : 77] = 1
+    read(0, 50)
+    const values: number[] = []
+    const raw: number[] = []
+    // 默认灵敏度每格 2.5：20 格是原始幅度 50，40 格是 100。
+    ;[10, 20, 30, 40, 50, 49].forEach((offset, i) => {
+      const report = read(offset, 100 + i * 50)
+      values.push(report.values[axis] * sign)
+      raw.push(report.rawValues![axis] * sign)
+    })
+    expect(values).toEqual([50, 100, 100, 100, 100, 95])
+    expect(raw).toEqual([25, 50, 75, 100, 100, 97.5])
+    expect(Math.abs(motionRatio(axis, values[1]))).toBe(1)
+
+    frame[74] = frame[77] = 0
+    read(49, 400)
+    frame[axis === 1 ? 74 : 77] = 1
+    read(49, 450)
+    expect(read(55, 500).values[axis]).toBe(sign * 30)
+    const back = read(49, 550)
+    expect(back.values[axis]).toBe(0)
+    expect(back.rawValues![axis]).toBe(0)
+    expect(Math.abs(motionRatio(axis, back.values[axis]))).toBe(0)
+  })
+
+  it('校准页读到的仍是原始幅度', () => {
+    const { frame, turn } = axes()
+    const diagnostics = new PanelWireDiagnostics()
+    diagnostics.subscribe(true)
+    turn(0, 0, 0)
+    frame[74] = 1
+    turn(0, 0, 50)
+    const report = turn(20, 0, 100)
+    diagnostics.observe(frame)
+    diagnostics.observeMotion(report)
+    expect(report.values).toEqual([0, 100, 0])
+    expect(diagnostics.flush()?.input?.motionValues).toEqual([0, 50, 0])
+  })
+
+  it('换算只作用于按住的旋钮，摇杆行程和松开时的转速读数不变', () => {
+    const { frame, turn } = axes()
+    frame.writeInt8(50, 71)
+    turn(0, 0, 0)
+    const report = turn(8, 65532, 50)
+    expect(report.values).toEqual([50, 20, -10])
+    expect(report.rawValues).toEqual(report.values)
+  })
+
+  it.each([1, 2] as const)('旋钮 %i 按住调到 60%% 后持续保持，反拧减速，松开清零且不带入影子', axis => {
     const { frame, turn } = axes(full)
     const key = axis === 1 ? 74 : 77
     const read = (offset: number, now: number) => turn((65534 + offset) % 65536, (65538 - offset) % 65536, now)
@@ -49,13 +103,13 @@ describe('实体 P/R/Y 原子输入', () => {
     read(0, 0)
     frame[key] = 1
     expect(read(1, 10).values[axis]).toBe(0)
-    expect(read(7, 60).values[axis]).toBe(sign * 30)
+    expect(read(7, 60).values[axis]).toBe(sign * 60)
     for (let t = 110; t <= 2060; t += 50) {
       const held = read(7, t)
-      expect(held.values[axis]).toBe(sign * 30)
+      expect(held.values[axis]).toBe(sign * 60)
       expect(held.deltas[axis - 1]).toBe(0)
     }
-    expect(read(5, 2110).values[axis]).toBe(sign * 20)
+    expect(read(5, 2110).values[axis]).toBe(sign * 40)
     frame[key] = 0
     const release = read(6, 2160)
     expect(release.values[axis]).toBe(0)
@@ -70,10 +124,10 @@ describe('实体 P/R/Y 原子输入', () => {
     frame[74] = 1
     turn(10, 10, 10)
     expect(turn(40, 10, 60).values[1]).toBe(100)
-    expect(turn(39, 10, 110).values[1]).toBe(95)
+    expect(turn(39, 10, 110).values[1]).toBe(90)
     expect(turn(18, 10, 160).values[1]).toBe(0)
     expect(turn(18, 10, 210).values[1]).toBe(0)
-    expect(turn(17, 10, 260).values[1]).toBe(-5)
+    expect(turn(17, 10, 260).values[1]).toBe(-10)
   })
 
   it.each([1, 2] as const)('旋钮 %i 保持按住时正负双向过零，经过零点必须有新输入才换向', axis => {
@@ -92,18 +146,18 @@ describe('实体 P/R/Y 原子输入', () => {
     rotate(0)
     frame[axis === 1 ? 74 : 77] = 1
     expect(rotate(0)).toBe(0)
-    expect(rotate(1)).toBe(sign * 2.5)
-    expect(rotate(2)).toBe(sign * 5)
+    expect(rotate(1)).toBe(sign * 5)
+    expect(rotate(2)).toBe(sign * 10)
     expect(rotate(0)).toBe(0)
     expect(gesture.armed).toBe(axis)
     expect(gesture.neutralSeq).toBe(5)
     expect(rotate(0)).toBe(0)
-    expect(rotate(-1)).toBe(-sign * 2.5)
+    expect(rotate(-1)).toBe(-sign * 5)
     expect(gesture.armed).toBe(axis)
     expect(rotate(3)).toBe(0)
     expect(gesture.neutralSeq).toBe(8)
     expect(rotate(3)).toBe(0)
-    expect(rotate(4)).toBe(sign * 2.5)
+    expect(rotate(4)).toBe(sign * 5)
     expect(gesture.armed).toBe(axis)
   })
 
@@ -146,10 +200,10 @@ describe('实体 P/R/Y 原子输入', () => {
     turn(20, 0, 0)
     frame[74] = 1
     turn(20, 0, 50)
-    expect(turn(19, 0, 100).values[1]).toBe(-0.5)
-    expect(turn(18, 0, 150).values[1]).toBe(-1)
+    expect(turn(19, 0, 100).values[1]).toBe(-1)
+    expect(turn(18, 0, 150)).toMatchObject({ values: [0, -2, 0], rawValues: [0, -1, 0] })
     sampler.setSensitivity({ p: 100, r: 10, y: 100 })
-    expect(turn(17, 0, 200).values[1]).toBe(-1.5)
+    expect(turn(17, 0, 200).values[1]).toBe(-3)
     sampler.setSensitivity(full)
     expect(turn(16, 0, 250)).toMatchObject({ values: [0, 0, 0], invalid: true })
     expect(turn(15, 0, 300).values[1]).toBe(0)
@@ -157,7 +211,7 @@ describe('实体 P/R/Y 原子输入', () => {
     turn(15, 0, 350)
     frame[74] = 1
     turn(15, 0, 400)
-    expect(turn(14, 0, 450).values[1]).toBe(-5)
+    expect(turn(14, 0, 450).values[1]).toBe(-10)
   })
 
   it('摇杆灵敏度异常时作废手势，禁止按超范围曲线调速', () => {
@@ -207,7 +261,7 @@ describe('实体 P/R/Y 原子输入', () => {
     accept(0, 0)
     frame[77] = 1
     accept(0, 50)
-    expect(accept(6, 100).values[2]).toBe(15)
+    expect(accept(6, 100).values[2]).toBe(30)
     expect(gesture.armed).toBe(2)
     const position = reason === '异常计数' ? 5000 : 6
     const now = reason === '采样超时' ? 350 : 150
@@ -222,7 +276,7 @@ describe('实体 P/R/Y 原子输入', () => {
     expect(accept(position + 2, now + 100).invalid).toBe(false)
     frame[77] = 1
     accept(position + 2, now + 150)
-    expect(accept(position + 1, now + 200).values[2]).toBe(-2.5)
+    expect(accept(position + 1, now + 200).values[2]).toBe(-5)
     expect(gesture.armed).toBe(2)
   })
 

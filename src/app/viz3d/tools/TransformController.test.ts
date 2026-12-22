@@ -22,7 +22,7 @@ import {
 } from "../objects/TransformCenterMarker";
 import { SingleTransformPivot } from "./single-transform-pivot";
 import { resolveTransformCenterOffset } from "./transform-center";
-import { TransformController } from "./TransformController";
+import { PLANE_HANDLE_SCALE, TransformController } from "./TransformController";
 import { readWorldTransform } from "./read-world-transform";
 
 type ControllerInternals = {
@@ -188,6 +188,28 @@ describe("TransformController cancel vs physical drag", () => {
     expect(gizmo.xPlaneGizmo.isEnabled).toBe(true);
     expect(gizmo.yPlaneGizmo.isEnabled).toBe(true);
     expect(gizmo.zPlaneGizmo.isEnabled).toBe(true);
+  });
+
+  it("平面方块够大，但不压到中心圆环，也不超出箭头的杆", () => {
+    const { gizmo } = setup();
+    const half = (0.1375 * PLANE_HANDLE_SCALE) / 2;
+    for (const plane of [gizmo.xPlaneGizmo, gizmo.yPlaneGizmo, gizmo.zPlaneGizmo]) {
+      const square = plane._rootMesh.getChildMeshes(false).find((mesh) => mesh.name === "dragPlane")!;
+      for (const center of [Math.abs(square.position.x), Math.abs(square.position.y)]) {
+        // 圆环碰撞半径 (0.015 + 0.006) × 3，箭杆到 0.275
+        expect(center - half).toBeGreaterThan(0.063);
+        expect(center + half).toBeLessThan(0.275);
+      }
+    }
+  });
+
+  it("按着箭头或方块算在拖手柄，长按时不弹菜单", () => {
+    const { controller, gizmo } = setup();
+    expect(controller.isPreciseHandleDragging()).toBe(false);
+    simulateDragStart(gizmo);
+    expect(controller.isPreciseHandleDragging()).toBe(true);
+    simulateDragEnd(gizmo);
+    expect(controller.isPreciseHandleDragging()).toBe(false);
   });
 
   it("keeps visible axis shafts unpickable so collider cache keys stay valid", () => {

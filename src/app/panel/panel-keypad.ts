@@ -141,6 +141,18 @@ export function getPanelFieldCommand(control: string, doc: Document, stillCurren
     }, true)
   }
   if (field.readOnly) return
+  if (control === 'Cut') {
+    if (!clipboard?.writeText || field.type === 'password' || !selection(field)) return
+    return guarded(() => {
+      const text = selection(field)
+      // 写入剪贴板后再删，写入失败时保留原值。
+      void clipboard.writeText(text).then(() => {
+        if (current() && !field.readOnly && selection(field) === text) edit(field, 'delete')
+      }, () => {
+        if (current()) toast.error('无法写入剪贴板')
+      })
+    })
+  }
   if (control === 'Paste') {
     if (clipboard?.readText) return guarded(() => { void paste(field, clipboard, current) })
     return

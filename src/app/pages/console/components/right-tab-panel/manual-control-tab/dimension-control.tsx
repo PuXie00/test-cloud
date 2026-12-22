@@ -6,13 +6,14 @@ import { TabBar } from "@/app/components/ics/tab-bar";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
-import { goEntriesForObjectIds, pendingGoEntries } from "../../../hooks/go-ready";
+import { GO_OFFLINE_NOTICE, GO_REPREPARE_NOTICE, goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
 import { useGoReady } from "../../../hooks/go-ready-provider";
 import { useProjectStore } from "../../../hooks/use-project-store";
-import { AXIS_MODE_TABS, virtualAxisLabel, virtualAxisStep, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
+import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
 import { formatQuantity } from "../../action-builder/motion-profile/quantity-format";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { VirtualAxisRow } from "../../action-builder/virtual-axis-row";
+import { MoveRunStatus } from "../../move-run-status";
 import { RelativeAxisRow } from "../../relative-axis-row";
 import {
   axisInputRange,
@@ -26,6 +27,8 @@ import {
 
 type DimensionControlProps = {
   disabled?: boolean;
+  /** 只禁用 GO，仍可调影子（离线） */
+  goDisabled?: boolean;
   /** 操作这些物体；不传时跟随全局选择 */
   objectIds?: readonly number[];
   /** 「清除」时另外要做的事（动作页：取消选中的位姿）；给了时没有 GO 目标也能点 */
@@ -53,6 +56,7 @@ const targetSignature = (target: VirtualAxisValues | undefined): string =>
  */
 export const DimensionControl = ({
   disabled = false,
+  goDisabled = false,
   objectIds,
   onClear,
   onWrite,
@@ -63,7 +67,7 @@ export const DimensionControl = ({
   const { selectedId, multiSelectedIds } = useSelection();
   const { getById } = useControlledObjects();
   const { objects } = useProjectStore();
-  const { state, arm, go, cancel } = useGoReady();
+  const { state, arm, go, cancel, goBlock, reprepare, runs } = useGoReady();
 
   const [mode, setMode] = useState<AxisEditMode>("abs");
   const [drafts, setDrafts] = useState<AxisDrafts>({});
@@ -123,7 +127,12 @@ export const DimensionControl = ({
 
   const selectedEntries = goEntriesForObjectIds(state.entries, selectedObjectIds);
   const canGoSelected = pendingGoEntries(selectedEntries).length > 0;
-  const canCancelSelected = selectedEntries.length > 0 || onClear !== undefined;
+  const blockReason = goBlock(selectedObjectIds);
+  const needsReprepare = blockReason === GO_REPREPARE_NOTICE;
+  const offline = snapshots.some(isOfflineSnapshot);
+  const goNotice = offline ? GO_OFFLINE_NOTICE : canGoSelected ? blockReason : null;
+  const hasResult = runs.some((run) => run.phase !== "moving" && selectedObjectIds.includes(run.objectId));
+  const canCancelSelected = selectedEntries.length > 0 || hasResult || onClear !== undefined;
 
   const handleGo = () => {
     if (selectedObjectIds.length === 0) return;
@@ -164,16 +173,15 @@ export const DimensionControl = ({
               const mixed = draft === undefined && shared === undefined;
               const unit = axisUnit(participants, axis);
               // 当前实际位置：各物体一致时显示，不一致或没有数据时 --
-              const current = showCurrent ? sharedAxisValue(participants, axis, {}) : undefined;
+              const current = showCurrent && !offline ? sharedAxisValue(participants, axis, {}) : undefined;
               const label = virtualAxisLabel(axis);
               return (
                 <div key={axis} className="space-y-1">
                   {mode === "rel" ? (
                     <RelativeAxisRow
                       key={`${selectedObjectIds.join(",")}:${display}`}
-                      label={label}
+                      axis={axis}
                       unit={unit}
-                      step={virtualAxisStep(axis)}
                       disabled={disabled}
                       onCommit={(next) => handleCommit(axis, next)}
                     />
@@ -200,7 +208,7 @@ export const DimensionControl = ({
                           type="button"
                           aria-label={`${label} 取当前`}
                           title="只把这一根轴的实时位置写进位姿"
-                          disabled={current === undefined && participants.every((item) => item.snapshot.positions == null)}
+                          disabled={offline || (current === undefined && participants.every((item) => item.snapshot.positions == null))}
                           onClick={() => onCaptureAxis(axis)}
                           className="h-7 shrink-0 rounded-sm border border-border px-2 text-foreground hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
                         >
@@ -212,6 +220,7 @@ export const DimensionControl = ({
                 </div>
               );
             })}
+            <MoveRunStatus objectIds={selectedObjectIds} />
             <div className="flex gap-2">
               <button
                 type="button"
@@ -223,17 +232,29 @@ export const DimensionControl = ({
               >
                 清除
               </button>
-              <button
-                data-guide="console-controlled-object-move-confirm"
-                type="button"
-                aria-label="选中物体 GO"
-                disabled={disabled || !canGoSelected}
-                onClick={handleGo}
-                className="h-10 flex-1 rounded-sm bg-primary font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
-              >
-                GO
-              </button>
+              {needsReprepare ? (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => reprepare(selectedObjectIds)}
+                  className="h-10 flex-1 rounded-sm border border-warning font-semibold text-warning hover:bg-warning-surface disabled:pointer-events-none disabled:opacity-40"
+                >
+                  重新准备
+                </button>
+              ) : (
+                <button
+                  data-guide="console-controlled-object-move-confirm"
+                  type="button"
+                  aria-label="选中物体 GO"
+                  disabled={disabled || goDisabled || !canGoSelected || blockReason !== null}
+                  onClick={handleGo}
+                  className="h-10 flex-1 rounded-sm bg-primary font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
+                >
+                  GO
+                </button>
+              )}
             </div>
+            {goNotice && !disabled ? <p className="text-body-sm text-warning">{goNotice}</p> : null}
           </div>
         </div>
       </div>

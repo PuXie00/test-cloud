@@ -94,6 +94,11 @@ export type SaveAsProjectParams = {
   newName: string
 }
 
+export type RenameProjectParams = {
+  name: string
+  newName: string
+}
+
 export type DeleteProjectParams = {
   name: string
 }

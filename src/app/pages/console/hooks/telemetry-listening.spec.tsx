@@ -82,6 +82,8 @@ describe("ControlledObjectsProvider listens only while the system status is norm
     expect(handlers.model).toBeUndefined();
     expect(handlers.axis).toBeUndefined();
     expect(result.current.snapshots[0]?.live).toBe(false);
+    // 实际位置不再给出，只记着最后的位置给离线影子定起点
+    expect(result.current.snapshots[0]).toMatchObject({ positions: null, lastPositions: { h: 100 } });
     expect(result.current.motorSnapshots[0]?.live).toBe(false);
 
     gate.listening = true;

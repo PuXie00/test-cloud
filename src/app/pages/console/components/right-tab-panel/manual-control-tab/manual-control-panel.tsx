@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { Link2 } from "lucide-react";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
+import { isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
+import { useGoReady } from "../../../hooks/go-ready-provider";
 import {
   sendEnableModel,
-  sendHomeModel,
   sendResetModel,
   sendStopModel,
 } from "../../../hooks/manual-commands";
@@ -11,7 +12,7 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useProject } from "@/app/project/use-project";
 import { usePermissions } from "@/app/auth/permissions";
-import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
+import { PanelMotionDisplay, PanelMotionNotice } from "@/app/panel/panel-motion-display";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useCoupleFlow } from "../../../hooks/use-couple-flow";
 import { StatusControlBar } from "./status-control-bar";
@@ -21,7 +22,7 @@ import { DimensionControl } from "./dimension-control";
 import type { DimensionWrite } from "./dimension-edit";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { QuickActions } from "./quick-actions";
-import { poseFromControlSnapshot } from "./pose-from-control-snapshot";
+import { poseFromControlSnapshot, poseFromShadow } from "./pose-from-control-snapshot";
 import { unionDimensions } from "./shared-dimensions";
 import { resolveManualControlAvailability } from "./manual-control-availability";
 import { resolveObjectStatusLabel } from "../../monitor-grid/object-status-badge";
@@ -89,6 +90,7 @@ export const ManualControlPanel = ({
   const { getById, snapshots: allSnapshots } = useControlledObjects();
   const { sequenceId: previewSequenceId } = useSequencePreview();
   const { currentProject } = useProject();
+  const { state: goState, home } = useGoReady();
   // 点动、维度控制 / GO 要「手动运动」；取当前写进位姿要「编辑动作序列」；状态条按钮各自判断
   const { can } = usePermissions();
   const canMove = can("control.manual");
@@ -116,7 +118,18 @@ export const ManualControlPanel = ({
     })),
     previewing ? { name: previewName } : null,
   );
-  const canSave = !saveDisabled && !saveBlockedReason && availability.allowed("savePose");
+  // 离线编程：没有实际位置，保存的是影子。动作页选着位姿时维度控制已直接改位姿，不用再存
+  const offline = snapshots.some(isOfflineSnapshot);
+  const shadows = new Map(pendingGoEntries(goState.entries).map((entry) => [entry.objectId, entry.target]));
+  const hasShadow = !onDimensionWrite && selectedIds.some((id) => shadows.has(String(id)));
+  const canSave = !saveDisabled && !saveBlockedReason && availability.allowed("savePose") && (!offline || hasShadow);
+  const poseForObject = (objectId: number) => {
+    const snapshot = getById(objectId);
+    if (!snapshot) return null;
+    return offline ? poseFromShadow(snapshot, shadows.get(String(objectId))) : poseFromControlSnapshot(snapshot);
+  };
+  const offlineHint = !offline ? null
+    : onDimensionWrite ? "离线，没有实际位置可取" : hasShadow ? null : "离线时保存影子，先调出影子";
 
   // 存为造型：选中的物体；没选就存所有有位置数据的物体
   const shapeIds =
@@ -124,24 +137,11 @@ export const ManualControlPanel = ({
       ? selectedIds
       : (allSnapshots ?? []).filter((snapshot) => snapshot.positions).map((snapshot) => snapshot.descriptor.id);
   const handleSaveShape = () => {
-    onSaveShape?.({
-      objectIds: shapeIds,
-      poseForObject: (objectId) => {
-        const snapshot = getById(objectId);
-        return snapshot ? poseFromControlSnapshot(snapshot) : null;
-      },
-    });
+    onSaveShape?.({ objectIds: shapeIds, poseForObject });
   };
 
   const handleSaveCurrentPose = () => {
-    onSaveCurrentPose?.({
-      objectIds: selectedIds,
-      poseForObject: (objectId) => {
-        const snapshot = getById(objectId);
-        if (!snapshot) return null;
-        return poseFromControlSnapshot(snapshot);
-      },
-    });
+    onSaveCurrentPose?.({ objectIds: selectedIds, poseForObject });
   };
 
   const primary = snapshots[0];
@@ -184,7 +184,7 @@ export const ManualControlPanel = ({
   };
 
   const handleHome = () => {
-    void sendHomeModel(deviceIds);
+    void home(deviceIds.map(String));
   };
 
   const handleStop = () => {
@@ -231,15 +231,18 @@ export const ManualControlPanel = ({
         <>
           <JogControl
             motionDisplay={panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
+            motionNotice={panelMotion === "compact" && <PanelMotionNotice />}
             objectIds={selectedIds}
             dimensions={dimensions}
             editingPose={!!onDimensionWrite}
             disabled={panelMotion === "hidden" || !availability.allowed("jog")}
+            panelDisabled={panelMotion === "hidden" || !availability.allowed("dimension")}
             settingsDisabled={!availability.allowed("jogSettings")}
           />
           <DimensionControl
             objectIds={selectedIds}
             disabled={!availability.allowed("dimension")}
+            goDisabled={!availability.allowed("go")}
             onClear={onClearTargets}
             onWrite={onDimensionWrite}
             showCurrent={showCurrentValues}
@@ -251,10 +254,10 @@ export const ManualControlPanel = ({
         <QuickActions
           canSave={canSave}
           onSave={handleSaveCurrentPose}
-          label={saveLabel}
-          hint={saveBlockedReason}
+          label={offline && !onDimensionWrite ? "保存影子位姿" : saveLabel}
+          hint={saveBlockedReason ?? offlineHint}
           onSaveShape={onSaveShape ? handleSaveShape : undefined}
-          canSaveShape={!previewing && shapeIds.length > 0}
+          canSaveShape={!previewing && shapeIds.length > 0 && (!offline || hasShadow)}
         />
       )}
       <AlertDialog open={couple.phase === "solving"}>

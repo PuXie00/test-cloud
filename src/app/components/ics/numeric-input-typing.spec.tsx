@@ -60,6 +60,36 @@ describe("NumericInput typing decimals", () => {
     expect(onCommit.mock.calls).toEqual([[120]]);
   });
 
+  /** 手指点按：抬指后浏览器在同一处补发 mousedown，没被拦下时会把焦点移到点中的元素上 */
+  const tapWithFinger = (target: Element, drift = 0) => {
+    const point = (x: number) => ({ pointerType: "touch", pointerId: 2, button: 0, clientX: x, clientY: 40 });
+    fireEvent.pointerDown(target, point(50));
+    if (drift) fireEvent.pointerMove(target, point(50 + drift));
+    fireEvent.pointerUp(target, point(50 + drift));
+    const input = screen.queryByRole("textbox");
+    if (target.isConnected && fireEvent.mouseDown(target) && input && target !== input) fireEvent.blur(input);
+  };
+
+  it("keeps editing when a finger taps the blank area beside the number", () => {
+    const { onCommit } = renderNumeric({ unit: "mm/s" });
+    const surface = screen.getByLabelText(LABEL).closest(".numeric-input-value")!;
+    tapWithFinger(surface);
+    const input = screen.getByRole("textbox");
+    expect(document.activeElement).toBe(input);
+    // 键入中再点单位，同样留在输入框里
+    expect(fireEvent.mouseDown(screen.getByText("mm/s"))).toBe(false);
+    expect(fireEvent.mouseDown(input)).toBe(true);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("treats a slightly drifting finger as a tap, not as a value change", () => {
+    const { onChange, onCommit } = renderNumeric();
+    tapWithFinger(screen.getByLabelText(LABEL).closest(".numeric-input-value")!, 9);
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("150");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
   it("previews the value of a mixed selection before committing it", () => {
     const { onCommit } = renderNumeric({ mixed: true });
     const surface = screen.getByLabelText(LABEL).closest(".numeric-input-value")!;

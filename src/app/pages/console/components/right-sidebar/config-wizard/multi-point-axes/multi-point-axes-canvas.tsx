@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -51,16 +52,27 @@ export type MultiPointAxesCanvasProps = {
   onAxisMountChange: (axisKey: string, mount: AxisMount) => void;
 };
 
-const AXIS_NODE_RADIUS_MM = 40;
-const AXIS_NODE_LABEL_FONT_SIZE_MM = 38;
-const AXIS_NODE_LABEL_STROKE_WIDTH_MM = 6;
-const DISTANCE_LABEL_FONT_SIZE_MM = 32;
-const DISTANCE_LABEL_HEIGHT_MM = 44;
-const DISTANCE_LABEL_CHAR_WIDTH_MM = 20;
-const DISTANCE_LABEL_MIN_WIDTH_MM = 140;
-const DISTANCE_LABEL_RX_MM = 6;
+/**
+ * 编号、距离等标注按屏幕像素定大小，再换算成画布的毫米。
+ * 直接写毫米的话，画布随物体缩放：十来米的桁架上，字只剩一两个像素。
+ */
+const AXIS_NODE_RADIUS_PX = 17;
+/** 吊点很密时圆点按最近间距缩小，免得互相盖住编号；再密也不小于这个 */
+const AXIS_NODE_MIN_RADIUS_PX = 9;
+/** 编号字号 / 圆点半径 */
+const AXIS_NODE_LABEL_RATIO = 19 / 17;
+const AXIS_NODE_LABEL_STROKE_PX = 3;
+const DISTANCE_LABEL_PX = 16;
+const DISTANCE_LABEL_HEIGHT_PX = 22;
+/** 等宽字的字宽约 0.6 倍字号 */
+const DISTANCE_LABEL_CHAR_PX = DISTANCE_LABEL_PX * 0.6;
+const DISTANCE_LABEL_PADDING_PX = 12;
+const DISTANCE_LABEL_RX_PX = 4;
+const COORD_AXIS_LABEL_PX = 18;
+const NOTE_LABEL_PX = 14;
+/** 量不到画布尺寸时（还没布局）的比例：默认 800 mm 物体在对话框里约为这个值 */
+const DEFAULT_MM_PER_PX = 2.4;
 const COORD_AXIS_OPACITY = 0.45;
-const COORD_AXIS_LABEL_FONT_SIZE_MM = 48;
 
 /**
  * Align SVG with 3D top view (camera up = -Z, screen-right = -X):
@@ -208,6 +220,27 @@ export const MultiPointAxesCanvas = ({
   );
   const fittedViewBox = useMemo(() => boundsToViewBox(fittedBounds), [fittedBounds]);
   const viewBox = frozenViewBox ?? fittedViewBox;
+  const [svgSize, setSvgSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    const Observer = svg?.ownerDocument.defaultView?.ResizeObserver;
+    if (!svg || !Observer) return;
+    const observer = new Observer(([entry]) => {
+      if (entry) setSvgSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(svg);
+    return () => observer.disconnect();
+  }, []);
+  /** 画布毫米 / 屏幕像素（preserveAspectRatio = meet，取较大的那个方向） */
+  const mmPerPx = useMemo(() => {
+    const [, , width = 0, height = 0] = viewBox.split(" ").map(Number);
+    if (svgSize.width <= 0 || svgSize.height <= 0) return DEFAULT_MM_PER_PX;
+    return Math.max(width / svgSize.width, height / svgSize.height);
+  }, [svgSize, viewBox]);
+  const nodeRadius = useMemo(() => {
+    const nearestPx = Math.min(...edges.map((edge) => edge.distanceMm)) / mmPerPx;
+    return Math.max(AXIS_NODE_MIN_RADIUS_PX, Math.min(AXIS_NODE_RADIUS_PX, nearestPx * 0.46)) * mmPerPx;
+  }, [edges, mmPerPx]);
   const isApproximate =
     footprint.kind === "rectangle" && footprint.approximate === true;
 
@@ -316,14 +349,14 @@ export const MultiPointAxesCanvas = ({
     (fittedBounds.maxZ - fittedBounds.minZ) * 0.035,
     80,
   );
-  const coordLabelOffset = coordArrowSize * 1.4;
+  const coordLabelOffset = Math.max(coordArrowSize * 1.4, COORD_AXIS_LABEL_PX * mmPerPx);
   // +X → SVG left; +Z → SVG down — label inset toward origin from tip
   const coordXLabel = {
     x: coordXEnd.x + coordLabelOffset,
-    y: coordXEnd.y - coordArrowSize * 0.6,
+    y: coordXEnd.y - Math.max(coordArrowSize * 0.6, COORD_AXIS_LABEL_PX * 0.8 * mmPerPx),
   };
   const coordZLabel = {
-    x: coordZEnd.x - coordArrowSize * 0.6,
+    x: coordZEnd.x - Math.max(coordArrowSize * 0.6, COORD_AXIS_LABEL_PX * 0.8 * mmPerPx),
     y: coordZEnd.y - coordLabelOffset,
   };
   const coordXColor = viz3dAxisCssColor("x", COORD_AXIS_OPACITY);
@@ -425,7 +458,7 @@ export const MultiPointAxesCanvas = ({
             textAnchor="middle"
             dominantBaseline="central"
             className="font-mono font-semibold"
-            style={{ fontSize: COORD_AXIS_LABEL_FONT_SIZE_MM }}
+            style={{ fontSize: COORD_AXIS_LABEL_PX * mmPerPx }}
           >
             {DISPLAY_AXIS_BY_SCENE.x.letter}
           </text>
@@ -451,7 +484,7 @@ export const MultiPointAxesCanvas = ({
             textAnchor="middle"
             dominantBaseline="central"
             className="font-mono font-semibold"
-            style={{ fontSize: COORD_AXIS_LABEL_FONT_SIZE_MM }}
+            style={{ fontSize: COORD_AXIS_LABEL_PX * mmPerPx }}
           >
             {DISPLAY_AXIS_BY_SCENE.z.letter}
           </text>
@@ -482,18 +515,16 @@ export const MultiPointAxesCanvas = ({
           const label = formatLengthFamily(edge.distanceMm, "mm", display, {
             canonicalPrecision: 0,
           });
-          const labelWidth = Math.max(
-            DISTANCE_LABEL_MIN_WIDTH_MM,
-            label.length * DISTANCE_LABEL_CHAR_WIDTH_MM,
-          );
+          const labelWidth = (label.length * DISTANCE_LABEL_CHAR_PX + DISTANCE_LABEL_PADDING_PX) * mmPerPx;
+          const labelHeight = DISTANCE_LABEL_HEIGHT_PX * mmPerPx;
           return (
             <g key={`label-${edge.fromKey}-${edge.toKey}`} data-testid="distance-label">
               <rect
                 x={mid.x - labelWidth / 2}
-                y={mid.y - DISTANCE_LABEL_HEIGHT_MM / 2}
+                y={mid.y - labelHeight / 2}
                 width={labelWidth}
-                height={DISTANCE_LABEL_HEIGHT_MM}
-                rx={DISTANCE_LABEL_RX_MM}
+                height={labelHeight}
+                rx={DISTANCE_LABEL_RX_PX * mmPerPx}
                 className="fill-card"
               />
               <text
@@ -502,7 +533,7 @@ export const MultiPointAxesCanvas = ({
                 textAnchor="middle"
                 dominantBaseline="central"
                 className="fill-foreground font-mono"
-                style={{ fontSize: DISTANCE_LABEL_FONT_SIZE_MM }}
+                style={{ fontSize: DISTANCE_LABEL_PX * mmPerPx }}
               >
                 {label}
               </text>
@@ -546,7 +577,7 @@ export const MultiPointAxesCanvas = ({
               onClick={() => onSelectedAxisChange(axis.key)}
             >
               <circle
-                r={AXIS_NODE_RADIUS_MM}
+                r={nodeRadius}
                 className={`${fillClass} ${strokeClass}`}
                 vectorEffect="non-scaling-stroke"
                 strokeWidth={1}
@@ -557,9 +588,9 @@ export const MultiPointAxesCanvas = ({
                 dominantBaseline="central"
                 className="pointer-events-none fill-white stroke-canvas font-mono font-semibold"
                 style={{
-                  fontSize: AXIS_NODE_LABEL_FONT_SIZE_MM,
+                  fontSize: nodeRadius * AXIS_NODE_LABEL_RATIO,
                   paintOrder: "stroke",
-                  strokeWidth: AXIS_NODE_LABEL_STROKE_WIDTH_MM,
+                  strokeWidth: AXIS_NODE_LABEL_STROKE_PX * mmPerPx,
                 }}
               >
                 {index + 1}
@@ -602,7 +633,7 @@ export const MultiPointAxesCanvas = ({
             y={fittedBounds.minZ + (fittedBounds.maxZ - fittedBounds.minZ) * 0.06}
             textAnchor="middle"
             className="fill-muted-foreground"
-            style={{ fontSize: 0.04 }}
+            style={{ fontSize: NOTE_LABEL_PX * mmPerPx }}
           >
             外部模型轮廓近似
           </text>

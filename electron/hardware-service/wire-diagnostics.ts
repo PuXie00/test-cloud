@@ -27,7 +27,7 @@ export class PanelWireDiagnostics {
   }
 
   observeMotion(frame: PanelMotionFrame): void {
-    this.motionValues = frame.values
+    this.motionValues = frame.rawValues ?? frame.values
   }
 
   subscribe(active: boolean): void {

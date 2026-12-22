@@ -21,6 +21,7 @@ import type {
   ProjectDocumentLike,
   ProjectResult,
   ProjectSummary,
+  RenameProjectParams,
   SaveAsProjectParams,
   SaveProjectParams,
 } from '../../shared/project/types'
@@ -83,6 +84,7 @@ export type {
   ProjectDocumentLike,
   ProjectResult,
   ProjectSummary,
+  RenameProjectParams,
   SaveAsProjectParams,
   SaveProjectParams,
 } from '../../shared/project/types'
@@ -116,6 +118,7 @@ export type ProjectAPI = {
   ) => Promise<ProjectResult<{ summary: ProjectSummary; document: ProjectDocumentLike }>>
   save: (params: SaveProjectParams) => Promise<ProjectResult<ProjectSummary>>
   saveAs: (params: SaveAsProjectParams) => Promise<ProjectResult<ProjectSummary>>
+  rename: (params: RenameProjectParams) => Promise<ProjectResult<ProjectSummary>>
   delete: (params: DeleteProjectParams) => Promise<ProjectResult<null>>
   close: () => Promise<ProjectResult<null>>
   listHistory: (params?: HistoryListParams) => Promise<ProjectResult<HistoryEntry[]>>

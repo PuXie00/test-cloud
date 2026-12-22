@@ -48,10 +48,10 @@ const PANEL_TOGGLE_BTN =
   "inline-flex h-7 px-1 gap-0.5 items-center justify-center rounded-sm transition-colors hover:bg-accent [&_svg]:size-4";
 
 const ViewportGoControls = () => {
-  const { state, go, cancel } = useGoReady();
+  const { state, go, cancel, goBlock } = useGoReady();
   if (state.phase === "idle") return null;
 
-  const canGoAll = pendingGoEntries(state.entries).length > 0;
+  const canGoAll = pendingGoEntries(state.entries).length > 0 && goBlock() === null;
   const handleGoAll = () => {
     void go();
   };

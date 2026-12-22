@@ -23,7 +23,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   padding-inline: 6px;
-  color: var(--muted-foreground);
+  color: var(--warning);
 }
 
 .panel-motion-meter {
@@ -93,62 +93,40 @@
   .panel-motion[data-variant="workspace"] .panel-motion-number { font-size: 16px; }
 }
 
+/* 手动控制和校准页都把三路竖排成列，只留幅度读数。 */
+.panel-motion:is([data-variant="compact"], [data-variant="calibration"]) .panel-motion-meter {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.panel-motion:is([data-variant="compact"], [data-variant="calibration"]) .panel-motion-readout,
+.panel-motion:is([data-variant="compact"], [data-variant="calibration"]) .panel-motion-code span:empty { display: none; }
+.panel-motion:is([data-variant="compact"], [data-variant="calibration"]) .panel-motion-number { white-space: nowrap; }
+
+/* 与下面的点动按钮共用左右边距。 */
 .panel-motion[data-variant="compact"] {
+  --gauge-size: 36px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.panel-motion[data-variant="compact"] .panel-motion-meter {
+  padding: 4px;
+  gap: 0;
+}
+
+.panel-motion[data-variant="calibration"] {
   flex: none;
   height: 88px;
   padding-inline: 6px;
 }
 
-.panel-motion[data-variant="compact"] .panel-motion-meter {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+.panel-motion[data-variant="calibration"] .panel-motion-meter {
   padding: 4px 2px;
   gap: 2px;
 }
-
-.panel-motion[data-variant="compact"] .panel-motion-readout { display: none; }
-
-/* 手动控制与点动按钮共用左右边距。状态切换时三列和读数保持原位。 */
-.panel-motion[data-variant="compact"]:has(.panel-motion-notice) {
-  --gauge-size: 36px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  height: auto;
-  gap: 6px 8px;
-  padding: 4px 0;
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-notice {
-  grid-column: 1 / -1;
-  padding: 0;
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-notice::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  vertical-align: 2px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-notice[data-status="online"]::before {
-  background: var(--show);
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-notice[data-status="notice"] {
-  color: var(--warning);
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-notice ~ .panel-motion-meter {
-  padding: 4px;
-  gap: 0;
-}
-
-.panel-motion[data-variant="compact"] .panel-motion-code span:empty { display: none; }
-.panel-motion[data-variant="compact"] .panel-motion-number { white-space: nowrap; }
 
 .panel-motion[data-variant="debug"] { flex: none; height: 56px; }

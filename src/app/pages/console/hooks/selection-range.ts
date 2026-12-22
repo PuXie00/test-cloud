@@ -11,10 +11,13 @@ type ModifierKeys = {
 export const hasAdditiveSelectionModifier = (event: ModifierKeys): boolean =>
   Boolean(event.ctrlKey || event.metaKey || panel.isSelectHeld());
 
-/** Shift range selection takes precedence over additive selection. */
+/**
+ * 有先后顺序的列表：Shift 或面板「选择」键连选，优先于 Ctrl / ⌘ 逐个增减。
+ * 3D 视图和时间轴没有连选，「选择」键在那里仍按 hasAdditiveSelectionModifier 逐个增减。
+ */
 export const resolveSelectionMode = (event: ModifierKeys): SelectionMode => {
-  if (event.shiftKey) return "range";
-  if (hasAdditiveSelectionModifier(event)) return "toggle";
+  if (event.shiftKey || panel.isSelectHeld()) return "range";
+  if (event.ctrlKey || event.metaKey) return "toggle";
   return "replace";
 };
 

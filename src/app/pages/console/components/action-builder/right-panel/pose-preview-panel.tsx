@@ -7,7 +7,7 @@ import { formatQuantity } from "../motion-profile/quantity-format";
 import type { PoseAxisWrite } from "../sequence-ops";
 import { formatDurationSeconds, VIRTUAL_AXIS_IDS, type ControlledObject } from "../timeline/timeline-data";
 import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
-import { AXIS_MODE_TABS, intersectAxisRange, virtualAxisLabel, virtualAxisStep, type AxisEditMode } from "../virtual-axis-edit";
+import { AXIS_MODE_TABS, intersectAxisRange, virtualAxisLabel, type AxisEditMode } from "../virtual-axis-edit";
 import { VirtualAxisRow } from "../virtual-axis-row";
 import { PanelBackButton } from "./panel-back-button";
 
@@ -117,9 +117,8 @@ export const PosePreviewPanel = ({
               </p>
               <RelativeAxisRow
                 key={display}
-                label={label}
+                axis={axis}
                 unit={unit}
-                step={virtualAxisStep(axis)}
                 resetOnCommit
                 onCommit={(value) => onWrite({ mode, axis, value })}
               />

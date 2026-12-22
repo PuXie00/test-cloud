@@ -11,6 +11,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { isCppAckFailed, isCppAckOk } from "@shared/csocket/ack";
+import { VIRTUAL_AXES } from "@/app/project/manual-jog";
 import { ProjectContext } from "@/app/project/project-provider";
 import {
   goObjectInfoFromSetup,
@@ -22,9 +23,11 @@ import {
 import {
   applyGoBindings,
   buildMoveTargetItem,
+  goBlockReason,
   goEntriesForObjectIds,
   goEntryProgress,
   goPhaseFromEntries,
+  isOfflineSnapshot,
   markGoDispatched,
   pendingGoEntries,
   positionsToAxisValues,
@@ -37,13 +40,20 @@ import { useControlledObjects } from "./use-controlled-objects";
 import { useConsoleMode } from "./use-console-mode";
 import { useConsoleNav } from "./use-console-nav";
 import { useProjectStore } from "./use-project-store";
+import { sendHomeModel } from "./manual-commands";
 import { onAllStop, executionGeneration } from "./all-stop-generation";
+import type { JogClearance } from "./jog-clearance";
+import { startMoveRun, type MoveRun } from "./move-run";
+import { useMoveRuns } from "./use-move-runs";
 import { panel } from "@/app/panel/panel-events";
 import { usePhysicalPlcSession } from "./plc-runtime-provider";
 
 const IDLE_STATE: GoReadyState = { phase: "idle", mode: "abs", entries: [] };
 
 const NO_BINDINGS: GoBindings = new Map();
+
+/** 「重新准备」按下后，原位换成 GO。这么久以内再点是连点，不当成确认 GO */
+const REPREPARE_GUARD_MS = 800;
 
 const stateFromEntries = (current: GoReadyState, entries: GoReadyEntry[]): GoReadyState => {
   const phase = goPhaseFromEntries(entries);
@@ -69,6 +79,19 @@ type GoReadyContextValue = {
   setTiming: (timing: GoTiming) => void;
   /** 还没下发的目标按现在的走法怎么走、要多久（按设目标时的位置算，不随遥测变） */
   plan: GoPlan;
+  /** 这些目标（不传就是全部）现在不能 GO 的原因；null 表示可以 */
+  goBlock: (objectIds?: readonly string[]) => string | null;
+  /** 连上后把离线时设的影子按实际位置重新准备，之后才能 GO */
+  reprepare: (objectIds?: readonly string[]) => void;
+  /** 回原：各轴按默认速度回到 0 */
+  home: (objectIds: readonly string[]) => Promise<void>;
+  /** 本台下发的 GO、回原走到哪了，以及结果 */
+  runs: readonly MoveRun[];
+  dismissRuns: (objectIds?: readonly string[]) => void;
+  /** 点动前调用：所选物体正在 GO 或回原时先停下，停稳才放行 */
+  clearForJog: (objectIds: readonly number[]) => JogClearance;
+  /** 这个物体正在为点动让路，还没确认停稳 */
+  isYielding: (objectId: number) => boolean;
 };
 
 const GoReadyContext = createContext<GoReadyContextValue | null>(null);
@@ -108,6 +131,8 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   // GO 时按最新位置再算一次
   const latestRef = useRef({ infoOf, timing, getById });
   latestRef.current = { infoOf, timing, getById };
+  const repreparedAt = useRef(Number.NEGATIVE_INFINITY);
+  const { runs, begin, withdraw, dismiss: dismissRuns, clearForJog, isYielding } = useMoveRuns(snapshots, getById);
 
   const clear = useCallback(() => {
     bindingsRef.current = NO_BINDINGS;
@@ -118,9 +143,24 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   const physicalSession = usePhysicalPlcSession();
   const sessionRef = useRef(physicalSession);
   useLayoutEffect(() => {
-    if (panel.isHardwareEnabled() && sessionRef.current !== physicalSession) clear();
+    // 联机时设的目标不带进新会话。离线影子留着，但要重新准备才能 GO
+    if (panel.isHardwareEnabled() && sessionRef.current !== physicalSession) {
+      bindingsRef.current = NO_BINDINGS;
+      setState((current) => stateFromEntries(current, current.entries.filter((entry) => entry.offline)));
+    }
     sessionRef.current = physicalSession;
-  }, [physicalSession, clear]);
+  }, [physicalSession]);
+
+  // 设好目标后断了线，或离线时绑到位姿上：记下来，连上后不能直接 GO（维度控制设的在 arm 里记）
+  useEffect(() => {
+    const needsMark = (entry: GoReadyEntry) =>
+      !entry.dispatched && !entry.offline && isOfflineSnapshot(getById(Number(entry.objectId)));
+    if (!state.entries.some(needsMark)) return;
+    setState((current) => ({
+      ...current,
+      entries: current.entries.map((entry) => (needsMark(entry) ? { ...entry, offline: true } : entry)),
+    }));
+  }, [state.entries, snapshots, getById]);
   useEffect(() => onAllStop(() => { if (panel.isHardwareEnabled()) clear(); }), [clear]);
 
   const bind = useCallback((bindings: GoBindings | null, options?: { exclusive?: boolean }) => {
@@ -143,6 +183,8 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   }, []);
 
   const arm = useCallback((entries: GoReadyEntry[], mode: "abs" | "rel") => {
+    dismissRuns(entries.map((entry) => entry.objectId));
+    const { getById: lookup } = latestRef.current;
     setState((current) => {
       const byId = new Map(current.entries.map((entry) => [entry.objectId, entry]));
       for (const entry of entries) {
@@ -154,13 +196,36 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
           dispatched: false,
           // 维度控制改过的就是手动目标（改的是位姿时由位姿重新绑上，不走这里）
           source: entry.source ?? { kind: "manual" },
+          // 离线设过的轴还在目标里，联机后只改一根轴不算重新准备
+          ...((prev?.offline && !prev.dispatched) || isOfflineSnapshot(lookup(Number(entry.objectId)))
+            ? { offline: true } : {}),
         });
       }
       return { phase: "armed", mode, entries: [...byId.values()] };
     });
+  }, [dismissRuns]);
+
+  const goBlock = useCallback((objectIds?: readonly string[]) => goBlockReason(
+    pendingGoEntries(objectIds ? goEntriesForObjectIds(state.entries, objectIds) : state.entries), getById,
+  ), [state.entries, getById]);
+
+  const reprepare = useCallback((objectIds?: readonly string[]) => {
+    repreparedAt.current = Date.now();
+    const { getById: lookup } = latestRef.current;
+    setState((current) => ({
+      ...current,
+      entries: current.entries.map((entry) => {
+        if (!entry.offline || (objectIds && !objectIds.includes(entry.objectId))) return entry;
+        const snapshot = lookup(Number(entry.objectId));
+        if (!snapshot || isOfflineSnapshot(snapshot)) return entry;
+        // 用时从实际位置重新算，目标不变
+        return { ...entry, offline: undefined, current: positionsToAxisValues(snapshot.positions) };
+      }),
+    }));
   }, []);
 
   const cancel = useCallback((objectIds?: readonly string[]) => {
+    dismissRuns(objectIds);
     if (objectIds === undefined && bindingsRef.current.size === 0) {
       clear();
       return;
@@ -171,22 +236,29 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       const ids = objectIds ?? current.entries.map((entry) => entry.objectId);
       return stateFromEntries(current, releaseGoEntries(current.entries, ids, bindingsRef.current));
     });
-  }, [clear]);
+  }, [clear, dismissRuns]);
 
   const go = useCallback(async (objectIds?: readonly string[]) => {
     if (panel.isHardwareEnabled() && (executionGeneration() === null || !sessionRef.current)) return;
     if (objectIds && objectIds.length === 0) return;
+    const sinceReprepare = Date.now() - repreparedAt.current;
+    if (sinceReprepare >= 0 && sinceReprepare < REPREPARE_GUARD_MS) return;
     const api = window.csocketApi;
     const pool = objectIds
       ? goEntriesForObjectIds(stateRef.current.entries, objectIds)
       : stateRef.current.entries;
     const entries = pendingGoEntries(pool);
+    const latest = latestRef.current;
+    const blocked = goBlockReason(entries, latest.getById);
+    if (blocked) {
+      toast.warning(blocked);
+      return;
+    }
     if (!api?.moveTargetModel) {
       toast.error("C++ 未连接，无法执行 GO");
       return;
     }
     if (entries.length === 0) return;
-    const latest = latestRef.current;
     const live = entries.map((entry) => ({
       ...entry,
       current: {
@@ -200,10 +272,17 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       return;
     }
     const planById = new Map(goPlan.objects.map((item) => [item.objectId, item]));
+    const now = Date.now();
+    const started = live.map((entry) => startMoveRun({
+      objectId: entry.objectId, kind: "go", target: entry.target, current: entry.current,
+      info: latest.infoOf(entry.objectId), planned: planById.get(entry.objectId)?.axes, now,
+    }));
+    begin(started);
     const result = await api.moveTargetModel(
       entries.map((entry) => buildMoveTargetItem(entry, planById.get(entry.objectId))),
     );
     if (isCppAckFailed(result) || (panel.isHardwareEnabled() && !isCppAckOk(result))) {
+      withdraw(started);
       toast.error("GO 指令失败，保持准备状态");
       return;
     }
@@ -217,12 +296,33 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       const nextEntries = markGoDispatched(current.entries, dispatchedIds);
       return { ...current, phase: goPhaseFromEntries(nextEntries), entries: nextEntries };
     });
-  }, []);
+  }, [begin, withdraw]);
+
+  const home = useCallback(async (objectIds: readonly string[]) => {
+    const latest = latestRef.current;
+    if (objectIds.some((objectId) => isOfflineSnapshot(latest.getById(Number(objectId))))) {
+      toast.warning("未连接主控，不能回原");
+      return;
+    }
+    const now = Date.now();
+    const started = objectIds.map((objectId) => {
+      const info = latest.infoOf(objectId);
+      const current = positionsToAxisValues(latest.getById(Number(objectId))?.positions ?? null);
+      // 指令里三根轴都写 0，只跟踪物体真有的轴
+      const axes = VIRTUAL_AXES.filter((axis) => (info ? info.axes[axis] : current[axis]) !== undefined);
+      return startMoveRun({
+        objectId, kind: "home", info, now, current, target: Object.fromEntries(axes.map((axis) => [axis, 0])),
+      });
+    });
+    begin(started);
+    if (!await sendHomeModel(objectIds.map(Number))) withdraw(started);
+  }, [begin, withdraw]);
 
   // 切换导航 / 模式时回到 idle；选择变化不清除，GO 准备可跨物体累积
   useEffect(() => {
     clear();
-  }, [activeNav, consoleMode, clear]);
+    dismissRuns();
+  }, [activeNav, consoleMode, clear, dismissRuns]);
 
   // 物体被删除时清理对应 entry
   useEffect(() => {
@@ -304,8 +404,16 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       timing,
       setTiming,
       plan,
+      goBlock,
+      reprepare,
+      home,
+      runs,
+      dismissRuns,
+      clearForJog,
+      isYielding,
     }),
-    [state, arm, go, cancel, clear, bind, setTargets, timing, plan],
+    [state, arm, go, cancel, clear, bind, setTargets, timing, plan, goBlock, reprepare, home, runs, dismissRuns,
+      clearForJog, isYielding],
   );
 
   return <GoReadyContext.Provider value={value}>{children}</GoReadyContext.Provider>;

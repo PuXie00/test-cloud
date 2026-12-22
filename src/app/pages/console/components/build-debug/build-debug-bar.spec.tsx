@@ -53,7 +53,6 @@ const openRelativeMove = (unit: DisplayLengthUnit) => {
       <BuildDebugBar />
     </DisplayLengthUnitProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "位置移动" }));
   fireEvent.click(screen.getByRole("radio", { name: "相对" }));
   return within(screen.getByRole("group", { name: "相对微调" }));
 };
@@ -76,7 +75,7 @@ afterEach(() => {
 });
 
 describe("搭建调试实体功能键", () => {
-  it("展开后检测主电机、使能所选在线电机，取消复位时不发命令", async () => {
+  it("不用展开就能检测主电机、使能所选在线电机，取消复位时不发命令", async () => {
     const commTestMotor = vi.fn(async () => ({ success: true }));
     const enableMotor = vi.fn(async () => ({ success: true }));
     const resetAlarmMotor = vi.fn(async () => ({ success: true }));
@@ -86,8 +85,7 @@ describe("搭建调试实体功能键", () => {
         <BuildDebugBar />
       </DisplayLengthUnitProvider>,
     );
-    expect(container.querySelector("[data-panel-command]")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "展开更多操作" }));
+    expect(screen.queryByRole("button", { name: "展开更多操作" })).toBeNull();
     const button = (command: string) => container.querySelector<HTMLButtonElement>(`[data-panel-command="${command}"]`)!;
     expect(button("Reset").dataset.panelState).toBe("warning");
     expect(button("Enable").dataset.panelState).toBeUndefined();
@@ -108,7 +106,6 @@ describe("搭建调试实体功能键", () => {
   const bar = () => <DisplayLengthUnitProvider initialUnit="mm"><BuildDebugBar /></DisplayLengthUnitProvider>;
   const openReset = () => {
     const view = render(bar());
-    fireEvent.click(screen.getByRole("button", { name: "展开更多操作" }));
     fireEvent.click(screen.getByRole("button", { name: "复位" }));
     return view;
   };
@@ -186,10 +183,19 @@ describe("搭建调试相对移动", () => {
       { deviceId: 12, rangeProtectEnable: 0, positionSign: 1, position: 334.5 },
     ]);
 
-    await waitFor(() => expect(screen.queryByRole("spinbutton", { name: "待执行位移 cm" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "位置移动" }));
-    const nextInput = screen.getByRole("spinbutton", { name: "待执行位移 cm" }) as HTMLInputElement;
-    expect(nextInput.value).toBe("0");
+    // 常驻的输入框发出后归零，再点一次执行不会又走一段
+    await waitFor(() => expect(input.value).toBe("0"));
+  });
+
+  it("换了目标电机，常驻的目标值归零，不带给下一组", () => {
+    const bar = () => <DisplayLengthUnitProvider initialUnit="mm"><BuildDebugBar /></DisplayLengthUnitProvider>;
+    const view = render(bar());
+    const target = () => screen.getByRole("spinbutton", { name: "目标位置 mm" }) as HTMLInputElement;
+    fireEvent.change(target(), { target: { value: "854" } });
+    runtime.selection = [12];
+    view.rerender(bar());
+    expect(target().value).toBe("0");
+    expect(moveAbsMotor).not.toHaveBeenCalled();
   });
 
   it("以英寸显示时仍按毫米档位累计，回车发送待执行值", async () => {
@@ -434,21 +440,23 @@ describe("三屏下屏实轴调试", () => {
     expect((screen.getByRole("spinbutton", { name: "待执行位移 mm" }) as HTMLInputElement).value).toBe("10");
   });
 
-  it("有标定权的操作员须确认设原点，普通位置移动不改坐标基准", async () => {
+  it.each([
+    ["默认记为 0", null, { positionSign: 0, position: 0 }],
+    ["可填写数值", "-120.5", { positionSign: 0, position: 120.5 }],
+  ])("有标定权的操作员确认后才设原点，%s", async (_name, value, wire) => {
     runtime.calibrate = true;
     const setPositionMotor = vi.fn(async () => ({ success: true }));
-    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    vi.stubGlobal("toolAPI", { confirm });
     vi.stubGlobal("csocketApi", { setPositionMotor });
     render(pane());
-    expect(button("设定位移（需参数）")).toBeTruthy();
-    await act(async () => fireEvent.click(button("设原点")));
+    expect(screen.queryByRole("button", { name: /设定位移/ })).toBeNull();
+    fireEvent.click(button("设原点"));
+    const field = screen.getByRole("spinbutton", { name: "当前位置设为 mm" }) as HTMLInputElement;
+    expect(field.value).toBe("0");
+    expect(screen.getByText("2 台电机")).toBeTruthy();
+    if (value) fireEvent.change(field, { target: { value } });
     expect(setPositionMotor).not.toHaveBeenCalled();
-    await act(async () => fireEvent.click(button("设原点")));
-    expect(setPositionMotor).toHaveBeenCalledWith([
-      { deviceId: 11, positionSign: 0, position: 0 },
-      { deviceId: 12, positionSign: 0, position: 0 },
-    ]);
+    await act(async () => fireEvent.click(button("确定")));
+    expect(setPositionMotor).toHaveBeenCalledWith([{ deviceId: 11, ...wire }, { deviceId: 12, ...wire }]);
     expect(moveAbsMotor).not.toHaveBeenCalled();
   });
 

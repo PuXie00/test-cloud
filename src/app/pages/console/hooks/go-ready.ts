@@ -27,6 +27,8 @@ export type GoReadyEntry = {
   dispatchedAt?: number;
   /** 没写时当作手动目标 */
   source?: GoTargetSource;
+  /** 离线时设的目标。连上后要按实际位置重新准备，才能 GO */
+  offline?: boolean;
 };
 
 const formatSeconds = (ms: number): string => (ms / 1000).toFixed(1);
@@ -46,6 +48,22 @@ export const goTargetSummary = (entries: readonly GoReadyEntry[]): string => {
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts].map(([label, count]) => `${label} · ${count} 台`).join("，");
+};
+
+export const GO_OFFLINE_NOTICE = "未连接主控，不能 GO";
+export const GO_REPREPARE_NOTICE = "影子是离线时设的，重新准备后才能 GO";
+
+/** 没有遥测：没连主控、主控没就绪，或这台物体没上报 */
+export const isOfflineSnapshot = (snapshot: Pick<ControlledObjectSnapshot, "live"> | undefined): boolean =>
+  snapshot?.live === false;
+
+/** 这些还没下发的目标现在为什么不能 GO；null 表示可以。有一台不满足就整组不发，避免只动一部分 */
+export const goBlockReason = (
+  pending: readonly GoReadyEntry[],
+  getById: (id: number) => Pick<ControlledObjectSnapshot, "live"> | undefined,
+): string | null => {
+  if (pending.some((entry) => isOfflineSnapshot(getById(Number(entry.objectId))))) return GO_OFFLINE_NOTICE;
+  return pending.some((entry) => entry.offline) ? GO_REPREPARE_NOTICE : null;
 };
 
 /** 维度控制、去这里这些点名要去的目标（不是跟着位姿或游标绑上的） */
@@ -101,6 +119,19 @@ export const positionsToAxisValues = (
     ...(positions.p !== undefined ? { v2: positions.p } : {}),
     ...(positions.y !== undefined ? { v3: positions.y } : {}),
   };
+};
+
+/**
+ * 设影子的起点：有遥测就是实际位置；离线时接着断开前最后的位置，从没连上过就是安装姿态（各轴 0），
+ * 和 3D 里模型停着的样子一致。
+ */
+export const shadowBaseValues = (
+  snapshot: Pick<ControlledObjectSnapshot, "live" | "positions" | "lastPositions">,
+  axes: readonly VirtualAxisId[],
+): VirtualAxisValues => {
+  if (!isOfflineSnapshot(snapshot)) return positionsToAxisValues(snapshot.positions);
+  const last = positionsToAxisValues(snapshot.lastPositions ?? null);
+  return Object.fromEntries(axes.map((axis) => [axis, last[axis] ?? 0]));
 };
 
 /** 相对位移基准：优先已设目标，否则取当前监控值。 */

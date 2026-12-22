@@ -3,8 +3,11 @@ export type PanelSensitivity = { p: number; r: number; y: number }
 /** 旋钮的换算，按 100% 灵敏度给出，实际乘以本机设置的百分比。 */
 export type PanelEncoderStandard = {
   defaultPercent: number
-  jogStepPercent: number // 按住使能时每个计数调节的点动幅度，百分点
-  previewPerCount: number // 未按使能时每个计数让影子转过的角度，°
+  jogStepPercent: number // 按住使能时每个计数调节的原始幅度，百分点
+  fullOutputPercent: number // 原始幅度拧到这里就输出满幅，再拧保持满幅
+  previewPerCount: number // 未按使能慢转时每个计数让影子转过的角度，°
+  previewSlowCps: number // 转速不超过这里时影子按最小步长微调，计数/秒
+  previewMaxGain: number // 转速到 fullScaleCps 时影子步长的倍率，再快也不增加
   fullScaleCps: number // 松开时转速显示的满幅，计数/秒
 }
 
@@ -19,8 +22,14 @@ export const PANEL_AXIS_SENSITIVITY: {
 } = {
   // 只调死区外的响应曲线，各档推到底都能达到本次点动速度上限。
   p: { defaultPercent: 65 },
-  r: { defaultPercent: 50, jogStepPercent: 5, previewPerCount: 0.1, fullScaleCps: 200 },
-  y: { defaultPercent: 50, jogStepPercent: 5, previewPerCount: 0.1, fullScaleCps: 200 },
+  r: {
+    defaultPercent: 50, jogStepPercent: 5, fullOutputPercent: 50,
+    previewPerCount: 0.1, previewSlowCps: 30, previewMaxGain: 20, fullScaleCps: 200,
+  },
+  y: {
+    defaultPercent: 50, jogStepPercent: 5, fullOutputPercent: 50,
+    previewPerCount: 0.1, previewSlowCps: 30, previewMaxGain: 20, fullScaleCps: 200,
+  },
 }
 
 export const PANEL_SENSITIVITY_MIN = 10

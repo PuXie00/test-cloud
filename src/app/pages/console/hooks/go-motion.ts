@@ -127,6 +127,38 @@ const axisWorkOf = (entry: GoPlanEntry, info: GoObjectInfo | null): AxisWork[] =
     return travel > 1e-9 ? [{ axis, travel, limits: info?.axes[axis] ?? {} }] : [];
   });
 
+/** 一个轴这次怎么走：从哪到哪，按下发的或搭建默认的 V/A/D；没配速度时 vad 为 null */
+export type GoAxisMove = {
+  axis: VirtualAxisId;
+  to: number;
+  travel: number;
+  vad: GoAxisVad | null;
+};
+
+/** 要动的轴各自怎么走；planned 是 planGo 给的 V/A/D，默认速度时为空 */
+export const goAxisMoves = (
+  entry: GoPlanEntry,
+  info: GoObjectInfo | null,
+  planned: GoObjectPlan["axes"] = {},
+): GoAxisMove[] =>
+  axisWorkOf(entry, info).map(({ axis, travel, limits }) => ({
+    axis,
+    to: entry.target[axis]!,
+    travel,
+    vad: planned[axis] ?? defaultVad(limits),
+  }));
+
+/** 全程 travel、还剩 left 时，按这组 V/A/D 到停稳还要几秒。由实际位置推算，停在半路就不会往下减 */
+export const goSecondsLeft = (travel: number, left: number, vad: GoAxisVad): number => {
+  const { peak, time } = minimumMotionProfile(travel, vad.velocity, vad.acceleration, vad.deceleration);
+  if (left >= travel) return time;
+  const braking = (peak * peak) / (2 * vad.deceleration);
+  if (left <= braking) return Math.sqrt((2 * Math.max(0, left)) / vad.deceleration);
+  const done = travel - left;
+  if (done < (peak * peak) / (2 * vad.acceleration)) return time - Math.sqrt((2 * done) / vad.acceleration);
+  return (left - braking) / peak + peak / vad.deceleration;
+};
+
 const maxOf = (values: ReadonlyArray<number | null>): number | null =>
   values.some((value) => value === null) ? null : Math.max(0, ...(values as number[]));
 

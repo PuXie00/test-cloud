@@ -9,6 +9,8 @@ const { hookState } = vi.hoisted(() => ({
     snapshots: new Map<number, unknown>(),
     previewSequenceId: null as number | null,
     sequences: [] as { id: number; name: string }[],
+    entries: [] as { objectId: string; target: Record<string, number>; dispatched?: boolean }[],
+    home: vi.fn(),
   },
 }));
 
@@ -41,32 +43,39 @@ vi.mock("../../../hooks/use-couple-flow", () => ({
     handleConfirmPreview: vi.fn(),
   }),
 }));
+vi.mock("../../../hooks/go-ready-provider", () => ({
+  useGoReady: () => ({ state: { phase: "idle", mode: "abs", entries: hookState.entries }, home: hookState.home }),
+}));
 vi.mock("../../../hooks/manual-commands", () => ({
   sendEnableModel: vi.fn(),
-  sendHomeModel: vi.fn(),
   sendResetModel: vi.fn(),
   sendStopModel: vi.fn(),
 }));
 vi.mock("./couple-preview-dialog", () => ({ CouplePreviewDialog: () => null }));
 vi.mock("@/app/panel/panel-motion-display", () => ({
   PanelMotionDisplay: ({ variant }: { variant: string }) => <div data-testid="motion" data-variant={variant} />,
+  PanelMotionNotice: () => null,
 }));
 vi.mock("./jog-control", () => ({
-  JogControl: ({ disabled, objectIds, motionDisplay }: {
-    disabled?: boolean; objectIds?: readonly number[]; motionDisplay?: React.ReactNode;
+  JogControl: ({ disabled, panelDisabled, objectIds, motionDisplay }: {
+    disabled?: boolean; panelDisabled?: boolean; objectIds?: readonly number[]; motionDisplay?: React.ReactNode;
   }) => (
     <div
       data-testid="jog"
       data-disabled={String(Boolean(disabled))}
+      data-panel-disabled={String(Boolean(panelDisabled))}
       data-objects={(objectIds ?? []).join(",")}
     >{motionDisplay}</div>
   ),
 }));
 vi.mock("./dimension-control", () => ({
-  DimensionControl: ({ disabled, objectIds }: { disabled?: boolean; objectIds?: readonly number[] }) => (
+  DimensionControl: ({ disabled, goDisabled, objectIds }: {
+    disabled?: boolean; goDisabled?: boolean; objectIds?: readonly number[];
+  }) => (
     <div
       data-testid="dimension"
       data-disabled={String(Boolean(disabled))}
+      data-go-disabled={String(Boolean(goDisabled))}
       data-objects={(objectIds ?? []).join(",")}
     />
   ),
@@ -87,6 +96,8 @@ beforeEach(() => {
   hookState.snapshots = new Map<number, unknown>([[1, snapshot(1, "升降灯架-01")]]);
   hookState.previewSequenceId = null;
   hookState.sequences = [{ id: 7, name: "开场" }];
+  hookState.entries = [];
+  hookState.home.mockClear();
 });
 
 afterEach(() => cleanup());
@@ -199,6 +210,78 @@ describe("ManualControlPanel 预览中", () => {
     renderPanel();
     expect(screen.getByText("正在预览动作序列，无法操作")).not.toBeNull();
   });
+});
+
+describe("ManualControlPanel 离线编程", () => {
+  const HEIGHT = { key: "height", label: "升降", unit: "mm" };
+  const PITCH = { key: "pitch", label: "摆动 X", unit: "°" };
+  const YAW = { key: "yaw", label: "摆动 Y", unit: "°" };
+  const goOffline = () => {
+    hookState.selectedIds = [1, 2];
+    hookState.snapshots = new Map<number, unknown>([
+      [1, { ...snapshot(1, "升降灯架-01"), live: false, lastPositions: { h: 250 },
+        descriptor: { id: 1, name: "升降灯架-01", status: "offline", dimensions: [HEIGHT] } }],
+      [2, { ...snapshot(2, "摆动架-02"), live: false,
+        descriptor: { id: 2, name: "摆动架-02", status: "offline", dimensions: [HEIGHT, PITCH, YAW] } }],
+    ]);
+  };
+
+  it("只留影子和保存位姿：设备操作、点动按钮和 GO 不可用，摇杆旋钮仍接影子", () => {
+    goOffline();
+    renderPanel();
+    expect(screen.getByText("2 个物体离线，只能调影子、存位姿")).not.toBeNull();
+    for (const label of MAIN_ACTIONS) {
+      expect((screen.getByRole("button", { name: label }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    const jog = screen.getByTestId("jog").dataset;
+    expect([jog.disabled, jog.panelDisabled]).toEqual(["true", "false"]);
+    const dimension = screen.getByTestId("dimension").dataset;
+    expect([dimension.disabled, dimension.goDisabled]).toEqual(["false", "true"]);
+  });
+
+  it("保存的是影子，没设影子的物体存它停着的位置；一个影子都没有时不能存", () => {
+    goOffline();
+    const onSave = vi.fn();
+    const view = render(<ManualControlPanel onSaveCurrentPose={onSave} />);
+    const button = () => screen.getByRole("button", { name: "保存影子位姿" }) as HTMLButtonElement;
+    expect(button().disabled).toBe(true);
+    expect(screen.getByText("离线时保存影子，先调出影子")).not.toBeNull();
+
+    hookState.entries = [{ objectId: "2", target: { v1: 80, v2: 5.5, v3: 0 } }];
+    view.rerender(<ManualControlPanel onSaveCurrentPose={onSave} />);
+    fireEvent.click(button());
+    const request = onSave.mock.calls[0]![0];
+    expect(request.objectIds).toEqual([1, 2]);
+    expect(request.poseForObject(1)).toEqual({ v1: 250, v2: 0, v3: 0 });
+    expect(request.poseForObject(2)).toEqual({ v1: 80, v2: 5.5, v3: 0 });
+  });
+
+  it("动作页选着位姿时维度控制直接改位姿，离线取不到实际位置并写明原因", () => {
+    goOffline();
+    hookState.entries = [{ objectId: "1", target: { v1: 80 } }];
+    render(<ManualControlPanel onSaveCurrentPose={vi.fn()} onDimensionWrite={vi.fn()} saveLabel="取当前 → 更新位姿" />);
+    expect((screen.getByRole("button", { name: "取当前 → 更新位姿" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("离线，没有实际位置可取")).not.toBeNull();
+  });
+
+  it("连着主控时照旧保存实际位置，不受影子影响", () => {
+    hookState.snapshots.set(1, { ...snapshot(1, "升降灯架-01"), live: true, positions: { h: 120 },
+      descriptor: { id: 1, name: "升降灯架-01", status: "ready", dimensions: [HEIGHT] } });
+    hookState.entries = [{ objectId: "1", target: { v1: 900 } }];
+    const onSave = vi.fn();
+    render(<ManualControlPanel onSaveCurrentPose={onSave} />);
+    fireEvent.click(screen.getByRole("button", { name: "保存当前位姿" }));
+    expect(onSave.mock.calls[0]![0].poseForObject(1)).toEqual({ v1: 120, v2: 0, v3: 0 });
+  });
+});
+
+it("确认回原后由 GO 准备统一下发，才能跟踪进度和让点动接管", () => {
+  hookState.selectedIds = [1];
+  renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: "回原" }));
+  expect(hookState.home).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "确认回原" }));
+  expect(hookState.home).toHaveBeenCalledWith(["1"]);
 });
 
 describe("ManualControlPanel 停止", () => {

@@ -9,6 +9,7 @@ import type {
   HistoryRestoreParams,
   ImportProjectParams,
   OpenProjectParams,
+  RenameProjectParams,
   SaveAsProjectParams,
   SaveProjectParams,
 } from '../../shared/project/types'
@@ -66,6 +67,7 @@ contextBridge.exposeInMainWorld('projectAPI', {
   open: (params: OpenProjectParams) => ipcRenderer.invoke('project:open', params),
   save: (params: SaveProjectParams) => ipcRenderer.invoke('project:save', params),
   saveAs: (params: SaveAsProjectParams) => ipcRenderer.invoke('project:save-as', params),
+  rename: (params: RenameProjectParams) => ipcRenderer.invoke('project:rename', params),
   delete: (params: DeleteProjectParams) => ipcRenderer.invoke('project:delete', params),
   close: () => ipcRenderer.invoke('project:close'),
   listHistory: (params?: HistoryListParams) =>

@@ -11,7 +11,9 @@ export type PanelMotionFrame = {
   session: number
   seq: number
   at: number // 输入到达时的 UTC 毫秒
-  values: [number, number, number] // P 行程，R/Y 松开时为转速、按住时为点动幅度，均为 −100～100
+  values: [number, number, number] // P 行程，R/Y 松开时为转速、按住时为输出幅度，均为 −100～100
+  /** 同一帧的原始读数，只给校准页。R/Y 按住时是换算前的幅度，其余与 values 相同。 */
+  rawValues?: [number, number, number]
   deltas: [number, number] // 本次 R、Y 的有向脉冲增量，不积分速度
   sensitivity?: PanelSensitivity // P 保留实际行程，R/Y 幅度已换算，deltas 保留原始计数。
   invalid?: boolean // 按住期间计数异常或手势中断，不能作为正常过零处理。
@@ -28,7 +30,8 @@ class PanelEncoder {
   private previous?: number
   private lastAt = 0
   private pressed = false
-  private level = 0
+  private level = 0 // 输出幅度
+  private raw = 0 // 原始幅度
   private suspended = false
   private samples: { time: number; delta: number }[] = []
   private readonly fullScaleCounts: number
@@ -42,7 +45,14 @@ class PanelEncoder {
   resetLevel() {
     this.samples.length = 0
     this.level = 0
+    this.raw = 0
     this.suspended = this.pressed
+  }
+
+  /** 正常过零必须上报一次零幅度，舍弃本帧跨过零点的余量。再拧才反向。 */
+  private advance(level: number, step: number) {
+    const next = percent(level + step)
+    return this.suspended || level * next < 0 ? 0 : next
   }
 
   read(position: number, now: number, pressed: boolean, blocked: boolean, sensitivity: number) {
@@ -55,8 +65,9 @@ class PanelEncoder {
       this.pressed = pressed
       this.samples.length = 0
       this.level = 0
+      this.raw = 0
       this.suspended = pressed && (previous === undefined || blocked)
-      return { delta: 0, value: 0 }
+      return { delta: 0, value: 0, raw: 0 }
     }
     // 大端无符号累计值的最短有向增量，包含 65535 ↔ 0 回绕。
     const distance = (position - previous + 65536) % 65536
@@ -64,14 +75,15 @@ class PanelEncoder {
     // 半圈歧义、计数器重置等异常跳变不参与点动或影子，下一帧从新读数开始。
     if (Math.abs(delta) > this.fullScaleCounts * 2) {
       this.resetLevel()
-      return { delta: 0, value: 0 }
+      return { delta: 0, value: 0, raw: 0 }
     }
     if (pressed) {
       if (blocked || gap >= PANEL_JOG_LEASE_MS || gap < 0) this.resetLevel()
-      const next = percent(this.level + delta * this.standard.jogStepPercent * sensitivity / 100)
-      // 正常过零必须上报一次零幅度，舍弃本帧跨过零点的余量。再拧才反向。
-      this.level = this.suspended || this.level * next < 0 ? 0 : next
-      return { delta, value: this.level }
+      const step = delta * this.standard.jogStepPercent * sensitivity / 100
+      this.raw = this.advance(this.raw, step)
+      // 两份幅度各自封顶。输出满幅后多拧的不积压，反拧一格就开始减速。
+      this.level = this.advance(this.level, step * 100 / this.standard.fullOutputPercent)
+      return { delta, value: this.level, raw: this.raw }
     }
     // 只使用本方向最近 100 ms 内真实增加的计数，反转立即丢弃旧方向的余量。
     while (this.samples.length && now - this.samples[0].time >= WINDOW_MS) this.samples.shift()
@@ -80,7 +92,8 @@ class PanelEncoder {
       this.samples.push({ time: now, delta })
     }
     const counts = this.samples.reduce((sum, sample) => sum + sample.delta, 0)
-    return { delta, value: percent(counts * sensitivity / this.fullScaleCounts) }
+    const value = percent(counts * sensitivity / this.fullScaleCounts)
+    return { delta, value, raw: value }
   }
 }
 
@@ -114,6 +127,7 @@ export class PanelMotionSampler {
     return {
       consoleId: this.consoleId, session: this.session, seq: ++this.seq, at: Date.now(),
       values: [percent(p), r.value, y.value],
+      rawValues: [percent(p), r.raw, y.raw],
       deltas: [r.delta, y.delta],
       invalid: this.r.invalid || this.y.invalid,
       enabled, stops, sensitivity,

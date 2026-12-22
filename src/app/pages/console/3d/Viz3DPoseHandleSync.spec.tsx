@@ -241,12 +241,23 @@ describe("3D manual GO axis handles", () => {
     ["show mode", () => { state.mode = "show"; }],
     ["permission missing", () => { state.canManual = false; }],
     ["active program preview", () => { state.previewId = 7; }],
-    ["offline device", () => { state.snapshots[0]!.descriptor.status = "offline"; }],
   ] as const)("withholds manual handles with %s", (_name, block) => {
     block();
     render(scene());
     setTarget(130);
     expect(setHandles).toHaveBeenLastCalledWith([]);
+  });
+
+  it("离线编程时手柄照样拖影子，设的目标标成离线", () => {
+    Object.assign(state.snapshots[0]!, { live: false, positions: null });
+    state.snapshots[0]!.descriptor.status = "offline";
+    render(scene());
+    setTarget(130);
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1", values: { v1: 130 } })]);
+    start();
+    move(170);
+    finish(false);
+    expect(go.state.entries).toEqual([expect.objectContaining({ target: { v1: 170 }, dispatched: false, offline: true })]);
   });
 });
 

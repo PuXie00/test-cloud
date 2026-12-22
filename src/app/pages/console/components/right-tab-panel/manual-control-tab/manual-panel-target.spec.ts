@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
 import type { ControlledObjectSnapshot, DimensionDescriptor } from "../../monitor-grid/monitor-data";
+import { forgetJogCoast, noteJogReleased } from "../../../hooks/jog-start-throttle";
 import { manualPanelTarget } from "./manual-panel-target";
 import { unionDimensions } from "./shared-dimensions";
 
@@ -164,6 +165,75 @@ describe("手动控制 P/R/Y 目标", () => {
     expect(p.cancel).not.toHaveBeenCalled();
   });
 
+  it("旋钮把影子对齐到一位小数，快转也不越过限位，反向从限位立即离开", () => {
+    const p = page();
+    p.snapshots[1].positions = { h: 100, p: 2.0412, y: 3 };
+    p.objects[1].motionParams!.p = { ...p.objects[1].motionParams!.p!, minAngle: -9.95, maxAngle: 10.25 };
+    const { axes } = manualPanelTarget(p)!;
+    const v2 = () => vi.mocked(p.arm).mock.lastCall![0][0]!.target.v2;
+    axes[1]?.preview?.(0.1);
+    expect(v2()).toBe(2.1);
+    for (let i = 0; i < 3; i++) axes[1]?.preview?.(0.1);
+    expect(v2()).toBe(2.4);
+    axes[1]?.preview?.(20);
+    axes[1]?.preview?.(20);
+    expect(v2()).toBe(10.25);
+    axes[1]?.preview?.(-0.1);
+    expect(v2()).toBe(10.2);
+    axes[1]?.preview?.(-60);
+    expect(v2()).toBe(-9.95);
+  });
+
+  it("离线时三路都能调影子，但没有点动速度；连上后换成新目标", () => {
+    const p = page();
+    const online = manualPanelTarget(p)!;
+    p.snapshots = p.snapshots.map((item, i) => ({ ...item, live: false, positions: null, modelStatus: null,
+      lastPositions: i ? { h: 60, p: 1, y: -1 } : null,
+      descriptor: { ...item.descriptor, status: "offline" as const } }));
+    const { axes, key } = manualPanelTarget(p)!;
+    expect(key).not.toBe(online.key);
+    expect(axes.map(axis => axis?.maxSpeed)).toEqual([0, 0, 0]);
+    expect(axes[0]?.refusal).toBe("所选物体离线，连上后才能点动");
+    axes[0]?.preview?.(0.1);
+    // 没连上过的从 0 起，断线的从最后的位置起；反向模型同样按运行方向
+    expect(p.arm).toHaveBeenLastCalledWith([
+      expect.objectContaining({ objectId: "1", target: { v1: 0 } }),
+      expect.objectContaining({ objectId: "2", target: { v1: 61.2, v2: 1, v3: -1 } }),
+    ], "rel");
+    axes[2]?.preview?.(0.5);
+    expect(p.arm).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "2", target: { v3: -0.5 } })], "rel");
+    expect(manualPanelTarget({ ...p, editingPose: true })?.axes[1]?.preview).toBeUndefined();
+  });
+
+  it("起动前先让选中的一组停下回原，再看这根轴能不能动", () => {
+    const p = page();
+    p.clearForJog = vi.fn(() => ({ state: "wait" as const, notice: "正在停止回原，停稳后点动" }));
+    // 虚轴 2 只有物体 2 有，物体 1 也在回原，一起停
+    expect(manualPanelTarget(p)?.axes[1]?.clear?.()).toEqual({ state: "wait", notice: "正在停止回原，停稳后点动" });
+    expect(p.clearForJog).toHaveBeenCalledWith([1, 2]);
+    p.clearForJog = () => ({ state: "ready" });
+    expect(manualPanelTarget(p)?.axes[1]?.clear?.()).toEqual({ state: "ready" });
+    p.snapshots[1].modelStatus = 17;
+    expect(manualPanelTarget(p)?.axes[1]?.clear?.()).toEqual({ state: "blocked", notice: "物体2 正在运动，停稳后再操作" });
+  });
+
+  it("自己的点动减速或为点动让路时，报正在停止也不换目标，按住能等到停稳", () => {
+    const p = page();
+    p.snapshots[1].modelStatus = 19;
+    expect(manualPanelTarget(p)?.axes[1]).toMatchObject({ maxSpeed: 0, refusal: "物体2 正在停止，停稳后再操作" });
+    p.isYielding = (id) => id === 2;
+    expect(manualPanelTarget(p)?.axes[1]?.maxSpeed).toBe(4);
+    p.isYielding = undefined;
+    noteJogReleased("model", 1, [2]);
+    try {
+      const axis = manualPanelTarget(p)?.axes[1];
+      expect(axis?.maxSpeed).toBe(4);
+      expect(axis?.clear?.()).toMatchObject({ state: "wait" });
+    } finally {
+      forgetJogCoast("model", [2]);
+    }
+  });
+
   it("只有点动成功时释放参与设备尚未下发的手动影子", () => {
     const p = page();
     const manual = { objectId: "2", target: { v1: 2 }, current: {}, source: { kind: "manual" as const } };
@@ -187,7 +257,7 @@ describe("手动控制 P/R/Y 目标", () => {
     expect(p.arm).not.toHaveBeenCalled();
   });
 
-  it("混合单位禁用对应轴，未耦合和不可打断状态禁止点动，缺设备或离线整组撤销", () => {
+  it("混合单位禁用对应轴，未耦合和不可打断状态禁止点动，缺设备或状态码不认识整组撤销", () => {
     const p = page();
     p.snapshots[0].descriptor.dimensions = [angle];
     p.dimensions = unionDimensions(p.snapshots.map(item => item.descriptor.dimensions));
@@ -197,7 +267,7 @@ describe("手动控制 P/R/Y 目标", () => {
       expect(manualPanelTarget(p)?.axes[1]?.maxSpeed).toBe(0);
     }
     expect(manualPanelTarget({ ...p, objects: [] })).toBeNull();
-    p.snapshots[0].live = false;
+    p.snapshots[0].descriptor.status = "offline";
     expect(manualPanelTarget(p)).toBeNull();
   });
 });

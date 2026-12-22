@@ -104,6 +104,10 @@ export const IDLE_MODEL_STATUS = 16;
 export const isIdleModelStatus = (modelStatus: number | null | undefined): boolean =>
   modelStatus === IDLE_MODEL_STATUS;
 
+/** 17 运动，18、19 不可打断的运行和停止中 */
+export const isMovingModelStatus = (modelStatus: number | null | undefined): boolean =>
+  modelStatus != null && classifyModelStatus(modelStatus) === "running";
+
 export const formatMotorAxisStatus = (params: {
   live: boolean;
   axisStatus: number | null;

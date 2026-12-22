@@ -9,7 +9,7 @@ import {
 } from '../../../shared/project/project-format'
 import { assertProjectDocumentStructure, readStoredProjectDocument } from '../../../src/app/project/project-document-assert'
 import { createEmptyDocument } from './empty-document'
-import { inFileQueue, publishFile, writeAtomic } from './durable-files'
+import { inFileQueue, publishFile, syncDirectory, writeAtomic } from './durable-files'
 import { completePendingRestore, hasAutoRecovery, hasRecoveryHistory } from './recovery'
 import { recoveryDir } from './recovery-assets'
 import {
@@ -34,6 +34,7 @@ import type {
   ProjectDocumentLike,
   ProjectResult,
   ProjectSummary,
+  RenameProjectParams,
   SaveAsProjectParams,
   SaveProjectParams,
 } from './types'
@@ -441,6 +442,59 @@ export const saveProjectAs = async (
     return ok(await buildSummary(newName))
   } catch (err) {
     return fail('SAVE_AS_FAILED', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** 只改大小写时，不区分大小写的文件系统上新旧路径是同一个目录 */
+const isSameDirectory = async (a: string, b: string): Promise<boolean> => {
+  const [left, right] = await Promise.all([a, b].map((dir) => fs.stat(dir, { bigint: true })))
+  return left.dev === right.dev && left.ino === right.ino
+}
+
+/** 目录名就是工程名：目录连同模型、日志、历史和存档一起改名，工程 id 和修改时间不变 */
+export const renameProject = async (
+  params: RenameProjectParams,
+): Promise<ProjectResult<ProjectSummary>> => {
+  try {
+    const nameError = validateProjectName(params.name) ?? validateProjectName(params.newName)
+    if (nameError) return fail('INVALID_NAME', nameError)
+
+    const name = params.name.trim()
+    const newName = params.newName.trim()
+    if (!(await pathExists(getProjectJsonPath(name)))) return fail('NOT_FOUND', `工程不存在: ${name}`)
+    if (newName === name) return ok(await buildSummary(name))
+
+    await completePendingRestore(name)
+    return await inFileQueue(recoveryDir(name), async () => {
+      const document = await readProjectDocument(name)
+      const from = getProjectDir(name)
+      const to = getProjectDir(newName)
+      if ((await pathExists(to)) && !(await isSameDirectory(from, to))) {
+        return fail('ALREADY_EXISTS', `工程已存在: ${newName}`)
+      }
+      await fs.rename(from, to)
+      try {
+        const jsonPath = getProjectJsonPath(newName)
+        const renamed = { ...document, meta: { ...document.meta, name: newName } }
+        await inFileQueue(jsonPath, () => writeAtomic(jsonPath, JSON.stringify(renamed, null, 2)))
+      } catch (err) {
+        await fs.rename(to, from)
+        throw err
+      }
+      await syncDirectory(getProjectsRoot())
+      if (currentProjectName === name) {
+        currentProjectName = newName
+        notifyCurrentProject({ name: newName, id: document.meta.id })
+      }
+      return ok(await buildSummary(newName))
+    })
+  } catch (err) {
+    if (err instanceof ProjectDocumentError) return fail(err.code, err.message)
+    // Windows 上有程序开着工程目录里的文件时不能改名
+    if (['EBUSY', 'EPERM', 'EACCES'].includes((err as NodeJS.ErrnoException)?.code ?? '')) {
+      return fail('IN_USE', '工程文件正在使用或没有写入权限，无法改名')
+    }
+    return fail('RENAME_FAILED', err instanceof Error ? err.message : String(err))
   }
 }
 

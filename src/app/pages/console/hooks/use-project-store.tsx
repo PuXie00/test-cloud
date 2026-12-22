@@ -127,7 +127,8 @@ import { buildObjectClipboardSnapshots } from "../3d/scene-object-edit";
 
 const resolveMasterTypeId = (masterTypeId: string) => resolvePlcMasterTypeId(masterTypeId);
 
-const DEFAULT_CONTROL_TYPE: ControlType = "multiPointSwing";
+/** 没有指定控制类型时（3D 视图拖入形状、导入模型）新建成单点移动 */
+const DEFAULT_CONTROL_TYPE: ControlType = "singlePointMove";
 
 const objectIdsAffectedByMotorChange = (
   previousMotors: readonly Motor[],

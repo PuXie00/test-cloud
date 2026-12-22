@@ -125,7 +125,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
       {
         id: 'build.calibrate',
         label: '零点与标定',
-        description: '调试里的位置归零、设定位移，配置向导的标定运动范围',
+        description: '调试里的设原点，配置向导的标定运动范围',
         requires: 'build.view',
       },
       {
@@ -143,7 +143,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
       {
         id: 'project.files',
         label: '工程文件管理',
-        description: '新建、导入、导出、另存为、恢复历史版本',
+        description: '新建、导入、导出、重命名、另存为、恢复历史版本',
       },
       { id: 'project.delete', label: '删除工程', description: '工程中心里删除工程' },
     ],

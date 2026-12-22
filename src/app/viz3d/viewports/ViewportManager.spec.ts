@@ -105,12 +105,13 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(main.lowerAlphaLimit).toBeNull();
   });
 
-  it.each(["top", "persp"] as const)("%s 视图双指平移后按比例缩放，重画保留构图", (preset) => {
+  it.each(["top", "persp"] as const)("%s 视图触摸平移后按比例缩放，重画保留构图", (preset) => {
     manager.setCellView("main", preset);
     manager.render(scene, SLOT);
     const cell = manager.getCell("main");
     const before = cell.getSavedView();
-    cell.panAndZoomTouch(40, 25, 0.5, SLOT.height);
+    cell.panTouch(40, 25, SLOT.height);
+    cell.zoomTouch(0.5);
     manager.render(scene, SLOT);
     const after = cell.getSavedView();
     expect(after.target).not.toEqual(before.target);
@@ -118,7 +119,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     if (preset === "top") expect(after.orthoHalfHeight).toBeCloseTo(before.orthoHalfHeight * 0.5);
   });
 
-  it.each(["persp", "iso"] as const)("%s 视图三指转视角和鼠标 Alt+中键拖转同向同量，但手停就停", (preset) => {
+  it.each(["persp", "iso"] as const)("%s 视图双指转视角和鼠标 Alt+中键拖转同向同量，但手停就停", (preset) => {
     manager.setCellView("main", preset);
     const cell = manager.getCell("main");
     const { camera } = cell;
@@ -142,7 +143,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(cell.isOrthographic()).toBe(false);
   });
 
-  it("三指转视角和鼠标一样受俯仰上下限约束", () => {
+  it("双指转视角和鼠标一样受俯仰上下限约束", () => {
     const cell = manager.getCell("main");
     cell.orbitTouch(0, 100_000);
     expect(cell.camera.beta).toBe(cell.camera.lowerBetaLimit);
@@ -150,7 +151,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(cell.camera.beta).toBe(cell.camera.upperBetaLimit);
   });
 
-  it.each(["top", "front", "side"] as const)("%s 固定视角鼠标转不动，三指也不转，视图不变", (preset) => {
+  it.each(["top", "front", "side"] as const)("%s 固定视角鼠标转不动，双指也不转，视图不变", (preset) => {
     manager.setCellView("main", preset);
     const cell = manager.getCell("main");
     const start = anglesOf(cell.camera);
@@ -165,7 +166,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(cell.isOrthographic()).toBe(true);
   });
 
-  it("固定视角切成透视后，三指和鼠标一样能转，视图都变成透视", () => {
+  it("固定视角切成透视后，双指和鼠标一样能转，视图都变成透视", () => {
     manager.setCellView("main", "front");
     manager.setCellOrthographic("main", false);
     const cell = manager.getCell("main");
@@ -205,7 +206,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(camera.beta).not.toBeCloseTo(start.beta, 3);
   });
 
-  describe("三指转视角与聚焦过渡", () => {
+  describe("双指转视角与聚焦过渡", () => {
     const FOCUS = { x: 5, y: 1, z: -3 };
     /** 过渡早该播完的时刻 */
     const afterFocus = () => performance.now() + 10_000;
@@ -214,7 +215,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
       for (const axis of ["x", "y", "z"] as const) expect(target[axis]).toBeCloseTo(expected[axis], 9);
     };
 
-    it("过渡进行中三指转：停掉过渡，照常转", () => {
+    it("过渡进行中双指转：停掉过渡，照常转", () => {
       const cell = manager.getCell("main");
       const start = anglesOf(cell.camera);
       cell.focusAnimated(FOCUS, 6, 3);
@@ -231,7 +232,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
       ["正交固定视角锁旋转", () => manager.setCellView("main", "top"), 30, -20],
       ["跟随物体锁旋转", () => manager.setCellFollowTarget("main", "7"), 30, -20],
       ["手指没动", () => {}, 0, 0],
-    ] as const)("%s时三指拖不打断过渡，过渡照常播完", (_, setup, dx, dy) => {
+    ] as const)("%s时双指拖不打断过渡，过渡照常播完", (_, setup, dx, dy) => {
       setup();
       const cell = manager.getCell("main");
       cell.focusAnimated(FOCUS, 6, 3);
@@ -241,7 +242,7 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     });
   });
 
-  it("跟随物体时鼠标转不动，三指也不转", () => {
+  it("跟随物体时鼠标转不动，双指也不转", () => {
     manager.setCellFollowTarget("main", "7");
     const cell = manager.getCell("main");
     const start = anglesOf(cell.camera);

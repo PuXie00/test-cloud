@@ -65,8 +65,8 @@ describe('三根虚轴各自的灵敏度标准', () => {
     expect(turn(105, 105, 50).values).toEqual([0, 25, 50])
     frame[74] = 1
     turn(105, 105, 100)
-    // 按住 R：每计数 2 个百分点，Y 的换算不受影响。
-    expect(turn(110, 105, 150).values[1]).toBe(10)
+    // 按住 R：每计数 2 个百分点原始幅度，输出翻倍，Y 的换算不受影响。
+    expect(turn(110, 105, 150)).toMatchObject({ values: [0, 20, 0], rawValues: [0, 10, 0] })
   })
 })
 

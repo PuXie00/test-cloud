@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
 import { canOpenProject } from "@/app/project/project-compat";
 import { ProjectIpcError } from "@/app/project/project-ipc";
+import { RENAME_UNSAVED_REASON } from "@/app/project/project-provider";
 import { useProject } from "@/app/project/use-project";
 import type { ProjectVersionEntry } from "@/app/project/project-types";
 import { NewProjectDialog } from "./new-project-dialog";
@@ -36,6 +37,8 @@ export const ProjectCenterScreen = ({
     openProject,
     createProject,
     saveProjectAs,
+    renameProject,
+    isDirty,
     deleteProject,
     importProject,
     exportProject,
@@ -49,12 +52,13 @@ export const ProjectCenterScreen = ({
     setSearchQuery,
   } = useProject();
 
-  // 浏览、打开人人可用；新建 / 导入 / 导出 / 另存为 / 恢复要「工程文件管理」，删除要「删除工程」
+  // 浏览、打开人人可用；新建 / 导入 / 导出 / 重命名 / 另存为 / 恢复要「工程文件管理」，删除要「删除工程」
   const { can } = usePermissions();
   const canManageFiles = can("project.files");
   const canDelete = can("project.delete");
   const [newDialogOpen, setNewDialogOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [backupTarget, setBackupTarget] = useState<string | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<{ name: string; entry: ProjectVersionEntry } | null>(null);
@@ -168,6 +172,18 @@ export const ProjectCenterScreen = ({
     }
   };
 
+  const handleRenameOpen = () => {
+    if (selectedIsOpen && isDirty) toast.warning(RENAME_UNSAVED_REASON);
+    else setRenameOpen(true);
+  };
+
+  /** 失败原因由弹窗显示，便于改完名字再试 */
+  const handleRename = async (newName: string) => {
+    if (!selectedProject || newName === selectedProject.folderName) return;
+    await renameProject(selectedProject.folderName, newName);
+    toast.success(`已重命名为「${newName}」`);
+  };
+
   const handleSaveAs = async (newName: string) => {
     if (!selectedProject) return;
     try {
@@ -256,6 +272,7 @@ export const ProjectCenterScreen = ({
           focusHistory={focusHistory}
           opening={opening}
           onOpen={() => void handleOpenProject()}
+          onRename={canManageFiles ? handleRenameOpen : undefined}
           onSaveAs={canManageFiles ? () => setSaveAsOpen(true) : undefined}
           onExport={canManageFiles ? () => void handleExport() : undefined}
           onDelete={canDelete ? () => void handleDelete() : undefined}
@@ -279,6 +296,14 @@ export const ProjectCenterScreen = ({
         onCreate={handleSaveAs}
         title="另存为副本"
         submitLabel="另存为"
+      />
+      <NewProjectDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        onCreate={handleRename}
+        title="重命名工程"
+        submitLabel="保存"
+        defaultValue={selectedProject?.name}
       />
     </div>
   );

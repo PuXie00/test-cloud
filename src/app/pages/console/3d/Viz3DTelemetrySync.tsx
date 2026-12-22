@@ -3,6 +3,8 @@ import type { SceneObjectStatus, TelemetryDeviceType, TelemetrySnapshotInput, To
 import { isTransformToolMode } from "@/app/viz3d";
 import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
 import type { ControlledObjectStatus, ControlledObjectType } from "../components/monitor-grid/monitor-data";
+import { VIRTUAL_AXES } from "@/app/project/manual-jog";
+import { isOfflineSnapshot, shadowBaseValues } from "../hooks/go-ready";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { memberObjectIds } from "../hooks/sequence-preview";
@@ -65,6 +67,17 @@ export const Viz3DTelemetrySync = () => {
       engine.events.off("selectionChange", handleSelection);
     };
   }, [engine]);
+
+  // 控制页离线时把模型摆在影子的起点上（断开前最后的位置，没连上过是安装姿态），
+  // 从动作页切回来不会停在预览的姿态
+  useEffect(() => {
+    if (activeNav !== "control") return;
+    for (const snapshot of snapshots) {
+      const objectId = String(snapshot.descriptor.id);
+      if (!isOfflineSnapshot(snapshot) || !virtualAxisObjectIds.has(objectId) || previewSkipIds.has(objectId)) continue;
+      engine.applyVirtualAxisPose(objectId, shadowBaseValues(snapshot, VIRTUAL_AXES));
+    }
+  }, [engine, engineReadyVersion, snapshots, activeNav, virtualAxisObjectIds, previewSkipIds]);
 
   useEffect(() => {
     const liveSnapshots = selectSnapshotsForTelemetryApply(snapshots, {

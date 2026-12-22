@@ -39,6 +39,8 @@ export type ControlledObjectSnapshot = {
   history: number[]; // last 12 speed samples
   live: boolean;
   positions: MonitorPositions | null;
+  /** 离线前最后收到的位置，只用来给离线影子定起点，不当作实际位置 */
+  lastPositions?: MonitorPositions | null;
   /** C++ modelStatus；无轮询时为 null，徽章文案走语义态 */
   modelStatus: number | null;
 };

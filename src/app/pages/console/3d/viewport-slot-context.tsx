@@ -150,8 +150,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const dragRef = useRef<DragState | null>(null);
   const [touchGesture] = useState(() => new ViewportTouchGesture());
   const [jogKeys] = useState(() => new ViewportJogKeyHold());
-  /** 这次触摸双指平移缩放前的视角：第三根手指落下时退回去 */
-  const undoTouchPanZoomRef = useRef<(() => void) | null>(null);
+  /** 这次触摸双指转动、缩放前的视角：第三根手指落下时退回去 */
+  const undoTouchOrbitZoomRef = useRef<(() => void) | null>(null);
   /** 测量模式下正在画 / 拖标尺的指针 */
   const measurePointerRef = useRef<number | null>(null);
   /** 按在位姿或 GO 目标手柄上的指针 */
@@ -258,7 +258,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     canvas.addEventListener("pointerleave", handlePointerLeave);
     const resetTouches = () => {
       touchGesture.reset();
-      undoTouchPanZoomRef.current = null;
+      undoTouchOrbitZoomRef.current = null;
     };
     canvas.ownerDocument.defaultView?.addEventListener("blur", resetTouches);
 
@@ -519,10 +519,10 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  /** 第三根手指落下：退回双指已做的平移缩放、收起长按弹出的菜单，之后只转视角 */
-  const beginTouchOrbit = () => {
-    undoTouchPanZoomRef.current?.();
-    undoTouchPanZoomRef.current = null;
+  /** 第三根手指落下：退回双指已做的转动和缩放、收起长按弹出的菜单，之后只平移 */
+  const beginTouchPan = () => {
+    undoTouchOrbitZoomRef.current?.();
+    undoTouchOrbitZoomRef.current = null;
     if (contextMenuOpen) handleContextMenuOpenChange(false);
   };
 
@@ -539,7 +539,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
         engine.abortTransformDrag(true);
         measurePointerRef.current = null;
         poseHandlePointerRef.current = null;
-        if (transition === "orbit") beginTouchOrbit();
+        if (transition === "pan") beginTouchPan();
         event.currentTarget.setPointerCapture(event.pointerId);
         event.preventDefault();
         event.stopPropagation();
@@ -559,19 +559,19 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     if (!touchGesture.navigating) return;
     event.preventDefault();
     event.stopPropagation();
-    if (frame?.kind === "orbit") {
-      engine.orbitTouch(frame.dx, frame.dy);
+    if (frame?.kind === "pan") {
+      engine.panTouch(frame.dx, frame.dy);
     } else if (frame) {
-      undoTouchPanZoomRef.current ??= engine.captureTouchView();
-      engine.panAndZoomTouch(frame.dx, frame.dy, frame.zoomFactor);
+      undoTouchOrbitZoomRef.current ??= engine.captureTouchView();
+      engine.orbitAndZoomTouch(frame.dx, frame.dy, frame.zoomFactor);
     }
   };
 
   const endTouch = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType !== "touch") return;
     touchGesture.end(event.pointerId);
-    // 手指全部抬起：这次平移缩放定下来，不再撤回
-    if (!touchGesture.navigating) undoTouchPanZoomRef.current = null;
+    // 手指全部抬起：这次转动、缩放定下来，不再撤回
+    if (!touchGesture.navigating) undoTouchOrbitZoomRef.current = null;
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -826,10 +826,28 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     window.addEventListener("pointercancel", open, true);
   };
 
+  /**
+   * 手指长按弹菜单时还没抬起。先了结这次按下：不再框选、点选（否则抬手会把多选冲成单选、点空白会清空），
+   * 再让画布失焦，Babylon 就此当作指针已松开；留到菜单拿走焦点时它才补松开、把焦点抢回画布，菜单会立刻关掉。
+   * Babylon 失焦时会放掉指针捕获，要重新捕获：否则手指滑到菜单上抬起会点中菜单项，画布也收不到抬起，之后触摸全乱。
+   */
+  const endPressForMenu = (canvas: HTMLCanvasElement, pointerIds: readonly number[]) => {
+    clearDrag();
+    engine.abortTransformDrag(true);
+    canvas.blur();
+    for (const id of pointerIds) canvas.setPointerCapture(id);
+  };
+
   const handleCanvasContextMenu = (event: ReactMouseEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     event.stopPropagation();
     if (touchGesture.navigating) return;
+    const pressedIds = touchGesture.pressedIds;
+    if (pressedIds.length > 0) {
+      // 按住手柄或正在画标尺是要拖，不是要菜单
+      if (measurePointerRef.current !== null || engine.isPoseHandleDragging() || engine.isTransformHandleDragging()) return;
+      endPressForMenu(event.currentTarget, pressedIds);
+    }
     const offsetX = event.nativeEvent.offsetX;
     const offsetY = event.nativeEvent.offsetY;
     if (sequencesNav) {

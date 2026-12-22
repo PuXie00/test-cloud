@@ -3,6 +3,7 @@ import { panelJogSpeedLimit, type PanelJogDeviceParams } from "@shared/panel/jog
 import { getManualHoldIds, subscribeManualHolds } from "@/app/hot-standby/manual-hold-registry";
 import { usePanelMotionTarget } from "@/app/panel/panel-motion";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { motorJogClearance } from "../../hooks/jog-clearance";
 import { useProjectStore } from "../../hooks/use-project-store";
 import { useBuildDebug } from "./build-debug-context";
 import { debugSpeedDisplayUnit, formatDebugDisplayValue } from "./build-debug-display";
@@ -141,6 +142,7 @@ export function useDebugPanelMotion({
       maxSpeed,
       accelSeconds: 0,
       running,
+      clear: () => motorJogClearance(request.ids, running),
     }, null, null],
   });
   if (!request || custom || valid) return null;

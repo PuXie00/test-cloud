@@ -2,7 +2,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { panel } from '@/app/panel/panel-events'
-import { PanelMotionDisplay } from '@/app/panel/panel-motion-display'
+import { PanelMotionDisplay, PanelMotionNotice } from '@/app/panel/panel-motion-display'
 import { usePanelMotion } from '@/app/panel/panel-motion'
 
 vi.mock('@/app/panel/panel-motion', () => ({ usePanelMotion: vi.fn() }))
@@ -47,7 +47,6 @@ it('keeps the first reverse tick visible even at minimum sensitivity', () => {
 it('shows signed displacement and both dial directions without claiming movement from the enable key', () => {
   render(<PanelMotionDisplay variant="compact" />)
   const axes = screen.getAllByRole('meter')
-  expect(screen.getByText('Y 点动中').dataset.status).toBe('notice')
   expect(axes.map(axis => axis.getAttribute('aria-valuenow'))).toEqual(['62', '-38', '24'])
   expect(within(axes[0]).getByText('+62%')).toBeTruthy()
   expect(within(axes[1]).getByText('−38%')).toBeTruthy()
@@ -60,23 +59,38 @@ it('shows signed displacement and both dial directions without claiming movement
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it('keeps the compact status row and all three gauges in place on disconnect', () => {
+it('手动控制里在线时不显示状态，操作提示和离线、未验证才出现，三路表位置不变', () => {
   vi.mocked(usePanelMotion).mockReturnValue({ axes: [62, -38, 24].map(value => ({
     value, enabled: false, running: false, label: '',
   })) })
-  const view = render(<PanelMotionDisplay variant="compact" />)
-  const status = screen.getByText('面板在线')
-  expect(status.dataset.status).toBe('online')
+  const both = () => <><PanelMotionNotice /><PanelMotionDisplay variant="compact" /></>
+  const view = render(both())
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByText(/面板/)).toBeNull()
   const meters = screen.getAllByRole('meter')
+
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [], notice: '松开使能并回中' })
+  view.rerender(both())
+  expect(screen.getByRole('status').textContent).toBe('松开使能并回中')
+
   vi.mocked(panel.getStatus).mockReturnValue({ state: 'offline', session: 1, consoleId: 'desk' })
-  view.rerender(<PanelMotionDisplay variant="compact" />)
-  expect(screen.getByText('面板离线')).toBe(status)
-  expect(status.dataset.status).toBe('offline')
+  view.rerender(both())
+  expect(screen.getByRole('status').textContent).toBe('面板离线')
   const missing = screen.getAllByRole('img')
   expect(missing).toHaveLength(3)
   missing.forEach((item, index) => expect(item).toBe(meters[index]))
   expect(screen.getAllByText('—')).toHaveLength(3)
   expect(screen.queryByText('+62%')).toBeNull()
+
+  vi.mocked(panel.getStatus).mockReturnValue({ state: 'unverified', session: 1, consoleId: 'desk' })
+  view.rerender(both())
+  expect(screen.getByRole('status').textContent).toBe('板卡未验证')
+})
+
+it('未接入硬件时不显示提示', () => {
+  vi.mocked(panel.hasConfiguredHardware).mockReturnValue(false)
+  const view = render(<PanelMotionNotice />)
+  expect(view.container.childElementCount).toBe(0)
 })
 
 it('shows the assigned dimension on the workspace and suppresses stale readings on disconnect', () => {

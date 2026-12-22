@@ -2218,9 +2218,6 @@ async function startDeleteRealAxisGuide() {
 }
 async function startDebugButtonGuide(target, title, description) {
   await showBuildDebugView();
-  if (target === "console-real-axis-enable" || target === "console-real-axis-disable" || target === "console-real-axis-reset") {
-    await activateGuideElement("console-real-axis-more");
-  }
   return driveGuide([
     selectDebugRealAxisStep(),
     clickGuideStep(target, { title, description, side: "top" })
@@ -2230,21 +2227,21 @@ function startEnableRealAxisGuide() {
   return startDebugButtonGuide(
     "console-real-axis-enable",
     "使能实轴",
-    "展开“更多”，然后点击“使能”。"
+    "点击“使能”。"
   );
 }
 function startDisableRealAxisGuide() {
   return startDebugButtonGuide(
     "console-real-axis-disable",
     "断使能实轴",
-    "展开“更多”，然后点击“断使能”。"
+    "点击“断使能”。"
   );
 }
 function startResetRealAxisGuide() {
   return startDebugButtonGuide(
     "console-real-axis-reset",
     "复位实轴",
-    "展开“更多”，点击“复位”，并在系统确认窗口中确认。"
+    "点击“复位”，并在确认窗口中确认。"
   );
 }
 function startStopRealAxisGuide() {
@@ -2258,7 +2255,7 @@ function startSetRealAxisOriginGuide() {
   return startDebugButtonGuide(
     "console-real-axis-origin",
     "设置实轴原点",
-    "点击“设原点”，并在系统确认窗口中确认。"
+    "点击“设原点”，核对电机和数值（默认 0），再点“确定”。"
   );
 }
 async function startJogRealAxisGuide() {
@@ -2277,8 +2274,8 @@ async function startMoveRealAxisGuide() {
   return driveGuide([
     selectDebugRealAxisStep(),
     clickGuideStep("console-real-axis-move", {
-      title: "打开位置移动",
-      description: "点击“位置移动”。",
+      title: "位置移动",
+      description: "点击“位置移动”，光标会进入目标值输入框。",
       side: "top"
     }),
     clickWithinGuideStep("console-real-axis-move-dialog", "console-real-axis-move-confirm", {

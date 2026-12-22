@@ -54,7 +54,8 @@ export const validateProjectName = (name: string): string | null => {
   const trimmed = name.trim()
   if (!trimmed) return '工程名不能为空'
   if (trimmed.length > 120) return '工程名过长（最多 120 字符）'
-  if (trimmed === '.' || trimmed === '..') return '工程名非法'
+  // .开头的目录是临时目录，工程列表不显示
+  if (trimmed.startsWith('.')) return '工程名不能以点开头'
   if (INVALID_NAME_RE.test(trimmed)) return '工程名包含非法字符'
   if (RESERVED_NAMES.has(trimmed.toUpperCase())) return '工程名为系统保留名'
   if (trimmed.endsWith('.') || trimmed.endsWith(' ')) return '工程名不能以点或空格结尾'

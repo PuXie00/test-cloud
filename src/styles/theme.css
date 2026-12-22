@@ -167,6 +167,7 @@
 
   .numeric-input-value[data-editing="true"] {
     background-color: color-mix(in srgb, var(--background) 18%, var(--input-background));
+    box-shadow: inset 0 0 0 1px var(--ring);
   }
 
   .viz3d-drive-unit-label {

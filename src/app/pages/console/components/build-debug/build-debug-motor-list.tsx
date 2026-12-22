@@ -41,7 +41,7 @@ const toolbarBtn =
   "shrink-0 rounded-md px-2 py-1.5 text-body-sm text-primary hover:bg-accent disabled:pointer-events-none disabled:opacity-40";
 
 /**
- * checkbox | name | p: 位置 | s: 速度 | t: 温度 | m: 力矩 | …variable | 运行态
+ * checkbox | name | p: 位置 | v: 速度 | t: 温度 | m: 力矩 | …variable | 运行态
  * 数值列按 11px 等宽字放得下「前缀: 值」（如 p: -12345.6）
  */
 const rowGridStyle = (dynamicCount: number): CSSProperties => ({
@@ -432,15 +432,18 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
                           "min-h-7 rounded-sm border-l-2 px-2 outline-none focus-visible:ring-1 focus-visible:ring-ring",
                           inspection || selectable ? "cursor-pointer" : "cursor-not-allowed opacity-50",
                           primary
-                            ? "border-l-primary bg-accent"
+                            ? "border-l-primary bg-primary/25"
                             : selected
-                              ? "border-l-primary/60 bg-accent/60"
+                              ? "border-l-primary bg-primary/15"
                               : row.alarms.any && selectable
                                 ? "border-l-warning bg-warning/15"
                                 : "border-l-transparent bg-background",
-                          inspection && "min-h-10 hover:bg-accent/60",
+                          inspection && "min-h-10",
+                          inspection && !selected && "hover:bg-accent/60",
                           inspection && !selectable && "opacity-60",
-                          inspection && (inspected ? "border-l-primary bg-primary/10" : "border-l-transparent"),
+                          // 三屏里「正在看属性」和「勾选为目标」是两回事：前者左边线浅色，后者整行青底
+                          inspection && (inspected ? "border-l-foreground" : !selected && "border-l-transparent"),
+                          inspected && !selected && "bg-accent",
                         )}
                         style={grid ?? rowGridStyle(row.variableAttrs.length)}
                       >

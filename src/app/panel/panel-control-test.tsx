@@ -110,7 +110,7 @@ export function PanelMotionCheck({ motion }: { motion: ReturnType<typeof usePane
 export function PanelMotionMeters({ input }: { input?: WireInput }) {
   return <section aria-label="摇杆与旋钮" className="grid min-w-0 gap-2 rounded-md bg-muted p-4">
     <h3 className="text-body-md font-medium">摇杆与旋钮</h3>
-    <div className="panel-motion" data-variant="compact">
+    <div className="panel-motion" data-variant="calibration">
       {motionControls.map((control, index) => {
         const enabled = input?.pressed.includes(`V${index + 1}Enable`)
         return <PanelMotionMeter key={control} control={control} enabled={enabled}

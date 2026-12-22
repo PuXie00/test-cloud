@@ -117,6 +117,21 @@ export const createMemoryProjectAPI = (seed: ProjectRecord[] = [GZ_2025_RECORD, 
       currentName = next.folderName;
       return { ok: true as const, data: toSummary(next) };
     },
+    rename: async (params: { name: string; newName: string }) => {
+      const record = projects.get(params.name);
+      if (!record?.document) {
+        return { ok: false as const, code: "NOT_FOUND", message: "not found" };
+      }
+      if (projects.has(params.newName)) {
+        return { ok: false as const, code: "ALREADY_EXISTS", message: `工程已存在: ${params.newName}` };
+      }
+      projects.delete(params.name);
+      const document = { ...record.document, meta: { ...record.document.meta, name: params.newName } };
+      const next = { ...record, document, folderName: params.newName, name: params.newName, projectPath: undefined };
+      projects.set(next.folderName, next);
+      if (currentName === params.name) currentName = params.newName;
+      return { ok: true as const, data: toSummary(next) };
+    },
     delete: async (params: { name: string }) => {
       projects.delete(params.name);
       if (currentName === params.name) currentName = null;

@@ -36,7 +36,7 @@ export const useActionPreviewFrame = () => {
       resolveLivePoses(
         snapshots.map((snapshot) => ({
           id: snapshot.descriptor.id,
-          positions: snapshot.positions,
+          positions: snapshot.positions ?? snapshot.lastPositions ?? null,
         })),
         virtualAxisObjectIds,
       ),

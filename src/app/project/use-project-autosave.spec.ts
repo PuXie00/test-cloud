@@ -66,4 +66,21 @@ describe("project autosave", () => {
     await advance(30_000);
     expect(result.current.status.state).toBe("saved");
   });
+
+  it("renames only after the write in progress, then clears the draft under the new name", async () => {
+    const { result, write, discard, point } = setup();
+    let finishWrite!: () => void;
+    write.mockImplementationOnce(() => new Promise((resolve) => { finishWrite = () => resolve({ ok: true, data: point }); }));
+    await advance(3_000);
+    expect(write).toHaveBeenCalledTimes(1);
+    const rename = vi.fn(async () => "首演版");
+    const moved = result.current.move("联排", rename);
+    await advance(0);
+    expect(rename).not.toHaveBeenCalled();
+    finishWrite();
+    await act(async () => { await moved; });
+    expect(rename).toHaveBeenCalledOnce();
+    await act(async () => { await result.current.discard("首演版"); });
+    expect(discard).toHaveBeenLastCalledWith({ name: "首演版" });
+  });
 });

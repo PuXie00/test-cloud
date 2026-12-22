@@ -153,9 +153,9 @@ export const MotorTelemetryOverlay = ({ inspection }: { inspection?: BuildDebugI
               online ? "" : "opacity-50",
               inspected && "bg-primary text-primary-foreground",
               primary
-                ? "ring-1 ring-primary"
+                ? "ring-2 ring-primary"
                 : selected
-                  ? "ring-1 ring-primary/50"
+                  ? "ring-2 ring-primary/60"
                   : alarms.any && online
                     ? "ring-1 ring-warning"
                     : "",

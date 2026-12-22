@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 import { usePanelMotionTarget } from "@/app/panel/panel-motion";
 import { GoReadyProvider, useGoReady } from "../../../hooks/go-ready-provider";
+import { beginAllStop } from "../../../hooks/all-stop-generation";
 import { endPanelJog, JOG_START_INTERVAL_MS, tryStartPanelJog } from "../../../hooks/jog-start-throttle";
 import {
   readViewportJogTarget,
@@ -11,6 +12,7 @@ import {
   ViewportJogKeyHold,
   type ViewportJogKey,
 } from "../../../hooks/viewport-jog-keys";
+import { sendStopModel } from "../../../hooks/manual-commands";
 import { unionDimensions } from "./shared-dimensions";
 import { JogControl } from "./jog-control";
 
@@ -49,7 +51,7 @@ vi.mock("../../../hooks/manual-commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../hooks/manual-commands")>()),
   sendJogModel: (items: unknown) => hookState.sendJogModel(items),
 }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 
 const HEIGHT = { key: "height", label: "升降", unit: "mm" };
 const ANGLE = { key: "angle", label: "旋转", unit: "°" };
@@ -334,6 +336,97 @@ describe("JogControl 点动指令", () => {
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 1 }),
     ]);
+  });
+});
+
+describe("JogControl 回原中点动", () => {
+  let go: ReturnType<typeof useGoReady>;
+  const Probe = () => { go = useGoReady(); return null; };
+  const moveTargetModel = vi.fn(async () => ({ success: true }));
+  const stopModel = vi.fn(async () => ({ success: true }));
+  const page = (dimensions: Dim[]) => (
+    <DisplayLengthUnitProvider initialUnit="mm">
+      <GoReadyProvider><JogControl dimensions={dimensions as never} /><Probe /></GoReadyProvider>
+    </DisplayLengthUnitProvider>
+  );
+  const report = (modelStatus: number, h: number) => {
+    for (const id of hookState.selectedIds) {
+      Object.assign(hookState.snapshots.get(id)!, { positions: { h, p: 0, y: 0 }, live: true, modelStatus });
+      Object.assign(hookState.snapshots.get(id)!.descriptor, { status: modelStatus === 17 ? "running" : "ready" });
+    }
+  };
+  const advance = (ms: number) => act(async () => {
+    now += ms;
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  /** 回原走了 2 s，按住向上点动 */
+  const holdDuringHome = async (entries: Parameters<typeof select>[0] = [LIFT]) => {
+    const dimensions = select(entries);
+    report(16, 500);
+    const view = render(page(dimensions));
+    await act(async () => { await go.home(entries.map((entry) => String(entry.id))); });
+    report(17, 300);
+    view.rerender(page(dimensions));
+    await advance(2000);
+    fireEvent.pointerDown(verticalButton("向上点动"));
+    await advance(0);
+    return { settle: (status: number) => { report(status, 290); view.rerender(page(dimensions)); } };
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    stopModel.mockClear();
+    vi.stubGlobal("csocketApi", { moveTargetModel, stopModel });
+  });
+
+  it("先发停止并说明在等什么，停稳后按住不放就自动点动，松开照常停止", async () => {
+    const { settle } = await holdDuringHome();
+    expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }]);
+    expect(screen.getByText("正在停止回原，停稳后点动")).not.toBeNull();
+    await advance(1000);
+    expect(hookState.sendJogModel).not.toHaveBeenCalled();
+    settle(16);
+    await advance(100);
+    expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+    expect(hookState.sendJogModel).toHaveBeenCalledWith([expect.objectContaining({ deviceId: 1, direction: 2 })]);
+    expect(screen.queryByText("正在停止回原，停稳后点动")).toBeNull();
+    fireEvent.pointerUp(verticalButton("向上点动"));
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ deviceId: 1, direction: 0 })]);
+    expect(stopModel).toHaveBeenCalledOnce();
+  });
+
+  it("选了几台时一起停下回原，全部停稳才点动", async () => {
+    const { settle } = await holdDuringHome([LIFT, SWING]);
+    fireEvent.pointerUp(verticalButton("向上点动"));
+    fireEvent.pointerDown(jogButton("正向点动", 2));
+    await advance(100);
+    // 虚轴 2 只有一台有，另一台也不能继续往回走
+    expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }, { deviceId: 2 }]);
+    settle(16);
+    await advance(100);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ deviceId: 2, virtualAxisType: 1, direction: 1 })]);
+  });
+
+  it.each(["松开", "窗口失焦", "停止键", "总停止", "一直停不稳"])("等停稳时%s，停稳后也不会自己动", async (reason) => {
+    const { settle } = await holdDuringHome();
+    const button = verticalButton("向上点动");
+    let end: (() => void) | undefined;
+    if (reason === "松开") fireEvent.pointerUp(button);
+    if (reason === "窗口失焦") fireEvent.blur(window);
+    if (reason === "停止键") await act(async () => { await sendStopModel([1]); });
+    if (reason === "总停止") act(() => { end = beginAllStop(); });
+    if (reason === "一直停不稳") await advance(10_100);
+    act(() => end?.());
+    settle(16);
+    await advance(3000);
+    expect(hookState.sendJogModel).not.toHaveBeenCalled();
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).not.toHaveBeenCalled();
+    // 重新按下可以点动
+    now += JOG_START_INTERVAL_MS;
+    fireEvent.pointerDown(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+    fireEvent.pointerUp(button);
   });
 });
 

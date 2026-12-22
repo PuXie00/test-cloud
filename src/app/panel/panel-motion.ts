@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import type { PanelMotionFrame } from '@shared/panel/motion'
+import { PanelPreviewDial } from '@shared/panel/preview-dial'
 import { PANEL_AXIS_SENSITIVITY } from '@shared/panel/sensitivity'
 import type { PanelLamp } from '@shared/panel/types'
 import {
@@ -8,7 +9,10 @@ import {
   type ModelRunDirections, type MotorDirections, type PanelJogAxis, type PanelJogDeviceParams,
 } from '@shared/panel/jog'
 import { hasOtherManualHold, setManualHold } from '@/app/hot-standby/manual-hold-registry'
-import { tryStartPanelJog, endPanelJog } from '@/app/pages/console/hooks/jog-start-throttle'
+import { JOG_READY, type JogClearance } from '@/app/pages/console/hooks/jog-clearance'
+import {
+  endPanelJog, isScreenJogging, JOG_WAIT_LIMIT_MS, noteJogReleased, onWaitingJogCancelled, tryStartPanelJog,
+} from '@/app/pages/console/hooks/jog-start-throttle'
 import { panel } from './panel-events'
 import { readPanelFocus, subscribePanelFocus } from './panel-focus'
 import { panelLampColor } from './panel-lights'
@@ -23,7 +27,11 @@ export type PanelMotionAxis = {
   maxSpeed: number
   accelSeconds: number
   running: boolean
-  /** P 传带方向的比例 × 采样秒数，由模型按各自速度积分。R/Y 传旋钮的角度增量。 */
+  /** 现在不能点动的原因和怎么办，供拒绝起动和主控报错时说明。 */
+  refusal?: string
+  /** 起动前逐帧询问。正在回原或 GO 时由它先发停止，按住等到停稳再起动。 */
+  clear?: () => JogClearance
+  /** P 传带方向的比例 × 采样秒数，由模型按各自速度积分。R/Y 传旋钮变速换算后的角度增量。 */
   preview?: (delta: number) => void
   onJogStart?: () => void
 }
@@ -36,7 +44,10 @@ export type PanelMotionTarget = {
 
 type DisplayAxis = Pick<PanelMotionAxis, 'label' | 'detail' | 'running'> & { enabled: boolean; value: number }
 type Snapshot = { axes: DisplayAxis[]; notice?: string }
-type Hold = { axis: PanelJogAxis; token: string; confirmed: boolean; moving: boolean }
+type Hold = {
+  axis: PanelJogAxis; token: string; confirmed: boolean; moving: boolean
+  kind: PanelMotionTarget['kind']; ids: readonly number[]
+}
 const controls = ['P', 'R', 'Y']
 const corners = ['TopRight', 'BottomRight', 'BottomLeft', 'TopLeft']
 const holdId = 'panel-jog'
@@ -88,7 +99,13 @@ class MotionInput {
   private target: PanelMotionTarget | null = null
   private key: string | null = null
   private gesture = new PanelGesture()
+  private readonly dials = {
+    r: new PanelPreviewDial(PANEL_AXIS_SENSITIVITY.r),
+    y: new PanelPreviewDial(PANEL_AXIS_SENSITIVITY.y),
+  }
   private hold?: Hold
+  private stopping?: Promise<unknown> // 上次松开的停止还没应答
+  private waitingSince?: number // 按住等着，还没发出点动
   private last?: PanelMotionFrame
   private timeout?: ReturnType<typeof setTimeout>
   private notice?: string
@@ -141,7 +158,10 @@ class MotionInput {
     const hold = this.hold
     if (!hold) return
     this.hold = undefined
-    void window.panelApi?.jog?.({ type: 'stop', token: hold.token }).catch(showJogError)
+    const stopping = window.panelApi?.jog?.({ type: 'stop', token: hold.token }).catch(showJogError)
+    this.stopping = stopping
+    void stopping?.finally(() => { if (this.stopping === stopping) this.stopping = undefined })
+    noteJogReleased(hold.kind, hold.axis, hold.ids)
     setManualHold(holdId, null)
     endPanelJog()
   }
@@ -149,6 +169,9 @@ class MotionInput {
   private cancel(notice?: string) {
     this.release()
     this.gesture.reset()
+    this.dials.r.reset()
+    this.dials.y.reset()
+    this.waitingSince = undefined
     this.notice = notice
   }
 
@@ -166,21 +189,57 @@ class MotionInput {
     }
   }
 
+  /** 起动被主控拒绝时补上设备当前的状态。已经动起来后的调速失败照原文提示。 */
+  explain = (message: string) => {
+    const refusal = this.hold && !this.hold.confirmed ? this.target?.axes[this.hold.axis]?.refusal : undefined
+    return refusal ? message + '：' + refusal : message
+  }
+
+  /** 等停稳时按了停止或总停止，停稳后也不能自己起动。 */
+  cancelWait = () => {
+    if (this.waitingSince === undefined) return
+    this.cancel('已停止，松开后重按')
+    this.render()
+  }
+
+  /** 不能动时说清原因。wait 保留这次按住，下一帧再问；blocked 须松开重按。 */
+  private clearance(spec: PanelMotionAxis): JogClearance {
+    if (isScreenJogging()) return { state: 'blocked', notice: '屏幕上正在点动，松开后再操作' }
+    if (this.stopping) return { state: 'wait', notice: '正在停止，停稳后接着动' }
+    if (spec.clear) return spec.clear()
+    return spec.running ? { state: 'blocked', notice: spec.refusal ?? '正在运动，停稳后再操作' } : JOG_READY
+  }
+
   private async jog(frame: PanelMotionFrame, axis: PanelJogAxis) {
     const target = this.target!
     const spec = target.axes[axis]
     const send = window.panelApi?.jog
     const current = this.hold
-    if (!spec || !send || !this.online || !(spec.maxSpeed > 0) || !spec.ids.length ||
-        (!current && spec.running) || hasOtherManualHold(holdId, new Set(spec.ids))) {
-      this.cancel(!this.online ? '主控未连接' : '当前目标不可点动')
-      return
+    if (!this.online || !send) return this.cancel('主控未连接')
+    if (!spec?.ids.length) {
+      return this.cancel(target.kind === 'motor' ? '实轴只能用 P 摇杆点动' : `所选物体没有虚轴 ${axis + 1}`)
     }
+    if (!(spec.maxSpeed > 0)) return this.cancel(spec.refusal ?? '没有可用的点动速度，请检查速度参数')
+    if (!current) {
+      const clearance = this.clearance(spec)
+      if (clearance.state === 'blocked') return this.cancel(clearance.notice)
+      if (clearance.state === 'wait') {
+        this.waitingSince ??= frame.at
+        if (frame.at - this.waitingSince >= JOG_WAIT_LIMIT_MS) return this.cancel('设备还没停稳，检查后重按')
+        this.notice = clearance.notice
+        return
+      }
+    }
+    if (hasOtherManualHold(holdId, new Set(spec.ids))) return this.cancel('所选设备正被其他操作驱动，结束后再操作')
     if (!current && !tryStartPanelJog()) {
-      this.cancel('请松开使能，稍后重试')
+      // 起动间隔没到就保持按住，下一帧再试。这期间按了停止同样作罢。
+      this.waitingSince ??= frame.at
       return
     }
-    const hold = current ?? { axis, token: crypto.randomUUID(), confirmed: false, moving: false }
+    this.waitingSince = undefined
+    const hold: Hold = current ?? {
+      axis, token: crypto.randomUUID(), confirmed: false, moving: false, kind: target.kind, ids: [...spec.ids],
+    }
     this.hold = hold
     if (!current) setManualHold(holdId, spec.ids)
     const { seq, session } = frame
@@ -229,12 +288,16 @@ class MotionInput {
         this.cancel(frame.enabled.filter(Boolean).length > 1 ? '请只按一路使能' : this.notice ?? release)
       }
       else if (this.hold && this.hold.axis !== axis) this.cancel('请松开使能')
-      else if (this.hold || frameMotionRatio(frame, axis)) {
+      else {
+        // 等停稳的提示每帧重新判断，摇杆回中就收起。
+        this.notice = undefined
         // 初按零位不启动，已点动时回零继续对同一目标发调速和续期请求。
-        void this.jog(frame, axis)
+        if (this.hold || frameMotionRatio(frame, axis)) void this.jog(frame, axis)
+        else this.waitingSince = undefined
       }
     } else {
       this.release()
+      this.waitingSince = undefined
       this.notice = undefined
       if (target.kind === 'model' && prev) {
         for (const i of motionAxes) {
@@ -244,7 +307,7 @@ class MotionInput {
           const knob = i === 1 ? 'r' : 'y'
           const delta = i === 0 ? frameMotionRatio(frame, i) *
             Math.min(100, frame.at - prev.at) / 1000 :
-            frame.deltas[i - 1] * PANEL_AXIS_SENSITIVITY[knob].previewPerCount * ((frame.sensitivity?.[knob] ?? 100) / 100)
+            this.dials[knob].read(frame.deltas[i - 1], frame.at, frame.sensitivity?.[knob] ?? 100)
           if (delta) spec.preview(delta)
         }
       }
@@ -282,15 +345,18 @@ export function usePanelMotionInput(windows: readonly Window[], available: boole
     refreshTarget()
     const off = api.onMotion(controller.frame)
     const offFault = api.onJogFault?.(message => {
+      const text = controller.explain(message)
       controller.reset()
-      toast.error(message)
+      toast.error(text)
     })
     const offFocus = subscribePanelFocus(windows, controller.checkFocus)
+    const offWait = onWaitingJogCancelled(controller.cancelWait)
     panel.addEventListener('contextchange', controller.reset)
     return () => {
       off()
       offFault?.()
       offFocus()
+      offWait()
       panel.removeEventListener('contextchange', controller.reset)
       input = undefined
       controller.reset()

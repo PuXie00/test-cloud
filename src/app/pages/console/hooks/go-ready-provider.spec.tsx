@@ -44,7 +44,7 @@ vi.mock("./use-controlled-objects", () => ({
 vi.mock("./use-project-store", () => ({ useProjectStore: () => ({ objects: [{ id: 1 }, { id: 2 }] }) }));
 vi.mock("./use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: "sequences" }) }));
 vi.mock("./use-console-mode", () => ({ useConsoleMode: () => ({ mode: "edit" }) }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 
 const wrapper = ({ children }: { children: ReactNode }) => <GoReadyProvider>{children}</GoReadyProvider>;
 
@@ -275,5 +275,238 @@ describe("GO marker clears when the motion is over", () => {
 
     expect(result.current.state.phase).toBe("armed");
     expect(targetsOf(result.current.state)).toEqual([["1", 420, false]]);
+  });
+});
+
+/** 没有遥测的物体 */
+const offlineOf = (id: number): ControlledObjectSnapshot =>
+  ({
+    descriptor: { id, name: `obj${id}`, status: "offline" },
+    positions: null,
+    modelStatus: null,
+    live: false,
+  }) as ControlledObjectSnapshot;
+
+describe("离线时设的影子", () => {
+  const targetAt = (v1: number) => [{ objectId: "1", target: { v1 }, current: { v1: 0 } }];
+
+  it("离线能设影子但不能 GO；连上后不会自动运行，重新准备再确认才下发一次", async () => {
+    live.snapshots = [offlineOf(1)];
+    const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm(targetAt(300), "abs"));
+    expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
+    expect(result.current.goBlock()).toBe("未连接主控，不能 GO");
+    await act(async () => { await result.current.go(); });
+    act(() => result.current.reprepare());
+    expect(result.current.goBlock()).toBe("未连接主控，不能 GO");
+
+    live.snapshots = [frameOf(1, 120, IDLE)];
+    rerender();
+    waitQuietly(60_000);
+    expect(result.current.goBlock(["1"])).toBe("影子是离线时设的，重新准备后才能 GO");
+    await act(async () => { await result.current.go(); });
+    // 联机后只改一根轴，离线设过的其他轴还没核对，不算重新准备
+    act(() => result.current.arm(targetAt(320), "abs"));
+    await act(async () => { await result.current.go(["1"]); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+
+    act(() => result.current.reprepare(["1"]));
+    expect(result.current.goBlock()).toBeNull();
+    expect(result.current.state.entries[0]).toMatchObject({ target: { v1: 320 }, current: { v1: 120 } });
+    // 「重新准备」原位换成 GO，连点的第二下不算确认
+    waitQuietly(300);
+    await act(async () => { await result.current.go(["1"]); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+    waitQuietly(600);
+    await act(async () => { await result.current.go(["1"]); });
+    expect(moveTargetModel).toHaveBeenCalledOnce();
+    expect(moveTargetModel).toHaveBeenCalledWith([expect.objectContaining({ hTargetPosition: 320 })]);
+  });
+
+  it("联机时设好后断了线，再连上也要重新准备", async () => {
+    live.snapshots = [frameOf(1, 100, IDLE)];
+    const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm(targetAt(300), "abs"));
+    expect(result.current.goBlock()).toBeNull();
+    live.snapshots = [offlineOf(1)];
+    rerender();
+    live.snapshots = [frameOf(1, 100, IDLE)];
+    rerender();
+    expect(result.current.goBlock()).toBe("影子是离线时设的，重新准备后才能 GO");
+    await act(async () => { await result.current.go(); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+  });
+
+  it("硬件版换主控会话时，联机目标清掉，离线影子留下等重新准备", () => {
+    const mode = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+    physical.session = null;
+    live.snapshots = [offlineOf(1), frameOf(2, 0, IDLE)];
+    try {
+      const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+      act(() => result.current.arm([...targetAt(300), { objectId: "2", target: { v1: 50 }, current: { v1: 0 } }], "abs"));
+      physical.session = Symbol("reconnected");
+      live.snapshots = [frameOf(1, 0, IDLE), frameOf(2, 0, IDLE)];
+      rerender();
+      expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
+      expect(result.current.goBlock()).toBe("影子是离线时设的，重新准备后才能 GO");
+    } finally {
+      physical.session = Symbol("PLC");
+      mode.mockRestore();
+    }
+  });
+
+  it("离线时不能回原", async () => {
+    live.snapshots = [offlineOf(1)];
+    const { result } = renderHook(() => useGoReady(), { wrapper });
+    await act(async () => { await result.current.home(["1"]); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+    expect(result.current.runs).toEqual([]);
+  });
+});
+
+describe("GO、回原的进度和点动接管", () => {
+  const stopModel = vi.fn(async () => ({ success: true }));
+  const phases = (result: { current: ReturnType<typeof useGoReady> }) =>
+    result.current.runs.map((run) => [run.objectId, run.kind, run.phase]);
+  const startHome = async (ids = ["1"]) => {
+    live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 80, IDLE)];
+    const hook = renderHook(() => useGoReady(), { wrapper });
+    await act(async () => { await hook.result.current.home(ids); });
+    pushFrame(hook.rerender, [frameOf(1, 95, RUNNING), frameOf(2, 75, RUNNING)]);
+    pushFrame(hook.rerender, [frameOf(1, 80, RUNNING), frameOf(2, 60, RUNNING)]);
+    waitQuietly(1000);
+    return hook;
+  };
+  const askJog = (result: { current: ReturnType<typeof useGoReady> }, ids = [1]) => {
+    let clearance!: ReturnType<ReturnType<typeof useGoReady>["clearForJog"]>;
+    act(() => { clearance = result.current.clearForJog(ids); });
+    return clearance;
+  };
+
+  beforeEach(() => {
+    stopModel.mockReset();
+    stopModel.mockResolvedValue({ success: true });
+    window.csocketApi = { moveTargetModel, stopModel } as unknown as Window["csocketApi"];
+  });
+
+  it("GO 走完给出到位结果，过几秒收起；半路停下的结果留着，直到再设目标", async () => {
+    live.snapshots = [frameOf(1, 100, IDLE)];
+    const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+    const goTo = async (v1: number) => {
+      act(() => result.current.arm([{ objectId: "1", target: { v1 }, current: {} }], "abs"));
+      await act(async () => { await result.current.go(["1"]); });
+    };
+    await goTo(410);
+    expect(phases(result)).toEqual([["1", "go", "moving"]]);
+    pushFrame(rerender, [frameOf(1, 300, RUNNING)]);
+    waitQuietly(1500);
+    pushFrame(rerender, [frameOf(1, 410, IDLE)]);
+    expect(phases(result)).toEqual([["1", "go", "arrived"]]);
+    waitQuietly(6000);
+    expect(result.current.runs).toEqual([]);
+
+    await goTo(100);
+    pushFrame(rerender, [frameOf(1, 300, RUNNING)]);
+    waitQuietly(1500);
+    pushFrame(rerender, [frameOf(1, 250, IDLE)]);
+    waitQuietly(60_000);
+    expect(phases(result)).toEqual([["1", "go", "stopped"]]);
+    act(() => result.current.arm([{ objectId: "1", target: { v1: 200 }, current: {} }], "abs"));
+    expect(result.current.runs).toEqual([]);
+  });
+
+  it("GO 没被接受时不留进度，保持准备状态", async () => {
+    moveTargetModel.mockResolvedValueOnce({ success: false });
+    const { result } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm([{ objectId: "1", target: { v1: 410 }, current: { v1: 100 } }], "abs"));
+    await act(async () => { await result.current.go(); });
+    expect(result.current.runs).toEqual([]);
+    expect(result.current.state.phase).toBe("armed");
+  });
+
+  it("回原中点动：先停、等应答和停稳才放行，回原显示被打断；停止只发一次", async () => {
+    let ack!: (result: { success: boolean }) => void;
+    const { result, rerender } = await startHome();
+    expect(moveTargetModel).toHaveBeenCalledWith([expect.objectContaining({ deviceId: 1, hTargetPosition: 0 })]);
+    stopModel.mockReturnValueOnce(new Promise((resolve) => { ack = resolve; }));
+
+    expect(askJog(result)).toEqual({ state: "wait", notice: "正在停止回原，停稳后点动" });
+    expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }]);
+    expect(phases(result)).toEqual([["1", "home", "interrupted"]]);
+    // 遥测先报静止、停止还没应答，不放行
+    pushFrame(rerender, [frameOf(1, 70, IDLE), frameOf(2, 75, RUNNING)]);
+    expect(askJog(result).state).toBe("wait");
+    // 应答了但又报在减速，也不放行
+    await act(async () => { ack({ success: true }); });
+    pushFrame(rerender, [frameOf(1, 69, RUNNING), frameOf(2, 75, RUNNING)]);
+    expect(askJog(result).state).toBe("wait");
+    pushFrame(rerender, [frameOf(1, 68, IDLE), frameOf(2, 75, RUNNING)]);
+    expect(askJog(result)).toEqual({ state: "ready" });
+    expect(stopModel).toHaveBeenCalledOnce();
+    expect(phases(result)).toEqual([["1", "home", "interrupted"]]);
+  });
+
+  it("刚按回原、遥测还报静止时点动，也先停下，过了起步时间才放行", async () => {
+    live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 80, IDLE)];
+    const { result } = renderHook(() => useGoReady(), { wrapper });
+    await act(async () => { await result.current.home(["1"]); });
+    await act(async () => { result.current.clearForJog([1]); });
+    expect(stopModel).toHaveBeenCalledOnce();
+    waitQuietly(1000);
+    expect(askJog(result).state).toBe("wait");
+    waitQuietly(600);
+    expect(askJog(result)).toEqual({ state: "ready" });
+  });
+
+  it("停止失败时不放行点动，继续跟踪回原，重按会再停一次", async () => {
+    stopModel.mockResolvedValueOnce({ success: false });
+    const { result } = await startHome();
+    await act(async () => { result.current.clearForJog([1]); });
+    expect(phases(result)).toEqual([["1", "home", "moving"]]);
+    expect(askJog(result)).toEqual({ state: "blocked", notice: "回原没有停下，请按「停止」或松开后重试" });
+    expect(stopModel).toHaveBeenCalledOnce();
+    await act(async () => { result.current.clearForJog([1]); });
+    expect(stopModel).toHaveBeenCalledTimes(2);
+  });
+
+  it("短按点动打断回原后可以收起结果；停止还没应答时留着，收起后仍要等停稳才能点动", async () => {
+    let ack!: (result: { success: boolean }) => void;
+    const { result } = await startHome();
+    stopModel.mockReturnValueOnce(new Promise((resolve) => { ack = resolve; }));
+    askJog(result);
+    act(() => result.current.dismissRuns());
+    expect(phases(result)).toEqual([["1", "home", "interrupted"]]);
+    await act(async () => { ack({ success: true }); });
+    act(() => result.current.dismissRuns());
+    expect(result.current.runs).toEqual([]);
+    expect(askJog(result).state).toBe("wait");
+  });
+
+  it("只停选中的物体，别的继续回原；总停止时在走的都记为停止，也不放行点动", async () => {
+    const { result } = await startHome(["1", "2"]);
+    expect(askJog(result, [2]).state).toBe("wait");
+    expect(stopModel).toHaveBeenCalledWith([{ deviceId: 2 }]);
+    expect(phases(result)).toEqual([["1", "home", "moving"], ["2", "home", "interrupted"]]);
+    let end!: () => void;
+    act(() => { end = beginAllStop(); });
+    expect(phases(result)).toEqual([["1", "home", "stopped"], ["2", "home", "interrupted"]]);
+    expect(askJog(result, [1])).toEqual({ state: "blocked", notice: "正在总停止，结束后再操作" });
+    act(() => end());
+  });
+
+  it("走的过程中断线，结果写明未确认；没有在走的时候点动直接放行", async () => {
+    const { result, rerender } = await startHome();
+    live.snapshots = [offlineOf(1), offlineOf(2)];
+    rerender();
+    expect(phases(result)).toEqual([["1", "home", "lost"]]);
+    live.snapshots = [frameOf(1, 60, IDLE), frameOf(2, 60, IDLE)];
+    rerender();
+    expect(askJog(result)).toEqual({ state: "ready" });
+    expect(stopModel).not.toHaveBeenCalled();
+    // 连上后还在往回走：结果未知也要先停
+    live.snapshots = [frameOf(1, 50, RUNNING), frameOf(2, 60, IDLE)];
+    rerender();
+    expect(askJog(result).state).toBe("wait");
+    expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }]);
   });
 });

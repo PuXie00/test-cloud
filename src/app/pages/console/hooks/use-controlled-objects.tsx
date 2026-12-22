@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { ProjectContext } from "@/app/project/project-provider";
 import type { CppAckResult } from "../../../../../shared/csocket/types";
 import type {
   ControlledObjectSnapshot,
@@ -37,6 +38,10 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
   const { objects, motors } = useProjectStore();
 
   const modelLiveRef = useRef(new Map<number, ModelInfoPollingItem>());
+  // 断线后仍记着最后的位置，离线影子从这里接着调。物体 id 会在工程间重复，换工程就清掉
+  const projectId = useContext(ProjectContext)?.currentProject?.id;
+  const modelLastRef = useRef({ projectId, byId: new Map<number, ModelInfoPollingItem>() });
+  if (modelLastRef.current.projectId !== projectId) modelLastRef.current = { projectId, byId: new Map() };
   const axisLiveRef = useRef(new Map<number, AxisInfoPollingItem>());
   const [tick, setTick] = useState(0);
   const listening = useTelemetryListening();
@@ -55,11 +60,15 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
     const api = window.csocketApi;
     if (!api?.onReadModelInfoPolling || !api?.onReadAxisInfoPolling) return;
     let cancelled = false;
+    const setModelLive = (next: Map<number, ModelInfoPollingItem>) => {
+      modelLiveRef.current = next;
+      for (const [id, item] of next) modelLastRef.current.byId.set(id, item);
+    };
     const offModel = api.onReadModelInfoPolling((msg) => {
-      modelLiveRef.current = ingestPollingFrame(
+      setModelLive(ingestPollingFrame(
         modelLiveRef.current,
         msg as CppAckResult<ModelInfoPollingItem>,
-      );
+      ));
       bump();
     });
     const offAxis = api.onReadAxisInfoPolling((msg) => {
@@ -77,10 +86,10 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
       ]);
       if (cancelled) return;
       if (modelSnapshot) {
-        modelLiveRef.current = mergePollingSnapshot(
+        setModelLive(mergePollingSnapshot(
           modelLiveRef.current,
           modelSnapshot as CppAckResult<ModelInfoPollingItem>,
-        );
+        ));
       }
       if (axisSnapshot) {
         axisLiveRef.current = mergePollingSnapshot(
@@ -98,7 +107,7 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
   }, [listening]);
 
   const snapshots = useMemo(
-    () => buildObjectSnapshots(objects, modelLiveRef.current),
+    () => buildObjectSnapshots(objects, modelLiveRef.current, modelLastRef.current.byId),
     [objects, tick],
   );
   const motorSnapshots = useMemo(

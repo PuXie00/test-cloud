@@ -4,6 +4,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { reconcilePlcOnline } from "@/app/pages/console/hooks/plc-online";
 import type { ScannedMaster } from "@/app/pages/console/hooks/plc-runtime-types";
 import { SelectionProvider } from "@/app/pages/console/hooks/selection-provider";
+import { resolvePanelEditorCommand } from "@/app/panel/panel-editor-commands";
+import { panel } from "@/app/panel/panel-events";
 import { coupledSetupLock, CoupledSetupLockContext } from "@/app/pages/console/hooks/coupled-setup-lock";
 import type { ControlledObject, Motor, Plc } from "./config-wizard/config-wizard-types";
 import { ProjectStructurePanel } from "./project-structure-panel";
@@ -17,6 +19,7 @@ let scanMasters: ScannedMaster[] | null;
 const addMotorsFromScannedAxes = vi.fn();
 const mountObjects = vi.fn();
 const removeMotor = vi.fn();
+const removeMotors = vi.fn();
 const requestDelete = vi.fn();
 let coupled: Set<number>;
 let readOnly = false;
@@ -36,7 +39,7 @@ vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
     findObject: (id: number) => store.objects.find((o) => o.id === id),
     removePlc: vi.fn(),
     removeMotor,
-    removeMotors: vi.fn(),
+    removeMotors,
     bindAxis: vi.fn(),
     addMotorsFromScannedAxes,
     mountObjects,
@@ -70,8 +73,14 @@ vi.mock("@/app/pages/console/hooks/use-object-deletion", () => ({
 }));
 vi.mock("./property-panel", () => ({ PropertySection: () => null }));
 vi.mock("./delete-impact-dialog", () => ({
-  DeleteImpactDialog: ({ open, blockedReason }: { open: boolean; blockedReason?: string }) =>
-    open ? <button disabled={Boolean(blockedReason)}>确认删除</button> : null,
+  DeleteImpactDialog: ({ open, blockedReason, impact, onConfirm }: {
+    open: boolean; blockedReason?: string; impact?: { summary: string } | null; onConfirm: () => void;
+  }) => open ? (
+    <div>
+      <p data-testid="impact">{impact?.summary}</p>
+      <button disabled={Boolean(blockedReason)} onClick={onConfirm}>确认删除</button>
+    </div>
+  ) : null,
 }));
 vi.mock("./config-wizard/dialogs/motor-add-dialog", () => ({ MotorAddDialog: () => null }));
 vi.mock("./config-wizard/dialogs/plc-add-dialog", () => ({ PlcAddDialog: () => null }));
@@ -139,6 +148,7 @@ beforeAll(() => {
 beforeEach(() => {
   coupled = new Set();
   removeMotor.mockReset();
+  removeMotors.mockReset();
   requestDelete.mockReset();
   readOnly = false;
   mountObjects.mockReset();
@@ -202,6 +212,116 @@ describe("工程结构 · 耦合只读", () => {
     coupled.clear();
     view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
     expect(confirm().disabled).toBe(false);
+  });
+});
+
+describe("工程结构 · 批量选择和删除电机", () => {
+  const panelDelete = () => resolvePanelEditorCommand("Delete", document);
+  /** 真机上点一行会把焦点带到这一行，jsdom 的 click 不会 */
+  const tap = (treeId: string, init?: MouseEventInit) => {
+    act(() => row(treeId).focus());
+    fireEvent.click(row(treeId), init);
+  };
+  const selectedMotors = () => [...masterTree().querySelectorAll('[aria-selected="true"]')]
+    .map((el) => el.getAttribute("data-tree-id"));
+
+  beforeEach(() => {
+    store.motors = [
+      motor(10, 1, { controlledObjectId: 50, axisKey: "0" }),
+      ...[11, 12, 13, 14, 15].map((id) => motor(id, 1)),
+      motor(20, 2),
+    ];
+  });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("按住面板「选择」键连选，选过头可以缩回，再按面板「删除」键确认后一起删", () => {
+    const held = vi.spyOn(panel, "isSelectHeld").mockReturnValue(true);
+    renderPanel();
+    tap("11");
+    tap("14");
+    expect(selectedMotors()).toEqual(["11", "12", "13", "14"]);
+    tap("13");
+    expect(selectedMotors()).toEqual(["11", "12", "13"]);
+    held.mockReturnValue(false);
+
+    act(() => panelDelete()!.run());
+    expect(screen.getByTestId("impact").textContent).toBe("将删除 3 个电机。");
+    expect(removeMotors).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("确认删除"));
+    expect(removeMotors).toHaveBeenCalledWith([11, 12, 13]);
+    expect(selectedMotors()).toEqual([]);
+    expect(panelDelete()).toBeUndefined();
+  });
+
+  it("确认框写明有几个已绑定的电机会先解绑", () => {
+    renderPanel();
+    fireEvent.click(toggleButton("co:1:50"));
+    tap("10");
+    tap("11", { ctrlKey: true });
+    act(() => panelDelete()!.run());
+    expect(screen.getByTestId("impact").textContent).toBe("将删除 2 个电机（1 个已绑定，将先解绑）。");
+  });
+
+  it("选择里有已耦合的电机、轴运动中或没有编辑权限时，面板「删除」键不可用", () => {
+    const view = renderPanel();
+    fireEvent.click(toggleButton("co:1:50"));
+    tap("11");
+    tap("12", { ctrlKey: true });
+    expect(panelDelete()).toBeDefined();
+    readOnly = true;
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    expect(panelDelete()).toBeUndefined();
+    readOnly = false;
+    coupled.add(50);
+    view.rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    expect(panelDelete()).toBeDefined();
+    tap("10", { ctrlKey: true });
+    expect(panelDelete()).toBeUndefined();
+  });
+
+  it("焦点在 3D 画布时，面板「删除」键不删工程结构里选中的电机", () => {
+    renderPanel();
+    tap("11");
+    expect(panelDelete()).toBeDefined();
+    const canvas = document.body.appendChild(document.createElement("canvas"));
+    canvas.tabIndex = 0;
+    canvas.dataset.panelEditScope = "";
+    act(() => canvas.focus());
+    expect(panelDelete()).toBeUndefined();
+    canvas.remove();
+  });
+
+  it("取消选中一行后按 Delete，删的是仍选中的电机，不是刚取消的那一行", () => {
+    renderPanel();
+    for (const id of ["11", "12", "13"]) tap(id, { ctrlKey: true });
+    tap("13", { ctrlKey: true });
+    fireEvent.keyDown(row("13"), { key: "Delete" });
+    fireEvent.click(screen.getByText("确认删除"));
+    expect(removeMotor).not.toHaveBeenCalled();
+    expect(removeMotors).toHaveBeenCalledWith([11, 12]);
+  });
+
+  it("面板「删除」键删单个未绑定电机、空主控也先确认", () => {
+    renderPanel();
+    for (const id of ["11", "2"]) {
+      if (id === "2") store.motors = [];
+      tap(id);
+      act(() => panelDelete()!.run());
+      expect(removeMotor).not.toHaveBeenCalled();
+      expect(screen.getByText("确认删除")).toBeTruthy();
+    }
+  });
+
+  it("点待加入实轴后按 Delete 不会删它的主控", () => {
+    scanMasters = [
+      { ip: "192.168.1.31", plcModel: 4, axis: [0, 1].map((slaveNo) => ({ busNo: 0, slaveNo, gourdNo: 253 })) },
+    ];
+    renderPanel();
+    const discovered = masterTree().querySelector<HTMLElement>('[data-tree-id^="discovered"]');
+    expect(discovered).not.toBeNull();
+    fireEvent.click(discovered!);
+    fireEvent.keyDown(discovered!, { key: "Delete" });
+    expect(screen.queryByText("确认删除")).toBeNull();
   });
 });
 

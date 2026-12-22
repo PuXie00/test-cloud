@@ -1,4 +1,4 @@
-import { MoreVertical, Theater } from "lucide-react";
+import { Theater } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { projectCompatBadge } from "@/app/project/project-compat";
 import type { ProjectRecord } from "@/app/project/project-types";
@@ -59,17 +59,7 @@ export const ProjectCard = ({ project, selected, isCurrent, onSelect }: ProjectC
         )}
       </div>
       <div className="flex flex-col gap-2 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-heading-md font-semibold text-foreground">{project.name}</h3>
-          <span
-            className="shrink-0 text-muted-foreground"
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            role="presentation"
-          >
-            <MoreVertical className="h-4 w-4" aria-hidden />
-          </span>
-        </div>
+        <h3 className="break-words text-heading-md font-semibold text-foreground">{project.name}</h3>
         <p className="font-mono text-mono-sm text-muted-foreground">Mod: {project.modifiedAt}</p>
         <div className="flex flex-wrap gap-2">
           {project.tags.map((tag) => (

@@ -158,7 +158,7 @@ export const toRangeProtectEnable = (enabled: boolean): 0 | 1 => (enabled ? 1 : 
 export const relativeMoveTargetMm = (currentMm: number, deltaMm: number): number =>
   roundToTenthMm(currentMm + deltaMm);
 
-/** 轴设定位移；canonicalMm 为 0 时等价设原点。 */
+/** 设原点：把轴的当前位置记成 canonicalMm，默认 0。 */
 export const applySetPositionMotor = async (
   motorIds: number[],
   canonicalMm: number,
@@ -171,7 +171,7 @@ export const applySetPositionMotor = async (
     motorIds.map((deviceId) => ({ deviceId, ...wire })),
   );
   if (isCppAckFailed(result)) {
-    throw new Error(String(result.message || "设定位移失败"));
+    throw new Error(String(result.message || "设原点失败"));
   }
 };
 

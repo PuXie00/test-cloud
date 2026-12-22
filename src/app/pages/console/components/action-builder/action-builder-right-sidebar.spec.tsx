@@ -215,8 +215,8 @@ describe("action builder right sidebar", () => {
 
     fireEvent.click(singlePreview.getByRole("tab", { name: "相对" }));
     expect(singlePreview.getByLabelText("虚轴1 预览值").textContent).toContain("100 mm");
-    fireEvent.click(singlePreview.getByRole("button", { name: "−0.5" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: -0.5 });
+    fireEvent.click(singlePreview.getByRole("button", { name: "−1" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: -1 });
   });
 
   it.each([{ objectIds: [8] }, { objectIds: [8, 9] }])("uses ordinary pose properties for $objectIds", ({ objectIds }) => {
@@ -252,8 +252,8 @@ describe("action builder right sidebar", () => {
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126 });
 
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    fireEvent.click(screen.getByRole("button", { name: "+0.5" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: 0.5 });
+    fireEvent.click(screen.getByRole("button", { name: "+50" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: 50 });
     expect(handleReplaceTimelineBlock).not.toHaveBeenCalled();
     expect(handleApplyPoseAxisWrite).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));

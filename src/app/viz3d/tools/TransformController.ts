@@ -2,6 +2,7 @@ import "@babylonjs/core/Rendering/edgesRenderer";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { GizmoManager } from "@babylonjs/core/Gizmos/gizmoManager";
 import type { IAxisDragGizmo } from "@babylonjs/core/Gizmos/axisDragGizmo";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { IPlaneDragGizmo } from "@babylonjs/core/Gizmos/planeDragGizmo";
 import type { IPlaneRotationGizmo } from "@babylonjs/core/Gizmos/planeRotationGizmo";
 import type { IPositionGizmo } from "@babylonjs/core/Gizmos/positionGizmo";
@@ -111,6 +112,12 @@ const styleRotationGizmo = (axis: IPlaneRotationGizmo, color: Color3): void => {
   styleDisableMaterial(axis.disableMaterial);
 };
 
+/** 平面移动方块的边长比例和到中心的距离：外沿不越过箭头的杆，内沿让开中心圆环 */
+export const PLANE_HANDLE_SCALE = 0.68;
+const PLANE_HANDLE_OFFSET = 0.185;
+/** 中心圆环（含加宽的感应区）的半径，单位同手柄根节点 */
+const CENTER_HANDLE_RADIUS = 0.024;
+
 /** Shorten the visible shaft so it starts just outside the center ring. */
 const layoutAxisGizmo = (axis: IAxisDragGizmo): void => {
   const visibleShaft = axis._rootMesh
@@ -165,12 +172,13 @@ const stylePlaneGizmo = (plane: IPlaneDragGizmo, color: Color3): void => {
  */
 const layoutPlaneGizmo = (
   plane: IPlaneDragGizmo,
-  localOffset: readonly [number, number],
+  /** 方块在局部平面里靠哪个象限 */
+  quadrant: readonly [1 | -1, 1 | -1],
 ): void => {
   const square = findPlaneSquare(plane);
   if (!square) return;
-  square.position.set(localOffset[0], localOffset[1], 0);
-  square.scaling.setAll(0.38);
+  square.position.set(quadrant[0] * PLANE_HANDLE_OFFSET, quadrant[1] * PLANE_HANDLE_OFFSET, 0);
+  square.scaling.setAll(PLANE_HANDLE_SCALE);
 };
 
 type HighlightableGizmo = {
@@ -388,9 +396,9 @@ export class TransformController {
       stylePlaneGizmo(positionGizmo.xPlaneGizmo, AXIS_COLOR.x);
       stylePlaneGizmo(positionGizmo.yPlaneGizmo, AXIS_COLOR.y);
       stylePlaneGizmo(positionGizmo.zPlaneGizmo, AXIS_COLOR.z);
-      layoutPlaneGizmo(positionGizmo.xPlaneGizmo, [-0.19, 0.19]);
-      layoutPlaneGizmo(positionGizmo.yPlaneGizmo, [-0.19, -0.19]);
-      layoutPlaneGizmo(positionGizmo.zPlaneGizmo, [0.19, 0.19]);
+      layoutPlaneGizmo(positionGizmo.xPlaneGizmo, [-1, 1]);
+      layoutPlaneGizmo(positionGizmo.yPlaneGizmo, [-1, -1]);
+      layoutPlaneGizmo(positionGizmo.zPlaneGizmo, [1, 1]);
       this.viewPlaneDrag.setScaleReference(positionGizmo.xGizmo._rootMesh);
     }
 
@@ -405,6 +413,23 @@ export class TransformController {
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     this.syncAttachment();
+  }
+
+  /**
+   * 正按着箭头、平面方块或旋转环。中心圆环一带不算：那里正压在物体上（三根箭头的感应区也伸到这里），
+   * 长按是要物体的菜单。
+   */
+  isPreciseHandleDragging(): boolean {
+    if (!this.dragging || this.viewPlaneDrag.isDragging) return false;
+    const position = this.gizmoManager.gizmos.positionGizmo;
+    if (this.mode !== "translate" || !position || !this.attached) return true;
+    const held = [
+      position.xGizmo, position.yGizmo, position.zGizmo,
+      position.xPlaneGizmo, position.yPlaneGizmo, position.zPlaneGizmo,
+    ].find((gizmo) => gizmo.dragBehavior.dragging);
+    if (!held) return true;
+    const distance = Vector3.Distance(held.dragBehavior.lastDragPosition, this.attached.getAbsolutePosition());
+    return distance > CENTER_HANDLE_RADIUS * held._rootMesh.scaling.x;
   }
 
   /** True when a gizmo/view-plane handle is already dragging or under the pointer. */

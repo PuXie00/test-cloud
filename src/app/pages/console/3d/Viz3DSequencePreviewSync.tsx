@@ -40,7 +40,7 @@ export const Viz3DSequencePreviewSync = () => {
       const live = resolveLivePoses(
         snapshotsRef.current.map((snapshot) => ({
           id: snapshot.descriptor.id,
-          positions: snapshot.positions,
+          positions: snapshot.positions ?? snapshot.lastPositions ?? null,
         })),
         new Set(memberIds),
       );

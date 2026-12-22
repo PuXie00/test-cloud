@@ -1,4 +1,13 @@
 import { editNativeNumber, setInputValueAsUser } from "@/app/components/ui/field-edit";
+import { getPanelFieldCommand } from "@/app/panel/panel-keypad";
+
+const numericField = 'input[type="number"],input[inputmode="numeric"],input[inputmode="decimal"]';
+const unavailable = ':disabled,[readonly],[hidden],[inert],[aria-hidden="true"]';
+
+/** 数字键盘服务的输入框：数字类型，且当前可编辑 */
+export function getNumberPadField(element: Element | null): HTMLInputElement | null {
+  return element?.matches(numericField) && !element.closest(unavailable) ? element as HTMLInputElement : null;
+}
 
 const toggleSign = (value: string) => value.startsWith("-") ? value.slice(1) : "-" + value;
 
@@ -27,4 +36,11 @@ export function editNumberPadField(field: HTMLInputElement, key: string): void {
     const caret = changeSign ? next.length : start + insertion.length;
     field.setSelectionRange(caret, caret);
   }
+}
+
+/** 与实体键盘的复制、粘贴共用同一套读写。只有光标、没有选区时，复制和剪切针对整个数值。 */
+export function runNumberPadClipboard(field: HTMLInputElement, command: "Cut" | "Copy" | "Paste"): void {
+  const doc = field.ownerDocument;
+  if (command !== "Paste" && !doc.getSelection()?.toString()) field.select();
+  getPanelFieldCommand(command, doc, () => getNumberPadField(doc.activeElement) === field)?.run();
 }

@@ -23,20 +23,20 @@ describe("resolveManualControlAvailability", () => {
     expect(MANUAL_OPERATIONS.every((operation) => availability.allowed(operation))).toBe(true);
   });
 
-  it("disables the whole panel when any selected object is offline", () => {
+  it("leaves only shadows and saving poses when any selected object is offline", () => {
     const availability = resolveManualControlAvailability([
       { name: "A", status: "ready" },
       { name: "B", status: "offline" },
     ]);
-    expect(availability.notice).toBe("B 离线，无法操作");
-    expect(MANUAL_OPERATIONS.some((operation) => availability.allowed(operation))).toBe(false);
+    expect(availability.notice).toBe("B 离线，只能调影子、存位姿");
+    expect(MANUAL_OPERATIONS.filter((operation) => availability.allowed(operation))).toEqual(["dimension", "savePose"]);
   });
 
   it("shows only the count when more than one object is offline", () => {
     const availability = resolveManualControlAvailability(
       ["A", "B", "C", "D"].map((name) => ({ name, status: "offline" as const })),
     );
-    expect(availability.notice).toBe("4 个物体离线，无法操作");
+    expect(availability.notice).toBe("4 个物体离线，只能调影子、存位姿");
   });
 
   it("disables everything with a preview notice while an action is being previewed", () => {
