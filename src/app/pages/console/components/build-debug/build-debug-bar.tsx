@@ -1,7 +1,7 @@
 import { usePermissions } from "@/app/auth/permissions";
 import { useDisplayDocument } from "@/app/display/display-document";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { DisplayOperation, OperationField } from "@shared/config";
 import {
   ArrowDown,
@@ -27,6 +27,7 @@ import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
 import { endScreenJog, tryStartScreenJog } from "../../hooks/jog-start-throttle";
+import { MOTOR_JOG_KEYS, useViewportJogTarget, type ViewportJogTarget } from "../../hooks/viewport-jog-keys";
 import { PanelMotionDisplay } from "@/app/panel/panel-motion-display";
 import { useDebugPanelMotion } from "./debug-panel-motion";
 import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
@@ -730,6 +731,21 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     endScreenJog();
     void observeCommand("停止点动", applyJogMotor(setPositionTargetIds, 0, limitRange)).catch(() => {});
   };
+  // 3D 视图有焦点时按上下键点动，起停和按住点动按钮一样；停的是起动时那批电机，换了电机就停
+  const keyJogRef = useRef({ startJog, stopJog });
+  keyJogRef.current = { startJog, stopJog };
+  const keyJogTarget = useMemo((): ViewportJogTarget | null => {
+    if (setPositionDisabled) return null;
+    const hold = (direction: 1 | -1) => () => {
+      const { startJog: start, stopJog: stop } = keyJogRef.current;
+      return start(direction) ? stop : null;
+    };
+    const target: ViewportJogTarget = {};
+    target[MOTOR_JOG_KEYS.positive] = hold(1);
+    target[MOTOR_JOG_KEYS.negative] = hold(-1);
+    return target;
+  }, [setPositionDisabled, feedbackKey]);
+  useViewportJogTarget(keyJogTarget);
   const [dynamicOps, setDynamicOps] = useState<DisplayOperation[]>([]);
 
   useEffect(() => {

@@ -5,6 +5,12 @@ import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-pro
 import { usePanelMotionTarget } from "@/app/panel/panel-motion";
 import { GoReadyProvider, useGoReady } from "../../../hooks/go-ready-provider";
 import { endPanelJog, JOG_START_INTERVAL_MS, tryStartPanelJog } from "../../../hooks/jog-start-throttle";
+import {
+  readViewportJogTarget,
+  subscribeViewportJogTarget,
+  ViewportJogKeyHold,
+  type ViewportJogKey,
+} from "../../../hooks/viewport-jog-keys";
 import { unionDimensions } from "./shared-dimensions";
 import { JogControl } from "./jog-control";
 
@@ -246,5 +252,93 @@ describe("JogControl 点动指令", () => {
     expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ deviceId: 2, virtualAxisType: 1 }),
     ]);
+  });
+});
+
+describe("JogControl 3D 视图按键点动", () => {
+  /** 3D 视图有焦点时按下这个键：返回松开时的停止函数 */
+  const press = (key: ViewportJogKey) => readViewportJogTarget()?.[key]?.() ?? null;
+  const panel = (dimensions: Dim[], disabled = false) => (
+    <DisplayLengthUnitProvider initialUnit="mm">
+      <JogControl dimensions={dimensions as never} disabled={disabled} />
+    </DisplayLengthUnitProvider>
+  );
+  const keyDown = (code: ViewportJogKey) => ({
+    key: code, code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false,
+  });
+
+  it("↑ 起动虚轴1 正向，松开停这次起动的物体", () => {
+    renderJog(select([LIFT, SWING]));
+    const stop = press("ArrowUp");
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: 1 }),
+      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: 1 }),
+    ]);
+    stop?.();
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+      expect.objectContaining({ deviceId: 1, virtualAxisType: 0, direction: 0 }),
+      expect.objectContaining({ deviceId: 2, virtualAxisType: 0, direction: 0 }),
+    ]);
+  });
+
+  it.each([
+    ["ArrowDown", [1, 2], 0, 2],
+    ["ArrowRight", [2], 1, 1],
+    ["ArrowLeft", [2], 1, 2],
+    ["Period", [2], 2, 1],
+    ["Comma", [2], 2, 2],
+  ] as const)("%s 点动 %j 的虚轴类型 %i、方向 %i", (key, deviceIds, virtualAxisType, direction) => {
+    renderJog(select([LIFT, SWING]));
+    const stop = press(key);
+    expect(hookState.sendJogModel.mock.calls[0]?.[0]).toEqual(
+      deviceIds.map((deviceId) => expect.objectContaining({ deviceId, virtualAxisType, direction })),
+    );
+    stop?.();
+  });
+
+  it("只认所选物体有的虚轴：只有升降时只有上下键", () => {
+    renderJog(select([LIFT]));
+    expect(Object.keys(readViewportJogTarget() ?? {}).sort()).toEqual(["ArrowDown", "ArrowUp"]);
+  });
+
+  it("点动按钮禁用时不认键，按住时被禁用就停", () => {
+    const dimensions = select([LIFT]);
+    const view = render(panel(dimensions, true));
+    expect(readViewportJogTarget()).toBeNull();
+    view.rerender(panel(dimensions));
+    press("ArrowUp");
+    view.rerender(panel(dimensions, true));
+    expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
+  });
+
+  it("按键点动和按住屏幕按钮互不抢：按键按住时按钮不起动，松开按钮也不停按键的点动", () => {
+    renderJog(select([LIFT]));
+    const stop = press("ArrowUp");
+    const button = jogButton("负向点动", 0);
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+    expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+    stop?.();
+    expect(hookState.sendJogModel).toHaveBeenLastCalledWith([expect.objectContaining({ direction: 0 })]);
+  });
+
+  it("3D 视图里按住键时换了所选物体，就停最初起动的物体", () => {
+    const hold = new ViewportJogKeyHold();
+    const unsubscribe = subscribeViewportJogTarget(() => hold.release());
+    try {
+      const view = render(panel(select([LIFT, SWING])));
+      expect(hold.keyDown(keyDown("ArrowUp"), readViewportJogTarget())).toBe(true);
+      expect(hookState.sendJogModel).toHaveBeenCalledOnce();
+      view.rerender(panel(select([LIFT])));
+      expect(hookState.sendJogModel).toHaveBeenCalledTimes(2);
+      expect(hookState.sendJogModel).toHaveBeenLastCalledWith([
+        expect.objectContaining({ deviceId: 1, direction: 0 }),
+        expect.objectContaining({ deviceId: 2, direction: 0 }),
+      ]);
+    } finally {
+      unsubscribe();
+    }
   });
 });

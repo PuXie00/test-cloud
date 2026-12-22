@@ -38,6 +38,7 @@ export class OrbitControlsAdapter {
     this.camera.useNaturalPinchZoom = false;
     this.camera.wheelPrecision = 120;
     this.removeMouseWheelInput();
+    this.removeArrowKeys();
     this.attach();
     this.viewMatrixObserver = this.camera.onViewMatrixChangedObservable.add(onChange);
   }
@@ -215,6 +216,20 @@ export class OrbitControlsAdapter {
     if (wheel) {
       this.camera.inputs.remove(wheel);
     }
+  }
+
+  /** 方向键留给 ViewportSlot 点动：相机不再用方向键转、平移、缩放；+ - 缩放照旧 */
+  private removeArrowKeys(): void {
+    const keyboard = this.camera.inputs.attached.keyboard as
+      | { keysUp?: number[]; keysDown?: number[]; keysLeft?: number[]; keysRight?: number[] }
+      | undefined;
+    if (!keyboard) {
+      return;
+    }
+    keyboard.keysUp = [];
+    keyboard.keysDown = [];
+    keyboard.keysLeft = [];
+    keyboard.keysRight = [];
   }
 
   /**

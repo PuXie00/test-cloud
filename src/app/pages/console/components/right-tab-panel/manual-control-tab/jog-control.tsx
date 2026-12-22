@@ -25,6 +25,11 @@ import { useProjectStore } from "../../../hooks/use-project-store";
 import { useOptionalGoReady } from "../../../hooks/go-ready-provider";
 import { buildJogModelItems, sendJogModel } from "../../../hooks/manual-commands";
 import { endScreenJog, tryStartScreenJog } from "../../../hooks/jog-start-throttle";
+import {
+  useViewportJogTarget,
+  VIRTUAL_AXIS_JOG_KEYS,
+  type ViewportJogTarget,
+} from "../../../hooks/viewport-jog-keys";
 import { virtualAxisLabel } from "../../action-builder/virtual-axis-edit";
 import { dimensionAxis } from "./shared-dimensions";
 import { manualPanelTarget } from "./manual-panel-target";
@@ -63,8 +68,12 @@ const speedUnit = (unit: string): string => `${unit}/s`;
 const velocityRangeFallback = (unit: string): { min: number; max: number } =>
   isAngleAxis(unit) ? { min: 0, max: 30 } : { min: 0, max: 200 };
 
-const axisFor = (dim: DimensionDescriptor): VirtualAxisId =>
-  DIMENSION_KEY_TO_VIRTUAL_AXIS[dim.key] ?? "v1";
+const axisOfKey = (dimKey: string): VirtualAxisId => DIMENSION_KEY_TO_VIRTUAL_AXIS[dimKey] ?? "v1";
+
+const axisFor = (dim: DimensionDescriptor): VirtualAxisId => axisOfKey(dim.key);
+
+/** 3D 视图里按键点动不占指针，用这个 id 和按钮的按住区分 */
+const KEY_HOLD_POINTER_ID = -1;
 
 type JogButtonsProps = {
   dimKey: string;
@@ -187,10 +196,11 @@ export const JogControl = ({
     );
   }, []);
 
-  const handleJogStart = (dimKey: string, dir: 1 | -1, pointerId: number) => {
-    if (disabled || jogHoldRef.current) return;
+  /** 返回是否起动了点动 */
+  const handleJogStart = (dimKey: string, dir: 1 | -1, pointerId: number): boolean => {
+    if (disabled || jogHoldRef.current) return false;
     const dim = dimensions.find((item) => item.key === dimKey);
-    if (!dim) return;
+    if (!dim) return false;
     const params = draft[dimKey] ?? DEFAULT_MANUAL_JOG[axisFor(dim)]!;
     const snapshot: JogHoldSnapshot = {
       pointerId,
@@ -201,15 +211,36 @@ export const JogControl = ({
       accelDecelTime: params.accelDecelTime,
     };
     const items = buildJogModelItems({ ...snapshot, dir });
-    if (items.length === 0 || !tryStartScreenJog()) return;
+    if (items.length === 0 || !tryStartScreenJog()) return false;
     jogHoldRef.current = snapshot;
     void sendJogModel(items);
+    return true;
   };
 
   const handleJogStop = (dimKey: string, pointerId: number) => {
     if (jogHoldRef.current?.dimKey !== dimKey || jogHoldRef.current.pointerId !== pointerId) return;
     stopHoldingJog();
   };
+
+  // 3D 视图有焦点时按键点动：每根虚轴一对键，起停和按住屏幕上的按钮一样；换了物体就停
+  const keyJogRef = useRef({ start: handleJogStart, stop: handleJogStop });
+  keyJogRef.current = { start: handleJogStart, stop: handleJogStop };
+  const selectionKey = selectedIds.join(",");
+  const keyJogTarget = useMemo((): ViewportJogTarget | null => {
+    if (disabled) return null;
+    const target: ViewportJogTarget = {};
+    for (const dimKey of dimensionKey.split(",").filter(Boolean)) {
+      const keys = VIRTUAL_AXIS_JOG_KEYS[axisOfKey(dimKey)];
+      for (const [key, dir] of [[keys.positive, 1], [keys.negative, -1]] as const) {
+        target[key] ??= () =>
+          keyJogRef.current.start(dimKey, dir, KEY_HOLD_POINTER_ID)
+            ? () => keyJogRef.current.stop(dimKey, KEY_HOLD_POINTER_ID)
+            : null;
+      }
+    }
+    return target;
+  }, [disabled, dimensionKey, selectionKey]);
+  useViewportJogTarget(keyJogTarget);
 
   useEffect(() => {
     const onBlurOrHide = () => stopHoldingJog();

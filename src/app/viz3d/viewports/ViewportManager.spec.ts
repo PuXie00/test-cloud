@@ -1,8 +1,10 @@
 import type { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
 import { Camera } from "@babylonjs/core/Cameras/camera";
+import type { ArcRotateCameraKeyboardMoveInput } from "@babylonjs/core/Cameras/Inputs/arcRotateCameraKeyboardMoveInput";
 import type { ArcRotateCameraPointersInput } from "@babylonjs/core/Cameras/Inputs/arcRotateCameraPointersInput";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
-import type { IPointerEvent } from "@babylonjs/core/Events/deviceInputEvents";
+import type { IKeyboardEvent, IPointerEvent } from "@babylonjs/core/Events/deviceInputEvents";
+import { KeyboardEventTypes, KeyboardInfo } from "@babylonjs/core/Events/keyboardEvents";
 import { Scene } from "@babylonjs/core/scene";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedView } from "../types";
@@ -178,6 +180,65 @@ describe("ViewportManager 单 / 双 / 四视图", () => {
     expect(camera.alpha - start.alpha).toBeCloseTo(mouseAlpha, 3);
     expect(camera.beta).toBeCloseTo(start.beta, 9);
     expect(cell.getPreset()).toBe("persp");
+  });
+
+  it("相机不再接方向键（留给按键点动），+ - 缩放键照旧", () => {
+    const { camera } = manager.getCell("main");
+    const keyboard = camera.inputs.attached.keyboard as ArcRotateCameraKeyboardMoveInput;
+    const press = (keyCode: number) => {
+      const event = { keyCode, ctrlKey: false, altKey: false, metaKey: false, preventDefault: () => {} };
+      scene.onKeyboardObservable.notifyObservers(new KeyboardInfo(KeyboardEventTypes.KEYDOWN, event as IKeyboardEvent));
+      for (let frame = 0; frame < 30; frame += 1) camera.update();
+      scene.onKeyboardObservable.notifyObservers(new KeyboardInfo(KeyboardEventTypes.KEYUP, event as IKeyboardEvent));
+      for (let frame = 0; frame < 300; frame += 1) camera.update();
+    };
+    const start = anglesOf(camera);
+    for (const keyCode of [37, 38, 39, 40]) press(keyCode);
+    expect(anglesOf(camera)).toEqual(start);
+    expect([keyboard.keysUp, keyboard.keysDown, keyboard.keysLeft, keyboard.keysRight]).toEqual([[], [], [], []]);
+    expect(keyboard.keysZoomIn).toEqual([187, 107]);
+    expect(keyboard.keysZoomOut).toEqual([189, 109]);
+
+    // 对照：同样按法，把 ↑ 键交还给相机就会转
+    keyboard.keysUp = [38];
+    press(38);
+    expect(camera.beta).not.toBeCloseTo(start.beta, 3);
+  });
+
+  describe("三指转视角与聚焦过渡", () => {
+    const FOCUS = { x: 5, y: 1, z: -3 };
+    /** 过渡早该播完的时刻 */
+    const afterFocus = () => performance.now() + 10_000;
+    const expectTarget = (cell: ReturnType<ViewportManager["getCell"]>, expected: typeof FOCUS) => {
+      const { target } = cell.getPose();
+      for (const axis of ["x", "y", "z"] as const) expect(target[axis]).toBeCloseTo(expected[axis], 9);
+    };
+
+    it("过渡进行中三指转：停掉过渡，照常转", () => {
+      const cell = manager.getCell("main");
+      const start = anglesOf(cell.camera);
+      cell.focusAnimated(FOCUS, 6, 3);
+      expect(cell.orbitTouch(30, -20)).toBe(true);
+      expect(cell.camera.alpha).toBeCloseTo(start.alpha - 0.3);
+      expect(cell.camera.beta).toBeCloseTo(start.beta + 0.2);
+      // 过渡停了：之后的帧不再把目标点带去聚焦中心
+      cell.tick(afterFocus());
+      expectTarget(cell, { x: 0, y: 0, z: 0 });
+      expect(cell.camera.alpha).toBeCloseTo(start.alpha - 0.3);
+    });
+
+    it.each([
+      ["正交固定视角锁旋转", () => manager.setCellView("main", "top"), 30, -20],
+      ["跟随物体锁旋转", () => manager.setCellFollowTarget("main", "7"), 30, -20],
+      ["手指没动", () => {}, 0, 0],
+    ] as const)("%s时三指拖不打断过渡，过渡照常播完", (_, setup, dx, dy) => {
+      setup();
+      const cell = manager.getCell("main");
+      cell.focusAnimated(FOCUS, 6, 3);
+      expect(cell.orbitTouch(dx, dy)).toBe(false);
+      cell.tick(afterFocus());
+      expectTarget(cell, FOCUS);
+    });
   });
 
   it("跟随物体时鼠标转不动，三指也不转", () => {

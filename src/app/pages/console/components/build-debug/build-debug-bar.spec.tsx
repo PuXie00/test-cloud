@@ -5,6 +5,12 @@ import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-pro
 import type { DisplayLengthUnit } from "@/app/project/display-length-units";
 import { BuildDebugBar } from "./build-debug-bar";
 import { panel } from "@/app/panel/panel-events";
+import { JOG_START_INTERVAL_MS } from "../../hooks/jog-start-throttle";
+import {
+  readViewportJogTarget,
+  subscribeViewportJogTarget,
+  ViewportJogKeyHold,
+} from "../../hooks/viewport-jog-keys";
 
 const runtime = vi.hoisted(() => ({
   permission: true, calibrate: false, projectId: "A", session: Symbol() as symbol | null, selection: [11, 12, 13], online: [11, 12],
@@ -366,5 +372,60 @@ describe("三屏下屏实轴调试", () => {
     expect(button("点动正向").disabled).toBe(true);
     expect(button("停止").disabled).toBe(true);
     expect(moveAbsMotor).not.toHaveBeenCalled();
+  });
+});
+
+describe("搭建调试 3D 视图按键点动", () => {
+  const bar = () => <DisplayLengthUnitProvider initialUnit="mm"><BuildDebugBar /></DisplayLengthUnitProvider>;
+  const jogItems = (direction: number, ids = [11, 12]) =>
+    ids.map((deviceId) => ({ deviceId, rangeProtectEnable: 0, direction }));
+  let now = 0;
+  let jogMotor: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    // 起动间隔按时钟算，先跳过别的用例留下的间隔
+    now = Math.max(now, performance.now()) + 10 * JOG_START_INTERVAL_MS;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    jogMotor = vi.fn(async () => ({ success: true }));
+    vi.stubGlobal("csocketApi", { jogMotor });
+  });
+
+  it("只认上下键：↓ 和向下箭头的正向按钮一样，↑ 和反向一样；松开停这批电机", async () => {
+    render(bar());
+    expect(Object.keys(readViewportJogTarget() ?? {}).sort()).toEqual(["ArrowDown", "ArrowUp"]);
+    let stop: (() => void) | null = null;
+    await act(async () => { stop = readViewportJogTarget()?.ArrowDown?.() ?? null; });
+    expect(jogMotor).toHaveBeenLastCalledWith(jogItems(1));
+    await act(async () => stop?.());
+    expect(jogMotor).toHaveBeenLastCalledWith(jogItems(0));
+
+    now += JOG_START_INTERVAL_MS;
+    await act(async () => { stop = readViewportJogTarget()?.ArrowUp?.() ?? null; });
+    expect(jogMotor).toHaveBeenLastCalledWith(jogItems(2));
+    await act(async () => stop?.());
+    expect(jogMotor).toHaveBeenLastCalledWith(jogItems(0));
+  });
+
+  it("没有在线的目标电机时不认键", () => {
+    runtime.online = [];
+    render(bar());
+    expect(readViewportJogTarget()).toBeNull();
+  });
+
+  it("3D 视图里按住键时换了电机，就停最初起动的那批", async () => {
+    const hold = new ViewportJogKeyHold();
+    const unsubscribe = subscribeViewportJogTarget(() => hold.release());
+    try {
+      const view = render(bar());
+      const down = { key: "ArrowDown", code: "ArrowDown", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false };
+      await act(async () => { hold.keyDown(down, readViewportJogTarget()); });
+      expect(jogMotor).toHaveBeenLastCalledWith(jogItems(1));
+      runtime.selection = [12];
+      await act(async () => view.rerender(bar()));
+      expect(jogMotor).toHaveBeenCalledTimes(2);
+      expect(jogMotor).toHaveBeenLastCalledWith(jogItems(0));
+    } finally {
+      unsubscribe();
+    }
   });
 });

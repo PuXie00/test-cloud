@@ -64,6 +64,11 @@ import {
   ViewportTouchGesture,
 } from "./viewport-pointer-gestures";
 import { resolveViewportKeyCommand } from "./viewport-key-commands";
+import {
+  readViewportJogTarget,
+  subscribeViewportJogTarget,
+  ViewportJogKeyHold,
+} from "../hooks/viewport-jog-keys";
 import type { ModelArrayOptions } from "./model-array";
 import { computeSourceAnchorMm, type Vec3Mm } from "./object-clipboard";
 import { buildObjectClipboardSnapshots } from "./scene-object-edit";
@@ -144,6 +149,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const [touchGesture] = useState(() => new ViewportTouchGesture());
+  const [jogKeys] = useState(() => new ViewportJogKeyHold());
   /** 这次触摸双指平移缩放前的视角：第三根手指落下时退回去 */
   const undoTouchPanZoomRef = useRef<(() => void) | null>(null);
   /** 测量模式下正在画 / 拖标尺的指针 */
@@ -331,7 +337,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       if (isEditableTarget(event.target)) return;
 
       // `.` 聚焦选中物体：任意模式均可用，且不依赖画布焦点（选择可在树/面板中完成）。
-      if (event.key === ".") {
+      // 3D 视图有焦点且点动认主键盘句号时，画布上的按键点动先拿走了它，这里不再聚焦。
+      if (event.key === "." && !event.defaultPrevented) {
         event.preventDefault();
         focusSelection();
         return;
@@ -398,6 +405,38 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
     host.addEventListener("keydown", onKeyDown);
     return () => host.removeEventListener("keydown", onKeyDown);
   }, [buildMode, controlNav, sequencesNav, copyFromCanvas, focusSelection, targetCell, pasteClipboard, deleteFromCanvas, cancelMeasurement, engine]);
+
+  // 按键点动：3D 视图有焦点时方向键和逗号、句号交给点动面板，按下在画布上先收（早于窗口上的快捷键）。
+  // 按住的键在松开（捕获阶段收，别处拦不住）、窗口失焦或隐藏、点动面板变了、卸载时都停。
+  useEffect(() => {
+    const el = canvasRef.current;
+    const document = el?.ownerDocument;
+    const host = document?.defaultView;
+    if (!el || !document || !host) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (jogKeys.keyDown(event, readViewportJogTarget())) event.preventDefault();
+    };
+    const onKeyUp = (event: KeyboardEvent) => jogKeys.keyUp(event);
+    const release = () => jogKeys.release();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") release();
+    };
+    el.addEventListener("keydown", onKeyDown);
+    host.addEventListener("keyup", onKeyUp, true);
+    host.addEventListener("blur", release);
+    host.addEventListener("pagehide", release);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const unsubscribe = subscribeViewportJogTarget(release);
+    return () => {
+      el.removeEventListener("keydown", onKeyDown);
+      host.removeEventListener("keyup", onKeyUp, true);
+      host.removeEventListener("blur", release);
+      host.removeEventListener("pagehide", release);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      unsubscribe();
+      release();
+    };
+  }, [jogKeys]);
 
   // 换页时收起右键菜单（搭建页、动作页各有各的菜单）
   const menuNavRef = useRef(activeNav);

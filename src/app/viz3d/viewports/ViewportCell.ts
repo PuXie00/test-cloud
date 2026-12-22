@@ -369,9 +369,15 @@ export class ViewportCell {
     this.controls.applyZoomFactor(zoomFactor);
   }
 
-  /** 触摸转视角：同鼠标拖转（正交、跟随锁旋转时不转）；返回是否转了 */
+  /**
+   * 触摸转视角：同鼠标拖转；返回是否转了。
+   * 转了才停掉聚焦过渡；锁旋转（正交、跟随）或手指没动时不打断，免得画面停在过渡半路。
+   * 过渡只在 tick 里推进，停它不动相机，所以转完再停和先停再转一样。
+   */
   orbitTouch(dx: number, dy: number): boolean {
-    return this.controls.rotateByPixels(dx, dy);
+    if ((dx === 0 && dy === 0) || !this.controls.rotateByPixels(dx, dy)) return false;
+    this.flyTo.cancel();
+    return true;
   }
 
   orbitByPixels(dx: number, dy: number): void {
