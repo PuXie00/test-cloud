@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Motor } from "../components/right-sidebar/config-wizard/config-wizard-types";
 import {
-  discoveredAxesThrough,
   formatRealAxisModel,
   formatRealAxisPosition,
   reconcilePlcOnline,
@@ -40,7 +39,6 @@ describe("reconcilePlcOnline", () => {
     const online = reconcilePlcOnline(plc, [motor(10, 0)], null);
     expect(online.kind).toBe("unscanned");
     expect(statusOf(online, 10)).toBe("unknown");
-    expect(online.hasDiff).toBe(false);
   });
 
   it("扫描里没有这个 IP 就离线，电机全部离线", () => {
@@ -65,7 +63,6 @@ describe("reconcilePlcOnline", () => {
     expect(online.motorById.get(11)?.axis).toMatchObject({ busNo: 0, index: 1, slaveNo: 1 });
     expect(online.motorById.get(20)?.axis).toMatchObject({ busNo: 1, index: 0, slaveNo: 2 });
     expect(online.onlineCount).toBe(3);
-    expect(online.hasDiff).toBe(false);
   });
 
   it("C 口多出实轴不会把 D 口电机挤成不匹配", () => {
@@ -76,7 +73,6 @@ describe("reconcilePlcOnline", () => {
     expect(online.discovered).toEqual([
       { busNo: 0, index: 1, slaveNo: 1, gourdNo: 253, productModel: HOIST },
     ]);
-    expect(online.hasDiff).toBe(true);
   });
 
   it("口上实轴不够时多出来的电机离线", () => {
@@ -100,7 +96,6 @@ describe("reconcilePlcOnline", () => {
     expect(reconcilePlcOnline(plc, [], [master([])]).modelMatch).toBe(true);
     const other = reconcilePlcOnline({ ...plc, masterTypeId: "AC810_1" }, [], [master([])]);
     expect(other.modelMatch).toBe(false);
-    expect(other.hasDiff).toBe(true);
     const unknown = reconcilePlcOnline(plc, [], [master([], plc.ip, 77)]);
     expect(unknown.scannedMasterTypeId).toBeNull();
     expect(unknown.modelMatch).toBe(false);
@@ -119,17 +114,6 @@ describe("real axis helpers", () => {
     expect(axes.map(formatRealAxisPosition)).toEqual(["C-1", "C-2", "D-1"]);
     expect(formatRealAxisModel(axes[0]!)).toBe(HOIST);
     expect(formatRealAxisModel({ gourdNo: 99, productModel: null })).toBe("未知型号 99");
-  });
-
-  it("加入一根待加入实轴时带上同口前面的", () => {
-    const online = reconcilePlcOnline(plc, [motor(10, 0)], [
-      master([ax(0, 0), ax(0, 1), ax(0, 2), ax(1, 3)]),
-    ]);
-    const through = discoveredAxesThrough(online, { busNo: 0, index: 2 });
-    expect(through.map(formatRealAxisPosition)).toEqual(["C-2", "C-3"]);
-    expect(discoveredAxesThrough(online, { busNo: 1, index: 0 }).map(formatRealAxisPosition)).toEqual([
-      "D-1",
-    ]);
   });
 });
 

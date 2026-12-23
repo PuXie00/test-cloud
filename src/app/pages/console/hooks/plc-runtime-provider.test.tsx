@@ -92,7 +92,7 @@ describe("PlcRuntimeProvider master status", () => {
       expect(warning.mock.calls).toEqual([["扫描主控超时"]]);
       expect(error).not.toHaveBeenCalled();
       expect(success).not.toHaveBeenCalled();
-      expect(result.current.manual.resultsOpen).toBe(false);
+      expect(result.current.manual.results.open).toBe(false);
       expect(result.current.plc.scan).toEqual({ ...previous, error: "扫描主控超时" });
     }
 

@@ -116,7 +116,6 @@ vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
       realAxisCount: 0,
       configuredCount: 0,
       onlineCount: 0,
-      hasDiff: false,
     }),
     scan: { masters: null, at: null, scanning: false, error: null },
     scanAll: vi.fn(),
@@ -158,9 +157,9 @@ vi.mock(
 );
 
 vi.mock(
-  "@/app/pages/console/components/right-sidebar/config-wizard/dialogs/plc-scan-dialog",
+  "@/app/pages/console/components/right-sidebar/config-wizard/dialogs/scan-result-dialog",
   () => ({
-    PlcScanDialog: () => null,
+    ScanResultDialog: () => null,
   }),
 );
 

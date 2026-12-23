@@ -26,7 +26,6 @@ import type {
 import type { MountLayout } from "@/app/project/project-document-types";
 import type { MotionSpeedControl } from "@/app/project/motion-speed";
 import type { MultiLevelConfig } from "@/app/project/multi-level-hoist";
-import type { ScannedAxis } from "@/app/pages/console/hooks/plc-runtime-types";
 
 /** 吊点 XZ 偏移，单位 mm */
 export type AxisMount = { x: number; z: number };
@@ -118,13 +117,6 @@ export type MotorInput = Pick<Motor, "productModel" | "plcId"> & {
   busNo?: BusNo;
   /** 省略则默认线性轴（0）；绑定吊点后由物体控制类型覆盖 */
   axisType?: Motor["axisType"];
-};
-
-export type PlcScanResult = {
-  id: string;
-  ip: string;
-  plcModel: number;
-  axis: ScannedAxis[];
 };
 
 export type MotorScanResult = {

@@ -40,17 +40,10 @@ export type PlcLifecycle =
   | "suspended"
   | "normal";
 
-export type DiscoveredMotor = {
-  id: string;
-  serialNumber: string;
-  nodeAddress?: string | null;
-  productModel?: string;
-};
-
 export type PlcRuntimeState = {
   plcId: number;
   connection: PlcConnectionState;
-  /** 连接异常原因（对账/树用） */
+  /** 连接异常原因 */
   reason?: PlcAbnormalReason;
   /** 仿真意图开关（本阶段仅 runtime，不落盘） */
   simulation: boolean;
@@ -58,7 +51,6 @@ export type PlcRuntimeState = {
   lifecycle: PlcLifecycle;
   /** 挂起 / 配置失败说明 */
   lifecycleReason?: string;
-  discoveredMotors: DiscoveredMotor[];
   /** Last CONFIG\|Pro\|verify protocol version for this PLC */
   protocolVersion?: number;
   /** Last CONFIG\|Pro\|verify result: 0 match, 1 mismatch */
@@ -71,5 +63,4 @@ export const createDisconnectedPlcRuntime = (plcId: number): PlcRuntimeState => 
   simulation: false,
   lifecycle: "suspended",
   lifecycleReason: "未连接",
-  discoveredMotors: [],
 });

@@ -28,7 +28,6 @@ const runtime = (
   connection: "connected",
   simulation: false,
   lifecycle: "normal",
-  discoveredMotors: [],
   ...overrides,
 });
 

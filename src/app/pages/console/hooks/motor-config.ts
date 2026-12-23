@@ -87,6 +87,10 @@ export const resolvePlcMasterTypeId = (masterTypeId: string): string => {
   return getDefaultPlcRegistryEntry().productModel;
 };
 
+/** 型号库里有这个主控型号，工程能改成它 */
+export const isLibraryMasterType = (masterTypeId: string | null): masterTypeId is string =>
+  masterTypeId !== null && resolvePlcMasterTypeId(masterTypeId) === masterTypeId;
+
 export const plcModelSelectOptions = () =>
   getPlcRegistryEntries().map((entry) => ({
     label: entry.label,

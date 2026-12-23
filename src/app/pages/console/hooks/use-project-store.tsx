@@ -46,9 +46,7 @@ import {
 } from "@/app/project/virtual-axis-max-velocity";
 import {
   defaultMotorParamsFromModel,
-  resolveMasterTypeIdByPlcModel,
   resolvePlcMasterTypeId,
-  resolveProductModelByGourdNo,
 } from "./motor-config";
 import {
   applyBindMotorsFromAxis,
@@ -73,7 +71,6 @@ import type {
   MotorScanResult,
   Plc,
   PlcInput,
-  PlcScanResult,
   ShapePresetId,
 } from "../components/right-sidebar/config-wizard/config-wizard-types";
 
@@ -117,8 +114,7 @@ import {
   type MultiPointAxesConfigurationInput,
 } from "./setup-operations";
 import { applyControlTypeChange } from "./control-type-change";
-import { applyReconciliation, type ReconciliationPatch } from "./plc-reconciliation";
-import type { DiscoveredMotor, ScannedAxis } from "./plc-runtime-types";
+import { applyScanChangesToSetup, type ScanChanges } from "./scan-changes";
 import { cloneObjectsAt as cloneObjectsAtPure } from "./clone-objects";
 import { applyObjectMount } from "./mount-objects";
 import { createModelArray as createModelArrayCopies, modelArrayInputError, type ModelArrayOptions } from "../3d/model-array";
@@ -273,6 +269,24 @@ const withLocalMotorSelection = (
   return changed ? { ...baseline, motors } : baseline;
 };
 
+/**
+ * 主控换了 IP：C++ 没有改地址的指令，按「先删主控、再加回来」下发。
+ * 返回删掉之后的样子，后面照常按差异把主控、电机和物体绑定加回去。
+ */
+const detachMovedPlcs = (
+  prev: WizardSetupState,
+  next: WizardSetupState,
+  syncModels: (prev: ModelSyncState, next: ModelSyncState, mode: "explicit") => void,
+): WizardSetupState => {
+  const nextIp = new Map(next.plcs.map(({ id, ip }) => [id, ip]));
+  const moved = prev.plcs.filter(({ id, ip }) => nextIp.has(id) && nextIp.get(id) !== ip);
+  if (moved.length === 0) return prev;
+  const detached = moved.reduce((state, { id }) => removePlcCascade(state, id), prev);
+  syncModels(prev, detached, "explicit");
+  void window.csocketApi.deleteDevicePlc(moved.map(({ id }) => ({ deviceId: id })));
+  return detached;
+};
+
 type SetupAction =
   | { type: "replace"; payload: WizardSetupState }
   | { type: "patch"; updater: (prev: WizardSetupState) => WizardSetupState };
@@ -330,13 +344,11 @@ export type ProjectStoreContextValue = {
   ) => void;
   addPlc: (input: PlcInput) => Plc | null;
   updatePlc: (id: number, patch: Partial<Plc>) => void;
-  applyPlcReconciliation: (
-    plcId: number,
-    discovered: readonly DiscoveredMotor[],
-    patch: ReconciliationPatch,
-  ) => void;
   removePlc: (id: number) => void;
-  addPlcsFromScan: (results: PlcScanResult[]) => Promise<Plc[]>;
+  /** 按扫描结果一次改完工程，算一步撤销；plcIds 是新主控的 id */
+  applyScanChanges: (
+    changes: ScanChanges,
+  ) => Promise<{ ok: true; plcIds: number[] } | { ok: false; reason: string }>;
   /** 同从站口追加；count 默认 1，多个一次全量同步电机 */
   addMotor: (input: MotorInput, count?: number) => Motor[];
   insertMotorsRelative: (
@@ -351,7 +363,6 @@ export type ProjectStoreContextValue = {
   removeMotor: (id: number) => void;
   removeMotors: (ids: number[]) => void;
   addMotorsFromScan: (results: MotorScanResult[]) => Motor[];
-  addMotorsFromScannedAxes: (plcId: number, axes: ScannedAxis[]) => Motor[];
   setMotorSelected: (id: number, selected: boolean) => void;
   setMotorsSelected: (ids: number[], selected: boolean) => void;
   removeSelectedMotors: () => void;
@@ -500,12 +511,7 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    const prevPlcs = setupRef.current.plcs;
-    const prevMotors = setupRef.current.motors;
-    const prevModelState = {
-      objects: setupRef.current.objects,
-      motors: setupRef.current.motors,
-    };
+    const previous = setupRef.current;
     const hydrated = hydrateSetupFromDocument(document.setup);
     setupRef.current = hydrated;
     dispatchSetup({ type: "replace", payload: hydrated });
@@ -513,10 +519,11 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
 
     // 撤销、重做和主备热备同步来的内容：按差异下发给本机 C++（备机上主进程会带「不写 PLC」标志）
     if (documentRevision.origin === "history" || documentRevision.origin === "remote") {
-      syncPlcDevicesByDiff(prevPlcs, hydrated.plcs);
-      syncMotorsByDiff(prevMotors, hydrated.motors);
+      const before = detachMovedPlcs(previous, hydrated, syncModels);
+      syncPlcDevicesByDiff(before.plcs, hydrated.plcs);
+      syncMotorsByDiff(before.motors, hydrated.motors);
       syncModels(
-        prevModelState,
+        { objects: before.objects, motors: before.motors },
         { objects: hydrated.objects, motors: hydrated.motors },
         "history",
       );
@@ -917,13 +924,6 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     [patchSetup],
   );
 
-  const applyPlcReconciliation = useCallback(
-    (plcId: number, discovered: readonly DiscoveredMotor[], patch: ReconciliationPatch) => {
-      patchSetup("修改 PLC", (prev) => applyReconciliation(prev, plcId, discovered, patch));
-    },
-    [patchSetup],
-  );
-
   const removePlc = useCallback(
     (id: number) => {
       const result = patchSetup("删除 PLC", (prev) => removePlcCascade(prev, id));
@@ -934,79 +934,33 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
     [patchSetup],
   );
 
-  const addPlcsFromScan = useCallback(
-    async (results: PlcScanResult[]) => {
-      let added: Plc[] = [];
-      let createdMotorIds: number[] = [];
-      const result = patchSetup("新增 PLC", (prev) => {
-        const plcIds = allocateSetupEntityIdsInProject(
-          toSetupEntityIdSource(prev),
-          results.length,
-        );
-        const plcsToAdd: Plc[] = results.map((r, i) => ({
-          id: plcIds[i]!,
-          ip: r.ip,
-          masterTypeId: resolveMasterTypeIdByPlcModel(r.plcModel),
-          status: "offline" as const,
-        }));
-
-        const motorInputs: { plcId: number; busNo: BusNo; productModel: string }[] = [];
-        results.forEach((r, i) => {
-          for (const axis of r.axis) {
-            motorInputs.push({
-              plcId: plcIds[i]!,
-              busNo: isBusNo(axis.busNo) ? axis.busNo : DEFAULT_BUS_NO,
-              productModel: resolveProductModelByGourdNo(axis.gourdNo),
-            });
-          }
-        });
-        const motorIds = allocateSetupEntityIdsInProject(
-          toSetupEntityIdSource({
-            plcs: [...prev.plcs, ...plcsToAdd],
-            motors: prev.motors,
-            objects: prev.objects,
-          }),
-          motorInputs.length,
-        );
-        const motorsToAdd: Motor[] = motorInputs.map((input, i) => ({
-          id: motorIds[i]!,
-          productModel: input.productModel,
-          plcId: input.plcId,
-          busNo: input.busNo,
-          axisType: 0,
-          nodeAddress: null,
-          discoveryId: null,
-          selected: true,
-          controlledObjectId: null,
-          axisKey: null,
-          params: defaultMotorParams(input.productModel),
-        }));
-
-        added = plcsToAdd;
-        createdMotorIds = motorsToAdd.map((motor) => motor.id);
-        return {
-          ...prev,
-          plcs: [...prev.plcs, ...plcsToAdd],
-          motors: [...prev.motors, ...motorsToAdd],
-        };
+  const applyScanChanges = useCallback(
+    async (changes: ScanChanges) => {
+      const previous = setupRef.current;
+      const result = patchSetup("按扫描结果更新", (prev) => {
+        const next = applyScanChangesToSetup(prev, changes, defaultMotorParams);
+        return { ...next, objects: withClampedObjectsForMotors(prev, next.motors).objects };
       });
-      if (!result.ok || !result.changed) return [];
-      // 先添加 PLC，再同步电机（电机同步引用父 PLC 设备）
-      try {
-        await window.csocketApi.addDevicePlc(
-          added.map((plc) => ({ deviceId: plc.id, ip: plc.ip })),
-        );
-      } catch (err) {
-        console.error("[csocket] addDevicePlc", err);
+      if (!result.ok) return { ok: false as const, reason: result.reason };
+      const { plcs: nextPlcs } = setupRef.current;
+      const before = detachMovedPlcs(previous, setupRef.current, syncModels);
+      const added = nextPlcs.filter(({ id }) => !before.plcs.some((plc) => plc.id === id));
+      if (added.length > 0) {
+        // 先添加主控，再同步电机（电机同步引用父主控设备）
+        try {
+          await window.csocketApi.addDevicePlc(added.map(({ id, ip }) => ({ deviceId: id, ip })));
+        } catch (err) {
+          console.error("[csocket] addDevicePlc", err);
+        }
       }
-      const idSet = new Set(createdMotorIds);
-      const createdMotors = setupRef.current.motors.filter((motor) => idSet.has(motor.id));
-      if (createdMotors.length > 0) {
-        syncAllMotors(setupRef.current.motors, createdMotors);
-      }
-      return added;
+      syncMotorsByDiff(before.motors, setupRef.current.motors);
+      if (before !== previous) syncModels(before, setupRef.current, "explicit");
+      return {
+        ok: true as const,
+        plcIds: nextPlcs.map(({ id }) => id).filter((id) => !previous.plcs.some((plc) => plc.id === id)),
+      };
     },
-    [patchSetup],
+    [patchSetup, syncModels],
   );
 
   const addMotor = useCallback(
@@ -1226,46 +1180,6 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
         syncAllMotors(setupRef.current.motors, added);
       }
       return added;
-    },
-    [patchSetup],
-  );
-
-  const addMotorsFromScannedAxes = useCallback(
-    (plcId: number, axes: ScannedAxis[]) => {
-      const clean = axes.filter((axis) => isBusNo(axis.busNo));
-      if (clean.length === 0) return [];
-      let createdIds: number[] = [];
-      const result = patchSetup("批量新增电机", (prev) => {
-        if (!prev.plcs.some((plc) => plc.id === plcId)) return prev;
-        const ids = allocateSetupEntityIdsInProject(toSetupEntityIdSource(prev), clean.length);
-        const created: Motor[] = clean.map((axis, i) => {
-          const productModel = resolveProductModelByGourdNo(axis.gourdNo);
-          return {
-            id: ids[i]!,
-            productModel,
-            plcId,
-            busNo: axis.busNo as BusNo,
-            axisType: 0,
-            nodeAddress: null,
-            discoveryId: null,
-            selected: true,
-            controlledObjectId: null,
-            axisKey: null,
-            params: defaultMotorParams(productModel),
-          };
-        });
-        createdIds = created.map((motor) => motor.id);
-        let motors = prev.motors;
-        for (const motor of created) {
-          motors = insertMotorsAtBusEnd(motors, plcId, motor.busNo, [motor]);
-        }
-        return { ...prev, motors };
-      });
-      if (!result.ok || !result.changed || createdIds.length === 0) return [];
-      const idSet = new Set(createdIds);
-      const created = setupRef.current.motors.filter((motor) => idSet.has(motor.id));
-      if (created.length > 0) syncAllMotors(setupRef.current.motors, created);
-      return created;
     },
     [patchSetup],
   );
@@ -1498,16 +1412,14 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       updateAxisMount,
       addPlc,
       updatePlc,
-      applyPlcReconciliation,
       removePlc,
-      addPlcsFromScan,
+      applyScanChanges,
       addMotor,
       insertMotorsRelative: insertMotorsRelativeAt,
       updateMotor,
       removeMotor,
       removeMotors,
       addMotorsFromScan,
-      addMotorsFromScannedAxes,
       setMotorSelected,
       setMotorsSelected,
       removeSelectedMotors,
@@ -1551,16 +1463,14 @@ export const ProjectStoreProvider = ({ children }: { children: ReactNode }) => {
       updateAxisMount,
       addPlc,
       updatePlc,
-      applyPlcReconciliation,
       removePlc,
-      addPlcsFromScan,
+      applyScanChanges,
       addMotor,
       insertMotorsRelativeAt,
       updateMotor,
       removeMotor,
       removeMotors,
       addMotorsFromScan,
-      addMotorsFromScannedAxes,
       setMotorSelected,
       setMotorsSelected,
       removeSelectedMotors,

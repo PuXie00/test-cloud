@@ -1,34 +1,62 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
-import { filterNewMasters } from "./plc-online";
+import { useProject } from "@/app/project/use-project";
 import { reportMasterScanFailure, usePlcRuntime } from "./plc-runtime-provider";
+import type { ScannedMaster } from "./plc-runtime-types";
+import { readSeenScan, summarizeScan } from "./scan-memory";
 import { useProjectStore } from "./use-project-store";
 
-type UseMasterScanOptions = {
-  /** 能改工程时扫到新主控才打开扫描弹窗；只读时只刷新在线状态 */
-  canAdd?: boolean;
-};
-
-/** 点「扫描主控」：刷新在线状态；扫到工程里没有的主控就打开扫描弹窗 */
-export const useMasterScan = ({ canAdd = true }: UseMasterScanOptions = {}) => {
-  const { plcs } = useProjectStore();
+/**
+ * 点「扫描主控」：刷新在线状态，和工程有差异就打开扫描结果，都对上只提示一句。
+ * 看过、留着没动的差异不再弹，提示里可以点开。
+ */
+export const useMasterScan = () => {
+  const { plcs, motors } = useProjectStore();
+  const projectId = useProject().currentProject?.id;
   const { scan, scanAll } = usePlcRuntime();
-  const [resultsOpen, setResultsOpen] = useState(false);
+  const [target, setTarget] = useState<{ plcId?: number } | null>(null);
+  // 扫描要几秒，回来时按最新的工程比对
+  const latest = useRef({ plcs, motors, projectId });
+  latest.current = { plcs, motors, projectId };
+
+  /** 打开扫描结果；从某台主控点进来时滚到它 */
+  const openResults = useCallback((plcId?: number) => setTarget({ plcId }), []);
+  const closeResults = useCallback(() => setTarget(null), []);
 
   const startScan = useCallback(() => {
     void (async () => {
+      let masters: ScannedMaster[];
       try {
-        const masters = await scanAll();
-        if (canAdd && filterNewMasters(masters, plcs).length > 0) {
-          setResultsOpen(true);
-          return;
-        }
-        toast.success(masters.length === 0 ? "未发现主控" : "未发现新主控");
+        masters = await scanAll();
       } catch (err) {
         reportMasterScanFailure(err);
+        return;
       }
+      const setup = latest.current;
+      const { needsDecision, seenMasters, seenMotors, seenModels } =
+        summarizeScan(masters, setup, readSeenScan(setup.projectId ?? ""));
+      if (needsDecision) {
+        openResults();
+        return;
+      }
+      const left = [
+        seenMasters && `${seenMasters} 台主控没加入`,
+        seenMotors && `${seenMotors} 台电机没加入`,
+        seenModels && `${seenModels} 处型号对不上`,
+      ].filter(Boolean).join("、");
+      if (left) {
+        toast.success(`没有新的差异，仍有 ${left}`, { action: { label: "查看", onClick: () => openResults() } });
+        return;
+      }
+      toast.success(setup.plcs.length > 0
+        ? `${setup.plcs.length} 台主控、${setup.motors.length} 台电机都对上了` : "未发现主控");
     })();
-  }, [canAdd, plcs, scanAll]);
+  }, [openResults, scanAll]);
 
-  return { scanning: scan.scanning, resultsOpen, setResultsOpen, startScan };
+  return {
+    scanning: scan.scanning,
+    startScan,
+    openResults,
+    results: { open: target !== null, plcId: target?.plcId, onClose: closeResults },
+  };
 };

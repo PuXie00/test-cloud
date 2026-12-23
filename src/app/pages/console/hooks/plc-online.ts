@@ -17,7 +17,7 @@ import type { ScannedAxis, ScannedMaster } from "./plc-runtime-types";
  * - 主控：扫到它的 IP 就在线，型号码对不上工程配置的型号就标黄；
  * - 电机：按「同一主控、同一从站口、口内顺序」与扫到的实轴一一对应（C-1 ↔ C 口第 1 根实轴），
  *   与下发给 C++ 的 axisIndex 一致；型号对不上标黄，没有对应实轴的算离线，
- *   多出来的实轴是「待加入」。
+ *   多出来的实轴只计数，在扫描结果里决定加不加入。
  * 与主控连接状态（Info|masterStatus）无关。
  */
 export type PlcOnlineKind = "unscanned" | "offline" | "online";
@@ -58,11 +58,9 @@ export type PlcOnline = {
   configuredCount: number;
   /** 在线且型号一致的电机数 */
   onlineCount: number;
-  /** 在线但和工程不一致：主控型号、电机型号、离线电机或待加入的实轴 */
-  hasDiff: boolean;
 };
 
-const BUS_NOS: readonly BusNo[] = [0, 1];
+export const BUS_NOS: readonly BusNo[] = [0, 1];
 
 /** 扫描结果的轴按口分组，口内按从站号排序；不认识的口丢掉 */
 export const toRealAxes = (axes: readonly ScannedAxis[]): RealAxis[] => {
@@ -125,7 +123,6 @@ const emptyOnline = (
     realAxisCount: 0,
     configuredCount: motors.length,
     onlineCount: 0,
-    hasDiff: false,
   };
 };
 
@@ -182,19 +179,8 @@ export const reconcilePlcOnline = (
     realAxisCount: realAxes.length,
     configuredCount: own.length,
     onlineCount,
-    hasDiff: !modelMatch || onlineCount < own.length || discovered.length > 0,
   };
 };
-
-/** 加入某根待加入的实轴时，同口排在它前面的待加入实轴也要一起加入，电机才能按位置对上实轴 */
-export const discoveredAxesThrough = (
-  online: Pick<PlcOnline, "discovered">,
-  target: Pick<RealAxis, "busNo" | "index">,
-): RealAxis[] =>
-  online.discovered.filter((axis) => axis.busNo === target.busNo && axis.index <= target.index);
-
-export const toScannedAxes = (axes: readonly RealAxis[]): ScannedAxis[] =>
-  axes.map(({ busNo, slaveNo, gourdNo }) => ({ busNo, slaveNo, gourdNo }));
 
 /** 扫描结果里工程还没有的主控（按 IP）；同一个 IP 只算第一条 */
 export const filterNewMasters = (

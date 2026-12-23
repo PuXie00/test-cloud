@@ -29,7 +29,8 @@ vi.mock("@/app/pages/console/hooks/use-console-nav", () => ({
 }));
 vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
   usePlcRuntime: () => ({
-    getPlcRuntime: (plcId: number) => ({ plcId, connection: "disconnected", discoveredMotors: [] }),
+    getPlcRuntime: (plcId: number) => ({ plcId, connection: "disconnected" }),
+    getPlcOnline: () => ({ motorById: new Map() }),
   }),
 }));
 vi.mock(
