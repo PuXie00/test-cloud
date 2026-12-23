@@ -59,7 +59,7 @@ it('shows signed displacement and both dial directions without claiming movement
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-it('手动控制里在线时不显示状态，操作提示和离线、未验证才出现，三路表位置不变', () => {
+it('手动控制里在线、离线、校验中都不显示状态，操作提示和未验证才出现，三路表位置不变', () => {
   vi.mocked(usePanelMotion).mockReturnValue({ axes: [62, -38, 24].map(value => ({
     value, enabled: false, running: false, label: '',
   })) })
@@ -75,16 +75,28 @@ it('手动控制里在线时不显示状态，操作提示和离线、未验证�
 
   vi.mocked(panel.getStatus).mockReturnValue({ state: 'offline', session: 1, consoleId: 'desk' })
   view.rerender(both())
-  expect(screen.getByRole('status').textContent).toBe('面板离线')
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByText(/离线|松开使能/)).toBeNull()
   const missing = screen.getAllByRole('img')
   expect(missing).toHaveLength(3)
   missing.forEach((item, index) => expect(item).toBe(meters[index]))
   expect(screen.getAllByText('—')).toHaveLength(3)
   expect(screen.queryByText('+62%')).toBeNull()
 
+  vi.mocked(panel.getStatus).mockReturnValue({ state: 'authenticating', session: 1, consoleId: 'desk' })
+  view.rerender(both())
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.queryByText(/校验/)).toBeNull()
+
   vi.mocked(panel.getStatus).mockReturnValue({ state: 'unverified', session: 1, consoleId: 'desk' })
   view.rerender(both())
   expect(screen.getByRole('status').textContent).toBe('板卡未验证')
+})
+
+it.each(['compact', 'workspace', 'debug'] as const)('在线时 %s 不写状态', variant => {
+  vi.mocked(usePanelMotion).mockReturnValue({ axes: [] })
+  const view = render(<><PanelMotionNotice /><PanelMotionDisplay variant={variant} /></>)
+  expect(view.container.innerHTML).not.toMatch(/面板|在线/)
 })
 
 it('未接入硬件时不显示提示', () => {
@@ -100,7 +112,7 @@ it('shows the assigned dimension on the workspace and suppresses stale readings 
   expect(screen.getByText('Y 点动中')).toBeTruthy()
   vi.mocked(panel.getStatus).mockReturnValue({ state: 'offline', session: 1, consoleId: 'desk' })
   view.rerender(<PanelMotionDisplay variant="workspace" />)
-  expect(screen.getByText('面板离线')).toBeTruthy()
+  expect(screen.queryByText('面板离线')).toBeNull()
   expect(screen.queryByRole('meter')).toBeNull()
   expect(screen.queryByText('实位 1200 mm')).toBeNull()
   expect(screen.queryByText('Y 点动中')).toBeNull()
@@ -115,6 +127,13 @@ it('limits physical-axis debug to the P joystick and keeps a centered input dist
   expect(screen.queryByRole('img')).toBeNull()
   expect(within(joystick).getByText('0%')).toBeTruthy()
   expect(within(joystick).getByText('电机 M03')).toBeTruthy()
+})
+
+it.each(['offline', 'authenticating'] as const)('调试页 %s 时只显示空表，不写状态和旧提示', state => {
+  vi.mocked(panel.getStatus).mockReturnValue({ state, session: 1, consoleId: 'desk' })
+  const view = render(<PanelMotionDisplay variant="debug" debugNotice="先选电机" />)
+  expect(screen.getByText('—')).toBeTruthy()
+  expect(view.container.textContent).not.toMatch(/离线|校验|先选电机/)
 })
 
 it('shows operator instructions on the debug strip even before a new valid motion frame', () => {

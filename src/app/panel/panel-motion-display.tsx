@@ -9,12 +9,13 @@ type Props = { variant: 'compact' | 'workspace' | 'debug'; debugNotice?: string 
 
 const useConfigured = () => useSyncExternalStore(panel.subscribeStatus, panel.hasConfiguredHardware)
 
-/** 只说异常和操作提示。在线是正常状态，不占位置；连接状态看系统设置「控台配置」和底栏图标。 */
+/** 只说操作提示和板卡未验证。在线、离线、校验中都不写字，离线时三路表显示「—」；连接状态看系统设置「控台配置」和底栏图标。 */
 function useMotionState(debugNotice?: string | null) {
   const status = useSyncExternalStore(panel.subscribeStatus, panel.getStatus)
   const { axes, notice } = usePanelMotion()
   const online = status.state === 'online'
-  return { axes, online, message: online ? debugNotice || notice : statusText[status.state] }
+  const reconnecting = status.state === 'offline' || status.state === 'authenticating'
+  return { axes, online, message: online ? debugNotice || notice : reconnecting ? undefined : statusText[status.state] }
 }
 
 export function PanelMotionDisplay(props: Props) {
