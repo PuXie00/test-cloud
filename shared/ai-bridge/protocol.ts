@@ -12,8 +12,7 @@ export const AI_BRIDGE_PORT_CHANNEL = 'ai-bridge:port'
 /** main 合并设备状态变化后推给子进程的间隔 */
 export const AI_STATUS_FLUSH_MS = 100
 
-/** PLC 只上报正在执行的动作（约 50ms 一次）；超过这么久没上报视为已停（同 ACTION_RUN_STALE_MS） */
-export const AI_ACTION_STALE_MS = 1000
+export { ACTION_RUN_STALE_MS as AI_ACTION_STALE_MS } from '../csocket/action-run'
 
 /** 渲染进程界面状态的合并间隔 */
 export const AI_VIEW_PUBLISH_MS = 50

@@ -125,7 +125,7 @@ export type AiWriteResponseMessage = { type: 'response'; requestId: number; resu
 
 export type AiActionLive = {
   actionId: number
-  /** 1 过渡（回迹中），3 运行中 */
+  /** 2 回轨迹中，4 运行中 */
   state: number
   loopCount: number
   /** 0 为无限循环 */

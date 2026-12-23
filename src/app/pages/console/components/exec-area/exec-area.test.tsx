@@ -1949,7 +1949,7 @@ describe("ExecArea launch guard", () => {
       id: "card-stopped", name: "正常序列", kind: "sequence", source: { kind: "fader", slotIndex: 0, itemKey: first.itemKey },
       durationMs: null, elapsedMs: 700, speedPercent: 80, status, startedAt: 0, emergencyStopped: false,
       sequenceId: 15, sequenceHandle: { actionId: 15 }, trajectoryMode: false,
-      run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 700, reportedAt: 100 },
+      run: { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 700, reportedAt: 100 },
     }];
     selectChannelEntryMock.mockImplementation((_chapter: string, _channel: number, entry: string) => {
       faderSlotsRef.current[0] = entry === first.entryId ? first : second;
@@ -2661,7 +2661,7 @@ describe("ExecArea continue / reverse back", () => {
         sequenceHandle: { actionId: 15, deviceId: [1] },
         trajectoryMode: documentRef.current!.motion.actionSequences[1]!.trajectoryMode,
         totalMs: 2000,
-        run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 1500, reportedAt: 0 },
+        run: { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 1500, reportedAt: 0 },
         ...overrides,
       },
     ];
@@ -2787,7 +2787,7 @@ describe("ExecArea continue / reverse back", () => {
 
   it("picks the original segment from the runTime: a stop in the first segment joins there", async () => {
     forced();
-    armCard({ run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 500, reportedAt: 0 } });
+    armCard({ run: { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 500, reportedAt: 0 } });
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
     await waitFor(() => {
@@ -2808,7 +2808,7 @@ describe("ExecArea continue / reverse back", () => {
 
   it("reverse-backs a card that ended normally", async () => {
     forced();
-    armCard({ status: "completed", run: { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 2000, reportedAt: 0 } });
+    armCard({ status: "completed", run: { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 2000, reportedAt: 0 } });
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "force-back" }));
     await waitFor(() => {

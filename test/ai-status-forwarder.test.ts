@@ -12,7 +12,7 @@ const plc = (deviceId: number, masterStatus = 1) => ({
 
 const act = (actionId: number, runTime: number) => ({
   success: true,
-  data: [{ actionId, state: 3, loopCount: 1, loopCountSet: 0, runTime }],
+  data: [{ actionId, state: 4, loopCount: 1, loopCountSet: 0, runTime }],
 });
 
 describe("AiStatusForwarder", () => {
@@ -75,11 +75,20 @@ describe("AiStatusForwarder", () => {
     ]);
   });
 
+  it("只把回轨迹和运行中的动作同步到运行列表", () => {
+    forwarder.ingestActions({
+      success: true,
+      data: [{ actionId: 5, state: 1 }, { actionId: 6, state: 2 }, { actionId: 7, state: 4 }],
+    });
+    vi.advanceTimersByTime(100);
+    expect(sent[0].upsert?.actions).toMatchObject([{ actionId: 6, state: 2 }, { actionId: 7, state: 4 }]);
+  });
+
   it("drops an action once the PLC stops reporting it", () => {
     forwarder.ingestActions(act(5, 10));
     vi.advanceTimersByTime(100);
     expect(sent[0].upsert?.actions).toEqual([
-      { actionId: 5, state: 3, loopCount: 1, loopCountSet: 0, runTime: 10 },
+      { actionId: 5, state: 4, loopCount: 1, loopCountSet: 0, runTime: 10 },
     ]);
 
     // 不再上报：过期检查继续跑，超过 1000ms 后移除
@@ -93,8 +102,8 @@ describe("AiStatusForwarder", () => {
   });
 
   it("ignores malformed action reports", () => {
-    forwarder.ingestActions({ success: false, data: [{ actionId: 1, state: 3 }] });
-    forwarder.ingestActions({ success: true, data: [{ actionId: "x", state: 3 }] });
+    forwarder.ingestActions({ success: false, data: [{ actionId: 1, state: 4 }] });
+    forwarder.ingestActions({ success: true, data: [{ actionId: "x", state: 4 }] });
     vi.advanceTimersByTime(100);
     expect(sent).toHaveLength(0);
   });
@@ -113,7 +122,7 @@ describe("AiStatusForwarder", () => {
         plcs: [plc(1)],
         objects: [{ deviceId: 21, modelStatus: 16 }],
         motors: [{ deviceId: 11, axisStatus: 2 }],
-        actions: [{ actionId: 5, state: 3, loopCount: 1, loopCountSet: 0, runTime: 10 }],
+        actions: [{ actionId: 5, state: 4, loopCount: 1, loopCountSet: 0, runTime: 10 }],
       },
     });
   });

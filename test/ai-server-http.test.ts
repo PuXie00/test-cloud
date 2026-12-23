@@ -269,7 +269,10 @@ describe("ai-server HTTP", () => {
           { deviceId: 11, axisStatus: 3, actualPosition: 10 },
           { deviceId: 99, axisStatus: 2 },
         ],
-        actions: [{ actionId: 5, state: 3, loopCount: 1, loopCountSet: 3, runTime: 120 }],
+        actions: [
+          { actionId: 5, state: 4, loopCount: 1, loopCountSet: 3, runTime: 120 },
+          { actionId: 6, state: 2, loopCount: 1, loopCountSet: 1, runTime: 0 },
+        ],
       },
     });
 
@@ -300,12 +303,13 @@ describe("ai-server HTTP", () => {
       {
         sequenceId: 5,
         name: "开场",
-        state: 3,
+        state: 4,
         stateLabel: "运行中",
         loopCount: 1,
         loopCountSet: 3,
         runTime: 120,
       },
+      expect.objectContaining({ sequenceId: 6, state: 2, stateLabel: "回轨迹中" }),
     ]);
   });
 

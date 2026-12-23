@@ -30,7 +30,7 @@ const card = (overrides: Partial<ExecCard> = {}): ExecCard => ({
 });
 
 const run = (overrides: Partial<ExecCardRun> = {}): ExecCardRun => ({
-  state: 3,
+  state: 4,
   loopCount: 1,
   loopCountSet: 3,
   runTimeMs: 12300,
@@ -50,11 +50,11 @@ describe("ExecCardView PLC run data", () => {
     expect(screen.getByText("—")).toBeTruthy();
   });
 
-  it("shows 回迹中 and locks speed while in the transition state", () => {
+  it("shows 回轨迹中 and locks speed while in the transition state", () => {
     render(
-      <ExecCardView card={card({ totalMs: 60000, run: run({ state: 1 }) })} hasNextSequence {...handlers} />,
+      <ExecCardView card={card({ totalMs: 60000, run: run({ state: 2 }) })} hasNextSequence {...handlers} />,
     );
-    expect(screen.getByText("回迹中 / 01:00.0")).toBeTruthy();
+    expect(screen.getByText("回轨迹中 / 01:00.0")).toBeTruthy();
     expect(speedControls().every((control) => control.disabled)).toBe(true);
   });
 
@@ -66,7 +66,7 @@ describe("ExecCardView PLC run data", () => {
   it("keeps the last reported time after the action stops", () => {
     render(
       <ExecCardView
-        card={card({ status: "stopped", totalMs: 60000, run: run({ state: 1, runTimeMs: 5000 }) })}
+        card={card({ status: "stopped", totalMs: 60000, run: run({ state: 2, runTimeMs: 5000 }) })}
         hasNextSequence
         {...handlers}
       />,

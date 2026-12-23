@@ -49,7 +49,7 @@ export type ExecCardStatus = "running" | "paused" | "stopping" | "stopped" | "co
 
 /** PLC 最近一次上报的运行数据 */
 export type ExecCardRun = {
-  /** 1 过渡（回迹中），3 运行中 */
+  /** 2 回轨迹中，4 运行中 */
   state: number;
   /** 当前第几次循环 */
   loopCount: number;
@@ -372,7 +372,7 @@ export const ExecCardsProvider = ({
 
   const setSpeed = useCallback((id: string, percent: number) => {
     const card = cardsRef.current.find((entry) => entry.id === id);
-    // 过渡（回迹）中、停止中不能调速
+    // 回轨迹中、停止中不能调速
     if (!card || isExecCardInTransition(card) || card.status === "stopping") return;
     const speedPercent = capSpeedPercent(percent, card.maxSpeedPercent);
     if (speedPercent === card.speedPercent) return;

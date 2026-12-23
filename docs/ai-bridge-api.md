@@ -217,7 +217,7 @@ PLC、物体、电机的 `id` 在同一个工程里互不重复，和 `/api/stat
       "actualPosition": 1200.5, "actualSpeed": 150, "actualTorque": 30, "driveAlarmCode": 0 }
   ],
   "actions": [
-    { "sequenceId": 1, "name": "新建动作序列", "state": 3, "stateLabel": "运行中",
+    { "sequenceId": 1, "name": "新建动作序列", "state": 4, "stateLabel": "运行中",
       "loopCount": 1, "loopCountSet": 3, "runTime": 120 }
   ]
 }
@@ -276,13 +276,13 @@ PLC、物体、电机的 `id` 在同一个工程里互不重复，和 `/api/stat
 
 ### actions（正在运行的动作）
 
-只包含 PLC 正在上报的动作。PLC 不会通知动作结束，超过 1 秒没有上报就视为已停止，并从列表里移除。
+只包含回轨迹中和运行中的动作。`Info|act` 的准备帧（`state = 1`）不会新增或刷新列表项。超过 1 秒未收到该动作的执行状态上报，动作就会从列表中移除。
 
 | 字段 | 说明 |
 |---|---|
 | `sequenceId` | 动作序列 id，对应配置里的 `motion.actionSequences[].id` |
 | `name` | 序列名称 |
-| `state` / `stateLabel` | `1` 过渡（正在回到轨迹上）/ `3` 运行中 |
+| `state` / `stateLabel` | `2` 回轨迹中（运行到轨迹帧）/ `4` 运行中 |
 | `loopCount` | 当前第几次循环 |
 | `loopCountSet` | 设定的循环次数，`0` 表示无限循环 |
 | `runTime` | 轨迹当前运行到的帧 |

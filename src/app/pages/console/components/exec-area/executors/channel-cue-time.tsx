@@ -20,7 +20,7 @@ export function ChannelCueTime({ durationMs, task, detail = false }: ChannelCueT
   const frame = task?.run?.runTimeMs;
   const transitioning = task !== undefined && isExecCardInTransition(task);
   const tenths = detail || (total > 0 && total < 1000);
-  const current = transitioning ? "回迹中" : cueClock(frame, tenths);
+  const current = transitioning ? "回轨迹中" : cueClock(frame, tenths);
   const duration = cueClock(total, tenths);
   const progress = !transitioning && frame !== undefined && Number.isFinite(frame) && frame >= 0 && Number.isFinite(total) && total > 0
     ? Math.min(frame, total)

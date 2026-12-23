@@ -5,7 +5,7 @@ import { channelControls } from "./executors/channel-controls";
 import type { FaderSlotState } from "../../hooks/use-executor-slots";
 import type { ExecCard } from "../../hooks/use-exec-cards";
 
-const motion = { status: "running", plcActive: true, run: { state: 3, reportedAt: 250 } } as ExecCard;
+const motion = { status: "running", plcActive: true, run: { state: 4, reportedAt: 250 } } as ExecCard;
 function row(patch: Partial<FaderSlotState> = {}, task?: ExecCard, canRun = true) {
   const slot = { sequence: { id: 1 }, phase: "idle", isBusy: false, queuePosition: 0, queueLength: 3,
     ...patch } as FaderSlotState;
@@ -64,6 +64,12 @@ describe("physical channel feedback", () => {
       expect(channelFeedback(state, 500, true).commands.D).toBe(false);
       expect(feedback.lights.B).toBe(status === "completed" ? "available" : "active");
     }
+  });
+  it("回轨迹时 B 灯显示运行，允许停止，推子暂不可调速", () => {
+    const task = { ...motion, run: { ...motion.run!, state: 2 } };
+    const feedback = channelFeedback(row({ phase: "running" }, task), 500);
+    expect(feedback.lights.B).toBe("running");
+    expect(feedback.commands).toMatchObject({ D: true, Fader: false });
   });
   it("lights B green only for fresh confirmed motion and keeps D available during a stop interlock", () => {
     const running = row({ phase: "running" }, motion);

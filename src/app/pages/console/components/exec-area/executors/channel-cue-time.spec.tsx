@@ -40,10 +40,10 @@ describe("通道动作时间", () => {
     verifyFrame();
   });
 
-  it("回迹显示回迹中，尚无设备帧显示破折号", () => {
+  it("回迹显示回轨迹中，尚无设备帧显示破折号", () => {
     const transition = { ...task, run: report(0, { state: ACTION_RUN_STATE.transition }) };
     const { container, rerender } = render(<ChannelCueTime task={transition} durationMs={16000} />);
-    expect(container.textContent).toContain("回迹中");
+    expect(container.textContent).toContain("回轨迹中");
     expect(screen.queryByRole("progressbar")).toBeNull();
     for (const run of [undefined, report(-1)]) {
       rerender(<ChannelCueTime task={{ ...task, run }} durationMs={16000} />);

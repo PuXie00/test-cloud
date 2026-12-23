@@ -1,4 +1,5 @@
 import { isCppAckOk } from '../../../shared/csocket/ack'
+import { isActionInMotion } from '../../../shared/csocket/action-run'
 import type { PlcMasterStatus } from '../../../shared/csocket/plc-master-status'
 import type { ModelInfo } from '../../../shared/csocket/model-info'
 import type { AxisInfo } from '../../../shared/csocket/axis-info'
@@ -25,7 +26,7 @@ export const parseActionLive = (result: unknown): AiActionLive[] => {
   for (const raw of result.data) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
-    if (!isFiniteNumber(item.actionId) || !isFiniteNumber(item.state)) continue
+    if (!isFiniteNumber(item.actionId) || !isActionInMotion(item.state)) continue
     out.push({
       actionId: item.actionId,
       state: item.state,

@@ -25,7 +25,7 @@ const offAct = vi.fn();
 
 const report = (...actionIds: number[]) => ({
   success: true,
-  data: actionIds.map((actionId) => ({ actionId, state: 3, loopCount: 1, loopCountSet: 1, runTime: 100 })),
+  data: actionIds.map((actionId) => ({ actionId, state: 4, loopCount: 1, loopCountSet: 1, runTime: 100 })),
 });
 
 beforeEach(() => {
@@ -48,10 +48,21 @@ afterEach(() => {
 });
 
 describe("running action ids", () => {
+  it("回轨迹和运行都会锁定序列，准备帧不新增或延长运行锁", () => {
+    const lastSeen = new Map<number, number>();
+    ingestActionRunFrame(lastSeen, {
+      success: true,
+      data: [{ actionId: 5, state: 1 }, { actionId: 6, state: 2 }, { actionId: 7, state: 4 }],
+    }, 0);
+    expect(runningActionIdsAt(lastSeen, 0)).toEqual([6, 7]);
+    ingestActionRunFrame(lastSeen, { success: true, data: [{ actionId: 6, state: 1 }] }, 500);
+    expect(runningActionIdsAt(lastSeen, ACTION_RUN_STALE_MS + 1)).toEqual([]);
+  });
+
   it("keeps an action running until it has not been reported for the stale time", () => {
     const lastSeen = new Map<number, number>();
     ingestActionRunFrame(lastSeen, report(4, 2), 0);
-    ingestActionRunFrame(lastSeen, { success: false, data: [{ actionId: 7, state: 3 }] }, 0);
+    ingestActionRunFrame(lastSeen, { success: false, data: [{ actionId: 7, state: 4 }] }, 0);
     expect(runningActionIdsAt(lastSeen, ACTION_RUN_STALE_MS)).toEqual([2, 4]);
     ingestActionRunFrame(lastSeen, report(4), 500);
     expect(runningActionIdsAt(lastSeen, ACTION_RUN_STALE_MS + 1)).toEqual([4]);

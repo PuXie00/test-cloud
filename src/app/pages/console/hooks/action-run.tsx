@@ -10,7 +10,7 @@ const RUN_CHECK_MS = 250;
 
 const NO_RUNNING: ReadonlySet<number> = new Set();
 
-/** 记下这一帧 Info|act 里每个动作的上报时间 */
+/** 只记录回轨迹和运行中的上报时间，准备帧不延长运行锁。 */
 export const ingestActionRunFrame = (
   lastSeen: Map<number, number>,
   msg: unknown,
@@ -33,7 +33,7 @@ const sameIds = (set: ReadonlySet<number>, ids: readonly number[]): boolean =>
 const ActionRunContext = createContext<ReadonlySet<number>>(NO_RUNNING);
 
 /**
- * 正在运行的动作（Info|act 有上报，含过渡），actionId 即序列 id。
+ * 正在执行的动作（回轨迹中或运行中），actionId 即序列 id。
  * 和轴运动一样单独订阅，不跟监控的聚合状态走；只在运行集合变化时更新。
  * 有动作在运行时才开一个定时器检查停止，没有时不留定时器。
  */

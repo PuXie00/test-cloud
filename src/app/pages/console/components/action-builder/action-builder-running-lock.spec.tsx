@@ -45,7 +45,7 @@ const stubCsocket = () => {
 /** PLC 只上报正在执行的动作；不再上报超过 1 秒就算停了 */
 const reportRunning = (actionId: number) =>
   act(() =>
-    emitAct({ success: true, data: [{ actionId, state: 3, loopCount: 1, loopCountSet: 1, runTime: 10 }] }),
+    emitAct({ success: true, data: [{ actionId, state: 4, loopCount: 1, loopCountSet: 1, runTime: 10 }] }),
   );
 
 const letActionsStop = () =>

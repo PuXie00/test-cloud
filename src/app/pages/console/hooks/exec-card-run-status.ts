@@ -1,19 +1,14 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
 import { isCppAckOk } from "@shared/csocket/ack";
+import { ACTION_RUN_STALE_MS, ACTION_RUN_STATE, isActionInMotion } from "@shared/csocket/action-run";
 import type { SequenceRuntimeHandle } from "./sequence-execution";
 import type { ExecCard, ExecCardRun, ExecCardSource } from "./use-exec-cards";
 
-/** PLC 动作状态：1 过渡（正在走到轨迹上，回迹中），3 运行中 */
-export const ACTION_RUN_STATE = { transition: 1, running: 3 } as const;
+export { ACTION_RUN_STALE_MS, ACTION_RUN_STATE };
 
 /** runTime（轨迹运行的当前帧）换算成毫秒的系数 */
 export const ACTION_RUN_TIME_UNIT_MS = 1;
 
-/**
- * PLC 只上报正在执行的动作（约 50ms 一次），不会通知完成或停止。
- * 一个动作超过这么久没再上报，才视为真正停下来了。
- */
-export const ACTION_RUN_STALE_MS = 1000;
 const ACTION_RUN_SAMPLE_MS = 50;
 
 export type ActionRunReport = {
@@ -51,7 +46,7 @@ const isFiniteNumber = (value: unknown): value is number =>
 const parseReport = (raw: unknown): ActionRunReport | null => {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
-  if (!isFiniteNumber(item.actionId) || !isFiniteNumber(item.state)) return null;
+  if (!isFiniteNumber(item.actionId) || !isActionInMotion(item.state)) return null;
   return {
     actionId: item.actionId,
     state: item.state,
@@ -73,7 +68,7 @@ export const parseActionRunReports = (msg: unknown): ActionRunReport[] => {
 export const execCardActionId = (card: ExecCard): number | undefined =>
   card.sequenceHandle?.actionId ?? card.sequenceId;
 
-/** 正在走到轨迹上（回迹中）：此时不能调速 */
+/** 回轨迹中不能调速 */
 export const isExecCardInTransition = (card: ExecCard): boolean =>
   card.status === "running" && card.run?.state === ACTION_RUN_STATE.transition;
 
@@ -195,8 +190,7 @@ const isReported = (card: ExecCard, now: number): boolean =>
   card.run !== undefined && now - card.run.reportedAt <= ACTION_RUN_STALE_MS;
 
 export const hasFreshMotionReport = (card: ExecCard, now: number): boolean =>
-  card.plcActive === true && isReported(card, now) &&
-  (card.run?.state === ACTION_RUN_STATE.transition || card.run?.state === ACTION_RUN_STATE.running);
+  card.plcActive === true && isReported(card, now) && isActionInMotion(card.run?.state);
 
 /** PLC 约每 50ms 上报，末帧可能缺失。按当前倍率给终点留两个采样周期的余量。 */
 const reachedEnd = (card: ExecCard, run: ExecCardRun) => {

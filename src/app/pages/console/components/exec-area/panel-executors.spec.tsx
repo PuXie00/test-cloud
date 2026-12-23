@@ -138,7 +138,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   cards.push({
     id: "current-task", source: { kind: "fader", itemKey: slot.itemKey, slotIndex: 0 },
     status: "running", sequenceId: 91, sequenceHandle: { actionId: 91, deviceId: [1] },
-    plcActive: true, run: { state: 3, reportedAt: Date.now() }, speedPercent: 100,
+    plcActive: true, run: { state: 4, reportedAt: Date.now() }, speedPercent: 100,
   } as ExecCard);
   rerender(view(true));
   expect(lamp("B1")).toEqual(panelLampColor("running"));

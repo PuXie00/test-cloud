@@ -46,7 +46,7 @@ const report = (items: Record<string, number>[]) =>
 
 const running = (overrides: Record<string, number> = {}) => ({
   actionId: 4,
-  state: 3,
+  state: 4,
   loopCount: 1,
   loopCountSet: 1,
   runTime: 1000,
@@ -127,9 +127,11 @@ describe("ExecCardsProvider PLC action run status", () => {
       hardware.mockRestore();
     }
   });
-  it("adds a card for a running action the UI did not launch", () => {
+  it("准备上报不补建任务卡，进入回轨迹后才补建", () => {
     report([running({ state: 1, runTime: 0 })]);
-    expect(rows()).toEqual(["序列4|running|1|0"]);
+    expect(rows()).toEqual([]);
+    report([running({ state: 2, runTime: 0 })]);
+    expect(rows()).toEqual(["序列4|running|2|0"]);
   });
 
   it("updates the launched card instead of adding a second one", () => {
@@ -144,12 +146,12 @@ describe("ExecCardsProvider PLC action run status", () => {
       });
     });
     report([running()]);
-    expect(rows()).toEqual(["开幕|running|3|1000"]);
+    expect(rows()).toEqual(["开幕|running|4|1000"]);
   });
 
   it("keeps one card when the PLC reports the action before the GO reply launches it", () => {
-    report([running({ state: 1, runTime: 0 })]);
-    expect(rows()).toEqual(["序列4|running|1|0"]);
+    report([running({ state: 2, runTime: 0 })]);
+    expect(rows()).toEqual(["序列4|running|2|0"]);
     let launchedId = "";
     act(() => {
       launchedId = api.launch({
@@ -163,10 +165,10 @@ describe("ExecCardsProvider PLC action run status", () => {
         reverse: true,
       });
     });
-    expect(rows()).toEqual(["开幕|running|1|0"]);
+    expect(rows()).toEqual(["开幕|running|2|0"]);
     expect(api.cards[0]).toMatchObject({ id: launchedId, reverse: true, trajectoryMode: true, plcActive: true });
     report([running({ runTime: 300 })]);
-    expect(rows()).toEqual(["开幕|running|3|300"]);
+    expect(rows()).toEqual(["开幕|running|4|300"]);
   });
 
   it("正常完成后释放动作，只留下 C 键记录，重新执行和总停都会清除记录", () => {
@@ -187,16 +189,18 @@ describe("ExecCardsProvider PLC action run status", () => {
   it("counts an endless loop that goes silent as stopped, since it never ends by itself", () => {
     report([running({ loopCountSet: 0 })]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|stopped|3|1000"]);
+    expect(rows()).toEqual(["序列4|stopped|4|1000"]);
   });
 
   it("中途静默保留原任务，恢复上报时可继续更新", () => {
     report([running()]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|stopped|3|1000"]);
+    expect(rows()).toEqual(["序列4|stopped|4|1000"]);
     expect(api.completedByItem.size).toBe(0);
-    report([running({ state: 1, runTime: 900 })]);
-    expect(rows()).toEqual(["序列4|running|1|900"]);
+    report([running({ state: 1, runTime: 0 })]);
+    expect(rows()).toEqual(["序列4|stopped|4|1000"]);
+    report([running({ state: 2, runTime: 900 })]);
+    expect(rows()).toEqual(["序列4|running|2|900"]);
   });
 
   it("断联前的末帧不能在恢复监听后自动释放任务", () => {
@@ -217,7 +221,7 @@ describe("ExecCardsProvider PLC action run status", () => {
 
   it("反向执行缺失帧位置不能当成零帧结束", () => {
     act(() => { api.launch({ ...seed(4), kind: "sequence", durationMs: null, reverse: true }); });
-    report([{ actionId: 4, state: 3, loopCount: 1, loopCountSet: 1 }]);
+    report([{ actionId: 4, state: 4, loopCount: 1, loopCountSet: 1 }]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     expect(api.cards[0]?.status).toBe("stopped");
     expect(api.completedByItem.size).toBe(0);
@@ -229,7 +233,7 @@ describe("ExecCardsProvider PLC action run status", () => {
       act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS - 100));
       report([running({ runTime: 2000 + step })]);
     }
-    expect(rows()).toEqual(["序列4|running|3|2004"]);
+    expect(rows()).toEqual(["序列4|running|4|2004"]);
   });
 
   it("stays stopping for as long as the PLC reports the action, however long it decelerates", () => {
@@ -240,24 +244,24 @@ describe("ExecCardsProvider PLC action run status", () => {
       act(() => vi.advanceTimersByTime(50));
       report([running({ runTime: 1100 + step })]);
     }
-    expect(rows()).toEqual(["序列4|stopping|3|1199"]);
+    expect(rows()).toEqual(["序列4|stopping|4|1199"]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|stopped|3|1199"]);
+    expect(rows()).toEqual(["序列4|stopped|4|1199"]);
   });
 
   it("refuses close until the action has really stopped", () => {
     report([running()]);
     const id = api.cards[0]!.id;
     act(() => api.close(id));
-    expect(rows()).toEqual(["序列4|running|3|1000"]);
+    expect(rows()).toEqual(["序列4|running|4|1000"]);
 
     act(() => api.stop(id));
     report([running()]);
     act(() => api.close(id));
-    expect(rows()).toEqual(["序列4|stopping|3|1000"]);
+    expect(rows()).toEqual(["序列4|stopping|4|1000"]);
 
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
-    expect(rows()).toEqual(["序列4|stopped|3|1000"]);
+    expect(rows()).toEqual(["序列4|stopped|4|1000"]);
     act(() => api.close(id));
     expect(rows()).toEqual([]);
     expect(stopSequenceMock).toHaveBeenCalledOnce();
@@ -297,7 +301,7 @@ describe("ExecCardsProvider PLC action run status", () => {
     act(() => api.emergencyStopAll());
     report([running()]);
     act(() => api.close(id));
-    expect(rows()).toEqual(["序列4|error|3|1000"]);
+    expect(rows()).toEqual(["序列4|error|4|1000"]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     act(() => api.close(id));
     expect(rows()).toEqual([]);
@@ -310,17 +314,17 @@ describe("ExecCardsProvider PLC action run status", () => {
     act(() => api.emergencyStopAll());
     act(() => api.clearAll());
     expect(stopSequenceMock).not.toHaveBeenCalled();
-    expect(rows()).toEqual(["序列4|error|3|1000"]);
+    expect(rows()).toEqual(["序列4|error|4|1000"]);
     // 减速中还在上报：不补建、不恢复运行
     act(() => vi.advanceTimersByTime(50));
     report([running({ runTime: 1050 })]);
-    expect(rows()).toEqual(["序列4|error|3|1050"]);
+    expect(rows()).toEqual(["序列4|error|4|1050"]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
     expect(rows()).toEqual([]);
   });
 
   it("does not change speed during the transition state or while stopping", () => {
-    report([running({ state: 1 })]);
+    report([running({ state: 2 })]);
     act(() => api.setSpeed(api.cards[0]!.id, 150));
     expect(api.cards[0]!.speedPercent).toBe(100);
     report([running()]);

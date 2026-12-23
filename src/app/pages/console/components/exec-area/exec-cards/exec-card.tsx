@@ -42,10 +42,10 @@ export const sourceLabel = (source: ExecCardSource) => {
 const NO_TIME = "--:--.-";
 const NO_VALUE = "—";
 
-/** 运行时间 / 序列时长；过渡状态时前半段显示“回迹中”；PLC 还没上报时留空位 */
+/** 运行时间 / 序列时长；过渡状态时前半段显示“回轨迹中”；PLC 还没上报时留空位 */
 export const runTimeText = (card: ExecCard): string => {
   const total = card.totalMs !== undefined ? formatExecTime(card.totalMs) : NO_TIME;
-  if (isExecCardInTransition(card)) return `回迹中 / ${total}`;
+  if (isExecCardInTransition(card)) return `回轨迹中 / ${total}`;
   const elapsed = card.run ? formatExecTime(card.run.runTimeMs) : NO_TIME;
   return `${elapsed} / ${total}`;
 };

@@ -369,7 +369,7 @@ export class CsocketApiService {
         if (report === null) return
         this.broadcast(CSOCKET_CHANNELS.readActionRun, report as CppAckResult<{
           actionId: number, // 动作ID
-          state: number, // 动作状态 1:过渡状态，正在走到轨迹上 3： 运行中 
+          state: number, // 1 准备，2 运行到轨迹帧（回轨迹中），4 运行中
           loopCount: number, // 当前第几次循环
           loopCountSet: number, // 设定循环次数
           runTime: number, // 轨迹运行的当前帧

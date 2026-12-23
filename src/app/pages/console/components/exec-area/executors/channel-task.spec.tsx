@@ -26,7 +26,7 @@ const slot: FaderSlotState = {
 const task: ExecCard = {
   id: "task-1", kind: "sequence", name: "主吊杆入场", source: { kind: "fader", slotIndex: 0, itemKey: slot.itemKey },
   status: "stopped", emergencyStopped: false, elapsedMs: 0, startedAt: 0, speedPercent: 100, durationMs: null,
-  run: { state: 3, runTimeMs: 7500, loopCount: 1, loopCountSet: 1, reportedAt: 1 },
+  run: { state: 4, runTimeMs: 7500, loopCount: 1, loopCountSet: 1, reportedAt: 1 },
 };
 const controls = () => ({
   slot, isPreviewing: false, onPreviewToggle: vi.fn(), onPreviewHoldStart: vi.fn(), onPreviewHoldEnd: vi.fn(),

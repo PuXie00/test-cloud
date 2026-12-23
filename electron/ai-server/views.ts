@@ -1,4 +1,5 @@
 import type { AiStatusKind } from '../../shared/ai-bridge/types'
+import { ACTION_RUN_STATE } from '../../shared/csocket/action-run'
 import {
   axisStatusLabel,
   classifyAxisStatus,
@@ -29,8 +30,9 @@ export type StatusQuery = {
 const OFFLINE_LABEL = '离线'
 
 const ACTION_STATE_LABEL: Record<number, string> = {
-  1: '过渡（回迹中）',
-  3: '运行中',
+  [ACTION_RUN_STATE.preparing]: '准备',
+  [ACTION_RUN_STATE.transition]: '回轨迹中',
+  [ACTION_RUN_STATE.running]: '运行中',
 }
 
 type Entity = { id: number } & Record<string, unknown>

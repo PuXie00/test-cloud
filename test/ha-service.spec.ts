@@ -548,7 +548,7 @@ describe('HaService busy devices and action reports', () => {
 
   it('drops Info|act reports for actions the other side started', async () => {
     const { service, receive } = await connected(primarySettings)
-    const report = (ids: number[]) => ({ success: true, data: ids.map((actionId) => ({ actionId, state: 3 })) })
+    const report = (ids: number[]) => ({ success: true, data: ids.map((actionId) => ({ actionId, state: 4 })) })
     expect(service.filterActionReport(report([3]))).toEqual(report([3]))
     receive('192.168.0.101', {
       type: 'cmd',

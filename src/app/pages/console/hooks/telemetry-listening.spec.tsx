@@ -108,7 +108,7 @@ describe("ExecCardsProvider listenActionReports", () => {
     sequenceHandle: { actionId, deviceId: [1] },
     totalMs: 60000,
   });
-  const running = { success: true, data: [{ actionId: 4, state: 3, loopCount: 1, loopCountSet: 1, runTime: 1000 }] };
+  const running = { success: true, data: [{ actionId: 4, state: 4, loopCount: 1, loopCountSet: 1, runTime: 1000 }] };
   const renderCards = (listen: boolean) => (
     <ExecCardsProvider resolveActionSeed={seed} listenActionReports={listen}>
       <Probe />

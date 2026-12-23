@@ -44,19 +44,27 @@ const report = (overrides: Partial<ActionRunReport> = {}): ActionRunReport => ({
 const seed = fallbackActionCardSeed;
 
 describe("parseActionRunReports", () => {
+  it("只保留回轨迹和运行帧，跳过准备和未定义的状态", () => {
+    const reports = parseActionRunReports({
+      success: true,
+      data: [1, 2, 3, 4].map((state) => ({ actionId: 10 + state, state, runTime: 0 })),
+    });
+    expect(reports.map(({ actionId, state }) => [actionId, state])).toEqual([[12, 2], [14, 4]]);
+  });
+
   it("reads the running actions of an ok frame", () => {
     expect(
       parseActionRunReports({
         success: true,
-        data: [{ actionId: 4, state: 3, loopCount: 2, loopCountSet: 0, runTime: 500 }],
+        data: [{ actionId: 4, state: 4, loopCount: 2, loopCountSet: 0, runTime: 500 }],
       }),
-    ).toEqual([{ actionId: 4, state: 3, loopCount: 2, loopCountSet: 0, runTimeMs: 500 }]);
+    ).toEqual([{ actionId: 4, state: 4, loopCount: 2, loopCountSet: 0, runTimeMs: 500 }]);
   });
 
   it("drops failed frames and items without an actionId or state", () => {
-    expect(parseActionRunReports({ success: false, data: [{ actionId: 4, state: 3 }] })).toEqual([]);
+    expect(parseActionRunReports({ success: false, data: [{ actionId: 4, state: 4 }] })).toEqual([]);
     expect(parseActionRunReports({ success: true })).toEqual([]);
-    expect(parseActionRunReports({ success: true, data: [{ state: 3 }, null, { actionId: 4 }] })).toEqual([]);
+    expect(parseActionRunReports({ success: true, data: [{ state: 4 }, null, { actionId: 4 }] })).toEqual([]);
   });
 });
 
@@ -66,7 +74,7 @@ describe("applyActionRunReports", () => {
     expect(next).toHaveLength(1);
     expect(next?.[0]?.plcActive).toBe(true);
     expect(next?.[0]?.run).toEqual({
-      state: 3,
+      state: 4,
       loopCount: 1,
       loopCountSet: 3,
       runTimeMs: 12300,
@@ -140,7 +148,7 @@ describe("addLaunchedCard", () => {
     source: { kind: "external" },
     startedAt: 900,
     plcActive: true,
-    run: { state: 1, loopCount: 1, loopCountSet: 1, runTimeMs: 0, reportedAt: 950 },
+    run: { state: 2, loopCount: 1, loopCountSet: 1, runTimeMs: 0, reportedAt: 950 },
   });
   const launched = card({
     id: "card-launched",
@@ -185,7 +193,7 @@ describe("addLaunchedCard", () => {
 
 describe("settleSilentCards", () => {
   const reportedAt = 1000;
-  const run = { state: 3, loopCount: 1, loopCountSet: 1, runTimeMs: 0, reportedAt };
+  const run = { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 0, reportedAt };
   const silentAt = reportedAt + ACTION_RUN_STALE_MS + 1;
 
   it("最后一轮接近正向终点且模型静止才能完成", () => {
