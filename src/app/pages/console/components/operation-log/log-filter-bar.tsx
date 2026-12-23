@@ -4,6 +4,7 @@ import {
   type LogFilterOptions,
   type VisibleLogCategory,
 } from "@shared/csocket/operation-log";
+import { DatePicker } from "@/app/components/ui/date-picker";
 import { cn } from "@/app/components/ui/utils";
 import {
   ALL_CATEGORIES,
@@ -83,23 +84,27 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
       </select>
       {filters.timePreset === "custom" && (
         <>
-          <input
-            type="datetime-local"
-            step={1}
-            aria-label="开始时间"
-            value={filters.customStart}
-            onChange={(event) => patch({ customStart: event.target.value })}
-            className={SELECT_CLASS}
-          />
+          <DatePicker label="开始时间" defaultTime="00:00:00" value={filters.customStart} onValueChange={(customStart) => patch({ customStart })}>
+            <input
+              type="datetime-local"
+              step={1}
+              aria-label="开始时间"
+              value={filters.customStart}
+              onChange={(event) => patch({ customStart: event.target.value })}
+              className={SELECT_CLASS}
+            />
+          </DatePicker>
           <span className="text-muted-foreground">–</span>
-          <input
-            type="datetime-local"
-            step={1}
-            aria-label="结束时间"
-            value={filters.customEnd}
-            onChange={(event) => patch({ customEnd: event.target.value })}
-            className={SELECT_CLASS}
-          />
+          <DatePicker label="结束时间" defaultTime="23:59:59" value={filters.customEnd} onValueChange={(customEnd) => patch({ customEnd })}>
+            <input
+              type="datetime-local"
+              step={1}
+              aria-label="结束时间"
+              value={filters.customEnd}
+              onChange={(event) => patch({ customEnd: event.target.value })}
+              className={SELECT_CLASS}
+            />
+          </DatePicker>
         </>
       )}
 
