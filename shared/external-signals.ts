@@ -103,7 +103,11 @@ export function isSignalRuleSet(value: unknown): value is SignalRuleSet {
 
 export function readTimecode(result: CppAckResult | undefined): TimecodeFrame | null {
   if (result?.success !== true || !Array.isArray(result.data) || result.data.length !== 1) return null
-  return isTimecode(result.data[0]) ? result.data[0] : null
+  const sample = result.data[0]
+  if (!record(sample)) return null
+  // C++ 上报可附带 userData 等字段，显示和「取当前时码」只使用时码与帧率。
+  const frame = { timecode: sample.timecode, fps: sample.fps }
+  return isTimecode(frame) ? frame : null
 }
 
 export function readSignalTrigger(envelope: CppEnvelope): SignalTrigger | null {

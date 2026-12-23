@@ -90,6 +90,34 @@ describe('外部信号 WebSocket 与渲染端 IPC', () => {
     expect(trigger.mock.calls).toEqual([[{ ...header, ...hit }]])
   })
 
+  it('接收 C++ 带 userData 的独立时码，只向界面传递时码和帧率', () => {
+    const read = vi.fn()
+    const off = api.onTimecode(read)
+    const sample = { fps: 24, timecode: '23:01:50:15', userData: 0 }
+    socket.emit('message', JSON.stringify({
+      OptAddr: '0x0000', OptCmd: 'Info|timecode', messageId: '{50502a77-0589-468e-8d74-ff2037d830d6}',
+      result: { code: 0, data: [sample], message: '', success: true },
+      timestamp: 1797992599466, version: 1,
+    }))
+    socket.push('Info|timecode', [{ ...sample, timecode: '23:01:50:16', userData: 42 }])
+    socket.push('Info|timecode', [{ ...sample, timecode: '23:01:50:24' }])
+    off()
+    expect(read.mock.calls).toEqual([
+      [{ timecode: '23:01:50:15', fps: 24 }],
+      [{ timecode: '23:01:50:16', fps: 24 }],
+      [null],
+    ])
+  })
+
+  it('下发时码规则时仍拒绝附带的 userData', async () => {
+    const condition = { ...frame, userData: 0 }
+    const rules: SignalRuleSet = {
+      ruleSetId: 'set-43', rules: [{ ruleId: 1, type: 'timecode', enabled: true, condition }],
+    }
+    await expect(api.setSignalRules(rules)).resolves.toMatchObject({ success: false })
+    expect(socket.sent).toEqual([])
+  })
+
   it('时码独立于校时和规则，保留重复、倒放和丢帧格式，越界或失锁清空', () => {
     const read = vi.fn()
     const clock = vi.fn()
