@@ -65,7 +65,7 @@ describe("工程格式版本", () => {
     expect(row.getByText("2026-11-16 15:18 · 2 个草稿")).toBeTruthy();
     expect(row.queryByRole("img")).toBeNull();
     expect(row.queryByTitle("导出此备份")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "手动备份" }));
+    fireEvent.click(screen.getByText("手动备份"));
     fireEvent.click(screen.getByRole("button", { name: "恢复 联排前" }));
     fireEvent.click(screen.getByRole("button", { name: "导出" }));
     expect(onBackup).toHaveBeenCalledOnce();

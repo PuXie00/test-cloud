@@ -1,5 +1,6 @@
 import { ArchiveRestore, Copy, Download, History, Loader2, PackagePlus, Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { cn } from "@/app/components/ui/utils";
 import { canOpenProject, formatVersionLabel } from "@/app/project/project-compat";
 import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
 
@@ -51,7 +52,7 @@ export const ProjectDetailSidebar = ({
     );
   }
 
-  // 版本过高、读不了的工程不能打开 / 另存为；导出、删除、恢复历史版本照常
+  // 版本过高、读不了的工程不能打开 / 重命名 / 另存为；导出、删除、恢复历史版本照常
   const openable = canOpenProject(project);
   const needsRecovery = !openable && project.canRecover;
 
@@ -59,15 +60,7 @@ export const ProjectDetailSidebar = ({
     <aside className="custom-scrollbar flex w-[300px] shrink-0 flex-col gap-5 overflow-y-auto border-l border-border bg-muted/30 p-6">
       <div>
         <p className="text-label-caps text-muted-foreground">工程详情</p>
-        <div className="mt-1 flex items-start gap-1">
-          <h2 className="min-w-0 flex-1 break-words py-2 text-heading-lg font-semibold text-primary">{project.name}</h2>
-          {onRename && openable ? (
-            <button type="button" aria-label="重命名工程" title="重命名工程" disabled={busy || opening}
-              onClick={onRename} className="grid size-10 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40">
-              <Pencil className="size-4" aria-hidden />
-            </button>
-          ) : null}
-        </div>
+        <h2 className="mt-1 break-words py-2 text-heading-lg font-semibold text-primary">{project.name}</h2>
       </div>
 
       <dl className="flex flex-col gap-2 text-body-sm">
@@ -124,6 +117,12 @@ export const ProjectDetailSidebar = ({
           )}
           {opening ? "正在打开…" : needsRecovery ? "恢复工程" : "打开工程"}
         </button>
+        {onRename && openable ? (
+          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onRename}>
+            <Pencil className="h-4 w-4" aria-hidden />
+            重命名工程
+          </button>
+        ) : null}
         {onSaveAs && openable ? (
           <button type="button" className={ghostAction} disabled={busy || opening} onClick={onSaveAs}>
             <Copy className="h-4 w-4" aria-hidden />
@@ -158,13 +157,13 @@ export const ProjectDetailSidebar = ({
         <div className="mb-2 flex items-center gap-2 text-label-caps text-muted-foreground">
           <History className="h-4 w-4" aria-hidden />
           <h3 ref={historyHeading} tabIndex={-1}>版本历史</h3>
-          {onBackup && openable && (
-            <button type="button" aria-label="手动备份" title="手动备份" disabled={busy || opening}
-              onClick={onBackup} className="ml-auto grid size-8 place-items-center rounded text-primary hover:bg-accent disabled:opacity-40">
-              <PackagePlus className="size-4" aria-hidden />
-            </button>
-          )}
         </div>
+        {onBackup && openable ? (
+          <button type="button" className={cn(ghostAction, "mb-2")} disabled={busy || opening} onClick={onBackup}>
+            <PackagePlus className="h-4 w-4" aria-hidden />
+            手动备份
+          </button>
+        ) : null}
         {project.versionHistory.length === 0 ? (
           <p className="text-body-sm text-muted-foreground">暂无备份版本</p>
         ) : (

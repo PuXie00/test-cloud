@@ -82,7 +82,8 @@ describe("重命名工程", () => {
 
   it("带出原名，重名时留在弹窗里说明原因，改好后关闭", async () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: "重命名工程" }));
+    // 和打开、另存为同一列，按钮上直接写着字
+    fireEvent.click(screen.getByText("重命名工程"));
     expect((screen.getByLabelText("工程名称") as HTMLInputElement).value).toBe(GZ_2025_RECORD.name);
     await submit("  ");
     expect(screen.getByText("请输入工程名称")).toBeTruthy();
