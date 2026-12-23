@@ -193,3 +193,34 @@ describe("OperationLogDialog 导出", () => {
     expect(logExport).not.toHaveBeenCalled();
   });
 });
+
+describe("OperationLogDialog 筛选", () => {
+  it("日志级别只有全部、信息、错误、警告", async () => {
+    renderDialog();
+    await screen.findByText("共 120 条");
+    const level = screen.getByRole("combobox", { name: "日志级别" }) as HTMLSelectElement;
+    expect(Array.from(level.options).map((option) => option.textContent)).toEqual(["日志级别：全部", "信息", "错误", "警告"]);
+    expect(lastQuery().logLevels).toEqual(["info", "warning", "error"]);
+    fireEvent.change(level, { target: { value: "error" } });
+    await waitFor(() => expect(lastQuery().logLevels).toEqual(["error"]));
+  });
+
+  it("「配置」在「操作」右边，可单独筛选；列表类别和时间线显示配置", async () => {
+    logQuery.mockImplementationOnce(async () => ({
+      success: true,
+      data: [{ total: 1, records: [{ ...recordAt(1), category: "optCall", opGroup: "config", message: "下发：保存工程", result: undefined }] }],
+    }));
+    renderDialog();
+    await screen.findByText("共 1 条");
+    const row = screen.getAllByRole("row")[1]!;
+    expect(Array.from(row.querySelectorAll("td")).map((cell) => cell.textContent)).toEqual(
+      [expect.any(String), "配置", "信息", "—", "下发：保存工程", "—"],
+    );
+    expect(screen.getByRole("button", { name: /下发：保存工程$/ })).not.toBeNull();
+
+    const group = screen.getByRole("group", { name: "记录类别" });
+    expect(Array.from(group.querySelectorAll("button")).map((button) => button.textContent)).toEqual(["操作", "配置", "报警", "系统"]);
+    for (const name of ["操作", "报警", "系统"]) fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(lastQuery().categories).toEqual(["config"]));
+  });
+});

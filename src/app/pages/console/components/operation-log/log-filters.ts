@@ -1,8 +1,8 @@
 import {
   VISIBLE_LOG_LEVELS,
-  type LogLevel,
   type LogQueryParams,
   type VisibleLogCategory,
+  type VisibleLogLevel,
 } from "@shared/csocket/operation-log";
 import { ALL_CATEGORIES } from "./log-display";
 
@@ -16,8 +16,8 @@ export type LogFilters = {
   categories: VisibleLogCategory[];
   /** 空串 = 全部 */
   user: string;
-  /** 空串 = 默认（不含调试）；all = 含调试的全部 */
-  logLevel: "" | LogLevel | "all";
+  /** 空串 = 全部 */
+  logLevel: "" | VisibleLogLevel;
 };
 
 export const TIME_PRESET_OPTIONS: { value: TimePreset; label: string }[] = [
@@ -74,16 +74,6 @@ export const DEFAULT_LOG_FILTERS: LogFilters = {
   logLevel: "",
 };
 
-/** 日志级别筛选是否显示 debug */
-export const includesDebug = (filters: LogFilters): boolean =>
-  filters.logLevel === "debug" || filters.logLevel === "all";
-
-const toLogLevels = (logLevel: LogFilters["logLevel"]): LogLevel[] | undefined => {
-  if (logLevel === "all") return undefined;
-  if (logLevel === "") return VISIBLE_LOG_LEVELS;
-  return [logLevel];
-};
-
 /** datetime-local 值按本地时间解析 */
 export const parseLocalDateTime = (value: string): number | undefined => {
   if (!value) return undefined;
@@ -115,14 +105,13 @@ export const resolveTimeRange = (
   }
 };
 
-/** 按页取，最新的在前；空维度不下发，日志级别默认不含 debug */
+/** 按页取，最新的在前；空维度不下发；日志级别总是下发，不取 debug */
 export const filtersToQuery = (
   filters: LogFilters,
   now: number,
   page: LogPage = { index: 0, size: DEFAULT_PAGE_SIZE },
 ): LogQueryParams => {
   const { startTime, endTime } = resolveTimeRange(filters, now);
-  const logLevels = toLogLevels(filters.logLevel);
   return {
     ...(startTime != null ? { startTime } : {}),
     ...(endTime != null ? { endTime } : {}),
@@ -130,7 +119,7 @@ export const filtersToQuery = (
       ? { categories: filters.categories }
       : {}),
     ...(filters.user ? { users: [filters.user] } : {}),
-    ...(logLevels ? { logLevels } : {}),
+    logLevels: filters.logLevel ? [filters.logLevel] : VISIBLE_LOG_LEVELS,
     order: "desc",
     offset: Math.max(0, page.index) * page.size,
     limit: page.size,

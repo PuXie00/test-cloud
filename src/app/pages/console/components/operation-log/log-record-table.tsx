@@ -81,7 +81,6 @@ export const LogRecordTable = memo(({
                 className={cn(
                   "cursor-pointer border-b border-border/40 transition-colors",
                   selected ? "bg-primary/15" : "hover:bg-accent",
-                  record.level === "debug" && !selected && "text-muted-foreground",
                 )}
               >
                 <td className="truncate px-2 py-1 font-mono text-mono-sm tabular-nums text-muted-foreground">

@@ -1,6 +1,6 @@
 import { Maximize2, ZoomIn, ZoomOut } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { LogRecord, VisibleLogCategory } from "@shared/csocket/operation-log";
+import { visibleCategoryOf, type LogRecord, type VisibleLogCategory } from "@shared/csocket/operation-log";
 import { cn } from "@/app/components/ui/utils";
 import { alarmReviewWindow } from "./alarm-review";
 import {
@@ -25,7 +25,7 @@ import {
 
 /** 快照不是独立记录：每条报警都有，画成报警前 10s ~ 后 5s 的色条 */
 type Lane = VisibleLogCategory | "snapshot";
-const LANES: Lane[] = ["optRet", "alarm", "snapshot", "system"];
+const LANES: Lane[] = ["optRet", "config", "alarm", "snapshot", "system"];
 const LANE_LABEL: Record<Lane, string> = { ...CATEGORY_LABEL, snapshot: "快照" };
 const ZOOM_STEP = 1.5;
 const WHEEL_ZOOM = 1.25;
@@ -117,7 +117,7 @@ export const LogTimeline = ({
   }, [records, view, span]);
   const byLane = useMemo(() => {
     const lanes = new Map<Lane, LogRecord[]>(LANES.map((lane) => [lane, []]));
-    for (const record of visible) lanes.get(record.category as Lane)?.push(record);
+    for (const record of visible) lanes.get(visibleCategoryOf(record))?.push(record);
     return lanes;
   }, [visible]);
   const snapshots = useMemo(

@@ -4,18 +4,20 @@
  */
 
 /**
- * 记录类别：optCall 前端下发的指令（只存库，不查不显示）/ optRet 操作回码（PLC 回码后写，界面上的「操作」）/
+ * 记录类别：optCall 前端下发的指令（只查 op_group 为 config 的，界面上的「配置」；其余只存库）/ optRet 操作回码（PLC 回码后写，界面上的「操作」）/
  * alarm 轴报警 / system 系统
  */
 export type LogCategory = 'optCall' | 'optRet' | 'alarm' | 'system'
 
-/** 界面查询和显示的类别 */
-export type VisibleLogCategory = Exclude<LogCategory, 'optCall'>
+/** 界面查询和显示的类别；config 是 op_group 为 config 的 optCall */
+export type VisibleLogCategory = Exclude<LogCategory, 'optCall'> | 'config'
 
-export const VISIBLE_LOG_CATEGORIES: VisibleLogCategory[] = ['optRet', 'alarm', 'system']
+export const VISIBLE_LOG_CATEGORIES: VisibleLogCategory[] = ['optRet', 'config', 'alarm', 'system']
 
-/** 日志级别；debug 为用户无感的内部细节，默认隐藏 */
+/** 日志级别；debug 为用户无感的内部细节，界面不显示 */
 export type LogLevel = 'debug' | 'info' | 'warning' | 'error'
+
+export type VisibleLogLevel = Exclude<LogLevel, 'debug'>
 
 /** 操作分组：配置操作 / 设备操作 */
 export type LogOpGroup = 'config' | 'device'
@@ -51,9 +53,9 @@ export type LogRecord = {
 export type LogQueryParams = {
   startTime?: number
   endTime?: number
-  /** 缺省为全部可见类别；optCall 永远不查 */
+  /** 缺省为全部可见类别 */
   categories?: VisibleLogCategory[]
-  /** 只约束操作回码 */
+  /** 只约束操作回码和配置指令 */
   users?: string[]
   logLevels?: LogLevel[]
   /** 时间排序，offset/limit 按此顺序取；缺省 asc。desc = 先取最新的 */
@@ -103,7 +105,7 @@ export type LogSnapshotSeries = {
 /** 报警回看：时间段固定为报警前 10s ~ 后 5s（alarmSnapshotWindow） */
 export type LogAlarmReview = {
   alarm: LogRecord
-  /** 时间段内的操作回码 / 报警 / 系统记录（含 debug），时间升序，含 alarm 本身 */
+  /** 时间段内的操作回码 / 报警 / 系统记录，时间升序，含 alarm 本身 */
   records: LogRecord[]
   /** 按电机 id 升序；报警后 5s 尚未写完时可能不完整 */
   snapshot: LogSnapshotSeries[]
@@ -133,8 +135,8 @@ export const alarmSnapshotWindow = (alarmTime: number): LogTimeRange => ({
   end: alarmTime + ALARM_SNAPSHOT_AFTER_MS,
 })
 
-/** 默认显示的日志级别（不含 debug） */
-export const VISIBLE_LOG_LEVELS: LogLevel[] = ['info', 'warning', 'error']
+/** 界面显示的日志级别 */
+export const VISIBLE_LOG_LEVELS: VisibleLogLevel[] = ['info', 'warning', 'error']
 
 /** 快照曲线的键 */
 export const deviceKey = (series: Pick<LogSnapshotSeries, 'deviceId'>): string => String(series.deviceId)
@@ -164,11 +166,16 @@ const isLogCategory = (value: unknown): value is LogCategory =>
 const isLogLevel = (value: unknown): value is LogLevel =>
   typeof value === 'string' && LOG_LEVELS.has(value as LogLevel)
 
-const opGroupOf = (value: unknown): LogOpGroup | undefined => {
+/** 库里和推送里的大小写不固定（config / Config / CONFIG） */
+export const opGroupOf = (value: unknown): LogOpGroup | undefined => {
   if (typeof value !== 'string') return undefined
   const group = value.toLowerCase()
   return LOG_OP_GROUPS.has(group as LogOpGroup) ? (group as LogOpGroup) : undefined
 }
+
+/** 记录在界面上算哪一类。查询只放行 op_group 为 config 的 optCall，所以拿到的 optCall 就是「配置」 */
+export const visibleCategoryOf = (record: Pick<LogRecord, 'category'>): VisibleLogCategory =>
+  record.category === 'optCall' ? 'config' : record.category
 
 type RawLogPush = {
   id?: unknown

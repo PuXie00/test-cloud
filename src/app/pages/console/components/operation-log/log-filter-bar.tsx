@@ -1,5 +1,5 @@
 import { RotateCcw } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo } from "react";
 import {
   type LogFilterOptions,
   type VisibleLogCategory,
@@ -26,26 +26,22 @@ type FilterSelectProps = {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options?: { value: string; label: string }[];
-  /** 空值选项的文字，缺省「<label>：全部」 */
-  allLabel?: string;
-  children?: ReactNode;
+  options: { value: string; label: string }[];
 };
 
-const FilterSelect = ({ label, value, onChange, options = [], allLabel, children }: FilterSelectProps) => (
+const FilterSelect = ({ label, value, onChange, options }: FilterSelectProps) => (
   <select
     aria-label={label}
     value={value}
     onChange={(event) => onChange(event.target.value)}
     className={cn(SELECT_CLASS, value && "border-primary/60 text-primary")}
   >
-    <option value="">{allLabel ?? `${label}：全部`}</option>
+    <option value="">{`${label}：全部`}</option>
     {options.map((option) => (
       <option key={option.value} value={option.value}>
         {option.label}
       </option>
     ))}
-    {children}
   </select>
 );
 
@@ -138,16 +134,12 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
       />
       <FilterSelect
         label="日志级别"
-        allLabel="日志级别：全部（不含调试）"
         value={filters.logLevel}
         onChange={(logLevel) => patch({ logLevel: logLevel as LogFilters["logLevel"] })}
-        options={[
-          ...(["info", "warning", "error", "debug"] as const).map((level) => ({
-            value: level,
-            label: LOG_LEVEL_LABEL[level],
-          })),
-          { value: "all", label: "全部（含调试）" },
-        ]}
+        options={(["info", "error", "warning"] as const).map((level) => ({
+          value: level,
+          label: LOG_LEVEL_LABEL[level],
+        }))}
       />
 
       <button

@@ -5,17 +5,18 @@
 import {
   VISIBLE_LOG_CATEGORIES,
   alarmSnapshotWindow,
+  opGroupOf,
   type LogAlarmReview,
   type LogCategory,
   type LogFilterOptions,
   type LogLevel,
-  type LogOpGroup,
   type LogQueryPage,
   type LogQueryParams,
   type LogRecord,
   type LogResult,
   type LogSnapshotPoint,
   type LogSnapshotSeries,
+  type VisibleLogCategory,
 } from '../../../shared/csocket/operation-log'
 
 /** 日志库文件名，放在工程目录下 */
@@ -37,7 +38,7 @@ type LogRow = {
   level: LogLevel
   message: string
   user_name: string | null
-  op_group: LogOpGroup | null
+  op_group: string | null
   result_ok: LogResult | null
 }
 
@@ -55,22 +56,35 @@ const LOG_COLUMNS = 'id, ts, category, level, message, user_name, op_group, resu
 
 const placeholders = (count: number) => Array.from({ length: count }, () => '?').join(', ')
 
-const VISIBLE_IN = `category IN (${placeholders(VISIBLE_LOG_CATEGORIES.length)})`
+/** 界面类别对应的条件；其余 optCall（设备操作的下发指令）只存库，永远不查 */
+const CATEGORY_SQL: Record<VisibleLogCategory, string> = {
+  optRet: "category = 'optRet'",
+  config: "(category = 'optCall' AND lower(op_group) = 'config')",
+  alarm: "category = 'alarm'",
+  system: "category = 'system'",
+}
 
-export const rowToRecord = (row: LogRow): LogRecord => ({
-  id: String(row.id),
-  timestamp: row.ts,
-  category: row.category,
-  level: row.level,
-  message: row.message,
-  ...(row.user_name ? { user: row.user_name } : {}),
-  ...(row.op_group ? { opGroup: row.op_group } : {}),
-  ...(row.result_ok != null ? { result: row.result_ok } : {}),
-})
+const categoryIn = (categories: readonly VisibleLogCategory[]) =>
+  categories.length > 0 ? `(${categories.map((c) => CATEGORY_SQL[c]).join(' OR ')})` : '0'
+
+const VISIBLE = categoryIn(VISIBLE_LOG_CATEGORIES)
+
+export const rowToRecord = (row: LogRow): LogRecord => {
+  const opGroup = opGroupOf(row.op_group)
+  return {
+    id: String(row.id),
+    timestamp: row.ts,
+    category: row.category,
+    level: row.level,
+    message: row.message,
+    ...(row.user_name ? { user: row.user_name } : {}),
+    ...(opGroup ? { opGroup } : {}),
+    ...(row.result_ok != null ? { result: row.result_ok } : {}),
+  }
+}
 
 /**
- * 各维度之间为“且”；users 只约束操作回码，报警和系统记录不受影响。
- * optCall（前端下发的指令）只存库，永远不查。
+ * 各维度之间为“且”；users 只约束操作回码和配置指令，报警和系统记录不受影响。
  */
 export const buildLogWhere = (params: LogQueryParams): { sql: string; args: SqlValue[] } => {
   const clauses: string[] = []
@@ -80,8 +94,6 @@ export const buildLogWhere = (params: LogQueryParams): { sql: string; args: SqlV
     args.push(...values)
     return `${column} IN (${placeholders(values.length)})`
   }
-  const onlyOptRet = (column: string, values: readonly SqlValue[]) =>
-    `(category <> 'optRet' OR ${inList(column, values)})`
 
   if (params.startTime != null) {
     clauses.push('ts >= ?')
@@ -92,9 +104,11 @@ export const buildLogWhere = (params: LogQueryParams): { sql: string; args: SqlV
     args.push(params.endTime)
   }
   const wanted = params.categories?.length ? params.categories : VISIBLE_LOG_CATEGORIES
-  clauses.push(inList('category', VISIBLE_LOG_CATEGORIES.filter((c) => wanted.includes(c))))
+  clauses.push(categoryIn(VISIBLE_LOG_CATEGORIES.filter((c) => wanted.includes(c))))
   if (params.logLevels?.length) clauses.push(inList('level', params.logLevels))
-  if (params.users?.length) clauses.push(onlyOptRet('user_name', params.users))
+  if (params.users?.length) {
+    clauses.push(`(category NOT IN ('optRet', 'optCall') OR ${inList('user_name', params.users)})`)
+  }
   return { sql: `WHERE ${clauses.join(' AND ')}`, args }
 }
 
@@ -112,20 +126,20 @@ export const queryLogs = (db: SqlDatabase, params: LogQueryParams): LogQueryPage
   return { total: n, records: rows.map(rowToRecord) }
 }
 
-/** 筛选项：操作回码里出现过的操作人，以及可见记录的时间范围 */
+/** 筛选项：操作回码和配置指令里出现过的操作人，以及可见记录的时间范围 */
 export const readFilterOptions = (db: SqlDatabase): LogFilterOptions => {
   const users = (
     db
       .prepare(
         `SELECT DISTINCT user_name FROM log
-         WHERE category = 'optRet' AND user_name IS NOT NULL AND user_name <> ''
+         WHERE ${categoryIn(['optRet', 'config'])} AND user_name IS NOT NULL AND user_name <> ''
          ORDER BY user_name`,
       )
       .all() as { user_name: string }[]
   ).map((row) => row.user_name)
   const range = db
-    .prepare(`SELECT MIN(ts) AS start_ts, MAX(ts) AS end_ts FROM log WHERE ${VISIBLE_IN}`)
-    .get(...VISIBLE_LOG_CATEGORIES) as { start_ts: number | null; end_ts: number | null } | undefined
+    .prepare(`SELECT MIN(ts) AS start_ts, MAX(ts) AS end_ts FROM log WHERE ${VISIBLE}`)
+    .get() as { start_ts: number | null; end_ts: number | null } | undefined
   return {
     users,
     timeRange: range?.start_ts != null && range.end_ts != null ? { start: range.start_ts, end: range.end_ts } : null,
@@ -163,8 +177,11 @@ export const reviewAlarm = (db: SqlDatabase, alarmId: string): LogAlarmReview | 
   const { start, end } = alarmSnapshotWindow(alarm.timestamp)
   const records = (
     db
-      .prepare(`SELECT ${LOG_COLUMNS} FROM log WHERE ts BETWEEN ? AND ? AND ${VISIBLE_IN} ORDER BY ts, id`)
-      .all(start, end, ...VISIBLE_LOG_CATEGORIES) as LogRow[]
+      .prepare(
+        `SELECT ${LOG_COLUMNS} FROM log
+         WHERE ts BETWEEN ? AND ? AND ${VISIBLE} AND level <> 'debug' ORDER BY ts, id`,
+      )
+      .all(start, end) as LogRow[]
   ).map(rowToRecord)
   const samples = db
     .prepare(
