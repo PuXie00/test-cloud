@@ -126,13 +126,14 @@ describe("MonitorGrid", () => {
   it("defaults to object card view with object name and layout toggle", () => {
     render(createElement(MonitorGrid));
     expect(screen.getByText("测试物体")).toBeTruthy();
-    expect((screen.getByLabelText("物体布局") as HTMLSelectElement).value).toBe("card");
+    const layout = within(screen.getByRole("group", { name: "物体布局" }));
+    expect(layout.getAllByRole("button").map(({ title, ariaPressed }) => [title, ariaPressed])).toEqual([["卡片", "true"], ["表格", "false"]]);
     expect(screen.queryByText("负载率")).toBeNull();
   });
 
   it("switches to object table with H/P/Y columns and selects on row click", () => {
     render(createElement(MonitorGrid));
-    fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
+    fireEvent.click(screen.getByRole("button", { name: "表格" }));
     expect(screen.getByText("H")).toBeTruthy();
     expect(screen.getByText("P")).toBeTruthy();
     expect(screen.getByText("Y")).toBeTruthy();
@@ -157,8 +158,8 @@ describe("MonitorGrid", () => {
     mockSnapshots.push({ ...base, descriptor: { ...base.descriptor, id: 2, name: "灯架 B" } });
     selectedIds.push(1);
     render(<MonitorGrid />);
-    for (const layout of ["card", "table"]) {
-      fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: layout } });
+    for (const layout of ["卡片", "表格"]) {
+      fireEvent.click(screen.getByRole("button", { name: layout }));
       expect(screen.queryByRole("button", { name: "多选受控物体" })).toBeNull();
       fireEvent.click(screen.getByText("灯架 B"), { ctrlKey: true });
       expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
@@ -220,7 +221,7 @@ describe("MonitorGrid", () => {
       setSelect(true);
       fireEvent.click(screen.getByText("灯架 B"));
       expect(replaceSelectionMock).toHaveBeenLastCalledWith([1, 2]);
-      fireEvent.change(screen.getByLabelText("物体布局"), { target: { value: "table" } });
+      fireEvent.click(screen.getByRole("button", { name: "表格" }));
       fireEvent.click(screen.getByText("测试物体"));
       expect(replaceSelectionMock).toHaveBeenLastCalledWith([1]);
       fireEvent.click(screen.getByRole("button", { name: "电机" }));
@@ -248,7 +249,8 @@ describe("MonitorGrid", () => {
     }
     selectedIds.push(4);
     render(<MonitorGrid />);
-    const switchLayout = (value: string) => fireEvent.change(screen.getByLabelText("物体布局"), { target: { value } });
+    const switchLayout = (value: "card" | "table") =>
+      fireEvent.click(screen.getByRole("button", { name: value === "card" ? "卡片" : "表格" }));
     const tableNames = () => screen.getAllByRole("row").slice(1)
       .map(row => within(row).getAllByRole("cell")[0]!.textContent).filter(name => name?.startsWith("灯架"));
 
@@ -266,5 +268,26 @@ describe("MonitorGrid", () => {
     fireEvent.click(screen.getByRole("button", { name: "电机" }));
     fireEvent.click(screen.getByRole("button", { name: "物体" }));
     expect(tableNames()).toEqual(["灯架1", "灯架2", "灯架10"]);
+  });
+
+  it("「仅选中」跟着当前选择显示物体和电机，没有选中时说明", () => {
+    const base = mockSnapshots[0]!;
+    mockSnapshots.push({ ...base, descriptor: { ...base.descriptor, id: 2, name: "灯架 B", status: "offline" } });
+    mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id: 8, displayName: "电机-B" });
+    selectedIds.push(2);
+    const { rerender } = render(<MonitorGrid />);
+    const filter = () => fireEvent.change(screen.getByLabelText("状态筛选"), { target: { value: "selected" } });
+    filter();
+    expect(screen.getByText("灯架 B")).toBeTruthy();
+    expect(screen.queryByText("测试物体")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "电机" }));
+    selection.motorIds.push(8);
+    filter();
+    expect(screen.getByText("电机-B")).toBeTruthy();
+    expect(screen.queryByText("电机-A")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "物体" }));
+    selectedIds.length = 0;
+    rerender(<MonitorGrid className="next" />);
+    expect(screen.queryByText("灯架 B")).toBeNull();
   });
 });

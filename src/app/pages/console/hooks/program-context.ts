@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { ModelPose } from "@/app/project/action-sequence/types";
+import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import type { ProgramItemRunOptions } from "@/app/project/project-document-types";
 import type { ChapterItem, Program } from "../components/program-panel/program-data";
@@ -13,6 +13,20 @@ export type PageItems = {
   selectedEntries?: Readonly<Record<number, string>>;
 };
 
+/** 位姿存成什么名字、放到节目列表哪里；不写的按默认：自动取名，当前章节 F1 队尾 */
+export type CapturedPosePlacement = {
+  name?: string;
+  chapterId?: string;
+  channelIndex?: number;
+  /** 插到这一条前面；不写就是队尾 */
+  beforeEntryId?: string;
+};
+
+/** 存位姿的结果，靠它告诉操作员存到了哪里、为什么没存 */
+export type CapturedPoseResult =
+  | { saved: true; sequenceId: number; name: string; chapterName: string; channelIndex: number }
+  | { saved: false; reason: string };
+
 export type ProgramContextValue = {
   program: Program;
   currentChapterId: string;
@@ -25,11 +39,10 @@ export type ProgramContextValue = {
   removeChapter: (chapterId: string) => void;
   renameChapter: (chapterId: string, name: string) => boolean;
   addSequence: (chapterId: string) => void;
-  addCapturedPoseSequence: (args: {
-    objectIds: readonly number[];
-    poseForObject: (objectId: number) => ModelPose | null;
-  }) => void;
-  removeItem: (chapterId: string, index: number) => void;
+  addCapturedPoseSequence: (request: CapturedPoseRequest, placement?: CapturedPosePlacement) => CapturedPoseResult;
+  removeItem: (chapterId: string, entryId: string) => boolean;
+  /** 在本通道的队列里前移或后移一条 */
+  moveItemInChannel: (chapterId: string, entryId: string, direction: -1 | 1) => boolean;
   /** 写入条目的推子槽运行选项（undefined 为全关），随工程保存 */
   setItemRunOptions: (
     chapterId: string,

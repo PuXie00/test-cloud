@@ -205,6 +205,44 @@ it('resolves identical drive buttons by the focused display and never guesses be
   expect(buttons[1].onclick).toHaveBeenCalledOnce()
 })
 
+it('控制页的手动控制藏着或在另一块屏上，耦合、使能、复位、记录键照样按到它；有两份时不猜', async () => {
+  const displays = [0, 1].map(() => document.body.appendChild(document.createElement('iframe')).contentWindow!)
+  context.views = { workspace: { view: displays[0] }, panel: { view: displays[1] } }
+  for (const view of [window, ...displays]) vi.spyOn(view.document, 'hasFocus').mockImplementation(() => view === window)
+  const mount = (view: Window) => {
+    const root = view.document.body.appendChild(view.document.createElement('div'))
+    root.dataset.panelManual = 'true'
+    const run = vi.fn()
+    for (const command of ['Couple', 'Enable', 'Reset', 'Record', 'Focus']) {
+      const button = root.appendChild(view.document.createElement('button'))
+      button.dataset.panelCommand = command
+      button.onclick = () => run(command)
+    }
+    return { root, run }
+  }
+  const { root, run } = mount(displays[1])
+  render(<ConsolePanelControls {...props} />)
+  const press = (...controls: string[]) => {
+    run.mockClear()
+    for (const control of controls) { key(control); release(control) }
+    return run.mock.calls.flat()
+  }
+  for (const hidden of [false, true]) {
+    root.hidden = hidden
+    expect(press('Couple', 'Enable', 'Reset', 'Record', 'Focus')).toEqual(['Couple', 'Enable', 'Reset', 'Record'])
+  }
+  const own = document.body.appendChild(document.createElement('button'))
+  own.dataset.panelCommand = 'Enable'
+  own.onclick = vi.fn()
+  expect(press('Enable')).toEqual([])
+  expect(own.onclick).toHaveBeenCalledOnce()
+  own.remove()
+  expect(lamp('Enable')).toEqual(panelLampColor('available'))
+  await act(async () => { mount(window).root.hidden = true })
+  expect(press('Couple', 'Enable', 'Reset', 'Record')).toEqual([])
+  expect(lamp('Enable')).toEqual(panelLampColor('unavailable'))
+})
+
 it('keeps Return inside the overlay and reserves P/R/Y and Talk for calibration', () => {
   const cancel = vi.fn()
   const background = vi.fn()

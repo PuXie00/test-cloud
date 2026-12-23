@@ -49,6 +49,8 @@ type JogControlProps = {
   disabled?: boolean;
   /** 不接按键板；不传时跟随 disabled。离线时按钮禁用，摇杆和旋钮仍可调影子 */
   panelDisabled?: boolean;
+  /** 按键板没有可操作的对象时的原因 */
+  panelReason?: string;
   /** 禁用默认速度、速度、加减速时间设置 */
   settingsDisabled?: boolean;
   /** 点动这些物体；不传时跟随全局选择 */
@@ -153,6 +155,7 @@ export const JogControl = ({
   motionNotice,
   disabled = false,
   panelDisabled = disabled,
+  panelReason,
   settingsDisabled = false,
   objectIds,
   editingPose = false,
@@ -220,7 +223,9 @@ export const JogControl = ({
     dimensions, editingPose, entries: goReady.state.entries, arm: goReady.arm, cancel: goReady.cancel,
     clearForJog: goReady.clearForJog, isYielding: goReady.isYielding,
     customParams: useDefaultSpeed ? null : customParams,
-  }));
+    formatSpeed: (velocity, dim) =>
+      formatLengthFamily(velocity, speedUnit(dim.unit), display, { canonicalPrecision: 1 }),
+  }), panelReason);
 
   const stopHoldingJog = useCallback(() => {
     const snapshot = jogHoldRef.current;

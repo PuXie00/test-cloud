@@ -1,6 +1,7 @@
-import { ArrowRightLeft, ChevronDown, ChevronUp, NotebookPen, Trash2 } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, ChevronUp, EllipsisVertical, NotebookPen, Pencil, Trash2 } from "lucide-react";
 import { targetWindow } from "@/app/display/target-window";
-import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent, type PointerEvent, type ReactNode } from "react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/app/components/ui/dropdown-menu";
 import { cn } from "@/app/components/ui/utils";
 import type { ProgramItemRef } from "@/app/project/project-document-types";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
@@ -57,6 +58,10 @@ export type ProgramSequenceRowProps = {
   onPreviewHoldStart?: () => void;
   onPreviewHoldEnd?: () => void;
   onRemove?: () => void;
+  /** 去动作页编辑这条动作 */
+  onEdit?: () => void;
+  /** 窄列表把各项操作收进「更多」菜单；onNote 打开备注，没有编辑权限时不给 */
+  menu?: (onNote?: () => void) => ReactNode;
 };
 
 export const ProgramSequenceRow = ({
@@ -94,6 +99,8 @@ export const ProgramSequenceRow = ({
   onPreviewHoldStart,
   onPreviewHoldEnd,
   onRemove,
+  onEdit,
+  menu,
 }: ProgramSequenceRowProps) => {
   const startTouchDrag = useTouchHtmlDrag();
   const [editingNote, setEditingNote] = useState<{ item?: ProgramItemRef; note?: string }>();
@@ -165,6 +172,16 @@ export const ProgramSequenceRow = ({
     }
     onClick?.();
   };
+
+  const openNote = onSaveNote && readNoteItem && (() => {
+    // 工程和列表可能先后刷新，先确认工程条目与点击的行一致。
+    const item = readNoteItem(itemIndex, "rendered", entryId);
+    const matchesRow = item?.refId === sequenceId && item.note === note
+      && (item.runOptions?.safeGroup === true) === safeGroup
+      && (item.runOptions?.nearest === true) === nearest
+      && (item.runOptions?.reverse === true) === reverse;
+    setEditingNote({ item: matchesRow ? item : undefined, note });
+  });
 
   const row = (
     <div
@@ -249,7 +266,7 @@ export const ProgramSequenceRow = ({
           <ArrowRightLeft className="size-3.5" aria-hidden />
         </button>
       )}
-      {onSaveNote && readNoteItem && (
+      {openNote && !menu && (
         <button
           ref={noteButton}
           type="button"
@@ -259,13 +276,7 @@ export const ProgramSequenceRow = ({
           title="编辑动作备注"
           onClick={(event) => {
             event.stopPropagation();
-            // 工程和列表可能先后刷新，先确认工程条目与点击的行一致。
-            const item = readNoteItem(itemIndex, "rendered", entryId);
-            const matchesRow = item?.refId === sequenceId && item.note === note
-              && (item.runOptions?.safeGroup === true) === safeGroup
-              && (item.runOptions?.nearest === true) === nearest
-              && (item.runOptions?.reverse === true) === reverse;
-            setEditingNote({ item: matchesRow ? item : undefined, note });
+            openNote();
           }}
           onDoubleClick={(event) => event.stopPropagation()}
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -302,6 +313,43 @@ export const ProgramSequenceRow = ({
           <Trash2 className="size-3.5" aria-hidden />
         </button>
       ) : null}
+      {onEdit && (
+        <button
+          type="button"
+          data-row-chrome=""
+          aria-label={`编辑动作 ${name}`}
+          title="到动作页编辑"
+          onClick={(event) => { event.stopPropagation(); onEdit(); }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="-mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:size-10"
+        >
+          <Pencil className="size-3.5" aria-hidden />
+        </button>
+      )}
+      {menu && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              ref={noteButton}
+              type="button"
+              data-row-chrome=""
+              aria-label={`更多操作 ${name}（${noteLocation}）`}
+              title="更多操作"
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              className="-mr-1 inline-flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:size-10"
+            >
+              <EllipsisVertical className="size-4" aria-hidden />
+            </button>
+          </DropdownMenuTrigger>
+          {/* 菜单在浮层里，React 事件仍会冒泡到这一行：拦住，免得触发预览、长按 */}
+          <DropdownMenuContent align="end" data-row-chrome="" className="min-w-40 border-border bg-card text-foreground"
+            onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}>
+            {menu(openNote || undefined)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 

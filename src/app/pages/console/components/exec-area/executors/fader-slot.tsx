@@ -39,6 +39,8 @@ type FaderSlotProps = {
   onPreviewHoldEnd: () => void;
   onGo: () => void;
   onCancelReady?: () => void;
+  /** 去动作页编辑本通道的动作 */
+  onEdit?: () => void;
   onRunOptionsChange?: (patch: Partial<SlotRunOptions>) => void;
   onFaderChange: (value: number) => void;
   onAssignFromDrag: (payload: { chapterId: string; index: number; kind: "sequence"; entryId?: string }) => void;
@@ -65,6 +67,7 @@ export const FaderSlot = ({
   onPreviewHoldEnd,
   onGo,
   onCancelReady,
+  onEdit,
   onRunOptionsChange,
   onFaderChange,
   onAssignFromDrag,
@@ -271,6 +274,7 @@ export const FaderSlot = ({
         speedDisabled={speedDisabled}
         onChange={onRunOptionsChange}
         onCancelReady={canRun ? onCancelReady : undefined}
+        onEdit={onEdit}
         onSpeedChange={canRun ? onTaskSpeedChange : undefined}
       />
       <div className={cn("channel-strip-cues", slot.queue && !task && "channel-queue-cues")}>

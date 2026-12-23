@@ -1,7 +1,9 @@
 import { useDisplayDocument } from "@/app/display/display-document";
 import { usePermissions } from "@/app/auth/permissions";
 import {
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type DragEvent,
   type MouseEvent,
@@ -30,7 +32,7 @@ import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajecto
 import { LoopBadge } from "../../loop-badge";
 import { writeLibraryDrag, writeSequenceRefDrag } from "./library-dnd";
 import { ClipboardContextMenu } from "../action-clipboard-menu";
-import { SequenceRenameDialog } from "./sequence-rename-dialog";
+import { SequenceNameDialog } from "./sequence-name-dialog";
 import { useGoToSequence } from "../go-to-sequence";
 
 type LibraryEntry = { kind: "sequence"; sequence: ActionSequenceConfig };
@@ -105,7 +107,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
     handleSequenceSelect,
     handleCreateSequence,
     handleProgramItemInsert,
-    canPasteSequence,
+    foreignSequenceName,
     handleSequenceCopy,
     handleSequencePaste,
     handleReferencePair,
@@ -113,7 +115,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   } = useActionBuilder();
   const { currentProject } = useProject();
   const document = currentProject?.document;
-  // 新建、改名、粘贴要「编辑动作序列」；拖进章节 / 推子、添加到章节要「节目编排」；浏览、复制、预览人人可用
+  // 新建、另存、改名、粘贴要「编辑动作序列」；拖进章节 / 推子、添加到章节要「节目编排」；浏览、复制、预览人人可用
   const { can } = usePermissions();
   const canEdit = can("action.edit");
   const canProgram = can("program.edit");
@@ -126,13 +128,20 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
   const [chapterMenuFor, setChapterMenuFor] = useState<number | null>(null);
   /** 右键点到的序列；点在空白处为 null */
   const [menuSequenceId, setMenuSequenceId] = useState<number | null>(null);
-  /** 正在重命名的序列 */
-  const [renameSequenceId, setRenameSequenceId] = useState<number | null>(null);
+  /** 正在取名的序列：重命名，或另存成一条新的 */
+  const [naming, setNaming] = useState<{ sequenceId: number; saveAs?: boolean } | null>(null);
   const [referencePick, setReferencePick] = useState<{ firstId?: number } | null>(null);
   const picking = canEdit && referencePick !== null;
   const first = picking ? sequences.find((item) => item.id === referencePick.firstId) : undefined;
 
   const menuEntry = sequences.find((sequence) => sequence.id === chapterMenuFor);
+
+  // 新建、另存或从控制页跳来编辑时，打开的那一条可能在列表视野外
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selectedSequenceId === null) return;
+    listRef.current?.querySelector(`[data-sequence-id="${selectedSequenceId}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedSequenceId]);
 
   const entries = useMemo((): LibraryEntry[] => {
     const term = search.trim().toLowerCase();
@@ -244,7 +253,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
               onClick={(event) => {
                 if (!selected || chapterMenuFor !== null || !canEdit || picking || isAdditiveClick(event)) return;
                 event.stopPropagation();
-                setRenameSequenceId(id);
+                setNaming({ sequenceId: id });
               }}
               className={cn(
                 "min-w-0 truncate text-body-sm",
@@ -330,14 +339,14 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
       )}
 
       <ClipboardContextMenu
-        copyLabel={menuSequence ? `复制「${menuSequence.name}」` : "复制"}
-        pasteLabel="粘贴为新序列"
+        // 本工程里复制一条用「另存」，一步完成；复制、粘贴只用来把动作带到别的工程
+        copyLabel="复制到其它工程"
         canCopy={menuSequence !== undefined}
-        canPaste={canEdit && canPasteSequence}
         onCopy={() => {
           if (menuSequence) handleSequenceCopy(menuSequence.id);
         }}
-        onPaste={handleSequencePaste}
+        pasteLabel={`粘贴「${foreignSequenceName}」`}
+        onPaste={canEdit && foreignSequenceName ? handleSequencePaste : undefined}
         onContextMenu={rememberMenuTarget}
         // 序列只走右键菜单；Ctrl+C / V 留给时间轴动作块
         showShortcuts={false}
@@ -349,10 +358,17 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
           ...(canEdit
             ? [
                 {
+                  label: menuSequence ? `另存「${menuSequence.name}」` : "另存",
+                  disabled: menuSequence === undefined,
+                  onSelect: () => {
+                    if (menuSequence) setNaming({ sequenceId: menuSequence.id, saveAs: true });
+                  },
+                },
+                {
                   label: menuSequence ? `重命名「${menuSequence.name}」` : "重命名",
                   disabled: menuSequence === undefined,
                   onSelect: () => {
-                    if (menuSequence) setRenameSequenceId(menuSequence.id);
+                    if (menuSequence) setNaming({ sequenceId: menuSequence.id });
                   },
                 },
               ]
@@ -383,6 +399,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         ]}
       >
         <div
+          ref={listRef}
           className="custom-scrollbar min-h-0 flex-1 touch-pan-y overflow-y-auto py-1 outline-none"
           role="listbox"
           onPointerDownCapture={rememberMenuTarget}
@@ -403,13 +420,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         onInsert={(programId, chapterId, channelIndex) => handleProgramItemInsert(
           chapterId, { kind: "sequence", refId: menuEntry.id, channelIndex }, undefined, programId,
         )} />}
-      <SequenceRenameDialog
-        open={renameSequenceId !== null}
-        onOpenChange={(open) => {
-          if (!open) setRenameSequenceId(null);
-        }}
-        sequenceId={renameSequenceId}
-      />
+      {canEdit && naming && <SequenceNameDialog {...naming} onClose={() => setNaming(null)} />}
     </aside>
   );
 };

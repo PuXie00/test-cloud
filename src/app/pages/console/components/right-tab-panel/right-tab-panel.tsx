@@ -19,14 +19,18 @@ const TAB_LABEL: Record<ControlRightTabId, string> = {
   detail: "详情",
 };
 
-type RightTabPanelProps = { className?: string };
+type RightTabPanelProps = {
+  className?: string;
+  /** 右栏收起：只留藏着的手动控制，让摇杆、旋钮和功能键继续可用 */
+  collapsed?: boolean;
+};
 
-export const RightTabPanel = ({ className }: RightTabPanelProps) => {
+export const RightTabPanel = ({ className, collapsed = false }: RightTabPanelProps) => {
   const { mode } = useConsoleMode();
   const { activeRightTab, setActiveRightTab } = useControlLayout();
   // 手动控制：有手动运动、设备状态、耦合其中之一才显示
   const { canAny } = usePermissions();
-  const canManual = canAny("control.manual", "control.device", "control.couple");
+  const canManual = mode !== "show" && canAny("control.manual", "control.device", "control.couple");
 
   const tabs = useMemo(() => {
     const rehearsal: { id: ControlRightTabId; label: string; guide?: string }[] = [
@@ -35,29 +39,28 @@ export const RightTabPanel = ({ className }: RightTabPanelProps) => {
       { id: "log", label: TAB_LABEL.log },
       { id: "detail", label: TAB_LABEL.detail },
     ];
-    if (mode === "show" || !canManual) {
-      return rehearsal.filter((tab) => tab.id !== "manual");
-    }
-    return rehearsal;
-  }, [mode, canManual]);
+    return canManual ? rehearsal : rehearsal.filter((tab) => tab.id !== "manual");
+  }, [canManual]);
 
-  const safeActive: ControlRightTabId =
-    activeRightTab === "manual" && (mode === "show" || !canManual) ? "log" : activeRightTab;
+  const safeActive: ControlRightTabId = activeRightTab === "manual" && !canManual ? "log" : activeRightTab;
+  const shown = collapsed ? null : safeActive;
 
   return (
-    <aside className={cn("flex shrink-0 flex-col overflow-hidden rounded-lg bg-card", className)}>
-      <TabBar
-        tabs={tabs}
-        active={safeActive}
-        onChange={setActiveRightTab}
-        variant="filled"
-        className="min-w-0"
-      />
+    <aside hidden={collapsed} className={cn("flex shrink-0 flex-col overflow-hidden rounded-lg bg-card", className)}>
+      {!collapsed && (
+        <TabBar
+          tabs={tabs}
+          active={safeActive}
+          onChange={setActiveRightTab}
+          variant="filled"
+          className="min-w-0"
+        />
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
-        {safeActive === "manual" && <ManualControlTab />}
-        {safeActive === "program" && <ProgramPanel variant="control" />}
-        {safeActive === "log" && <LogTab />}
-        {safeActive === "detail" && <DetailTab />}
+        {canManual && <ManualControlTab background={shown !== "manual"} />}
+        {shown === "program" && <ProgramPanel variant="control" />}
+        {shown === "log" && <LogTab />}
+        {shown === "detail" && <DetailTab />}
       </div>
     </aside>
   );

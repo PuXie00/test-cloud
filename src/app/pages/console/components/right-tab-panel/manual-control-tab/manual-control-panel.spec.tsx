@@ -57,13 +57,14 @@ vi.mock("@/app/panel/panel-motion-display", () => ({
   PanelMotionNotice: () => null,
 }));
 vi.mock("./jog-control", () => ({
-  JogControl: ({ disabled, panelDisabled, objectIds, motionDisplay }: {
-    disabled?: boolean; panelDisabled?: boolean; objectIds?: readonly number[]; motionDisplay?: React.ReactNode;
+  JogControl: ({ disabled, panelDisabled, panelReason, objectIds, motionDisplay }: {
+    disabled?: boolean; panelDisabled?: boolean; panelReason?: string; objectIds?: readonly number[]; motionDisplay?: React.ReactNode;
   }) => (
     <div
       data-testid="jog"
       data-disabled={String(Boolean(disabled))}
       data-panel-disabled={String(Boolean(panelDisabled))}
+      data-reason={panelReason}
       data-objects={(objectIds ?? []).join(",")}
     >{motionDisplay}</div>
   ),
@@ -272,6 +273,47 @@ describe("ManualControlPanel 离线编程", () => {
     render(<ManualControlPanel onSaveCurrentPose={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "保存当前位姿" }));
     expect(onSave.mock.calls[0]![0].poseForObject(1)).toEqual({ v1: 120, v2: 0, v3: 0 });
+  });
+});
+
+describe("ManualControlPanel 没显示时", () => {
+  const view = (props: Partial<React.ComponentProps<typeof ManualControlPanel>> = {}) =>
+    <ManualControlPanel background onSaveCurrentPose={vi.fn()} {...props} />;
+  const reasonOf = (container: HTMLElement, command: string) =>
+    container.querySelector<HTMLElement>(`[data-panel-command="${command}"]`)?.dataset.panelReason;
+
+  it("屏幕按钮和方向键不再点动，摇杆旋钮照旧；同一个点动面板一直挂着，速度设置才不会丢", () => {
+    const { rerender } = render(view({ background: false }));
+    const jog = screen.getByTestId("jog");
+    expect([jog.dataset.disabled, jog.dataset.panelDisabled]).toEqual(["false", "false"]);
+    rerender(view());
+    expect(screen.getByTestId("jog")).toBe(jog);
+    expect([jog.dataset.disabled, jog.dataset.panelDisabled]).toEqual(["true", "false"]);
+    expect(screen.queryByTestId("motion")).toBeNull();
+    expect(screen.queryByTestId("dimension")).toBeNull();
+    rerender(view({ background: false }));
+    expect(screen.getByTestId("jog")).toBe(jog);
+    expect(screen.getByTestId("dimension")).toBeTruthy();
+  });
+
+  it("预览时写明怎么退出：单屏按「返回」；三屏里「返回」键只认有焦点的那块屏，不提按键", () => {
+    hookState.previewSequenceId = 7;
+    const { container, rerender } = render(view());
+    const single = "正在预览「开场」，按「返回」后可操作";
+    expect(screen.getByTestId("jog").dataset.reason).toBe(single);
+    for (const command of ["Couple", "Enable", "Reset", "Record"]) expect(reasonOf(container, command)).toBe(single);
+    rerender(view({ panelMotion: "workspace" }));
+    expect(screen.getByTestId("jog").dataset.reason).toBe("正在预览「开场」，退出预览后可操作");
+  });
+
+  it("存不了时各有各的原因：没编排节目、离线没有影子", () => {
+    const { container, rerender } = render(view({ saveDisabled: true }));
+    expect(reasonOf(container, "Record")).toBe("尚未编排节目，没有章节可存");
+    hookState.snapshots.set(1, { ...snapshot(1, "升降灯架-01"), live: false,
+      descriptor: { id: 1, name: "升降灯架-01", status: "offline", dimensions: [] } });
+    rerender(view());
+    expect(reasonOf(container, "Record")).toBe("离线时保存影子，先调出影子");
+    expect(reasonOf(container, "Enable")).toBe("升降灯架-01 离线，只能调影子、存位姿");
   });
 });
 

@@ -72,7 +72,9 @@ vi.mock("@/app/pages/console/components/action-builder/action-builder-right-side
   ActionBuilderRightSidebar: ({ propertiesOnly }: { propertiesOnly?: boolean }) =>
     <div>{propertiesOnly ? "常驻动作属性" : "可切换的动作侧栏"}</div>,
 }));
-vi.mock("@/app/pages/console/components/right-tab-panel/manual-control-tab/manual-control-tab", () => ({ ManualControlTab: () => <div>手动操作区</div> }));
+vi.mock("@/app/pages/console/components/right-tab-panel/manual-control-tab/manual-control-tab", () => ({
+  ManualControlTab: ({ background = false }: { background?: boolean }) => <div data-testid="manual" hidden={background}>手动操作区</div>,
+}));
 vi.mock("@/app/pages/console/components/action-builder/right-panel/live-edit", () => ({
   useLiveCapture: () => ({ live: { kind: "none" } }),
 }));
@@ -277,7 +279,12 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   const safetyGroups = within(right.getByRole("tabpanel", { name: "安全组" }));
   expect(safetyGroups.getByRole("textbox", { name: "安全组名称" })).toBeTruthy();
   expect(safetyGroups.getByRole("switch", { name: "启用安全组 主舞台", checked: true })).toBeTruthy();
+  const manual = lower.getByTestId("manual");
+  expect(manual.hidden).toBe(false);
   fireEvent.click(lower.getByRole("tab", { name: "详情" }));
+  // 切到详情只是藏起来，摇杆、旋钮和功能键继续认它
+  expect(lower.getByTestId("manual")).toBe(manual);
+  expect(manual.hidden).toBe(true);
   expect(lower.getByText("请在监控网格或 3D 中选择物体或电机")).toBeTruthy();
   fireEvent.click(safetyGroups.getByRole("button", { name: "主舞台（1）" }));
   expect(safetyGroups.getByRole("button", { name: "主舞台（1）", pressed: true })).toBeTruthy();
@@ -285,7 +292,8 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   fireEvent.click(lower.getByRole("tab", { name: "手控" }));
   fireEvent.click(right.getByRole("tab", { name: "快捷分组" }));
   expect(right.getByText("执行器")).toBe(faders);
-  expect(lower.getByText("手动操作区")).toBeTruthy();
+  expect(lower.getByTestId("manual")).toBe(manual);
+  expect(manual.hidden).toBe(false);
   expect(lower.queryByRole("group", { name: "动作编辑" })).toBeNull();
   expect(lower.queryByRole("tab", { name: "参数表" })).toBeNull();
   fireEvent.click(lower.getByRole("tab", { name: "详情" }));
@@ -314,6 +322,7 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
   rendered.rerender(view("control"));
   expect(lower.getByRole("tab", { name: "详情", selected: true })).toBeTruthy();
   expect(lower.queryByRole("tab", { name: "手控" })).toBeNull();
+  expect(lower.queryByTestId("manual")).toBeNull();
   expect(within(leftLog).queryByText("演出工程已加载")).toBeNull();
   expect(within(leftLog).getByText("轴 02 报警")).toBeTruthy();
   fireEvent.click(left.getByRole("button", { name: "切换监控" }));
@@ -323,6 +332,7 @@ it("keeps the log on the left, routes each workflow to its auxiliary screens and
 
   mode = "rehearsal";
   rendered.rerender(view("sequences"));
+  expect(lower.queryByTestId("manual")).toBeNull();
   expect(left.queryByRole("tab", { name: /^(位置|速度|负载|告警|详情)$/ })).toBeNull();
   const monitor = left.getByRole("region", { name: "监控表" });
   expect(Array.from(monitor.parentElement!.children)).toEqual([monitor]);

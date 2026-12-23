@@ -201,8 +201,8 @@ const ConsoleContent = ({
         {isSequences && <EditorDock />}
       </section>
 
-      {isControl && rightPanelVisible && (
-        <RightTabPanel className="w-70 max-w-[40%] shrink-0" />
+      {isControl && (
+        <RightTabPanel collapsed={!rightPanelVisible} className="w-70 max-w-[40%] shrink-0" />
       )}
       {isSequences && <ActionBuilderRightSidebar />}
     </>

@@ -150,8 +150,9 @@ describe("ProgramProvider document persist", () => {
     const seqBefore =
       result.current.project.currentProject!.document!.motion.actionSequences.length;
     const itemsBefore = result.current.program.program.chapters[0]!.items.length;
+    let saved: ReturnType<typeof result.current.program.addCapturedPoseSequence> | undefined;
     act(() => {
-      result.current.program.addCapturedPoseSequence({
+      saved = result.current.program.addCapturedPoseSequence({
         objectIds: [result.current.project.currentProject!.document!.setup.controlledObjects[0]!.id],
         poseForObject: () => ({ v1: 42, v2: 0, v3: 0 }),
       });
@@ -159,6 +160,10 @@ describe("ProgramProvider document persist", () => {
     const sequences = result.current.project.currentProject!.document!.motion.actionSequences;
     expect(sequences).toHaveLength(seqBefore + 1);
     const created = sequences[sequences.length - 1]!;
+    expect(saved).toEqual({
+      saved: true, sequenceId: created.id, name: created.name, channelIndex: 0,
+      chapterName: result.current.program.program.chapters[0]!.name,
+    });
     expect(created.name).toBe(
       nextNewSequenceName(sequences.slice(0, -1).map((sequence) => sequence.name)),
     );
@@ -166,6 +171,56 @@ describe("ProgramProvider document persist", () => {
       expect.objectContaining({ kind: "pose", atMs: 0, pose: { v1: 42, v2: 0, v3: 0 } }),
     ]);
     expect(result.current.program.program.chapters[0]!.items).toHaveLength(itemsBefore + 1);
+  });
+
+  it("位姿按选定的名字、通道和位置加入；控制页可换序、移除", async () => {
+    const { result } = renderHook(() => ({ program: useProgram(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+    const chapterId = result.current.program.program.chapters[1]!.id;
+    const chapter = () => result.current.project.currentProject!.document!.motion.programs[0]!.chapters[1]!;
+    const names = () => {
+      const { motion } = result.current.project.currentProject!.document!;
+      return chapter().items.filter((item) => item.channelIndex === 3)
+        .map((item) => motion.actionSequences.find((sequence) => sequence.id === item.refId)!.name);
+    };
+    const objectId = result.current.project.currentProject!.document!.setup.controlledObjects[0]!.id;
+    const save = (name: string, beforeEntryId?: string) => {
+      let saved: ReturnType<typeof result.current.program.addCapturedPoseSequence> | undefined;
+      act(() => {
+        saved = result.current.program.addCapturedPoseSequence(
+          { objectIds: [objectId], poseForObject: () => ({ v1: 42, v2: 0, v3: 0 }) },
+          { name, chapterId, channelIndex: 3, beforeEntryId },
+        );
+      });
+      return saved;
+    };
+    expect(save("甲")).toMatchObject({ saved: true, name: "甲", channelIndex: 3 });
+    save("丙");
+    const [first, last] = chapter().items.filter((item) => item.channelIndex === 3);
+    const transition = { channelIndex: 3, fromEntryId: first!.entryId, toEntryId: last!.entryId, durationMs: 0, profilesByObject: {} };
+    act(() => {
+      result.current.project.updateCurrentDocument((document) => {
+        const motion = structuredClone(document.motion);
+        motion.programs[0]!.chapters[1]!.channelTransitions = [transition];
+        return { ...document, motion };
+      }, "motion");
+    });
+    save("乙", last!.entryId);
+    expect(names()).toEqual(["甲", "乙", "丙"]);
+    // 插在中间断开了甲到丙，工程和界面都不再留着旧过渡
+    expect(chapter()).not.toHaveProperty("channelTransitions");
+    expect(result.current.program.program.chapters[1]).not.toHaveProperty("channelTransitions");
+    expect(save("乙")).toEqual({ saved: false, reason: "序列名已存在" });
+
+    act(() => { expect(result.current.program.moveItemInChannel(chapterId, last!.entryId, -1)).toBe(true); });
+    act(() => { expect(result.current.program.moveItemInChannel(chapterId, first!.entryId, -1)).toBe(false); });
+    expect(names()).toEqual(["甲", "丙", "乙"]);
+    act(() => { expect(result.current.program.removeItem(chapterId, first!.entryId)).toBe(true); });
+    act(() => { expect(result.current.program.removeItem(chapterId, first!.entryId)).toBe(false); });
+    expect(names()).toEqual(["丙", "乙"]);
+    // 只移出节目，序列还在
+    expect(result.current.project.currentProject!.document!.motion.actionSequences.some((sequence) => sequence.id === first!.refId)).toBe(true);
   });
 
   it("addCapturedPoseSequence appends to chapters[0] when currentChapterId is empty", async () => {
@@ -220,12 +275,14 @@ describe("ProgramProvider document persist", () => {
     }
     const seqBefore =
       result.current.project.currentProject!.document!.motion.actionSequences.length;
+    let saved: ReturnType<typeof result.current.program.addCapturedPoseSequence> | undefined;
     act(() => {
-      result.current.program.addCapturedPoseSequence({
+      saved = result.current.program.addCapturedPoseSequence({
         objectIds: [1],
         poseForObject: () => null,
       });
     });
+    expect(saved).toEqual({ saved: false, reason: "所选物体没有位置数据" });
     expect(result.current.project.currentProject!.document!.motion.actionSequences).toHaveLength(
       seqBefore,
     );

@@ -3,6 +3,7 @@ import { usePermissions } from "@/app/auth/permissions";
 import { Fragment, useState } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { Chapter, ChapterItem } from "./program-data";
+import { ControlItemActionDialog, ControlItemMenu } from "./control-item-menu";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useChannelTransitionSummaries } from "../action-builder/channel-transition-summary";
@@ -23,6 +24,11 @@ type ChapterSectionProps = {
   onLoadChapter: () => void;
   onRename: (name: string) => boolean;
   onSaveItemNote: (index: number, sequenceId: number, text: string, entryId: string) => boolean;
+  onMoveItem: (entryId: string, direction: -1 | 1) => void;
+  onMoveItemToChannel: (index: number, channel: number, entryId: string) => void;
+  onRemoveItem: (entryId: string) => void;
+  /** 去动作页编辑；不能去时不传 */
+  onEditSequence?: (sequenceId: number) => void;
   onItemDragStart: (
     chapterId: string,
     item: ChapterItem,
@@ -42,6 +48,10 @@ export const ChapterSection = ({
   onLoadChapter,
   onRename,
   onSaveItemNote,
+  onMoveItem,
+  onMoveItemToChannel,
+  onRemoveItem,
+  onEditSequence,
   onItemDragStart,
   onDoubleClickItem,
   onClickItem,
@@ -56,6 +66,7 @@ export const ChapterSection = ({
   const canLoad = can("control.run");
   const canRename = useConsoleMode().mode === "rehearsal" && can("program.edit");
   const [channel, setChannel] = useState(0);
+  const [itemAction, setItemAction] = useState<{ entryId: string; kind: "move" | "remove" } | null>(null);
   const document = useProject().currentProject?.document;
   const channels = groupProgramIndices(chapter.items);
   const queue = channels[channel]!;
@@ -66,6 +77,13 @@ export const ChapterSection = ({
     return { entryId: item.entryId, sequenceId: item.sequence.id, reverse: item.runOptions?.reverse };
   }), chapter.channelTransitions);
   const entryName = (item: ChapterItem) => item.runOptions?.reverse ? `${item.sequence.name} · 反向` : item.sequence.name;
+  const actionIndex = chapter.items.findIndex((item) => item.entryId === itemAction?.entryId);
+  const actionItem = chapter.items[actionIndex];
+  // 移走会断开它前后两段过渡，其中自定义的随之丢弃
+  const droppedTransitions = actionItem
+    ? chapter.channelTransitions?.filter((item) =>
+      item.fromEntryId === actionItem.entryId || item.toEntryId === actionItem.entryId).length ?? 0
+    : 0;
   const objectName = (objectId: number) => document?.setup.controlledObjects.find((item) => item.id === objectId)?.name;
 
   return (
@@ -146,10 +164,28 @@ export const ChapterSection = ({
                   draggable={canRename} striped={position % 2 !== 0} onDragStart={onItemDragStart(chapter.id, item, index)}
                   onClick={() => onClickItem?.(item)} onDoubleClick={() => onDoubleClickItem?.(item)}
                   onPreviewHoldStart={onPreviewHoldStart && (() => onPreviewHoldStart(item))}
-                  onPreviewHoldEnd={onPreviewHoldEnd} />
+                  onPreviewHoldEnd={onPreviewHoldEnd}
+                  onEdit={onEditSequence && (() => onEditSequence(item.sequence.id))}
+                  menu={canRename ? (onNote) => (
+                    <ControlItemMenu chapterId={chapter.id} items={chapter.items} channelIndex={channel}
+                      canMoveUp={position > 0} canMoveDown={position + 1 < queue.length}
+                      onMove={(direction) => onMoveItem(entryId, direction)} onNote={onNote}
+                      onChooseChannel={() => setItemAction({ entryId, kind: "move" })}
+                      onRemove={() => setItemAction({ entryId, kind: "remove" })} />
+                  ) : undefined} />
               </Fragment>
             );
           })}
+          {canRename && itemAction && actionItem && (
+            <ControlItemActionDialog key={`${itemAction.kind}/${itemAction.entryId}`} kind={itemAction.kind}
+              chapterId={chapter.id} items={chapter.items}
+              location={`${chapter.name} · F${actionItem.channelIndex + 1} · 第 ${channels[actionItem.channelIndex]!.indexOf(actionIndex) + 1} 项 · ${actionItem.sequence.name}`}
+              channelIndex={actionItem.channelIndex} channels={channels} notes={chapter.channelNotes}
+              droppedTransitions={droppedTransitions}
+              onMove={(dest) => { onMoveItemToChannel(actionIndex, dest, actionItem.entryId); setChannel(dest); }}
+              onRemove={() => onRemoveItem(actionItem.entryId)}
+              onClose={() => setItemAction(null)} />
+          )}
         </div>
       )}
     </div>

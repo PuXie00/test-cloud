@@ -1,4 +1,5 @@
-import { Search } from "lucide-react";
+import type { ReactNode } from "react";
+import { LayoutGrid, Search, Table2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { AXIS_STATUS } from "./monitor-status";
 import type { ControlledObjectStatus } from "./monitor-data";
@@ -18,8 +19,15 @@ type MonitorGridToolbarProps = {
   showFilters?: boolean;
 };
 
-const OBJECT_STATUS_OPTIONS: { value: ControlledObjectStatus | "all"; label: string }[] = [
+/** 状态筛选里的「仅选中」：跟着 3D、列表里的选择走，和状态二选一 */
+export const SELECTED_ONLY = "selected";
+
+/** 物体监控的筛选：状态，或只看选中的 */
+export type ObjectFilter = ControlledObjectStatus | "all" | typeof SELECTED_ONLY;
+
+const OBJECT_STATUS_OPTIONS: { value: ObjectFilter; label: string }[] = [
   { value: "all", label: "全部状态" },
+  { value: SELECTED_ONLY, label: "仅选中" },
   { value: "running", label: "运行中" },
   { value: "ready", label: "就绪" },
   { value: "warning", label: "警告" },
@@ -30,18 +38,22 @@ const OBJECT_STATUS_OPTIONS: { value: ControlledObjectStatus | "all"; label: str
 
 const MOTOR_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "全部状态" },
+  { value: SELECTED_ONLY, label: "仅选中" },
   ...Object.entries(AXIS_STATUS).map(([code, entry]) => ({
     value: code,
     label: entry.label,
   })),
 ];
 
+/** 给了图标就只显示图标，文字用作名称和悬停提示 */
+type SegmentOption<T extends string> = { value: T; label: string; icon?: ReactNode };
+
 const FILTER_SELECT_CLASS =
   "h-7 rounded-sm border border-border bg-input-background px-2 text-body-sm text-foreground";
 
-const OBJECT_LAYOUT_OPTIONS: { value: ObjectLayout; label: string }[] = [
-  { value: "card", label: "卡片" },
-  { value: "table", label: "表格" },
+const OBJECT_LAYOUT_OPTIONS: SegmentOption<ObjectLayout>[] = [
+  { value: "card", label: "卡片", icon: <LayoutGrid className="size-4" aria-hidden /> },
+  { value: "table", label: "表格", icon: <Table2 className="size-4" aria-hidden /> },
 ];
 
 const SEGMENT_BUTTON_CLASS =
@@ -54,12 +66,12 @@ const SegmentedControl = <T extends string>({
   ariaLabel,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  options: SegmentOption<T>[];
   onChange: (value: T) => void;
   ariaLabel: string;
 }) => (
   <div
-    className="flex h-7 items-center rounded-sm bg-input-background"
+    className="flex h-7 shrink-0 items-center rounded-sm bg-input-background"
     role="group"
     aria-label={ariaLabel}
   >
@@ -70,13 +82,15 @@ const SegmentedControl = <T extends string>({
           key={option.value}
           type="button"
           aria-pressed={active}
+          aria-label={option.icon ? option.label : undefined}
+          title={option.icon ? option.label : undefined}
           onClick={() => onChange(option.value)}
           className={cn(
             SEGMENT_BUTTON_CLASS,
             active ? "border-primary text-primary" : "border-transparent text-muted-foreground",
           )}
         >
-          {option.label}
+          {option.icon ?? option.label}
         </button>
       );
     })}
@@ -109,18 +123,12 @@ export const MonitorGridToolbar = ({
         ariaLabel="监控实体"
       />
       {entity === "object" && (
-        <select
+        <SegmentedControl
           value={objectLayout}
-          onChange={(event) => onObjectLayoutChange(event.target.value as ObjectLayout)}
-          className={FILTER_SELECT_CLASS}
-          aria-label="物体布局"
-        >
-          {OBJECT_LAYOUT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          options={OBJECT_LAYOUT_OPTIONS}
+          onChange={onObjectLayoutChange}
+          ariaLabel="物体布局"
+        />
       )}
       {showFilters ? (
         <>

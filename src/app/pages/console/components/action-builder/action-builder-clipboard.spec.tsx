@@ -199,7 +199,8 @@ describe("action builder copy / paste", () => {
     const source = result.current.builder.sequence!;
     const before = result.current.builder.sequences.length;
     act(() => result.current.builder.handleSequenceCopy(source.id));
-    expect(result.current.builder.canPasteSequence).toBe(true);
+    // 本工程里用另存，界面不提供粘贴
+    expect(result.current.builder.foreignSequenceName).toBeNull();
     act(() => result.current.builder.handleSequencePaste());
 
     expect(result.current.builder.sequences).toHaveLength(before + 1);
@@ -213,6 +214,31 @@ describe("action builder copy / paste", () => {
         (item) => item.id === pasted.id,
       ),
     ).toBe(true);
+  });
+
+  it("另存把看到的草稿存成新序列并打开，排在原序列后面，原序列和草稿不动；一步撤销，重名不存", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    armTwoPoses(result);
+    const source = result.current.builder.sequence!;
+    const saved = () => result.current.project.currentProject!.document!.motion.actionSequences;
+    const before = saved().length;
+    expect(saved().find((item) => item.id === source.id)!.blocks).toEqual([]);
+    act(() => { expect(result.current.builder.handleSequenceSaveAs(source.id, source.name)).toBe("序列名已存在"); });
+    act(() => { expect(result.current.builder.handleSequenceSaveAs(source.id, "升起 慢")).toBeNull(); });
+    const copy = result.current.builder.sequence!;
+    expect(copy).toMatchObject({ name: "升起 慢", blocks: source.blocks, segments: source.segments });
+    expect(copy.id).not.toBe(source.id);
+    expect(saved()).toHaveLength(before + 1);
+    expect(result.current.builder.draftSequenceIds.has(source.id)).toBe(true);
+    expect(result.current.builder.draftSequenceIds.has(copy.id)).toBe(false);
+    act(() => { result.current.builder.handleUndoEdit(); });
+    expect(saved()).toHaveLength(before);
+    // 后面还有别的序列时，插在原序列后面，不排到末尾
+    act(() => result.current.builder.handleCreateSequence([]));
+    const [first, last] = saved().map((item) => item.id);
+    act(() => { expect(result.current.builder.handleSequenceSaveAs(first!, "首条 副本")).toBeNull(); });
+    expect(saved().map((item) => item.id)).toEqual([first, result.current.builder.sequence!.id, last]);
   });
 
   it("pastes a sequence copied in another project onto objects with the same name", async () => {
@@ -232,6 +258,7 @@ describe("action builder copy / paste", () => {
         { id: 78, name: "不存在的物体", controlType: 2 },
       ],
     });
+    await waitFor(() => expect(result.current.builder.foreignSequenceName).toBe("外部动作"));
     act(() => result.current.builder.handleSequencePaste());
 
     const pasted = result.current.builder.sequence!;

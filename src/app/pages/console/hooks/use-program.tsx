@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
-import { nextNewSequenceName } from "@/app/project/action-sequence/sequence-name";
+import { nextNewSequenceName, normalizeSequenceName, sequenceNameError } from "@/app/project/action-sequence/sequence-name";
 import { allocateSequenceIdsInProject } from "@/app/project/action-sequence/sequence-id";
-import type { ActionSequenceConfig, ModelPose } from "@/app/project/action-sequence/types";
-import { buildCapturedPoseSequence } from "@/app/project/capture-pose-sequence";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import { buildCapturedPoseSequence, type CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
 import type {
   ProgramConfig,
+  ProgramItemRef,
   ProgramItemRunOptions,
   ProjectDocument,
   ProjectMotion,
@@ -17,7 +18,12 @@ import { motionProgramToProgram, resolveProgramChapterItems } from "../component
 import { isControlProgramEmpty } from "../components/program-panel/program-utils";
 import { createProgramEntryId, PROGRAM_CHANNEL_COUNT, reconcileChannelTransitions } from "@/app/project/program-channels";
 import type { Program } from "../components/program-panel/program-data";
-import { ProgramContext, type ProgramContextValue } from "./program-context";
+import {
+  ProgramContext,
+  type CapturedPosePlacement,
+  type CapturedPoseResult,
+  type ProgramContextValue,
+} from "./program-context";
 
 export type { PageItems } from "./program-context";
 export { useProgram } from "./program-context";
@@ -251,6 +257,46 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     if (saved && dropped > 0) toast.warning(`已丢弃 ${dropped} 个自定义通道过渡`);
   }, [updateProgramMetadata]);
 
+  /** 按条目身份改一章的条目。断开的自定义过渡随之丢弃并提示；update 返回 null 表示不用改 */
+  const updateChapterItems = useCallback((
+    chapterId: string, update: (items: ProgramItemRef[], motion: ProjectMotion) => ProgramItemRef[] | null,
+  ): boolean => {
+    let changed = false;
+    let dropped = 0;
+    const saved = updateProgramMetadata(programRef.current.id, (program, motion) => {
+      changed = false;
+      const chapter = program.chapters.find((candidate) => candidate.id === chapterId);
+      const items = chapter && update(chapter.items, motion);
+      if (!chapter || !items) return program;
+      changed = true;
+      const next = reconcileChannelTransitions({ ...chapter, items }, items);
+      dropped = (chapter.channelTransitions?.length ?? 0) - (next.channelTransitions?.length ?? 0);
+      return { ...program, chapters: program.chapters.map((candidate) => candidate === chapter ? next : candidate) };
+    });
+    if (saved && dropped > 0) toast.warning(`已丢弃 ${dropped} 个自定义通道过渡`);
+    return saved && changed;
+  }, [updateProgramMetadata]);
+
+  const moveItemInChannel = useCallback((chapterId: string, entryId: string, direction: -1 | 1) =>
+    updateChapterItems(chapterId, (items, motion) => {
+      const moved = items.find((item) => item.entryId === entryId);
+      if (!moved) return null;
+      // 控制页不显示序列已丢失的条目，相邻按看得见的算
+      const known = new Set(motion.actionSequences.map((sequence) => sequence.id));
+      const queue = items.filter((item) => item.channelIndex === moved.channelIndex && known.has(item.refId));
+      const neighbor = queue[queue.indexOf(moved) + direction];
+      if (!neighbor) return null;
+      const at = items.indexOf(neighbor);
+      const next = items.filter((item) => item !== moved);
+      next.splice(at, 0, moved);
+      return next;
+    }), [updateChapterItems]);
+
+  const removeItem = useCallback((chapterId: string, entryId: string) =>
+    updateChapterItems(chapterId, (items) =>
+      items.some((item) => item.entryId === entryId) ? items.filter((item) => item.entryId !== entryId) : null,
+    ), [updateChapterItems]);
+
   const selectChannelEntry = useCallback((chapterId: string, channelIndex: number, entryId: string) => {
     const chapter = programRef.current.chapters.find((candidate) => candidate.id === chapterId);
     if (!chapter?.items.some((item) => item.channelIndex === channelIndex &&
@@ -364,59 +410,47 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   );
 
   const addCapturedPoseSequence = useCallback(
-    (args: {
-      objectIds: readonly number[];
-      poseForObject: (objectId: number) => ModelPose | null;
-    }) => {
-      if (hydratingRef.current) return;
-      if (!currentProject?.document) return;
+    (args: CapturedPoseRequest, placement: CapturedPosePlacement = {}): CapturedPoseResult => {
+      const failed = (reason: string): CapturedPoseResult => ({ saved: false, reason });
+      if (hydratingRef.current || !currentProject?.document) return failed("工程还没加载好，稍后再试");
       const current = programRef.current;
-      const requestedId = currentChapterIdRef.current;
-      const chapterId = current.chapters.some((chapter) => chapter.id === requestedId)
-        ? requestedId
-        : current.chapters[0]?.id;
-      if (!chapterId) return;
+      const target = placement.chapterId !== undefined
+        ? current.chapters.find((chapter) => chapter.id === placement.chapterId)
+        : current.chapters.find((chapter) => chapter.id === currentChapterIdRef.current) ?? current.chapters[0];
+      if (!target) return failed(placement.chapterId !== undefined ? "所选章节已不存在" : "没有章节可存");
+      const channelIndex = placement.channelIndex ?? 0;
+      const names = currentProject.document.motion.actionSequences.map((sequence) => sequence.name);
+      const nameError = placement.name === undefined ? null : sequenceNameError(placement.name, names);
+      if (nameError) return failed(nameError);
       let id: number;
       try {
         [id] = allocateSequenceIdsInProject(currentProject.document.motion.actionSequences, 1);
       } catch (error) {
-        setLastPersistError(error instanceof Error ? error.message : "动作序列 id 已满（1~65535）");
-        return;
+        const reason = error instanceof Error ? error.message : "动作序列 id 已满（1~65535）";
+        setLastPersistError(reason);
+        return failed(reason);
       }
       const createdSequence = buildCapturedPoseSequence({
         id,
-        name: nextNewSequenceName(
-          currentProject.document.motion.actionSequences.map((sequence) => sequence.name),
-        ),
+        name: placement.name === undefined ? nextNewSequenceName(names) : normalizeSequenceName(placement.name),
         objectIds: args.objectIds,
         poseForObject: args.poseForObject,
       });
-      if (!createdSequence) return;
-      let found = false;
+      if (!createdSequence) return failed("所选物体没有位置数据");
+      const items = target.items.slice();
+      const before = items.findIndex((item) => item.entryId === placement.beforeEntryId);
+      items.splice(before < 0 ? items.length : before, 0, {
+        kind: "sequence",
+        entryId: createProgramEntryId(),
+        channelIndex,
+        sequence: { id: createdSequence.id, name: createdSequence.name, durationMs: 0 },
+      });
+      const nextChapter = reconcileChannelTransitions({ ...target, items }, items);
+      const dropped = (target.channelTransitions?.length ?? 0) - (nextChapter.channelTransitions?.length ?? 0);
       const nextProgram: Program = {
         ...current,
-        chapters: current.chapters.map((chapter) => {
-          if (chapter.id !== chapterId) return chapter;
-          found = true;
-          return {
-            ...chapter,
-            items: [
-              ...chapter.items,
-              {
-                kind: "sequence",
-                entryId: createProgramEntryId(),
-                channelIndex: 0,
-                sequence: {
-                  id: createdSequence.id,
-                  name: createdSequence.name,
-                  durationMs: 0,
-                },
-              },
-            ],
-          };
-        }),
+        chapters: current.chapters.map((chapter) => chapter === target ? nextChapter : chapter),
       };
-      if (!found) return;
       const result = updateCurrentDocument(
         (doc) => {
           const motion = programToMotion(nextProgram, doc.motion);
@@ -432,28 +466,15 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       );
       if (!result.ok) {
         setLastPersistError(result.reason);
-        return;
+        return failed(result.reason);
       }
       setLastPersistError(null);
       programRef.current = nextProgram;
       setProgram(nextProgram);
+      if (dropped > 0) toast.warning(`已丢弃 ${dropped} 个自定义通道过渡`);
+      return { saved: true, sequenceId: createdSequence.id, name: createdSequence.name, chapterName: target.name, channelIndex };
     },
     [currentProject?.document, updateCurrentDocument],
-  );
-
-  const removeItem = useCallback(
-    (chapterId: string, index: number) => {
-      mutateProgram((current) => ({
-        ...current,
-        chapters: current.chapters.map((chapter) => {
-          if (chapter.id !== chapterId) return chapter;
-          const items = chapter.items.slice();
-          items.splice(index, 1);
-          return reconcileChannelTransitions({ ...chapter, items }, items);
-        }),
-      }));
-    },
-    [mutateProgram],
   );
 
   const setItemRunOptions = useCallback(
@@ -493,6 +514,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       addSequence,
       addCapturedPoseSequence,
       removeItem,
+      moveItemInChannel,
       setItemRunOptions,
       isProgramEmpty,
       lastPersistError,
@@ -512,6 +534,7 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       addSequence,
       addCapturedPoseSequence,
       removeItem,
+      moveItemInChannel,
       setItemRunOptions,
       lastPersistError,
     ]

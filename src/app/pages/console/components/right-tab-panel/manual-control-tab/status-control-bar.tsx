@@ -33,6 +33,8 @@ type StatusControlBarProps = {
   objectStatus: ControlledObjectStatus;
   /** 物体状态不满足时的原因（如离线） */
   notice?: string | null;
+  /** 面板没显示时按实体键却用不了，弹出来的原因 */
+  panelReason?: string;
   allowed: (operation: ManualOperation) => boolean;
   coupleBusy?: boolean;
   coupling?: boolean;
@@ -118,6 +120,7 @@ export const StatusControlBar = ({
   status,
   objectStatus,
   notice = null,
+  panelReason,
   allowed,
   coupleBusy = false,
   coupling = false,
@@ -212,6 +215,7 @@ export const StatusControlBar = ({
                 type="button"
                 data-panel-command={action.panelCommand}
                 data-panel-state={action.panelCommand && panelState(action.id)}
+                data-panel-reason={action.panelCommand && panelReason}
                 data-guide={
                   action.id === "enable"
                     ? "console-controlled-object-enable"

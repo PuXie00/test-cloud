@@ -14,12 +14,14 @@ import {
   endPanelJog, isScreenJogging, JOG_WAIT_LIMIT_MS, noteJogReleased, onWaitingJogCancelled, tryStartPanelJog,
 } from '@/app/pages/console/hooks/jog-start-throttle'
 import { panel } from './panel-events'
-import { readPanelFocus, subscribePanelFocus } from './panel-focus'
+import { focusBlockReason, readPanelFocus, subscribePanelFocus } from './panel-focus'
 import { panelLampColor } from './panel-lights'
 
 export type PanelMotionAxis = {
   label: string
   detail?: string
+  /** 点动的是谁、最快多少，如「摆动架-01 · 最快 50 mm/s」。手动控制没显示时，按下使能就弹出来。 */
+  summary?: string
   ids: number[]
   modelRunDirections?: ModelRunDirections
   motorDirections?: MotorDirections
@@ -33,6 +35,8 @@ export type PanelMotionAxis = {
   clear?: () => JogClearance
   /** P 传带方向的比例 × 采样秒数，由模型按各自速度积分。R/Y 传旋钮变速换算后的角度增量。 */
   preview?: (delta: number) => void
+  /** 现在不能调影子的原因。 */
+  previewRefusal?: string
   onJogStart?: () => void
 }
 export type PanelMotionTarget = {
@@ -43,7 +47,12 @@ export type PanelMotionTarget = {
 }
 
 type DisplayAxis = Pick<PanelMotionAxis, 'label' | 'detail' | 'running'> & { enabled: boolean; value: number }
-type Snapshot = { axes: DisplayAxis[]; notice?: string }
+type Snapshot = {
+  axes: DisplayAxis[]
+  notice?: string
+  prompt?: string // 使能按住、推了就会动：点动的是谁、最快多少
+  blocked?: string // 推了、转了却不起作用的原因，每帧重新判断
+}
 type Hold = {
   axis: PanelJogAxis; token: string; confirmed: boolean; moving: boolean
   kind: PanelMotionTarget['kind']; ids: readonly number[]
@@ -65,6 +74,11 @@ const subscribe = (fn: () => void) => {
   return () => { listeners.delete(fn) }
 }
 export const usePanelMotion = () => useSyncExternalStore(subscribe, () => display)
+/** 手动控制没显示时要弹出来的话。逐帧采样时文字没变就不重新渲染。 */
+export const usePanelMotionMessages = () => ({
+  prompt: useSyncExternalStore(subscribe, () => display.prompt),
+  warning: useSyncExternalStore(subscribe, () => display.blocked ?? display.notice),
+})
 
 // 不把遥测中的运动状态放进标识，起动后的正常反馈不能中断本次按住。
 function targetKey(target: PanelMotionTarget | null) {
@@ -109,12 +123,15 @@ class MotionInput {
   private last?: PanelMotionFrame
   private timeout?: ReturnType<typeof setTimeout>
   private notice?: string
+  private blocked?: string
+  private targetReason?: string // 没有可操作的对象时，页面给出的原因
   private usedLights = false
 
   constructor(private readonly windows: readonly Window[], private readonly available: boolean,
     private readonly online: boolean) {}
 
-  setTarget(target: PanelMotionTarget | null) {
+  setTarget(target: PanelMotionTarget | null, reason?: string) {
+    this.targetReason = reason
     const key = targetKey(target)
     if (key !== this.key) {
       this.cancel()
@@ -149,7 +166,15 @@ class MotionInput {
     }) : []
     const axis = this.hold?.axis
     const low = axis !== undefined && frame && frameMotionRatio(frame, axis) === 0
-    publish({ axes, notice: low ? controls[axis] + ' 零位低速，松开停止' : this.notice })
+    const armed = this.gesture.armed
+    const spec = armed === undefined ? undefined : target?.axes[armed]
+    publish({
+      axes,
+      notice: low ? controls[axis] + ' 零位低速，松开停止' : this.notice,
+      prompt: spec?.summary && spec.maxSpeed > 0 && this.online
+        ? `${controls[armed!]} ${spec.label} · ${spec.summary}` : undefined,
+      blocked: this.blocked,
+    })
     if (target || this.usedLights) updateLamps(axes, target, frame)
     this.usedLights = !!target
   }
@@ -178,8 +203,19 @@ class MotionInput {
   reset = () => {
     clearTimeout(this.timeout)
     this.cancel()
+    this.blocked = undefined
     this.last = undefined
     this.render()
+  }
+
+  /** 整个面板都不能操作设备的原因。锁屏、校准、切到别的软件时不说。 */
+  private whyBlocked() {
+    if (panel.getStatus().stopBlocked) return '正在总停止，结束后再操作'
+    if (!this.available || panel.isDiagnostic()) return
+    if (panel.isKeyLocked()) return '键盘已锁，解锁后再操作'
+    const focus = readPanelFocus(this.windows)
+    if (!focus.document) return
+    return focusBlockReason(focus) ?? (this.target ? undefined : this.targetReason)
   }
 
   checkFocus = () => {
@@ -280,8 +316,11 @@ class MotionInput {
 
     const target = this.target
     const axis = this.gesture.armed
+    this.blocked = undefined
     if (!target || !this.allowed() || frame.stops.some(Boolean)) {
       this.cancel(!target && frame.enabled.some(Boolean) ? '当前无可点动目标' : undefined)
+      const touched = frame.enabled.some(Boolean) || frameMotionRatio(frame, 0) !== 0 || frame.deltas.some(Boolean)
+      if (touched && !frame.stops.some(Boolean)) this.blocked = this.whyBlocked()
     } else if (frame.enabled.some(Boolean)) {
       if (axis === undefined) {
         const release = frame.enabled[0] ? '松开使能并回中' : '请松开旋钮后重新按下'
@@ -302,7 +341,13 @@ class MotionInput {
       if (target.kind === 'model' && prev) {
         for (const i of motionAxes) {
           const spec = target.axes[i]
-          if (!this.gesture.canPreview(i) || !spec?.preview || spec.running) continue
+          if (!this.gesture.canPreview(i)) continue
+          if (!spec?.preview || spec.running) {
+            if (i === 0 ? frameMotionRatio(frame, i) : frame.deltas[i - 1]) {
+              this.blocked = spec ? spec.previewRefusal ?? '正在运动，停稳后再调影子' : `所选物体没有虚轴 ${i + 1}`
+            }
+            continue
+          }
           // P 连续积分，旋钮只累加新到的计数，停转后的速率尾段不移动影子。
           const knob = i === 1 ? 'r' : 'y'
           const delta = i === 0 ? frameMotionRatio(frame, i) *
@@ -317,22 +362,28 @@ class MotionInput {
 }
 
 const targets = new Map<symbol, PanelMotionTarget>()
+const reasons = new Map<symbol, string>()
 let input: MotionInput | undefined
+const only = <T,>(entries: ReadonlyMap<symbol, T>) => entries.size === 1 ? entries.values().next().value : undefined
 function refreshTarget() {
-  input?.setTarget(targets.size === 1 ? targets.values().next().value ?? null : null)
+  input?.setTarget(only(targets) ?? null, only(reasons))
 }
 
-export function usePanelMotionTarget(target: PanelMotionTarget | null) {
+/** 登记摇杆、旋钮的控制对象。现在没有可操作的对象就传 null，用 reason 说明原因。 */
+export function usePanelMotionTarget(target: PanelMotionTarget | null, reason?: string) {
   const owner = useRef(Symbol('panel-motion'))
   useLayoutEffect(() => {
     const id = owner.current
-    return () => { targets.delete(id); refreshTarget() }
+    return () => { targets.delete(id); reasons.delete(id); refreshTarget() }
   }, [])
   useLayoutEffect(() => {
-    if (target) targets.set(owner.current, target)
-    else targets.delete(owner.current)
+    const id = owner.current
+    if (target) targets.set(id, target)
+    else targets.delete(id)
+    if (!target && reason) reasons.set(id, reason)
+    else reasons.delete(id)
     refreshTarget()
-  }, [target])
+  }, [target, reason])
 }
 
 export function usePanelMotionInput(windows: readonly Window[], available: boolean, session: symbol | null,

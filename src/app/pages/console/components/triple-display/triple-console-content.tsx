@@ -97,9 +97,9 @@ const PerformancePanel = ({ action, isShow }: { action: boolean; isShow: boolean
       <TabBar tabs={canManual ? CONTROL_TABS : CONTROL_TABS.filter(({ id }) => id !== "manual")}
         active={active} onChange={(tab) => action ? setLiveMode(tab === "manual") : setActiveRightTab(tab)} />
       <div className="min-h-0 flex-1 bg-card">
-        {active === "detail" ? <DetailTab /> : action
-          ? <ActionManualControlTab mainActions={<ActionEditActions />} />
-          : <ManualControlTab />}
+        {canManual && !action && <ManualControlTab background={active === "detail"} />}
+        {active === "detail" ? <DetailTab />
+          : action && <ActionManualControlTab mainActions={<ActionEditActions />} />}
       </div>
     </>
   );

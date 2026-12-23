@@ -394,6 +394,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const [sequenceMissingHint, setSequenceMissingHint] = useState(false);
   const [timelinePxPerSecond, setTimelinePxPerSecond] = useState(TIMELINE_PX_PER_SECOND_DEFAULT);
   const clipboard = useActionClipboard();
+  const foreignSequenceName = clipboard.sequence && clipboard.sequence.projectId !== (currentProject?.id ?? null)
+    ? clipboard.sequence.sequence.name : null;
   const [lastPersistError, setLastPersistError] = useState<string | null>(null);
   // 拖块、在曲线上拖值的过程中不跑校验，松手再跑
   const [isDraggingTimeline, setIsDraggingTimeline] = useState(false);
@@ -2670,12 +2672,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         sequence: source,
         objects: describeClipboardObjects(sequenceObjectIds(source)),
       });
-      toast.success(`已复制动作序列「${source.name}」`);
+      toast.success(`已复制「${source.name}」，打开其它工程后在动作序列库里粘贴`);
     },
     [currentProject?.id, describeClipboardObjects],
   );
 
-  /** 粘贴成一条新序列（可来自别的工程），粘贴后选中它 */
+  /** 把别的工程里复制的序列粘贴成一条新序列，粘贴后选中它 */
   const handleSequencePaste = useCallback(() => {
     const copied = actionClipboard.get().sequence;
     if (!copied) {
@@ -2718,6 +2720,28 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     commitMotionProjection,
     handleSequenceSelect,
   ]);
+
+  const handleSequenceSaveAs = useCallback((sequenceId: number, rawName: string): string | null => {
+    const { sequences: existing } = motionRef.current;
+    const at = existing.findIndex((item) => item.id === sequenceId);
+    const source = draftsRef.current.get(sequenceId) ?? existing[at];
+    if (!source) return "未找到动作序列";
+    const error = sequenceNameError(rawName, existing.map((item) => item.name));
+    if (error) return error;
+    let id: number;
+    try {
+      [id] = allocateSequenceIdsInProject(existing, 1);
+    } catch (reason) {
+      return reason instanceof Error ? reason.message : "动作序列 id 已满（1~65535）";
+    }
+    const copy = { ...structuredClone(source), id, name: normalizeSequenceName(rawName) };
+    // 紧挨着原序列，在库里不用翻找
+    const next = [...existing.slice(0, at + 1), copy, ...existing.slice(at + 1)];
+    if (!recordEditorStep(() => commitSequences(next))) return "另存失败";
+    handleSequenceSelect(id);
+    toast.success(`已另存为「${copy.name}」`);
+    return null;
+  }, [recordEditorStep, commitSequences, handleSequenceSelect]);
 
   const handleTimelinePxPerSecondChange = useCallback((pxPerSecond: number) => {
     setTimelinePxPerSecond(clampTimelinePxPerSecond(pxPerSecond));
@@ -3115,7 +3139,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       dockMode,
       timelinePxPerSecond,
       canPasteBlock: (clipboard.blocks?.blocks.length ?? 0) > 0,
-      canPasteSequence: clipboard.sequence !== null,
+      foreignSequenceName,
       phaseInputMode,
       handlePhaseInputModeChange: setPhaseInputMode,
       timelineViewMode,
@@ -3190,6 +3214,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleBlockPaste,
       handleSequenceCopy,
       handleSequencePaste,
+      handleSequenceSaveAs,
       handleTimelinePxPerSecondChange,
       handleCreatePose,
       handleCreateSetEnabled,
@@ -3256,6 +3281,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       dockMode,
       timelinePxPerSecond,
       clipboard,
+      foreignSequenceName,
       phaseInputMode,
       timelineViewMode,
       curveAxis,
@@ -3322,6 +3348,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleBlockPaste,
       handleSequenceCopy,
       handleSequencePaste,
+      handleSequenceSaveAs,
       handleTimelinePxPerSecondChange,
       handleCreatePose,
       handleCreateSetEnabled,

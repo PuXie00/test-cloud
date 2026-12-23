@@ -8,12 +8,11 @@ import { useControlLayout } from "../../hooks/use-control-layout";
 import { useDetailAxes } from "../right-tab-panel/detail-tab/use-detail-axes";
 import { useSelection } from "../../hooks/use-selection";
 import { MonitorEmptyGuide } from "./monitor-empty-guide";
-import { MonitorGridToolbar } from "./monitor-grid-toolbar";
+import { MonitorGridToolbar, SELECTED_ONLY, type ObjectFilter } from "./monitor-grid-toolbar";
 import { MotorMonitorTable } from "./motor-monitor-table";
 import { ObjectMonitorCard } from "./object-monitor-card";
 import { ObjectMonitorTable, sortMonitorObjects } from "./object-monitor-table";
 import { useMonitorSort } from "./monitor-table-sort";
-import type { ControlledObjectStatus } from "./monitor-data";
 import { isMonitoredControlType, isMonitorEmpty, isMonitorMotorsEmpty } from "./monitor-utils";
 
 type MonitorGridProps = { className?: string };
@@ -29,7 +28,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const [entity, setEntity] = useState<"object" | "motor">("object");
   const [objectLayout, setObjectLayout] = useState<"card" | "table">("card");
   const [search, setSearch] = useState("");
-  const [objectStatusFilter, setObjectStatusFilter] = useState<ControlledObjectStatus | "all">("all");
+  const [objectStatusFilter, setObjectStatusFilter] = useState<ObjectFilter>("all");
   const [motorStatusFilter, setMotorStatusFilter] = useState<string>("all");
   const [objectSort, onObjectSort] = useMonitorSort();
   const [motorSort, onMotorSort] = useMonitorSort();
@@ -50,7 +49,9 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
     () =>
       snapshots.filter((snapshot) => {
         if (!monitoredIds.has(snapshot.descriptor.id)) return false;
-        if (objectStatusFilter !== "all" && snapshot.descriptor.status !== objectStatusFilter) {
+        if (objectStatusFilter === SELECTED_ONLY) {
+          if (!multiSelectedIds.includes(snapshot.descriptor.id)) return false;
+        } else if (objectStatusFilter !== "all" && snapshot.descriptor.status !== objectStatusFilter) {
           return false;
         }
         if (search && !snapshot.descriptor.name.toLowerCase().includes(search.toLowerCase())) {
@@ -58,7 +59,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
         }
         return true;
       }),
-    [snapshots, monitoredIds, search, objectStatusFilter],
+    [snapshots, monitoredIds, search, objectStatusFilter, multiSelectedIds],
   );
 
   const filteredMotors = useMemo(
@@ -68,9 +69,10 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
           return false;
         }
         if (motorStatusFilter === "all") return true;
+        if (motorStatusFilter === SELECTED_ONLY) return selectedMotorIds.includes(motor.id);
         return String(motor.axisStatus) === motorStatusFilter;
       }),
-    [motorSnapshots, search, motorStatusFilter],
+    [motorSnapshots, search, motorStatusFilter, selectedMotorIds],
   );
 
   const visibleObjects = useMemo(() =>
@@ -95,8 +97,10 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
     select(id);
   };
 
-  const showCardLayout = entity === "object" && objectLayout === "card";
   const filteredCount = entity === "object" ? filteredObjects.length : filteredMotors.length;
+  const nothingSelected = entity === "object"
+    ? objectStatusFilter === SELECTED_ONLY && multiSelectedIds.length === 0
+    : motorStatusFilter === SELECTED_ONLY && selectedMotorIds.length === 0;
 
   const handleMotorSelect = (id: number, mode: SelectionMode, visibleIds: readonly number[]) => {
     if (mode === "range") {
@@ -123,7 +127,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
         statusFilter={entity === "object" ? objectStatusFilter : motorStatusFilter}
         onStatusFilterChange={(value) => {
           if (entity === "object") {
-            setObjectStatusFilter(value as ControlledObjectStatus | "all");
+            setObjectStatusFilter(value as ObjectFilter);
           } else {
             setMotorStatusFilter(value);
           }
@@ -135,16 +139,14 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
           "custom-scrollbar min-h-0 flex-1 p-3",
           isCurrentEmpty || filteredCount === 0
             ? "flex items-center justify-center"
-            : showCardLayout
-              ? "overflow-x-auto overflow-y-hidden"
-              : "overflow-auto",
+            : "overflow-auto",
         )}
       >
         {isCurrentEmpty ? (
           <MonitorEmptyGuide kind={entity} />
         ) : filteredCount === 0 ? (
           <p className="text-body-sm text-muted-foreground">
-            {entity === "object" ? "无符合条件的受控物体" : "无符合条件的电机"}
+            {nothingSelected ? "没有选中" : "无符合条件"}的{entity === "object" ? "受控物体" : "电机"}
           </p>
         ) : entity === "motor" ? (
           <MotorMonitorTable motors={filteredMotors} sort={motorSort} onSort={onMotorSort}
@@ -158,7 +160,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
             onSelect={handleObjectSelect}
           />
         ) : (
-          <div className="flex w-max min-h-full flex-nowrap items-start gap-3">
+          <div className="flex flex-wrap content-start gap-3">
             {visibleObjects.map((snapshot) => (
               <ObjectMonitorCard
                 key={snapshot.descriptor.id}
