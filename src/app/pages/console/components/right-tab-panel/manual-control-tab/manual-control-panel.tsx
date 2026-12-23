@@ -51,8 +51,6 @@ type ManualControlPanelProps = {
   /** 三屏控制页已有常驻幅度表。动作页预览遮住手控时保留表单状态并撤销点动目标。 */
   panelMotion?: "workspace" | "compact" | "hidden";
   mainActions?: ReactNode;
-  /** 页面条件不满足时禁用保存（未选物体时总是禁用） */
-  saveDisabled?: boolean;
   /** 保存到哪里由页面决定 */
   onSaveCurrentPose?: (request: CapturedPoseRequest) => void;
   /** 操作这些物体，不跟随全局选择（动作页联机编辑选中的位姿） */
@@ -83,7 +81,6 @@ export const ManualControlPanel = ({
   background = false,
   panelMotion = "compact",
   mainActions,
-  saveDisabled = false,
   onSaveCurrentPose,
   objectIds,
   saveLabel,
@@ -132,7 +129,6 @@ export const ManualControlPanel = ({
   const offline = snapshots.some(isOfflineSnapshot);
   const shadows = new Map(pendingGoEntries(goState.entries).map((entry) => [entry.objectId, entry.target]));
   const hasShadow = !onDimensionWrite && selectedIds.some((id) => shadows.has(String(id)));
-  const canSave = !saveDisabled && !saveBlockedReason && availability.allowed("savePose") && (!offline || hasShadow);
   const poseForObject = (objectId: number) => {
     const snapshot = getById(objectId);
     if (!snapshot) return null;
@@ -140,11 +136,12 @@ export const ManualControlPanel = ({
   };
   const offlineHint = !offline ? null
     : onDimensionWrite ? "离线，没有实际位置可取" : hasShadow ? null : "离线时保存影子，先调出影子";
+  const saveHint = saveBlockedReason ?? offlineHint;
+  const canSave = availability.allowed("savePose") && !saveHint;
   // 面板没显示时看不到上面这些提示，按键板用不了的原因要能单独说清
   const panelReason = previewing ? formatPreviewExit(previewName, panelMotion !== "workspace")
     : availability.notice ?? "所选物体没有状态数据，暂不能操作";
-  const saveReason = !availability.allowed("savePose") ? panelReason
-    : saveBlockedReason ?? offlineHint ?? (saveDisabled ? "尚未编排节目，没有章节可存" : panelReason);
+  const saveReason = !availability.allowed("savePose") ? panelReason : saveHint ?? panelReason;
   const showMotion = panelMotion === "compact" && !background;
 
   // 存为造型：选中的物体；没选就存所有有位置数据的物体
@@ -276,7 +273,7 @@ export const ManualControlPanel = ({
           canSave={canSave}
           onSave={handleSaveCurrentPose}
           label={offline && !onDimensionWrite ? "保存影子位姿" : saveLabel}
-          hint={saveBlockedReason ?? offlineHint}
+          hint={saveHint}
           panelReason={saveReason}
           onSaveShape={onSaveShape ? handleSaveShape : undefined}
           canSaveShape={!previewing && shapeIds.length > 0 && (!offline || hasShadow)}

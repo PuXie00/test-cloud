@@ -29,6 +29,7 @@ const app = vi.hoisted(() => ({
   previewId: null as number | null,
   mode: 'rehearsal',
   projectOpen: true,
+  hasChapter: true,
   capture: vi.fn(),
   couple: vi.fn(),
   toast: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
@@ -60,8 +61,8 @@ vi.mock('../src/app/pages/console/hooks/use-controlled-objects', () => ({ useCon
 vi.mock('../src/app/pages/console/hooks/use-project-store', () => ({ useProjectStore: () => ({ objects, motors: [] }) }))
 vi.mock('../src/app/pages/console/hooks/use-sequence-preview', () => ({ useSequencePreview: () => ({ sequenceId: app.previewId }) }))
 vi.mock('../src/app/pages/console/hooks/use-program', () => ({ useProgram: () => ({
-  addCapturedPoseSequence: app.capture, currentChapterId: 'c1', isProgramEmpty: false,
-  program: { chapters: [{ id: 'c1', name: '第一章', items: [] }] },
+  addCapturedPoseSequence: app.capture, currentChapterId: app.hasChapter ? 'c1' : '', isProgramEmpty: !app.hasChapter,
+  program: { chapters: app.hasChapter ? [{ id: 'c1', name: '第一章', items: [] }] : [] },
 }) }))
 vi.mock('../src/app/pages/console/hooks/use-couple-flow', () => ({ useCoupleFlow: () => ({
   phase: 'idle', busy: false, preview: null, errorMessage: '', reset: vi.fn(),
@@ -147,6 +148,7 @@ beforeEach(() => {
   app.previewId = null
   app.mode = 'rehearsal'
   app.projectOpen = true
+  app.hasChapter = true
   forgetJogCoast('model', [1, 2])
   app.capture.mockReturnValue({ saved: true, sequenceId: 8, name: '新序列 3', chapterName: '第一章', channelIndex: 0 })
   for (const kind of ['info', 'warning', 'success'] as const) {
@@ -426,6 +428,40 @@ describe('不能操作时说明原因', () => {
     expect(warnings().at(-1)).toBe('键盘已锁，解锁后再操作')
     expect(jog).not.toHaveBeenCalled()
     expect(go.state.entries).toEqual([])
+  })
+
+  it('没有章节时调出影子即可打开保存窗口，取消不创建章节，确认才保存影子和通道', async () => {
+    app.hasChapter = false
+    app.snapshots.set(1, snapshot(1, { live: false, positions: null, descriptor: { status: 'offline' } }))
+    render(page({ plcOnline: false }))
+    show('manual')
+    const button = () => screen.getByRole<HTMLButtonElement>('button', { name: '保存影子位姿' })
+    expect(button().disabled).toBe(true)
+    expect(screen.getByText('离线时保存影子，先调出影子')).toBeTruthy()
+    await frame()
+    for (let i = 0; i < 4; i++) await frame([60, 0, 0])
+    const height = go.state.entries[0]!.target.v1
+    expect(button().disabled).toBe(false)
+    fireEvent.click(button())
+    expect(screen.getByText('保存时新建首个章节')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(app.capture).not.toHaveBeenCalled()
+    key('Record')
+    fireEvent.click(screen.getByRole('button', { name: 'F2' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(app.capture).toHaveBeenCalledOnce()
+    const [request, placement] = app.capture.mock.calls[0]!
+    expect(request.poseForObject(1).v1).toBe(height)
+    expect(placement).toMatchObject({ createFirstChapter: true, channelIndex: 1 })
+    expect(jog).not.toHaveBeenCalled()
+  })
+
+  it('无章节且没有节目编排权限时说明不能新建章节的原因', () => {
+    app.hasChapter = false
+    render(page({ permissions: ['control.manual', 'action.edit'] }))
+    show('manual')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存当前位姿' }).disabled).toBe(true)
+    expect(screen.getByText('新建章节需要节目编排权限')).toBeTruthy()
   })
 
   it('主控没连上：按键说明未连接，摇杆仍可调离线影子', async () => {

@@ -17,6 +17,8 @@ export type PageItems = {
 export type CapturedPosePlacement = {
   name?: string;
   chapterId?: string;
+  /** 弹窗明确提示新建首章后，才允许随位姿一起创建。 */
+  createFirstChapter?: boolean;
   channelIndex?: number;
   /** 插到这一条前面；不写就是队尾 */
   beforeEntryId?: string;

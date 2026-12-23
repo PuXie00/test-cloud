@@ -306,9 +306,10 @@ describe("ManualControlPanel 没显示时", () => {
     expect(screen.getByTestId("jog").dataset.reason).toBe("正在预览「开场」，退出预览后可操作");
   });
 
-  it("存不了时各有各的原因：没编排节目、离线没有影子", () => {
-    const { container, rerender } = render(view({ saveDisabled: true }));
-    expect(reasonOf(container, "Record")).toBe("尚未编排节目，没有章节可存");
+  it("屏幕与记录键提示同一保存限制，离线没有影子时提示先调出影子", () => {
+    const { container, rerender } = render(view({ saveBlockedReason: "新建章节需要节目编排权限" }));
+    expect(reasonOf(container, "Record")).toBe("新建章节需要节目编排权限");
+    expect(screen.getByText("新建章节需要节目编排权限")).toBeTruthy();
     hookState.snapshots.set(1, { ...snapshot(1, "升降灯架-01"), live: false,
       descriptor: { id: 1, name: "升降灯架-01", status: "offline", dimensions: [] } });
     rerender(view());

@@ -132,6 +132,48 @@ describe("ProgramProvider document persist", () => {
     }]);
   });
 
+  it.each([false, true])("首存位姿时一起创建章节和动作，已有节目 %s", async (hasProgram) => {
+    const { result } = renderHook(() => ({ program: useProgram(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+    act(() => {
+      result.current.project.updateCurrentDocument((document) => ({
+        ...document,
+        motion: {
+          ...document.motion,
+          programs: hasProgram ? [{ ...document.motion.programs[0]!, chapters: [] }] : [],
+        },
+      }), "motion");
+    });
+    const document = () => result.current.project.currentProject!.document!;
+    const before = document().motion;
+    const objectId = document().setup.controlledObjects[0]!.id;
+    const request = { objectIds: [objectId], poseForObject: () => ({ v1: 125, v2: 0, v3: 0 }) };
+    const placement = { createFirstChapter: true, name: "首个影子", channelIndex: 1 };
+    expect(result.current.program.isProgramEmpty).toBe(true);
+    act(() => {
+      const save = result.current.program.addCapturedPoseSequence;
+      expect(save(request, { chapterId: "deleted" }).saved).toBe(false);
+      expect(save({ ...request, poseForObject: () => null }, placement).saved).toBe(false);
+    });
+    expect(document().motion).toBe(before);
+    act(() => {
+      expect(result.current.program.addCapturedPoseSequence(request, placement)).toMatchObject({
+        saved: true, name: "首个影子", chapterName: "新建章节-1", channelIndex: 1,
+      });
+    });
+    const { programs, actionSequences } = document().motion;
+    expect(programs).toHaveLength(1);
+    if (hasProgram) expect(programs[0]!.id).toBe(before.programs[0]!.id);
+    const chapter = programs[0]!.chapters[0]!;
+    expect(actionSequences).toHaveLength(before.actionSequences.length + 1);
+    const pose = actionSequences.at(-1)!;
+    expect(pose.blocks[0]).toMatchObject({ kind: "pose", pose: { v1: 125 } });
+    expect(chapter.items).toEqual([expect.objectContaining({ refId: pose.id, channelIndex: 1 })]);
+    expect(result.current.program.currentChapterId).toBe(chapter.id);
+    expect(result.current.program.isProgramEmpty).toBe(false);
+  });
+
   it("addCapturedPoseSequence appends a t=0 pose sequence to the current chapter", async () => {
     const { result } = renderHook(
       () => ({ program: useProgram(), project: useProject() }),

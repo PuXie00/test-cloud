@@ -10,11 +10,11 @@ import { groupProgramIndices } from "../../program-panel/program-utils";
 type SavePoseDialogProps = {
   chapters: Program["chapters"];
   /** 默认放到哪一章、哪个通道 */
-  chapterId: string;
+  chapterId?: string;
   channelIndex: number;
   existingNames: readonly string[];
   /** 返回错误文案；成功返回 null */
-  onSave: (placement: Required<Omit<CapturedPosePlacement, "beforeEntryId">> & Pick<CapturedPosePlacement, "beforeEntryId">) => string | null;
+  onSave: (placement: CapturedPosePlacement) => string | null;
   onClose: () => void;
 };
 
@@ -32,6 +32,7 @@ export const SavePoseDialog = ({
   const [before, setBefore] = useState("");
   const [failed, setFailed] = useState<string | null>(null);
   const chapter = chapters.find((item) => item.id === chapterId);
+  const createFirstChapter = chapterId === undefined && chapters.length === 0;
   const channels = groupProgramIndices(chapter?.items ?? []);
   const queue = channels[channel]!.map((index) => chapter!.items[index]!);
   const nameError = sequenceNameError(name, existingNames);
@@ -39,8 +40,10 @@ export const SavePoseDialog = ({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (nameError || !chapter) return;
-    const reason = onSave({ name, chapterId, channelIndex: channel, beforeEntryId: before || undefined });
+    if (nameError || (!chapter && !createFirstChapter)) return;
+    const reason = onSave(createFirstChapter
+      ? { name, createFirstChapter: true, channelIndex: channel }
+      : { name, chapterId, channelIndex: channel, beforeEntryId: before || undefined });
     if (reason) setFailed(reason);
     else onClose();
   };
@@ -57,8 +60,10 @@ export const SavePoseDialog = ({
           </label>
           <label className="grid gap-1 text-body-sm text-muted-foreground">
             章节
-            <select aria-label="章节" value={chapterId} className={FIELD_CLASS}
+            <select aria-label="章节" value={chapter?.id ?? ""} disabled={createFirstChapter} className={FIELD_CLASS}
               onChange={(event) => { setChapterId(event.target.value); setBefore(""); }}>
+              {createFirstChapter && <option value="">保存时新建首个章节</option>}
+              {!createFirstChapter && !chapter && <option value="" disabled>请选择章节</option>}
               {chapters.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
@@ -83,7 +88,7 @@ export const SavePoseDialog = ({
           {dropsTransition ? <p className="text-body-sm text-warning">插在这里会丢弃 1 个自定义过渡</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" className="pointer-coarse:min-h-10" onClick={onClose}>取消</Button>
-            <Button type="submit" className="pointer-coarse:min-h-10" disabled={nameError !== null || !chapter}>保存</Button>
+            <Button type="submit" className="pointer-coarse:min-h-10" disabled={nameError !== null || (!chapter && !createFirstChapter)}>保存</Button>
           </DialogFooter>
         </form>
       </DialogContent>

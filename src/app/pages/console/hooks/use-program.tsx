@@ -30,6 +30,12 @@ export { useProgram } from "./program-context";
 
 type ProgramProviderProps = { children: ReactNode };
 
+const newChapter = (ordinal: number): Program["chapters"][number] => ({
+  id: `ch-${Date.now().toString(36)}`,
+  name: `新建章节-${ordinal}`,
+  items: [],
+});
+
 const buildEmptyProgram = (document: ProjectDocument): Program => ({
   id: "prog-empty",
   name: document.meta.name,
@@ -307,13 +313,10 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
   }, []);
 
   const addChapter = useCallback(() => {
-    mutateProgram((current) => {
-      const id = `ch-${Date.now().toString(36)}`;
-      return {
-        ...current,
-        chapters: [...current.chapters, { id, name: `新建章节-${current.chapters.length + 1}`, items: [] }],
-      };
-    });
+    mutateProgram((current) => ({
+      ...current,
+      chapters: [...current.chapters, newChapter(current.chapters.length + 1)],
+    }));
   }, [mutateProgram]);
 
   const removeChapter = useCallback(
@@ -413,7 +416,13 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
     (args: CapturedPoseRequest, placement: CapturedPosePlacement = {}): CapturedPoseResult => {
       const failed = (reason: string): CapturedPoseResult => ({ saved: false, reason });
       if (hydratingRef.current || !currentProject?.document) return failed("工程还没加载好，稍后再试");
-      const current = programRef.current;
+      let current = programRef.current;
+      if (placement.createFirstChapter) {
+        if (!can("program.edit")) return failed("新建章节需要节目编排权限");
+        if (current.chapters.length || placement.chapterId !== undefined) return failed("节目已有章节，请重新选择保存位置");
+        // 仅构建待保存的数据，验证通过后再和序列一起写入工程。
+        current = { ...current, chapters: [newChapter(1)] };
+      }
       const target = placement.chapterId !== undefined
         ? current.chapters.find((chapter) => chapter.id === placement.chapterId)
         : current.chapters.find((chapter) => chapter.id === currentChapterIdRef.current) ?? current.chapters[0];
@@ -471,10 +480,11 @@ export const ProgramProvider = ({ children }: ProgramProviderProps) => {
       setLastPersistError(null);
       programRef.current = nextProgram;
       setProgram(nextProgram);
+      if (placement.createFirstChapter) setCurrentChapterId(target.id);
       if (dropped > 0) toast.warning(`已丢弃 ${dropped} 个自定义通道过渡`);
       return { saved: true, sequenceId: createdSequence.id, name: createdSequence.name, chapterName: target.name, channelIndex };
     },
-    [currentProject?.document, updateCurrentDocument],
+    [can, currentProject?.document, updateCurrentDocument],
   );
 
   const setItemRunOptions = useCallback(

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import { usePermissions } from "@/app/auth/permissions";
 import { useProject } from "@/app/project/use-project";
 import type { ModelPose } from "@/app/project/action-sequence/types";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
@@ -17,13 +18,17 @@ import { SavePoseDialog } from "./save-pose-dialog";
  */
 export const ManualControlTab = ({ background = false }: { background?: boolean }) => {
   const { isTriple } = useConsoleDisplays();
-  const { addCapturedPoseSequence, currentChapterId, isProgramEmpty, program } = useProgram();
+  const { addCapturedPoseSequence, currentChapterId, program } = useProgram();
+  const { can } = usePermissions();
   const captureChapterId =
     program.chapters.find((chapter) => chapter.id === currentChapterId)?.id ??
     program.chapters[0]?.id;
 
   const editSequence = useEditSequence();
-  const existingNames = useProject().currentProject?.document?.motion.actionSequences.map(({ name }) => name) ?? [];
+  const { currentProject } = useProject();
+  const existingNames = currentProject?.document?.motion.actionSequences.map(({ name }) => name) ?? [];
+  const saveBlockedReason = !currentProject?.document ? "请先打开工程"
+    : !captureChapterId && !can("program.edit") ? "新建章节需要节目编排权限" : null;
   const [captured, setCaptured] = useState<CapturedPoseRequest | null>(null);
   /** 连着存几个位姿时多半放在同一通道 */
   const [lastChannel, setLastChannel] = useState(0);
@@ -47,11 +52,11 @@ export const ManualControlTab = ({ background = false }: { background?: boolean 
       <ManualControlPanel
         background={background}
         panelMotion={isTriple ? "workspace" : "compact"}
-        saveDisabled={isProgramEmpty || !captureChapterId}
+        saveBlockedReason={saveBlockedReason}
         onSaveCurrentPose={handleSaveCurrentPose}
       />
       {background && <PanelMotionToast />}
-      {captured && captureChapterId && (
+      {captured && currentProject?.document && (
         <SavePoseDialog
           chapters={program.chapters}
           chapterId={captureChapterId}
