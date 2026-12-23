@@ -21,7 +21,19 @@ const series = new Map([
   [19, [sample(now - 501, { motorPhaseCurrent: 4 }), sample(now - 200, { motorPhaseCurrent: 6 })]],
 ]);
 
+const showCurrent = () =>
+  fireEvent.change(screen.getByRole("combobox", { name: "趋势指标" }), { target: { value: "motorPhaseCurrent" } });
+
 describe("multi-axis monitoring detail", () => {
+  it("opens on the load rate trend and load readings", () => {
+    const samples = new Map([[12, [sample(now, { actualLoadRate: 82.6 }, "base")]]]);
+    render(<AxisDetailPanel axes={axes} now={now} samples={samples} />);
+    expect((screen.getByRole("combobox", { name: "趋势指标" }) as HTMLSelectElement).value).toBe("actualLoadRate");
+    expect(screen.getByLabelText("负载率 · 电机 12")).toBeDefined();
+    expect(screen.getByRole("tab", { name: "负载", selected: true })).toBeDefined();
+    expect(screen.getByRole("cell", { name: "82.6" })).toBeDefined();
+  });
+
   it("keeps a touched time after lift until the operator returns to live readings", () => {
     render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
     const plot = screen.getByRole("slider", { name: "趋势时间游标" });
@@ -38,6 +50,7 @@ describe("multi-axis monitoring detail", () => {
   it("opens a centered dialog with the same selection, independent speed metric and synchronized cursor", () => {
     render(<AxisDetailPanel axes={axes} now={now} samples={series} />);
     const selector = screen.getByRole("combobox", { name: "趋势指标" });
+    showCurrent();
     expect(screen.getByText("近 30 秒")).toBeDefined();
     expect(screen.getAllByLabelText(/相电流 · 电机/)).toHaveLength(2);
     expect(screen.queryByText("700.0")).toBeNull();
@@ -76,6 +89,7 @@ describe("multi-axis monitoring detail", () => {
     const gap: AxisDetailSample = { at: now - 400, source: "diagnostic", values: {}, reset: true };
     const samples = new Map([[12, [sample(now - 600, {motorPhaseCurrent: 5}), gap, sample(now, {motorPhaseCurrent: 0})]], [19, [sample(now, {motorPhaseCurrent: 6})]]]);
     const view = render(<AxisDetailPanel axes={axes} now={now} samples={samples} />);
+    showCurrent();
     const path = screen.getByLabelText("相电流 · 电机 12");
     expect(path.getAttribute("d")?.match(/M/g)).toHaveLength(2);
     const remainingColor = screen.getByLabelText("相电流 · 电机 19").getAttribute("stroke");
@@ -88,6 +102,7 @@ describe("multi-axis monitoring detail", () => {
     const history = new Map<number, AxisDetailSample[]>([[12, [sample(now - 20_000, { motorPhaseCurrent: 4.2 })]]]);
     const panel = (ids: Set<number>) => <AxisDetailPanel axes={axes} now={now} samples={history} diagnosticIds={ids} />;
     const view = render(panel(new Set([12])));
+    fireEvent.click(screen.getByRole("tab", { name: "电气" }));
     expect(screen.getByRole("img", { name: "诊断数据已过期" })).toBeDefined();
     expect(screen.getByRole("img", { name: "该型号不支持单轴诊断" })).toBeDefined();
     history.set(12, [{ at: now, source: "diagnostic", values: {}, reset: true }]);

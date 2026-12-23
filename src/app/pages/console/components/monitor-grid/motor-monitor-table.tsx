@@ -8,14 +8,15 @@ import {
   getExtendedStateAttrs,
   preloadMotorModelConfigs,
 } from "../../hooks/motor-config";
-import { FIXED_AXIS_FIELD_IDS, type MotorMonitorSnapshot } from "./monitor-data";
-import { formatExtendedValue, formatMonitorNullableNumber } from "./monitor-format";
+import { FIXED_AXIS_FIELD_IDS } from "./monitor-data";
+import { formatExtendedValue, formatMonitorNullableNumber, formatMotorLoadRate } from "./monitor-format";
 import { SortableMonitorHeader, sortMonitorRows, type MonitorSort } from "./monitor-table-sort";
+import type { MotorMonitorRow } from "./motor-monitor-rows";
 
 type MotorColumn = {
   key: string;
   label: string;
-  value: (motor: MotorMonitorSnapshot) => number | string | null | undefined;
+  value: (motor: MotorMonitorRow) => number | string | null | undefined;
 };
 
 const statusPriority: Record<MotorRuntimeStatus, number> = { error: 0, moving: 1, idle: 2, powerOff: 3 };
@@ -25,17 +26,21 @@ const numericColumn = (
   label: string,
 ): MotorColumn => ({ key, label, value: motor => motor[key] });
 
-const fixedColumns: MotorColumn[] = [
-  numericColumn("id", "ID"),
-  { key: "name", label: "名称", value: motor => motor.displayName },
-  { key: "status", label: "状态", value: motor => statusPriority[motorRuntimeStatusFromLive(motor)] },
-  numericColumn("actualPosition", "位置"),
-  numericColumn("actualSpeed", "速度"),
+// 前三列回答「哪个物体的哪台电机，负载多少」
+const leadingColumns: MotorColumn[] = [
+  { key: "object", label: "物体", value: motor => motor.objectName },
+  numericColumn("id", "电机"),
   numericColumn("actualLoadRate", "负载率"),
   numericColumn("actualTemperature", "温度"),
+  { key: "status", label: "状态", value: motor => statusPriority[motorRuntimeStatusFromLive(motor)] },
+  numericColumn("actualSpeed", "速度"),
+  numericColumn("actualPosition", "位置"),
   numericColumn("actualTorque", "扭矩"),
 ];
-const alarmColumn = numericColumn("driveAlarmCode", "报警码");
+const trailingColumns: MotorColumn[] = [
+  numericColumn("driveAlarmCode", "报警码"),
+  { key: "name", label: "名称", value: motor => motor.displayName },
+];
 
 const extendedColumn = (attr: DisplayAttribute): MotorColumn => ({
   key: `extra:${attr.id}`,
@@ -47,7 +52,7 @@ const extendedColumn = (attr: DisplayAttribute): MotorColumn => ({
 });
 
 type MotorMonitorTableProps = {
-  motors: MotorMonitorSnapshot[];
+  motors: MotorMonitorRow[];
   sort: MonitorSort;
   onSort: (key: string) => void;
   selectedIds: readonly number[];
@@ -71,7 +76,7 @@ export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect 
     const models = new Set(motors.map(motor => motor.productModel));
     const attrs = catalogReady ? getExtendedStateAttrs([...models]) : [];
     const extraColumns = attrs.filter(attr => !FIXED_AXIS_FIELD_IDS.has(attr.id)).map(extendedColumn);
-    return [...fixedColumns, ...extraColumns, alarmColumn];
+    return [...leadingColumns, ...extraColumns, ...trailingColumns];
   }, [catalogReady, motors]);
 
   const rows = useMemo(() => {
@@ -116,6 +121,34 @@ export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect 
             )}
           >
             {columns.map(column => {
+              if (column.key === "object") {
+                return (
+                  <td key={column.key} className="px-3 py-2 text-foreground">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        className="cursor-pointer accent-primary"
+                        checked={selected.has(motor.id)}
+                        aria-label={`选择电机 ${motor.id} ${motor.displayName}`}
+                        onClick={event => event.stopPropagation()}
+                        onChange={event => {
+                          const range = "shiftKey" in event.nativeEvent && event.nativeEvent.shiftKey === true;
+                          onSelect(motor.id, range ? "range" : "toggle", visibleIds);
+                        }}
+                      />
+                      <span className="max-w-32 truncate" title={motor.objectName ?? undefined}>{motor.objectName ?? "—"}</span>
+                    </div>
+                  </td>
+                );
+              }
+              if (column.key === "id") {
+                return (
+                  <td key={column.key} className="whitespace-nowrap px-3 py-2 text-foreground">
+                    {motor.hoistLabel && `${motor.hoistLabel} `}
+                    <span className="font-mono text-mono-sm tabular-nums text-muted-foreground">#{motor.id}</span>
+                  </td>
+                );
+              }
               if (column.key === "status") {
                 return (
                   <td key={column.key} className="px-3 py-2">
@@ -129,24 +162,14 @@ export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect 
                   key={column.key}
                   className={cn(
                     "px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground",
-                    (column.key === "id" || column.key === "name") && "whitespace-nowrap text-foreground",
+                    column.key === "actualLoadRate" && (motor.loadHigh ? "text-warning" : "text-foreground"),
+                    column.key === "name" && "whitespace-nowrap",
                     column.key === "driveAlarmCode" && !!value && "text-destructive",
                   )}
                 >
-                  {column.key === "id" && (
-                    <input
-                      type="checkbox"
-                      className="mr-2 cursor-pointer align-middle accent-primary"
-                      checked={selected.has(motor.id)}
-                      aria-label={`选择电机 ${motor.id} ${motor.displayName}`}
-                      onClick={event => event.stopPropagation()}
-                      onChange={event => {
-                        const range = "shiftKey" in event.nativeEvent && event.nativeEvent.shiftKey === true;
-                        onSelect(motor.id, range ? "range" : "toggle", visibleIds);
-                      }}
-                    />
-                  )}
-                  {typeof value === "string" ? value : formatMonitorNullableNumber(value ?? null)}
+                  {column.key === "actualLoadRate"
+                    ? <span className="inline-block min-w-[6ch] text-right">{formatMotorLoadRate(motor.actualLoadRate)}</span>
+                    : typeof value === "string" ? value : formatMonitorNullableNumber(value ?? null)}
                 </td>
               );
             })}

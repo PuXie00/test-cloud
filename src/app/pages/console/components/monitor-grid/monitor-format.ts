@@ -22,6 +22,10 @@ export const formatMonitorNullableNumber = (value: number | null): string => {
   return String(value);
 };
 
+/** 负载率固定一位小数带 %，没有读数显示「—」 */
+export const formatMotorLoadRate = (value: number | null): string =>
+  value === null ? "—" : `${value.toFixed(1)}%`;
+
 /** Format an extended state attribute value; enum maps to its label, missing renders as dash. */
 export const formatExtendedValue = (
   attr: DisplayAttribute,

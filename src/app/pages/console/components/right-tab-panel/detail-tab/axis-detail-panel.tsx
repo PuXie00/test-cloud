@@ -33,8 +33,8 @@ function useAxisColors(axes: DetailViewData["axes"]) {
 }
 
 export function AxisDetailPanel({ axes, samples, now, diagnosticIds }: DetailViewData) {
-  const [metric, setMetric] = useState<MetricKey>("motorPhaseCurrent");
-  const [group, setGroup] = useState<Group>("electrical");
+  const [metric, setMetric] = useState<MetricKey>("actualLoadRate");
+  const [group, setGroup] = useState<Group>("load");
   const [ioAxis, setIOAxis] = useState<number | null>(null);
   const colorOf = useAxisColors(axes);
   const shared = { axes, samples, now, diagnosticIds, colorOf, onMetricChange: setMetric };

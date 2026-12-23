@@ -8,7 +8,8 @@ import { useControlLayout } from "../../hooks/use-control-layout";
 import { useDetailAxes } from "../right-tab-panel/detail-tab/use-detail-axes";
 import { useSelection } from "../../hooks/use-selection";
 import { MonitorEmptyGuide } from "./monitor-empty-guide";
-import { MonitorGridToolbar, SELECTED_ONLY, type ObjectFilter } from "./monitor-grid-toolbar";
+import { LOAD_HIGH_ONLY, MonitorGridToolbar, SELECTED_ONLY, type ObjectFilter } from "./monitor-grid-toolbar";
+import { buildMotorMonitorRows, motorRowMatches } from "./motor-monitor-rows";
 import { MotorMonitorTable } from "./motor-monitor-table";
 import { ObjectMonitorCard } from "./object-monitor-card";
 import { ObjectMonitorTable, sortMonitorObjects } from "./object-monitor-table";
@@ -62,17 +63,22 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
     [snapshots, monitoredIds, search, objectStatusFilter, multiSelectedIds],
   );
 
+  const motorRows = useMemo(
+    () => buildMotorMonitorRows(motorSnapshots, objects, motors),
+    [motorSnapshots, objects, motors],
+  );
+  const loadHighCount = useMemo(() => motorRows.filter((motor) => motor.loadHigh).length, [motorRows]);
+
   const filteredMotors = useMemo(
     () =>
-      motorSnapshots.filter((motor) => {
-        if (search && !motor.displayName.toLowerCase().includes(search.toLowerCase())) {
-          return false;
-        }
+      motorRows.filter((motor) => {
+        if (!motorRowMatches(motor, search)) return false;
         if (motorStatusFilter === "all") return true;
         if (motorStatusFilter === SELECTED_ONLY) return selectedMotorIds.includes(motor.id);
+        if (motorStatusFilter === LOAD_HIGH_ONLY) return motor.loadHigh;
         return String(motor.axisStatus) === motorStatusFilter;
       }),
-    [motorSnapshots, search, motorStatusFilter, selectedMotorIds],
+    [motorRows, search, motorStatusFilter, selectedMotorIds],
   );
 
   const visibleObjects = useMemo(() =>
@@ -133,6 +139,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
           }
         }}
         showFilters={!isCurrentEmpty}
+        loadHighCount={loadHighCount}
       />
       <div
         className={cn(

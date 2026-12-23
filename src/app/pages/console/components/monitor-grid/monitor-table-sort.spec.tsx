@@ -50,4 +50,23 @@ describe("监控表格排序", () => {
     fireEvent.click(name);
     expect(sorted()).toHaveLength(0);
   });
+
+  it("负载率第一下从高到低，提示和实际一致", () => {
+    function Table() {
+      const [sort, onSort] = useMonitorSort();
+      return <table><thead><tr>
+        <SortableMonitorHeader columnKey="actualLoadRate" label="负载率" sort={sort} onSort={onSort} />
+      </tr></thead></table>;
+    }
+    render(<Table />);
+    const button = screen.getByRole("button", { name: "负载率" });
+    const steps = [0, 1, 2, 3].map(() => {
+      const step = [button.title, button.closest("th")!.getAttribute("aria-sort")];
+      fireEvent.click(button);
+      return step;
+    });
+    expect(steps).toEqual([
+      ["降序排列", null], ["升序排列", "descending"], ["恢复原顺序", "ascending"], ["降序排列", null],
+    ]);
+  });
 });

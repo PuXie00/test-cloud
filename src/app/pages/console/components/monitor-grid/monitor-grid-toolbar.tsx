@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { LayoutGrid, Search, Table2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { AXIS_STATUS } from "./monitor-status";
+import { WARNING_BADGE_STYLE } from "./runtime-status-styles";
 import type { ControlledObjectStatus } from "./monitor-data";
 
 type EntityTab = "object" | "motor";
@@ -17,10 +18,15 @@ type MonitorGridToolbarProps = {
   statusFilter: string;
   onStatusFilterChange: (value: string) => void;
   showFilters?: boolean;
+  /** 负载偏高的电机台数，只在电机视图的页签上显示 */
+  loadHighCount: number;
 };
 
 /** 状态筛选里的「仅选中」：跟着 3D、列表里的选择走，和状态二选一 */
 export const SELECTED_ONLY = "selected";
+
+/** 电机筛选里的「负载偏高」：只看负载率标黄的 */
+export const LOAD_HIGH_ONLY = "loadHigh";
 
 /** 物体监控的筛选：状态，或只看选中的 */
 export type ObjectFilter = ControlledObjectStatus | "all" | typeof SELECTED_ONLY;
@@ -39,14 +45,15 @@ const OBJECT_STATUS_OPTIONS: { value: ObjectFilter; label: string }[] = [
 const MOTOR_STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "全部状态" },
   { value: SELECTED_ONLY, label: "仅选中" },
+  { value: LOAD_HIGH_ONLY, label: "负载偏高" },
   ...Object.entries(AXIS_STATUS).map(([code, entry]) => ({
     value: code,
     label: entry.label,
   })),
 ];
 
-/** 给了图标就只显示图标，文字用作名称和悬停提示 */
-type SegmentOption<T extends string> = { value: T; label: string; icon?: ReactNode };
+/** 给了图标就只显示图标，文字用作名称和悬停提示；badge 跟在文字后面 */
+type SegmentOption<T extends string> = { value: T; label: string; icon?: ReactNode; badge?: ReactNode };
 
 const FILTER_SELECT_CLASS =
   "h-7 rounded-sm border border-border bg-input-background px-2 text-body-sm text-foreground";
@@ -91,10 +98,24 @@ const SegmentedControl = <T extends string>({
           )}
         >
           {option.icon ?? option.label}
+          {option.badge}
         </button>
       );
     })}
   </div>
+);
+
+/** 没有偏高的电机时只留空位，台数变化时右边的筛选和搜索不会跟着移动 */
+const LoadHighBadge = ({ count }: { count: number }) => (
+  <span
+    title={count ? `${count} 台负载偏高` : undefined}
+    className={cn(
+      "ml-1 inline-block min-w-5 rounded-full px-1 text-center font-mono text-mono-sm tabular-nums",
+      count > 0 && WARNING_BADGE_STYLE,
+    )}
+  >
+    {count > 0 && <>{count}<span className="sr-only"> 台负载偏高</span></>}
+  </span>
 );
 
 export const MonitorGridToolbar = ({
@@ -107,9 +128,10 @@ export const MonitorGridToolbar = ({
   statusFilter,
   onStatusFilterChange,
   showFilters = true,
+  loadHighCount,
 }: MonitorGridToolbarProps) => {
   const statusOptions = entity === "object" ? OBJECT_STATUS_OPTIONS : MOTOR_STATUS_OPTIONS;
-  const searchPlaceholder = entity === "object" ? "搜索受控物体..." : "搜索电机...";
+  const searchPlaceholder = entity === "object" ? "搜索受控物体..." : "搜索物体、电机...";
 
   return (
     <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border bg-muted/30 px-3">
@@ -117,7 +139,7 @@ export const MonitorGridToolbar = ({
         value={entity}
         options={[
           { value: "object", label: "物体" },
-          { value: "motor", label: "电机" },
+          { value: "motor", label: "电机", badge: entity === "motor" && <LoadHighBadge count={loadHighCount} /> },
         ]}
         onChange={onEntityChange}
         ariaLabel="监控实体"

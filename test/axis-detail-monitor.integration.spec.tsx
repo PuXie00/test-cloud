@@ -13,7 +13,7 @@ import { ConsoleNavProvider } from "@/app/pages/console/hooks/use-console-nav";
 
 const { motors, objects, motorSnapshots, catalog } = vi.hoisted(() => {
   const motors = [7, 8, 9, 10, 99].map(id => ({
-    id, productModel: "SV", plcId: 1, busNo: 0, controlledObjectId: null, axisKey: null,
+    id, productModel: "SV", plcId: 1, busNo: 0, controlledObjectId: null, axisKey: null, params: {},
   }));
   return {
     motors,
@@ -108,6 +108,8 @@ it("requests the four selected motors in one command, compares the reply and bas
   fireEvent.click(screen.getByRole("button", { name: "在弹窗中查看监控详情" }));
   const modal = within(screen.getByRole("dialog"));
   expect(modal.getByText("近 30 秒")).toBeDefined();
+  fireEvent.change(modal.getByRole("combobox"), { target: { value: "motorPhaseCurrent" } });
+  fireEvent.click(modal.getByRole("tab", { name: "电气" }));
   expect(modal.getAllByLabelText(/相电流 · 电机/)).toHaveLength(4);
   const rowFor = (id: number) => within(modal.getByRole("table")).getByText(`#${id}`).closest("tr")!;
   for (const [id, current] of currents) {

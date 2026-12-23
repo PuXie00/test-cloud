@@ -7,14 +7,21 @@ type SortValue = string | number | null | undefined;
 
 const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
 
+/** 看负载率是为了找最高的几台，第一下就从高到低 */
+const DESCENDING_FIRST: ReadonlySet<string> = new Set(["actualLoadRate"]);
+
+/** 点一次表头后的排序：两个方向各一次，第三次恢复原顺序 */
+const nextMonitorSort = (current: MonitorSort, key: string): MonitorSort => {
+  const [first, second] = DESCENDING_FIRST.has(key)
+    ? (["descending", "ascending"] as const)
+    : (["ascending", "descending"] as const);
+  if (current?.key !== key) return { key, direction: first };
+  return current.direction === first ? { key, direction: second } : null;
+};
+
 export function useMonitorSort() {
   const [sort, setSort] = useState<MonitorSort>(null);
-  const onSort = useCallback((key: string) => {
-    setSort(current => {
-      if (current?.key !== key) return { key, direction: "ascending" };
-      return current.direction === "ascending" ? { key, direction: "descending" } : null;
-    });
-  }, []);
+  const onSort = useCallback((key: string) => setSort(current => nextMonitorSort(current, key)), []);
   return [sort, onSort] as const;
 }
 
@@ -53,7 +60,8 @@ type SortableMonitorHeaderProps = {
 export function SortableMonitorHeader({ columnKey, label, sort, onSort, hint }: SortableMonitorHeaderProps) {
   const direction = sort?.key === columnKey ? sort.direction : undefined;
   const Icon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
-  const next = direction === "descending" ? "恢复原顺序" : direction === "ascending" ? "降序排列" : "升序排列";
+  const nextDirection = nextMonitorSort(sort, columnKey)?.direction;
+  const next = !nextDirection ? "恢复原顺序" : nextDirection === "descending" ? "降序排列" : "升序排列";
   return (
     <th scope="col" aria-sort={direction} className="text-left text-label-caps">
       <button

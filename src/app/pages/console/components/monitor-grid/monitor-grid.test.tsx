@@ -78,9 +78,9 @@ vi.mock("../../hooks/use-controlled-objects", () => ({
 
 vi.mock("../../hooks/use-project-store", () => ({
   useProjectStore: () => ({
-    objects: mockSnapshots.map(({ descriptor }) => ({ id: descriptor.id, axes: [{ key: "X" }] })),
+    objects: mockSnapshots.map(({ descriptor }) => ({ id: descriptor.id, name: descriptor.name, axes: [{ key: "X" }] })),
     motors: mockMotorSnapshots.map(m => ({
-      id: m.id, plcId: 5, busNo: 0, productModel: m.productModel, controlledObjectId: m.id === 7 ? 1 : null, axisKey: "X",
+      id: m.id, plcId: 5, busNo: 0, productModel: m.productModel, controlledObjectId: m.id === 7 ? 1 : null, axisKey: "X", params: {},
     })),
   }),
 }));
@@ -107,6 +107,11 @@ vi.mock("@/app/project/display-length-unit-provider", () => ({
 }));
 
 import { MonitorGrid } from "./monitor-grid";
+
+const entityTabs = () => within(screen.getByRole("group", { name: "监控实体" }));
+// 电机表里也有「物体」「电机」两个表头按钮，切换视图只在页签里找
+const switchEntity = (name: "物体" | "电机") =>
+  fireEvent.click(entityTabs().getByRole("button", { name: new RegExp(`^${name}`) }));
 
 describe("MonitorGrid", () => {
   afterEach(() => {
@@ -143,11 +148,11 @@ describe("MonitorGrid", () => {
 
   it("opens detail and selects the clicked motor from the table", () => {
     render(createElement(MonitorGrid));
-    fireEvent.click(screen.getByRole("button", { name: "电机" }));
+    switchEntity("电机");
     expect(screen.getByText("负载率")).toBeTruthy();
     expect(screen.getByText("报警码")).toBeTruthy();
     expect(screen.queryByLabelText("物体布局")).toBeNull();
-    fireEvent.click(screen.getByText("7"));
+    fireEvent.click(screen.getByText("#7"));
     expect(selection.replaceMotors).toHaveBeenCalledWith([7]);
     expect(selection.activateTab).toHaveBeenCalledWith("detail");
     expect(selection.togglePanel).toHaveBeenCalledOnce();
@@ -174,17 +179,17 @@ describe("MonitorGrid", () => {
     for (const id of [5, 8, 9]) mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id, displayName: `电机-${id}` });
     selectedIds.push(1);
     render(<MonitorGrid />);
-    fireEvent.click(screen.getByRole("button", { name: "电机" }));
+    switchEntity("电机");
     expect((screen.getByRole("checkbox", { name: "选择电机 7 电机-A" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: "选择电机 5 电机-5" }));
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 5]);
     expect(selection.replaceMotors).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "ID" }));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "电机" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "选择电机 9 电机-9" }), { shiftKey: true });
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8, 9]);
-    fireEvent.keyDown(screen.getByText("8").closest("tr")!, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(screen.getByText("#8").closest("tr")!, { key: "Enter", shiftKey: true });
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
-    fireEvent.click(screen.getByText("7"), { ctrlKey: true });
+    fireEvent.click(screen.getByText("#7"), { ctrlKey: true });
     expect(selection.replaceMotors).toHaveBeenLastCalledWith([]);
   });
 
@@ -224,15 +229,15 @@ describe("MonitorGrid", () => {
       fireEvent.click(screen.getByRole("button", { name: "表格" }));
       fireEvent.click(screen.getByText("测试物体"));
       expect(replaceSelectionMock).toHaveBeenLastCalledWith([1]);
-      fireEvent.click(screen.getByRole("button", { name: "电机" }));
-      fireEvent.click(screen.getByText("8"));
+      switchEntity("电机");
+      fireEvent.click(screen.getByText("#8"));
       expect(selection.replaceMotors).toHaveBeenLastCalledWith([7, 8]);
-      fireEvent.click(screen.getByText("7"));
+      fireEvent.click(screen.getByText("#7"));
       expect(selection.replaceMotors).toHaveBeenLastCalledWith([7]);
       setSelect(false);
-      fireEvent.click(screen.getByText("8"));
+      fireEvent.click(screen.getByText("#8"));
       expect(selection.replaceMotors).toHaveBeenLastCalledWith([8]);
-      fireEvent.click(screen.getByRole("button", { name: "物体" }));
+      switchEntity("物体");
       fireEvent.click(screen.getByText("灯架 B"));
       expect(selectMock).toHaveBeenLastCalledWith(2);
     } finally {
@@ -265,8 +270,8 @@ describe("MonitorGrid", () => {
     fireEvent.click(screen.getByText("灯架10"), { shiftKey: true });
     expect(replaceSelectionMock).toHaveBeenLastCalledWith([2, 3, 4]);
     switchLayout("table");
-    fireEvent.click(screen.getByRole("button", { name: "电机" }));
-    fireEvent.click(screen.getByRole("button", { name: "物体" }));
+    switchEntity("电机");
+    switchEntity("物体");
     expect(tableNames()).toEqual(["灯架1", "灯架2", "灯架10"]);
   });
 
@@ -280,14 +285,35 @@ describe("MonitorGrid", () => {
     filter();
     expect(screen.getByText("灯架 B")).toBeTruthy();
     expect(screen.queryByText("测试物体")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "电机" }));
+    switchEntity("电机");
     selection.motorIds.push(8);
     filter();
     expect(screen.getByText("电机-B")).toBeTruthy();
     expect(screen.queryByText("电机-A")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "物体" }));
+    switchEntity("物体");
     selectedIds.length = 0;
     rerender(<MonitorGrid className="next" />);
     expect(screen.queryByText("灯架 B")).toBeNull();
+  });
+
+  it("电机表能按物体名搜索、只看负载偏高的，偏高台数只在电机视图的页签上显示", () => {
+    const base = mockMotorSnapshots[0]!;
+    mockMotorSnapshots.push({ ...base, id: 8, displayName: "电机-B", actualLoadRate: 91.5 }, { ...base, id: 9, displayName: "电机-C", actualLoadRate: 80 });
+    render(<MonitorGrid />);
+    const shown = () => screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[1]!.textContent);
+    expect(entityTabs().getByRole("button", { name: "电机" })).toBeTruthy();
+    switchEntity("电机");
+    expect(entityTabs().getByRole("button", { name: /^电机\s*2\s*台负载偏高$/ })).toBeTruthy();
+    expect(shown()).toEqual(["吊1 #7", "#8", "#9"]);
+
+    const search = screen.getByPlaceholderText("搜索物体、电机...");
+    fireEvent.change(search, { target: { value: "测试物体" } });
+    expect(shown()).toEqual(["吊1 #7"]);
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("状态筛选"), { target: { value: "loadHigh" } });
+    expect(shown()).toEqual(["#8", "#9"]);
+
+    switchEntity("物体");
+    expect(entityTabs().getByRole("button", { name: "电机" })).toBeTruthy();
   });
 });
