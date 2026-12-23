@@ -1,9 +1,10 @@
 import { RotateCcw } from "lucide-react";
-import { memo, type ReactNode } from "react";
+import { memo } from "react";
 import {
   type LogFilterOptions,
   type VisibleLogCategory,
 } from "@shared/csocket/operation-log";
+import { DatePicker } from "@/app/components/ui/date-picker";
 import { cn } from "@/app/components/ui/utils";
 import {
   ALL_CATEGORIES,
@@ -25,26 +26,22 @@ type FilterSelectProps = {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  options?: { value: string; label: string }[];
-  /** 空值选项的文字，缺省「<label>：全部」 */
-  allLabel?: string;
-  children?: ReactNode;
+  options: { value: string; label: string }[];
 };
 
-const FilterSelect = ({ label, value, onChange, options = [], allLabel, children }: FilterSelectProps) => (
+const FilterSelect = ({ label, value, onChange, options }: FilterSelectProps) => (
   <select
     aria-label={label}
     value={value}
     onChange={(event) => onChange(event.target.value)}
     className={cn(SELECT_CLASS, value && "border-primary/60 text-primary")}
   >
-    <option value="">{allLabel ?? `${label}：全部`}</option>
+    <option value="">{`${label}：全部`}</option>
     {options.map((option) => (
       <option key={option.value} value={option.value}>
         {option.label}
       </option>
     ))}
-    {children}
   </select>
 );
 
@@ -73,7 +70,7 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
         aria-label="时间范围"
         value={filters.timePreset}
         onChange={(event) => patch({ timePreset: event.target.value as TimePreset })}
-        className={SELECT_CLASS}
+        className={cn(SELECT_CLASS, "min-w-30")}
       >
         {TIME_PRESET_OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>
@@ -83,23 +80,27 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
       </select>
       {filters.timePreset === "custom" && (
         <>
-          <input
-            type="datetime-local"
-            step={1}
-            aria-label="开始时间"
-            value={filters.customStart}
-            onChange={(event) => patch({ customStart: event.target.value })}
-            className={SELECT_CLASS}
-          />
+          <DatePicker label="开始时间" defaultTime="00:00:00" value={filters.customStart} onValueChange={(customStart) => patch({ customStart })}>
+            <input
+              type="datetime-local"
+              step={1}
+              aria-label="开始时间"
+              value={filters.customStart}
+              onChange={(event) => patch({ customStart: event.target.value })}
+              className={SELECT_CLASS}
+            />
+          </DatePicker>
           <span className="text-muted-foreground">–</span>
-          <input
-            type="datetime-local"
-            step={1}
-            aria-label="结束时间"
-            value={filters.customEnd}
-            onChange={(event) => patch({ customEnd: event.target.value })}
-            className={SELECT_CLASS}
-          />
+          <DatePicker label="结束时间" defaultTime="23:59:59" value={filters.customEnd} onValueChange={(customEnd) => patch({ customEnd })}>
+            <input
+              type="datetime-local"
+              step={1}
+              aria-label="结束时间"
+              value={filters.customEnd}
+              onChange={(event) => patch({ customEnd: event.target.value })}
+              className={SELECT_CLASS}
+            />
+          </DatePicker>
         </>
       )}
 
@@ -133,16 +134,12 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
       />
       <FilterSelect
         label="日志级别"
-        allLabel="日志级别：全部（不含调试）"
         value={filters.logLevel}
         onChange={(logLevel) => patch({ logLevel: logLevel as LogFilters["logLevel"] })}
-        options={[
-          ...(["info", "warning", "error", "debug"] as const).map((level) => ({
-            value: level,
-            label: LOG_LEVEL_LABEL[level],
-          })),
-          { value: "all", label: "全部（含调试）" },
-        ]}
+        options={(["info", "error", "warning"] as const).map((level) => ({
+          value: level,
+          label: LOG_LEVEL_LABEL[level],
+        }))}
       />
 
       <button

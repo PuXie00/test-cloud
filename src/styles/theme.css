@@ -242,16 +242,37 @@
     width: 4px;
   }
 
-  .custom-scrollbar::-webkit-scrollbar-track {
+  .custom-scrollbar::-webkit-scrollbar-track,
+  .custom-scrollbar::-webkit-scrollbar-corner {
     background: transparent;
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: var(--border);
+    background-color: var(--border);
     border-radius: 2px;
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: var(--primary);
+    background-color: var(--primary);
+  }
+
+  /* 触屏：竖向滚动条加宽到手指能按住拖动，看上去仍是细条。再宽，设备树里的电机名就显示不全编号 */
+  @media (any-pointer: coarse) {
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 12px;
+    }
+
+    .custom-scrollbar::-webkit-scrollbar-thumb:vertical {
+      min-height: 48px;
+      border: 3px solid transparent;
+      border-radius: 6px;
+      background-clip: padding-box;
+    }
+  }
+
+  /* 手指按住可拖动的行片刻后亮起：这时往哪个方向都能拖 */
+  [data-touch-held] {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
   }
 }

@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
-import type { MouseEvent, KeyboardEvent, ReactNode } from "react";
+import { useRef, type MouseEvent, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/app/components/ui/utils";
+import { watchTouchRow } from "../touch-row-gesture";
 
 export type TreeRowProps = {
   depth: number;
@@ -36,6 +37,9 @@ export const TreeRow = ({
   rowProps,
 }: TreeRowProps) => {
   const { onKeyDown: rowKeyDown, className: rowClassName, ...restRowProps } = rowProps ?? {};
+  // 手指按住期间行可能被锁定，拿起时按最新的状态
+  const startDrag = useRef(rowDragListeners?.onPointerDown);
+  startDrag.current = rowDragListeners?.onPointerDown;
 
   // Enter / 空格选中；方向键、Delete 等交给外层（rowProps 不能把这里覆盖掉）
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -68,10 +72,12 @@ export const TreeRow = ({
         onPointerDown={(event) => {
           restRowProps.onPointerDown?.(event);
           if (event.defaultPrevented) return;
-          const target = event.target as Element;
-          if (target.closest("button,input")) return;
-          if (event.pointerType === "touch" && target.hasAttribute("data-tree-pan")) return;
-          if (event.pointerType !== "touch" && event.currentTarget.draggable) return;
+          if ((event.target as Element).closest("button,input")) return;
+          if (event.pointerType === "touch") {
+            if (startDrag.current) watchTouchRow(event, () => startDrag.current?.(event));
+            return;
+          }
+          if (event.currentTarget.draggable) return;
           rowDragListeners?.onPointerDown?.(event);
         }}
         onKeyDown={handleKeyDown}
@@ -108,16 +114,11 @@ export const TreeRow = ({
             )}
           </button>
         ) : (
-          <span data-tree-pan="" className="w-6 shrink-0 self-stretch pointer-coarse:w-9" aria-hidden />
+          <span className="w-6 shrink-0 pointer-coarse:w-9" aria-hidden />
         )}
 
-        {/* 图标和名称可拖动，名称用不完的行宽可直接滑动列表。 */}
-        <div data-tree-pan="" className="flex min-w-0 flex-1 self-stretch">
-          <div className={cn("flex min-w-0 items-center", rowDragListeners ? "touch-none" : "flex-1")}>
-            {icon && <span className="flex shrink-0 text-muted-foreground">{icon}</span>}
-            <div className="ml-1.5 flex min-w-0 flex-1 items-center gap-1">{label}</div>
-          </div>
-        </div>
+        {icon && <span className="flex shrink-0 text-muted-foreground">{icon}</span>}
+        <div className="ml-1.5 flex min-w-0 flex-1 items-center gap-1">{label}</div>
 
         {extra && (
           <div

@@ -87,7 +87,7 @@ describe("mockLogWrite", () => {
   });
 });
 
-/** 与 docs/cpp-operation-log-api.md 里的表结构一致 */
+/** 与 docs/cpp-operation-log-api.md 里的表结构一致；op_group 放宽大小写，C++ 写过 CONFIG */
 const SCHEMA = `
 CREATE TABLE log (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,7 +96,7 @@ CREATE TABLE log (
   level       TEXT    NOT NULL CHECK (level IN ('debug','info','warning','error')),
   message     TEXT    NOT NULL,
   user_name   TEXT,
-  op_group    TEXT    CHECK (op_group IN ('config','device')),
+  op_group    TEXT    CHECK (lower(op_group) IN ('config','device')),
   op_type     TEXT,
   addr        TEXT,
   result_ok   INTEGER
@@ -129,11 +129,13 @@ type Row = [ts: number, category: string, level: string, message: string, user?:
 const ROWS: Row[] = [
   [500, "optCall", "info", "下发点动", "u1", "device", "0x0104", null],
   [1_000, "optRet", "info", "点动", "u1", "device", "0x0104", 0],
+  [1_900, "optCall", "info", "下发：保存工程", "u3", "Config", null, null],
   [2_000, "optRet", "warning", "保存工程：磁盘已满", "u2", "config", null, 1],
   [3_000, "optRet", "warning", "耦合", "u1", "device", "0x0102", 103],
   [12_000, "optRet", "info", "启动", "u2", "device", "0x0103", 0],
   [15_000, "system", "info", "主控已连接"],
   [16_000, "system", "debug", "内部细节"],
+  [17_000, "optCall", "info", "下发：下载工程", "u2", "config", "0x1001", null],
   [18_000, "optCall", "info", "下发启动", "u2", "device", "0x0103", null],
   [20_000, "alarm", "error", "电机过载"],
   [40_000, "alarm", "error", "限位触发"],
@@ -165,17 +167,20 @@ const messages = (db: SqlDatabase, params: LogQueryParams) =>
   queryLogs(db, params).records.map((r) => r.message);
 
 describe.skipIf(!sqlite)("operation log db", () => {
-  it("never returns sent commands (optCall) and pages newest-first with an exact total", () => {
+  it("returns config commands but no other optCall, and pages newest-first with an exact total", () => {
     const db = openDb();
     const all = queryLogs(db, {});
-    expect(all.total).toBe(8);
-    expect(all.records.some((r) => r.category === "optCall")).toBe(false);
+    expect(all.total).toBe(10);
+    expect(all.records.filter((r) => r.category === "optCall").map((r) => [r.message, r.opGroup])).toEqual([
+      ["下发：保存工程", "config"],
+      ["下发：下载工程", "config"],
+    ]);
     expect(all.records.map((r) => r.timestamp)).toEqual([...all.records.map((r) => r.timestamp)].sort((a, b) => a - b));
 
     const page = queryLogs(db, { order: "desc", offset: 2, limit: 3 });
-    expect(page.total).toBe(8);
-    expect(page.records.map((r) => r.message)).toEqual(["内部细节", "主控已连接", "启动"]);
-    expect(queryLogs(db, { order: "desc", offset: 50, limit: 50 })).toEqual({ total: 8, records: [] });
+    expect(page.total).toBe(10);
+    expect(page.records.map((r) => r.message)).toEqual(["下发：下载工程", "内部细节", "主控已连接"]);
+    expect(queryLogs(db, { order: "desc", offset: 50, limit: 50 })).toEqual({ total: 10, records: [] });
   });
 
   it("maps a row to a record without the stored-only op type and addr, dropping empty columns", () => {
@@ -198,12 +203,13 @@ describe.skipIf(!sqlite)("operation log db", () => {
     expect(alarm).toEqual({ id: "9", timestamp: 1, category: "alarm", level: "error", message: "x" });
   });
 
-  it("scopes users to op returns only", () => {
+  it("scopes users to op returns and config commands", () => {
     const db = openDb();
     expect(messages(db, { users: ["u2"], logLevels: ["info", "warning", "error"] })).toEqual([
       "保存工程：磁盘已满",
       "启动",
       "主控已连接",
+      "下发：下载工程",
       "电机过载",
       "限位触发",
     ]);
@@ -212,14 +218,17 @@ describe.skipIf(!sqlite)("operation log db", () => {
   it("filters categories, log levels and an inclusive time range", () => {
     const db = openDb();
     expect(messages(db, { categories: ["alarm"] })).toEqual(["电机过载", "限位触发"]);
+    expect(messages(db, { categories: ["config"] })).toEqual(["下发：保存工程", "下发：下载工程"]);
+    expect(messages(db, { categories: ["config"], users: ["u3"] })).toEqual(["下发：保存工程"]);
+    expect(messages(db, { categories: ["optRet"] })).toEqual(["点动", "保存工程：磁盘已满", "耦合", "启动"]);
     expect(messages(db, { categories: ["optCall" as never] })).toEqual([]);
     expect(messages(db, { categories: ["system"], logLevels: ["info", "warning", "error"] })).toEqual(["主控已连接"]);
     expect(messages(db, { startTime: 2_000, endTime: 12_000 })).toEqual(["保存工程：磁盘已满", "耦合", "启动"]);
   });
 
-  it("lists users seen in op returns and the visible time range", () => {
+  it("lists users seen in op returns and config commands, and the visible time range", () => {
     const options = readFilterOptions(openDb());
-    expect(options).toEqual({ users: ["u1", "u2"], timeRange: { start: 1_000, end: 40_000 } });
+    expect(options).toEqual({ users: ["u1", "u2", "u3"], timeRange: { start: 1_000, end: 40_000 } });
   });
 
   it("has no time range when the log is empty", () => {
@@ -228,11 +237,11 @@ describe.skipIf(!sqlite)("operation log db", () => {
     expect(readFilterOptions(db as unknown as SqlDatabase)).toEqual({ users: [], timeRange: null });
   });
 
-  it("reviews an alarm with 10s before / 5s after of records and motor samples", () => {
+  it("reviews an alarm with 10s before / 5s after of records (no debug) and motor samples", () => {
     const db = openDb();
     const review = reviewAlarm(db, idOf(db, "电机过载"))!;
     expect(review.alarm.message).toBe("电机过载");
-    expect(review.records.map((r) => r.message)).toEqual(["启动", "主控已连接", "内部细节", "电机过载"]);
+    expect(review.records.map((r) => r.message)).toEqual(["启动", "主控已连接", "下发：下载工程", "电机过载"]);
     expect(review.snapshot.map((s) => s.deviceId)).toEqual([1, 3]);
     const motor3 = review.snapshot[1];
     expect(motor3.points).toHaveLength(151);

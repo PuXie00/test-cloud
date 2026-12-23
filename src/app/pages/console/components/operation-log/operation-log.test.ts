@@ -67,7 +67,6 @@ describe("filtersToQuery", () => {
       offset: 0,
       limit: 50,
     });
-    expect(filtersToQuery({ ...DEFAULT_LOG_FILTERS, logLevel: "all" }, 1_000).logLevels).toBeUndefined();
   });
 
   it("maps each dimension to its query field", () => {
@@ -104,8 +103,9 @@ describe("op call results", () => {
     expect(resultText(record({ id: "sys", timestamp: 0, category: "system", result: 0 }))).toBeNull();
   });
 
-  it("labels the badge by category only, whatever the group or level", () => {
+  it("labels the badge by category, sent config commands as 配置", () => {
     const labels = [
+      record({ id: "call", timestamp: 0, category: "optCall", opGroup: "config" }),
       record({ id: "c", timestamp: 0, opGroup: "config" }),
       record({ id: "d", timestamp: 0, opGroup: "device", result: 1 }),
       record({ id: "a", timestamp: 0, category: "alarm", level: "error" }),
@@ -113,7 +113,7 @@ describe("op call results", () => {
       record({ id: "w", timestamp: 0, category: "system", level: "warning" }),
       record({ id: "e", timestamp: 0, category: "system", level: "error" }),
     ].map((r) => logBadge(r).label);
-    expect(labels).toEqual(["操作", "操作", "报警", "系统", "系统", "系统"]);
+    expect(labels).toEqual(["配置", "操作", "操作", "报警", "系统", "系统", "系统"]);
   });
 
   it("colours the badge by log level only", () => {

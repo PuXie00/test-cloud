@@ -10,7 +10,7 @@ import {
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 import type { WizardStepKey } from "@/app/project/project-document-types";
 import { countBoundAxesOnObject } from "@/app/pages/console/hooks/binding-utils";
-import { reconcileMotors } from "@/app/pages/console/hooks/plc-reconciliation";
+import type { PlcOnline } from "@/app/pages/console/hooks/plc-online";
 import type { PlcRuntimeState } from "@/app/pages/console/hooks/plc-runtime-types";
 
 export type { WizardStepKey } from "@/app/project/project-document-types";
@@ -30,6 +30,8 @@ export type WizardSetup = {
 
 export type WizardReviewRuntime = {
   getPlcRuntime: (plcId: number) => PlcRuntimeState;
+  /** 和工程结构看同一份扫描结果 */
+  getPlcOnline: (plcId: number) => Pick<PlcOnline, "motorById">;
 };
 
 export type ReviewIssueSeverity = "blocking" | "warning";
@@ -68,14 +70,6 @@ export const getReviewIssues = (
 
   for (const plc of setup.plcs) {
     const plcRuntime = runtime.getPlcRuntime(plc.id);
-    const configuredMotors = setup.motors.filter((motor) => motor.plcId === plc.id);
-    const configuredCount = configuredMotors.length;
-    const reconciliation = reconcileMotors(
-      plc.id,
-      configuredMotors,
-      plcRuntime.discoveredMotors,
-    );
-
     if (plcRuntime.connection === "disconnected") {
       issues.push({
         code: "plc-disconnected",
@@ -83,28 +77,20 @@ export const getReviewIssues = (
         message: `${formatPlcDisplayName(setup.plcs, plc)} 未连接`,
         targetStep: "hardware",
       });
-    }
-
-    if (
-      plcRuntime.connection === "abnormal" &&
-      plcRuntime.reason === "countMismatch"
-    ) {
-      issues.push({
-        code: "motor-count-mismatch",
-        severity: "blocking",
-        message: `${formatPlcDisplayName(setup.plcs, plc)} 配置 ${configuredCount} 台，实际发现 ${plcRuntime.discoveredMotors.length} 台`,
-        targetStep: "hardware",
-      });
-    } else if (
-      (plcRuntime.connection === "connected" || plcRuntime.connection === "abnormal") &&
-      (reconciliation.missing.length > 0 || reconciliation.discoveredOnly.length > 0)
-    ) {
-      issues.push({
-        code: "motor-count-mismatch",
-        severity: "blocking",
-        message: `${formatPlcDisplayName(setup.plcs, plc)} 仍有未对账的电机差异`,
-        targetStep: "hardware",
-      });
+    } else {
+      const statuses = [...runtime.getPlcOnline(plc.id).motorById.values()].map(({ status }) => status);
+      const missing = statuses.filter((status) => status === "offline").length;
+      const mismatched = statuses.filter((status) => status === "modelMismatch").length;
+      if (missing + mismatched > 0) {
+        issues.push({
+          code: "motor-count-mismatch",
+          severity: "blocking",
+          message: `${formatPlcDisplayName(setup.plcs, plc)} 有 ${[
+            missing && `${missing} 台电机没扫到`, mismatched && `${mismatched} 台电机型号不同`,
+          ].filter(Boolean).join("，")}`,
+          targetStep: "hardware",
+        });
+      }
     }
   }
 

@@ -1,12 +1,15 @@
 import { useHaWholePlcBlock } from "@/app/hot-standby/use-ha-whole-plc-block";
 import { usePermissions } from "@/app/auth/permissions";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { isCppAckFailed } from "@shared/csocket/ack";
 import { cn } from "@/app/components/ui/utils";
 import type { PlcOnline } from "@/app/pages/console/hooks/plc-online";
-import { reportMasterScanFailure, usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
+import { useMasterScan } from "@/app/pages/console/hooks/use-master-scan";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { ScanResultDialog } from "../config-wizard/dialogs/scan-result-dialog";
+import { getPlcTreeStatus } from "../project-structure-tree-data";
 
 type OnlineMeta = { label: string; dotClass: string; textClass: string };
 
@@ -24,17 +27,10 @@ const onlineMeta = (online: PlcOnline): OnlineMeta => {
   }
 };
 
-type MasterConnectionSummaryProps = {
-  plcId: number;
-  onOpenReconciliation?: () => void;
-};
-
-export const MasterConnectionSummary = ({
-  plcId,
-  onOpenReconciliation,
-}: MasterConnectionSummaryProps) => {
+export const MasterConnectionSummary = ({ plcId }: { plcId: number }) => {
   const { findPlc } = useProjectStore();
-  const { getPlcRuntime, getPlcOnline, scan, scanAll } = usePlcRuntime();
+  const { getPlcRuntime, getPlcOnline } = usePlcRuntime();
+  const masterScan = useMasterScan();
   const canResetPlc = usePermissions().can("build.plc");
   // 主备热备：PLC 复位是整台 PLC 的操作，备机上不能做
   const haBlock = useHaWholePlcBlock();
@@ -45,11 +41,7 @@ export const MasterConnectionSummary = ({
   if (!plc) return null;
 
   const meta = onlineMeta(online);
-  const hasDiff = online.kind === "online" && online.hasDiff;
-
-  const handleScan = () => {
-    void scanAll().catch(reportMasterScanFailure);
-  };
+  const { diff } = getPlcTreeStatus(online);
 
   const handlePlcReset = () => {
     if (!canResetPlc || haBlock) return;
@@ -77,33 +69,35 @@ export const MasterConnectionSummary = ({
               <span className="text-label-caps text-secondary">仿真</span>
             ) : null}
           </div>
-          {online.kind === "online" ? (
-            <p className="font-mono text-mono-sm tabular-nums text-muted-foreground">
-              实轴 {online.realAxisCount} / 配置 {online.configuredCount}
+          {online.kind === "unscanned" ? null : (
+            <p className="text-body-sm text-muted-foreground">
+              扫到 <span className="font-mono tabular-nums">{online.realAxisCount}</span> 台 / 工程{" "}
+              <span className="font-mono tabular-nums">{online.configuredCount}</span> 台
             </p>
-          ) : null}
+          )}
         </div>
-        {hasDiff && onOpenReconciliation ? (
+        {diff === "none" ? null : (
           <button
             type="button"
-            onClick={onOpenReconciliation}
-            aria-label="打开连接对账"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-warning hover:bg-accent pointer-coarse:h-11 pointer-coarse:w-11"
+            onClick={() => masterScan.openResults(plcId)}
+            className={`inline-flex h-9 shrink-0 items-center rounded-md px-2 text-body-sm hover:bg-accent pointer-coarse:h-11 ${
+              diff === "problem" ? "text-warning" : "text-primary"
+            }`}
           >
-            <AlertTriangle className="h-4 w-4" aria-hidden />
+            查看差异
           </button>
-        ) : null}
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={handleScan}
-          aria-busy={scan.scanning}
-          disabled={scan.scanning}
+          onClick={masterScan.startScan}
+          aria-busy={masterScan.scanning}
+          disabled={masterScan.scanning}
           className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-background px-3 text-body-sm hover:bg-accent disabled:pointer-events-none disabled:opacity-40 pointer-coarse:h-11"
         >
-          {scan.scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+          {masterScan.scanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
           重新扫描
         </button>
         {runtime.connection === "connected" && canResetPlc ? (
@@ -120,6 +114,7 @@ export const MasterConnectionSummary = ({
           </button>
         ) : null}
       </div>
+      <ScanResultDialog {...masterScan.results} />
     </div>
   );
 };

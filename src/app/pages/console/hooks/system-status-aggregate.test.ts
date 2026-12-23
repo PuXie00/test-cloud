@@ -7,7 +7,6 @@ const base = (overrides: Partial<PlcRuntimeState> & { plcId: string }): PlcRunti
   connection: "connected",
   simulation: false,
   lifecycle: "normal",
-  discoveredMotors: [],
   ...overrides,
 });
 

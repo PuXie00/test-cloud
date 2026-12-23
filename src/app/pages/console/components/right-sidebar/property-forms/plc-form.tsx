@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { CollapsePanel } from "@/app/components/ics/collapse-panel";
 import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { Form } from "@/app/components/ui/forms";
@@ -12,7 +12,6 @@ import { useSetupEditState } from "@/app/pages/console/hooks/axis-motion";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
 import type { Plc } from "../config-wizard/config-wizard-types";
 import { MasterConnectionSummary } from "./master-connection-summary";
-import { MotorReconciliationPanel } from "./motor-reconciliation-panel";
 
 type PlcFormProps = { plcId: number };
 
@@ -20,8 +19,7 @@ type PlcFormValues = Pick<Plc, "ip" | "masterTypeId">;
 
 export const PlcForm = ({ plcId }: PlcFormProps) => {
   const { findPlc, updatePlc } = useProjectStore();
-  const [reconciliationOpen, setReconciliationOpen] = useState(false);
-  // 没有「编辑工程配置」或轴运动中配置和对账只读；连接状态、重新扫描照常（PLC 复位看「主控操作」）
+  // 没有「编辑工程配置」或轴运动中配置只读；连接状态、重新扫描照常（PLC 复位看「主控操作」）
   const { readOnly } = useSetupEditState();
   const plc = findPlc(plcId);
 
@@ -64,18 +62,7 @@ export const PlcForm = ({ plcId }: PlcFormProps) => {
         </ReadOnlyScope>
       </CollapsePanel>
 
-      <MasterConnectionSummary
-        plcId={plcId}
-        onOpenReconciliation={() => setReconciliationOpen(true)}
-      />
-
-      <ReadOnlyScope readOnly={readOnly} keepMounted>
-        <MotorReconciliationPanel
-          key={reconciliationOpen ? `${plcId}-open` : `${plcId}-closed`}
-          plcId={plcId}
-          defaultOpen={reconciliationOpen}
-        />
-      </ReadOnlyScope>
+      <MasterConnectionSummary plcId={plcId} />
     </div>
   );
 };

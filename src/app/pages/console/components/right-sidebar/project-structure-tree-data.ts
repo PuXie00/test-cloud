@@ -5,13 +5,8 @@ import type {
   Plc,
 } from "@/app/pages/console/components/right-sidebar/config-wizard/config-wizard-types";
 import { busNoLabel } from "@/app/pages/console/hooks/motor-bus";
-import {
-  formatRealAxisModel,
-  formatRealAxisPosition,
-  type MotorOnlineStatus,
-  type PlcOnline,
-  type RealAxis,
-} from "@/app/pages/console/hooks/plc-online";
+import type { MotorOnlineStatus, PlcOnline, RealAxis } from "@/app/pages/console/hooks/plc-online";
+import { isLibraryMasterType } from "@/app/pages/console/hooks/motor-config";
 import { formatMotorDisplayName } from "@/app/pages/console/hooks/motor-mid";
 import { formatPlcDisplayName } from "@/app/pages/console/hooks/plc-display-name";
 
@@ -20,8 +15,10 @@ export type PlcTreeStatusTone = "muted" | "primary" | "show" | "warning";
 export type PlcTreeStatus = {
   /** 主控图标颜色：在线绿、型号不匹配黄、离线 / 未扫描灰 */
   iconTone: PlcTreeStatusTone;
-  /** 在线时行尾的「实轴 / 配置」；其余不写字，看图标 */
-  label: string | null;
+  /** 「扫到 / 工程」的电机台数；还没扫描过为 null */
+  counts: string | null;
+  /** problem 能处理：有没扫到的，或型号不同；note 只是知会：有没加入的，或型号库里没有的型号 */
+  diff: "none" | "note" | "problem";
 };
 
 export type PendingCoNode = { kind: "pending-co"; object: ControlledObject };
@@ -45,17 +42,6 @@ export type BusGroupTreeNode = {
   label: string;
 };
 
-/** 扫描到、工程里还没有的实轴 */
-export type DiscoveredMotorTreeNode = {
-  kind: "discovered-motor";
-  plcId: number;
-  axis: RealAxis;
-  /** C-3 */
-  label: string;
-  /** 实轴型号显示名 */
-  modelLabel: string;
-};
-
 export type LinkedCoTreeNode = {
   kind: "linked-co";
   object: ControlledObject;
@@ -66,11 +52,7 @@ export type StructureTreeNode =
   | PlcTreeNode
   | BusGroupTreeNode
   | MotorTreeNode
-  | DiscoveredMotorTreeNode
   | LinkedCoTreeNode;
-
-export const getDiscoveredMotorTreeId = (plcId: number, axis: Pick<RealAxis, "busNo" | "index">): string =>
-  `discovered:${plcId}:${axis.busNo}:${axis.index}`;
 
 /** 同一个物体可能挂在几个主控下面，行 id 要带上主控 */
 export const getLinkedCoTreeId = (plcId: number, objectId: number): string =>
@@ -88,10 +70,17 @@ export const buildBusGroupTreeNode = (plcId: number, busNo: BusNo): BusGroupTree
 
 /** 主控行的在线显示：只看扫描结果（扫到 IP 即在线），与主控连接状态无关 */
 export const getPlcTreeStatus = (online: PlcOnline): PlcTreeStatus => {
-  if (online.kind !== "online") return { iconTone: "muted", label: null };
+  if (online.kind === "unscanned") return { iconTone: "muted", counts: null, diff: "none" };
+  const counts = `${online.realAxisCount} / ${online.configuredCount}`;
+  if (online.kind === "offline") return { iconTone: "muted", counts, diff: "problem" };
   return {
     iconTone: online.modelMatch ? "show" : "warning",
-    label: `${online.realAxisCount} / ${online.configuredCount}`,
+    counts,
+    diff: (!online.modelMatch && isLibraryMasterType(online.scannedMasterTypeId)) ||
+      [...online.motorById.values()].some(({ status, axis }) =>
+        status === "offline" || (status === "modelMismatch" && axis?.productModel != null)) ? "problem"
+      : !online.modelMatch || online.onlineCount < online.configuredCount || online.discovered.length > 0 ? "note"
+      : "none",
   };
 };
 
@@ -105,21 +94,6 @@ export const buildMotorTreeNode = (motor: Motor, online: PlcOnline | undefined):
   };
 };
 
-export const buildDiscoveredTreeNodes = (
-  plcId: number,
-  online: PlcOnline | undefined,
-  busNo?: BusNo,
-): DiscoveredMotorTreeNode[] =>
-  (online?.discovered ?? [])
-    .filter((axis) => busNo === undefined || axis.busNo === busNo)
-    .map((axis) => ({
-      kind: "discovered-motor",
-      plcId,
-      axis,
-      label: formatRealAxisPosition(axis),
-      modelLabel: formatRealAxisModel(axis),
-    }));
-
 export const buildPlcTreeNodes = (
   plc: Plc,
   motors: Motor[],
@@ -127,14 +101,13 @@ export const buildPlcTreeNodes = (
   online: PlcOnline | undefined,
 ): StructureTreeNode[] => {
   const motorNodes = motors.map((motor) => buildMotorTreeNode(motor, online));
-  const discoveredNodes = buildDiscoveredTreeNodes(plc.id, online);
   const objectNodes: LinkedCoTreeNode[] = linkedObjects.map((object) => ({
     kind: "linked-co",
     object,
     plcId: plc.id,
   }));
 
-  return [...motorNodes, ...discoveredNodes, ...objectNodes];
+  return [...motorNodes, ...objectNodes];
 };
 
 export const getStructureNodeId = (
@@ -149,8 +122,6 @@ export const getStructureNodeId = (
       return getBusGroupTreeId(node.plcId, node.busNo);
     case "motor":
       return String(node.motor.id);
-    case "discovered-motor":
-      return getDiscoveredMotorTreeId(node.plcId, node.axis);
     case "linked-co":
       return getLinkedCoTreeId(node.plcId, node.object.id);
   }

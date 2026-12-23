@@ -409,3 +409,87 @@ describe("ProjectStore document persist", () => {
     ).toBe(false);
   });
 });
+
+describe("按扫描结果一次应用", () => {
+  const previousApi = window.csocketApi;
+  const calls: { name: string; items: unknown }[] = [];
+  const NOTHING = { newMasters: [], masters: [], ports: [], motorModels: [] };
+  const HOIST = "YZ_AXIS_HOIST_500KG";
+
+  beforeEach(() => {
+    installMemoryProjectAPI();
+    calls.length = 0;
+    window.csocketApi = new Proxy({}, {
+      get: (_target, name: string) => name.startsWith("on") ? () => () => {} : async (items: unknown) => {
+        calls.push({ name, items });
+        return { success: true, code: 0, data: [] };
+      },
+    }) as typeof window.csocketApi;
+  });
+  afterEach(() => {
+    uninstallMemoryProjectAPI();
+    window.csocketApi = previousApi;
+  });
+
+  const deviceCalls = () => calls.filter(({ name }) =>
+    ["deleteDevicePlc", "addDevicePlc", "syncMotorPlc"].includes(name));
+  const undo = (result: ReturnType<typeof renderStoreAndProject>["result"]) =>
+    act(async () => { result.current.project.undoProjectConfiguration(); });
+
+  it("加入电机、改型号和新主控是一步撤销；先加主控再同步电机，插在中间时后面的顺延", async () => {
+    const { result } = renderStoreAndProject();
+    await openFixtureProject(result);
+    const before = result.current.store.motors;
+    const port = before.filter((motor) => motor.plcId === 14 && motor.busNo === 0);
+    calls.length = 0;
+    await act(async () => {
+      expect(await result.current.store.applyScanChanges({
+        ...NOTHING,
+        newMasters: [{ ip: "192.168.1.200", plcModel: 4, axes: [{ busNo: 0, index: 0, slaveNo: 0, gourdNo: 253, productModel: HOIST }] }],
+        ports: [{ plcId: 14, busNo: 0, at: 1, add: [HOIST], remove: [] }],
+        motorModels: [{ motorId: port[0]!.id, productModel: HOIST }],
+      })).toEqual({ ok: true, plcIds: [expect.any(Number)] });
+    });
+    expect(result.current.store.plcs).toHaveLength(3);
+    const inserted = result.current.store.motors.filter((motor) => motor.plcId === 14 && motor.busNo === 0)[1]!;
+    expect(before.some(({ id }) => id === inserted.id)).toBe(false);
+
+    expect(deviceCalls().map(({ name }) => name)).toEqual(["addDevicePlc", "syncMotorPlc"]);
+    const synced = deviceCalls()[1]!.items as { deviceId: number; parentId: number; axisIndex: number }[];
+    expect(synced.filter(({ parentId }) => parentId === 14).sort((a, b) => a.axisIndex - b.axisIndex).map(({ deviceId }) => deviceId))
+      .toEqual([port[0]!.id, inserted.id, ...port.slice(1).map(({ id }) => id)]);
+
+    await undo(result);
+    expect(result.current.store.motors).toEqual(before);
+    expect(result.current.store.plcs).toHaveLength(2);
+  });
+
+  it("替换主控只换 IP：旧地址断开、按新地址重建它的电机和物体绑定，撤销时换回来", async () => {
+    const { result } = renderStoreAndProject();
+    await openFixtureProject(result);
+    const before = result.current.store.motors;
+    const oldIp = result.current.store.plcs.find(({ id }) => id === 14)!.ip;
+    const expectMoved = (ip: string) => {
+      expect(deviceCalls().map(({ name }) => name)).toEqual(["deleteDevicePlc", "addDevicePlc", "syncMotorPlc"]);
+      expect(deviceCalls()[0]!.items).toEqual([{ deviceId: 14 }]);
+      expect(deviceCalls()[1]!.items).toEqual([{ deviceId: 14, ip }]);
+      expect(deviceCalls()[2]!.items).toHaveLength(before.length);
+      expect(result.current.store.motors).toEqual(before);
+      // 物体跟着解绑再绑回来，最后一次下发的是绑好的样子
+      const models = calls.filter(({ name }) => name === "configureModelParamModel");
+      expect(models).toHaveLength(2);
+      expect(models[1]!.items).not.toEqual(models[0]!.items);
+    };
+    calls.length = 0;
+    await act(async () => {
+      await result.current.store.applyScanChanges({ ...NOTHING, masters: [{ plcId: 14, ip: "192.168.1.88" }] });
+    });
+    expect(result.current.store.plcs.find(({ id }) => id === 14)!.ip).toBe("192.168.1.88");
+    expectMoved("192.168.1.88");
+
+    calls.length = 0;
+    await undo(result);
+    expect(result.current.store.plcs.find(({ id }) => id === 14)!.ip).toBe(oldIp);
+    expectMoved(oldIp);
+  });
+});

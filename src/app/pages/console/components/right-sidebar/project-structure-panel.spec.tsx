@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { reconcilePlcOnline } from "@/app/pages/console/hooks/plc-online";
 import type { ScannedMaster } from "@/app/pages/console/hooks/plc-runtime-types";
@@ -16,7 +16,7 @@ const HOIST = "YZ_AXIS_HOIST_500KG";
 
 let store: { objects: ControlledObject[]; plcs: Plc[]; motors: Motor[] };
 let scanMasters: ScannedMaster[] | null;
-const addMotorsFromScannedAxes = vi.fn();
+const openResults = vi.fn();
 const mountObjects = vi.fn();
 const removeMotor = vi.fn();
 const removeMotors = vi.fn();
@@ -41,7 +41,6 @@ vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
     removeMotor,
     removeMotors,
     bindAxis: vi.fn(),
-    addMotorsFromScannedAxes,
     mountObjects,
   }),
 }));
@@ -59,7 +58,7 @@ vi.mock("@/app/pages/console/hooks/axis-motion", () => ({
   useSetupEditState: () => ({ readOnly }),
 }));
 vi.mock("@/app/pages/console/hooks/use-master-scan", () => ({
-  useMasterScan: () => ({ scanning: false, resultsOpen: false, setResultsOpen: vi.fn(), startScan: vi.fn() }),
+  useMasterScan: () => ({ scanning: false, startScan: vi.fn(), openResults, results: { open: false, onClose: vi.fn() } }),
 }));
 vi.mock("@/app/pages/console/hooks/use-object-deletion", () => ({
   useObjectDeletion: () => ({
@@ -84,7 +83,7 @@ vi.mock("./delete-impact-dialog", () => ({
 }));
 vi.mock("./config-wizard/dialogs/motor-add-dialog", () => ({ MotorAddDialog: () => null }));
 vi.mock("./config-wizard/dialogs/plc-add-dialog", () => ({ PlcAddDialog: () => null }));
-vi.mock("./config-wizard/dialogs/plc-scan-dialog", () => ({ PlcScanDialog: () => null }));
+vi.mock("./config-wizard/dialogs/scan-result-dialog", () => ({ ScanResultDialog: () => null }));
 
 const plc = (id: number, ip: string): Plc => ({ id, ip, masterTypeId: "AC802_0", status: "offline" });
 
@@ -153,7 +152,7 @@ beforeEach(() => {
   readOnly = false;
   mountObjects.mockReset();
   scanMasters = null;
-  addMotorsFromScannedAxes.mockReset();
+  openResults.mockReset();
   store = {
     objects: [object(50, "灯架")],
     plcs: [plc(1, "192.168.1.30"), plc(2, "192.168.1.31")],
@@ -311,18 +310,6 @@ describe("工程结构 · 批量选择和删除电机", () => {
       expect(screen.getByText("确认删除")).toBeTruthy();
     }
   });
-
-  it("点待加入实轴后按 Delete 不会删它的主控", () => {
-    scanMasters = [
-      { ip: "192.168.1.31", plcModel: 4, axis: [0, 1].map((slaveNo) => ({ busNo: 0, slaveNo, gourdNo: 253 })) },
-    ];
-    renderPanel();
-    const discovered = masterTree().querySelector<HTMLElement>('[data-tree-id^="discovered"]');
-    expect(discovered).not.toBeNull();
-    fireEvent.click(discovered!);
-    fireEvent.keyDown(discovered!, { key: "Delete" });
-    expect(screen.queryByText("确认删除")).toBeNull();
-  });
 });
 
 describe("工程结构 · 松手挂载", () => {
@@ -340,7 +327,7 @@ describe("工程结构 · 松手挂载", () => {
     clientX: 45, clientY, pointerId: 5, isPrimary: true, pointerType: "touch", button: 0,
   });
 
-  const start = (selectGroup = false) => {
+  const start = (selectGroup = false, holdMs = 250) => {
     store.objects = [object(40, "源物体"), object(41, "父物体"), { ...object(42, "子物体"), parentId: 41 }];
     const view = renderPanel();
     fireEvent.click(screen.getByText("物体", { exact: true }));
@@ -357,6 +344,8 @@ describe("工程结构 · 松手挂载", () => {
     // jsdom has no layout. The active drag's collision rectangle stays at its source.
     document.elementFromPoint = (_x, y) => y >= 100 && y < 160 ? target : y < 60 ? source : document.body;
     fireEvent.pointerDown(source, point(20));
+    // 上下拖要先按住片刻，直接划是滚动列表
+    act(() => { vi.advanceTimersByTime(holdMs); });
     fireEvent.pointerMove(document, point(35));
     fireEvent.pointerMove(document, point(50));
     return view;
@@ -366,6 +355,13 @@ describe("工程结构 · 松手挂载", () => {
     start();
     fireEvent.pointerUp(document, point(y));
     expect(mountObjects.mock.calls).toEqual([[[40], expected]]);
+  });
+
+  it("没按住就上下划过别的物体，只是滚动列表，不改挂载", () => {
+    start(false, 0);
+    fireEvent.pointerMove(document, point(130));
+    fireEvent.pointerUp(document, point(130));
+    expect(mountObjects).not.toHaveBeenCalled();
   });
 
   it("拖过合法行后在面板外抬手不修改工程", () => {
@@ -510,7 +506,7 @@ describe("工程结构 · 在线", () => {
     expect(iconClass("11")).toContain("text-muted-foreground");
   });
 
-  it("在线只看扫描：扫到的主控绿图标 + 实轴 / 配置，扫不到灰；型号不符的电机黄", () => {
+  it("在线只看扫描：扫到的主控绿图标，扫不到灰；型号不符的电机黄", () => {
     scanMasters = [
       { ip: "192.168.1.30", plcModel: 4, axis: [{ busNo: 0, slaveNo: 0, gourdNo: 253 }, { busNo: 0, slaveNo: 1, gourdNo: 99 }] },
     ];
@@ -522,20 +518,26 @@ describe("工程结构 · 在线", () => {
     expect(row("11").textContent).not.toContain("型号不符");
   });
 
-  it("加入一根待加入实轴时把同口前面的也一起加入", () => {
-    scanMasters = [
-      {
-        ip: "192.168.1.31",
-        plcModel: 4,
-        axis: [0, 1, 2].map((slaveNo) => ({ busNo: 0, slaveNo, gourdNo: 253 })),
-      },
-    ];
-    renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "加入工程 C-3" }));
-    expect(addMotorsFromScannedAxes).toHaveBeenCalledWith(2, [
-      { busNo: 0, slaveNo: 1, gourdNo: 253 },
-      { busNo: 0, slaveNo: 2, gourdNo: 253 },
-    ]);
+  it("主控行一直显示扫到 / 工程的台数，有差异时点开扫描结果，不会选中这一行", () => {
+    const hoists = (count: number) => Array.from({ length: count }, (_, slaveNo) => ({ busNo: 0, slaveNo, gourdNo: 253 }));
+    const configured = store.motors.filter((item) => item.plcId === 1).length;
+    scanMasters = [{ ip: "192.168.1.30", plcModel: 4, axis: hoists(configured) }];
+    const { rerender } = renderPanel();
+    expect(row("1").textContent).toContain(`${configured} / ${configured}`);
+    const counts = (id: string) => within(row(id)).queryByRole("button", { name: /扫到 \/ 工程/ });
+    expect(counts("1")).toBeNull();
+    // 没扫到的主控也能点开处理
+    expect(counts("2")!.textContent).toBe(`0 / ${store.motors.filter((item) => item.plcId === 2).length}`);
+
+    scanMasters = [{ ip: "192.168.1.30", plcModel: 4, axis: hoists(configured + 4) }];
+    rerender(<SelectionProvider><ProjectStructurePanel /></SelectionProvider>);
+    expect(counts("1")!.textContent).toBe(`${configured + 4} / ${configured}`);
+    // 没加入的电机不列在结构里
+    expect(masterTree().querySelectorAll('[data-tree-id^="discovered"]')).toHaveLength(0);
+    expect(screen.queryByText("加入")).toBeNull();
+    fireEvent.click(counts("1")!);
+    expect(openResults).toHaveBeenCalledWith(1);
+    expect(row("1").getAttribute("aria-selected")).toBe("false");
   });
 });
 

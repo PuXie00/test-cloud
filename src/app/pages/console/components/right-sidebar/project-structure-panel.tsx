@@ -9,7 +9,7 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { Box, Cpu, Link2, Loader2, LockKeyhole, Plus, ScanLine, Zap } from "lucide-react";
+import { AlertTriangle, Box, Cpu, Link2, Loader2, LockKeyhole, Plus, ScanLine, Zap } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -32,11 +32,7 @@ import {
 } from "@/app/components/ui/context-menu";
 import { cn } from "@/app/components/ui/utils";
 import { dropMotorsAtPoint, writeMotorHoistDrag } from "@/app/pages/console/3d/motor-hoist-drop";
-import {
-  discoveredAxesThrough,
-  toScannedAxes,
-  type RealAxis,
-} from "@/app/pages/console/hooks/plc-online";
+import { BUS_NOS } from "@/app/pages/console/hooks/plc-online";
 import { usePlcRuntime } from "@/app/pages/console/hooks/plc-runtime-provider";
 import { useSetupEditState } from "@/app/pages/console/hooks/axis-motion";
 import { useCoupledSetupLock } from "@/app/pages/console/hooks/coupled-setup-lock";
@@ -55,12 +51,11 @@ import { orderByMountTree, resolveMountParentId } from "@/app/project/object-mou
 import type { ControlledObject } from "./config-wizard/config-wizard-types";
 import { MotorAddDialog } from "./config-wizard/dialogs/motor-add-dialog";
 import { PlcAddDialog } from "./config-wizard/dialogs/plc-add-dialog";
-import { PlcScanDialog } from "./config-wizard/dialogs/plc-scan-dialog";
+import { ScanResultDialog } from "./config-wizard/dialogs/scan-result-dialog";
 import { DeleteImpactDialog } from "./delete-impact-dialog";
 import { MotorInsertMenuItems } from "./motor-insert-menu-items";
 import {
   buildBusGroupTreeNode,
-  buildDiscoveredTreeNodes,
   buildMotorTreeNode,
   buildPlcTreeNodes,
   computeDeleteImpact,
@@ -72,7 +67,6 @@ import {
   type BusGroupTreeNode,
   type DeleteImpact,
   type DeleteTarget,
-  type DiscoveredMotorTreeNode,
   type LinkedCoTreeNode,
   type MotorTreeNode,
   type PendingCoNode,
@@ -101,8 +95,6 @@ const STATUS_TEXT_CLASS: Record<PlcTreeStatusTone, string> = {
   warning: "text-warning",
 };
 
-const BUS_NOS = [0, 1] as const;
-
 type StructurePanelNode = PendingCoNode | StructureTreeNode;
 
 const objectDropTarget = { "data-structure-drop-target": "object" } as HTMLAttributes<HTMLDivElement>;
@@ -119,12 +111,6 @@ const isMotorNode = (node: unknown): node is MotorTreeNode =>
 
 const isBusGroupNode = (node: unknown): node is BusGroupTreeNode =>
   typeof node === "object" && node !== null && "kind" in node && node.kind === "bus-group";
-
-const isDiscoveredMotorNode = (node: unknown): node is DiscoveredMotorTreeNode =>
-  typeof node === "object" &&
-  node !== null &&
-  "kind" in node &&
-  node.kind === "discovered-motor";
 
 const isLinkedCoNode = (node: unknown): node is LinkedCoTreeNode =>
   typeof node === "object" && node !== null && "kind" in node && node.kind === "linked-co";
@@ -143,7 +129,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     removeMotor,
     removeMotors,
     bindAxis,
-    addMotorsFromScannedAxes,
     mountObjects,
   } = useProjectStore();
   const objectDeletion = useObjectDeletion();
@@ -163,7 +148,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     clearSelection,
   } = useSelection();
   const [structureView, setStructureView] = useState<StructureViewId>("all");
-  const masterScan = useMasterScan({ canAdd: canEdit });
+  const masterScan = useMasterScan();
   const [plcAddOpen, setPlcAddOpen] = useState(false);
   const [motorAddPlcId, setMotorAddPlcId] = useState<number | null>(null);
   const [motorInsert, setMotorInsert] = useState<{
@@ -354,33 +339,25 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         );
       }
       if (node.kind === "plc") {
-        const online = getPlcOnline(node.plc.id);
-
-        // 主控视图：主控 → C口/D口分组 → 电机，扫到但工程里没有的实轴排在同口末尾
+        // 主控视图：主控 → C口/D口分组 → 电机
         if (structureView === "masters") {
           const plcMotors = getPlcMotors(node.plc.id);
-          return BUS_NOS.filter(
-            (busNo) =>
-              plcMotors.some((motor) => motor.busNo === busNo) ||
-              online.discovered.some((axis) => axis.busNo === busNo),
-          ).map((busNo) => buildBusGroupTreeNode(node.plc.id, busNo));
+          return BUS_NOS.filter((busNo) => plcMotors.some((motor) => motor.busNo === busNo))
+            .map((busNo) => buildBusGroupTreeNode(node.plc.id, busNo));
         }
 
         return buildPlcTreeNodes(
           node.plc,
           getPlcUnassignedMotors(node.plc.id),
           getPlcLinkedObjects(node.plc.id),
-          online,
+          getPlcOnline(node.plc.id),
         );
       }
       if (node.kind === "bus-group") {
         const online = getPlcOnline(node.plcId);
-        return [
-          ...getPlcMotors(node.plcId)
-            .filter((motor) => motor.busNo === node.busNo)
-            .map((motor) => buildMotorTreeNode(motor, online)),
-          ...buildDiscoveredTreeNodes(node.plcId, online, node.busNo),
-        ];
+        return getPlcMotors(node.plcId)
+          .filter((motor) => motor.busNo === node.busNo)
+          .map((motor) => buildMotorTreeNode(motor, online));
       }
       return undefined;
     },
@@ -583,8 +560,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   /** 键盘 Delete：有选择时删选择（焦点可能停在刚取消选中的行上），没有选择时删聚焦的行 */
   const handleDeleteKey = useCallback(
     (node: StructurePanelNode) => {
-      // 点待加入实轴时高亮的是它的主控，不能当成要删主控
-      if (isDiscoveredMotorNode(node)) return;
       if (selectionDeleteTarget) requestDelete(selectionDeleteTarget);
       else if (isPlcNode(node)) requestDelete({ kind: "plc", plcId: node.plc.id });
       else if (isPendingCo(node) || isLinkedCoNode(node)) requestObjectDelete(node.object.id);
@@ -600,16 +575,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     "Delete",
     selectionDeleteTarget !== null && !deletionLock(selectionDeleteTarget),
     () => { if (selectionDeleteTarget) requestDelete(selectionDeleteTarget, true); },
-  );
-
-  /** 加入一根实轴时，同口排在它前面的待加入实轴一起加入，电机才能按口内顺序对上实轴 */
-  const handleAdoptDiscovered = useCallback(
-    (plcId: number, axis: RealAxis) => {
-      const axes = discoveredAxesThrough(getPlcOnline(plcId), axis);
-      if (axes.length === 0) return;
-      addMotorsFromScannedAxes(plcId, toScannedAxes(axes));
-    },
-    [addMotorsFromScannedAxes, getPlcOnline],
   );
 
   /** 受控物体视图：拖到物体中部 = 挂载到它；拖到上下沿 = 与它同级（根层即解除挂载） */
@@ -745,7 +710,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     if (isPlcNode(node)) return formatPlcDisplayName(plcs, node.plc);
     if (isBusGroupNode(node)) return node.label;
     if (isMotorNode(node)) return formatMotorDisplayName(motors, node.motor);
-    if (isDiscoveredMotorNode(node)) return node.label;
     return node.object.name;
   };
 
@@ -754,9 +718,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       return <Box className="h-3.5 w-3.5" aria-hidden />;
     }
     if (isPlcNode(node)) return <Cpu className="h-3.5 w-3.5" aria-hidden />;
-    if (isDiscoveredMotorNode(node)) {
-      return <Zap className="h-3.5 w-3.5 opacity-50" aria-hidden />;
-    }
     return <Zap className="h-3.5 w-3.5" aria-hidden />;
   };
 
@@ -767,9 +728,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
     }
     if (node.kind === "bus-group") {
       return <span className="h-3.5 w-3.5 shrink-0" aria-hidden />;
-    }
-    if (node.kind === "discovered-motor") {
-      return <Zap className="h-3.5 w-3.5 text-muted-foreground opacity-50" aria-hidden />;
     }
     if (node.kind === "motor") {
       const iconClass =
@@ -807,22 +765,13 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
 
   const renderStructureLabel = (node: StructureTreeNode) => {
     if (node.kind === "plc") {
-      const status = getPlcTreeStatus(getPlcOnline(node.plc.id));
-
       return (
-        <>
-          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1">
-            <span className="min-w-0 truncate">{formatPlcDisplayName(plcs, node.plc)}</span>
-            <span className="min-w-0 truncate font-mono text-mono-sm tabular-nums text-muted-foreground">
-              {node.plc.ip || "—"}
-            </span>
-          </div>
-          {status.label ? (
-            <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-              {status.label}
-            </span>
-          ) : null}
-        </>
+        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 py-1">
+          <span className="min-w-0 truncate">{formatPlcDisplayName(plcs, node.plc)}</span>
+          <span className="min-w-0 truncate font-mono text-mono-sm tabular-nums text-muted-foreground">
+            {node.plc.ip || "—"}
+          </span>
+        </div>
       );
     }
     if (node.kind === "bus-group") {
@@ -837,17 +786,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
           </span>
           {lockIcon(reasonFor([], [node.motor.id]))}
         </>
-      );
-    }
-    if (node.kind === "discovered-motor") {
-      const unknownModel = node.axis.productModel === null;
-      return (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground">
-          <span className="shrink-0 font-mono text-mono-sm tabular-nums">{node.label}</span>
-          <span className={`min-w-0 truncate text-body-sm ${unknownModel ? "text-warning" : ""}`}>
-            {node.modelLabel}
-          </span>
-        </span>
       );
     }
     return renderObjectLabel(node);
@@ -871,22 +809,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   );
 
   const renderStructureExtra = (node: StructureTreeNode) => {
-    if (node.kind === "discovered-motor") {
-      if (!canEdit) return null;
-      return (
-        <button
-          type="button"
-          aria-label={`加入工程 ${node.label}`}
-          className="inline-flex h-7 shrink-0 items-center rounded-sm px-2 text-body-sm text-primary hover:bg-muted pointer-coarse:h-11"
-          onClick={(event) => {
-            event.stopPropagation();
-            handleAdoptDiscovered(node.plcId, node.axis);
-          }}
-        >
-          加入
-        </button>
-      );
-    }
     if (
       node.kind === "motor" &&
       structureView === "masters" &&
@@ -909,21 +831,47 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         </button>
       );
     }
-    if (node.kind !== "plc" || !canEdit) return null;
+    if (node.kind !== "plc") return null;
+    const { counts, diff } = getPlcTreeStatus(getPlcOnline(node.plc.id));
+    const name = formatPlcDisplayName(plcs, node.plc);
     return (
-      <button
-        data-guide="console-real-axis-add"
-        type="button"
-        aria-label={`${formatPlcDisplayName(plcs, node.plc)} 手动添加电机`}
-        className={iconBtn}
-        title="手动添加电机"
-        onClick={(event) => {
-          event.stopPropagation();
-          setMotorAddPlcId(node.plc.id);
-        }}
-      >
-        <Plus className="h-3.5 w-3.5" aria-hidden />
-      </button>
+      <div className="flex items-center gap-1">
+        {/* 收窄空格和留白：触屏上 15 位的 IP 也要显示得下 */}
+        {counts && diff === "none" ? (
+          <span title="扫到 / 工程" className="px-1 font-mono text-mono-sm tabular-nums text-muted-foreground [word-spacing:-3px]">{counts}</span>
+        ) : null}
+        {counts && diff !== "none" ? (
+          <button
+            type="button"
+            aria-label={`${name} 扫到 / 工程 ${counts}，查看扫描结果`}
+            title="扫到 / 工程，点开查看扫描结果"
+            className="inline-flex items-center rounded-sm pointer-coarse:h-11"
+            onClick={() => masterScan.openResults(node.plc.id)}
+          >
+            <span className={`inline-flex h-7 items-center gap-1 rounded-sm px-1 font-mono text-mono-sm tabular-nums [word-spacing:-3px] ${
+              diff === "problem" ? "bg-warning-surface text-warning" : "bg-muted text-foreground hover:text-primary"
+            }`}>
+              {diff === "problem" ? <AlertTriangle className="h-3 w-3" aria-hidden /> : null}
+              {counts}
+            </span>
+          </button>
+        ) : null}
+        {canEdit ? (
+          <button
+            data-guide="console-real-axis-add"
+            type="button"
+            aria-label={`${name} 手动添加电机`}
+            className={iconBtn}
+            title="手动添加电机"
+            onClick={(event) => {
+              event.stopPropagation();
+              setMotorAddPlcId(node.plc.id);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        ) : null}
+      </div>
     );
   };
 
@@ -938,16 +886,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
   );
 
   const renderStructureContextMenu = (node: StructureTreeNode) => {
-    if (isDiscoveredMotorNode(node)) {
-      return (
-        <ContextMenuContent>
-          <ContextMenuItem onSelect={() => handleAdoptDiscovered(node.plcId, node.axis)}>
-            加入工程
-          </ContextMenuItem>
-        </ContextMenuContent>
-      );
-    }
-
     if (isMotorNode(node)) {
       const isBound = node.motor.controlledObjectId != null && node.motor.axisKey != null;
       const locked = lockedMotors.has(node.motor.id);
@@ -1058,11 +996,6 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
         else next.add(id);
         return next;
       });
-      return;
-    }
-    if (node.kind === "discovered-motor") {
-      clearSelection();
-      setTreeFocus({ kind: "master", id: node.plcId });
       return;
     }
     if (node.kind === "linked-co") {
@@ -1247,7 +1180,7 @@ export const ProjectStructurePanel = ({ treeOnly = false }: { treeOnly?: boolean
       </div>
       {!treeOnly && <PropertySection />}
 
-      <PlcScanDialog open={masterScan.resultsOpen} onOpenChange={masterScan.setResultsOpen} />
+      <ScanResultDialog {...masterScan.results} />
       <PlcAddDialog open={plcAddOpen} onOpenChange={setPlcAddOpen} />
       <MotorAddDialog
         open={motorAddPlcId !== null}

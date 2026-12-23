@@ -19,7 +19,6 @@ import { LogDetailPanel } from "./log-detail-panel";
 import { LogFilterBar } from "./log-filter-bar";
 import {
   DEFAULT_LOG_FILTERS,
-  includesDebug,
   pageCount,
   readStoredPageSize,
   writeStoredPageSize,
@@ -187,7 +186,6 @@ const OperationLogBody = ({ exporting, onExport }: { exporting: boolean; onExpor
         <LogDetailPanel
           selected={selected}
           review={review}
-          showDebug={includesDebug(filters)}
           cursor={cursor}
           onCursorChange={setCursor}
           className="w-[440px] shrink-0 border-l border-border"

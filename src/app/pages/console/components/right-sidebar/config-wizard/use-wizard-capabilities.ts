@@ -6,15 +6,15 @@ import { getWizardCapabilities } from "./wizard-state";
 
 export const useWizardCapabilities = () => {
   const { objects, plcs, motors } = useProjectStore();
-  const { getPlcRuntime } = usePlcRuntime();
+  const { getPlcRuntime, getPlcOnline } = usePlcRuntime();
   const { allConfirmed } = useAlignmentChecklist();
   return useMemo(
     () =>
       getWizardCapabilities(
         { objects, plcs, motors },
-        { getPlcRuntime },
+        { getPlcRuntime, getPlcOnline },
         { alignmentConfirmed: allConfirmed },
       ),
-    [allConfirmed, getPlcRuntime, motors, objects, plcs],
+    [allConfirmed, getPlcOnline, getPlcRuntime, motors, objects, plcs],
   );
 };

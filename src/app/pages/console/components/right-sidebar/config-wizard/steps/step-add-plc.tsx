@@ -19,7 +19,7 @@ import {
 import { PlcForm } from "../../property-forms/plc-form";
 import { MotorAddDialog } from "../dialogs/motor-add-dialog";
 import { PlcAddDialog } from "../dialogs/plc-add-dialog";
-import { PlcScanDialog } from "../dialogs/plc-scan-dialog";
+import { ScanResultDialog } from "../dialogs/scan-result-dialog";
 import { wizardBtnSecondary } from "../wizard-buttons";
 import type { WizardView } from "../wizard-state";
 import { WizardStepHeading } from "../wizard-step-heading";
@@ -122,7 +122,7 @@ export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
         <RouteCard
           icon={FileText}
           title="还没到现场"
-          detail="按图纸手动添加，到现场后再对账"
+          detail="按图纸手动添加，到现场后再扫描核对"
           onClick={() => setAddOpen(true)}
         />
         <RouteCard
@@ -212,7 +212,7 @@ export const StepAddPlc = ({ onNavigate }: StepAddPlcProps) => {
         </section>
       ) : null}
 
-      <PlcScanDialog open={masterScan.resultsOpen} onOpenChange={masterScan.setResultsOpen} />
+      <ScanResultDialog {...masterScan.results} />
       <PlcAddDialog open={addOpen} onOpenChange={setAddOpen} />
       <MotorAddDialog
         open={motorAddPlcId !== null}

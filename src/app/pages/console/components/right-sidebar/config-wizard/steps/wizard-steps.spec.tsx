@@ -55,7 +55,7 @@ vi.mock("@/app/pages/console/3d/Viz3DProvider", () => ({
 }));
 vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
   usePlcRuntime: () => ({
-    getPlcOnline: () => ({ kind: "online", modelMatch: true, hasDiff: false }),
+    getPlcOnline: () => ({ kind: "online", modelMatch: true }),
     scan: { masters: null, at: null, scanning: false, error: null },
     scanAll,
   }),
@@ -86,8 +86,11 @@ vi.mock("../dialogs/motor-add-dialog", () => ({
   MotorAddDialog: ({ open, plcId }: { open: boolean; plcId: number }) =>
     open ? <div>添加驱动单元弹窗 {plcId}</div> : null,
 }));
-vi.mock("../dialogs/plc-scan-dialog", () => ({
-  PlcScanDialog: ({ open }: { open: boolean }) => (open ? <div>扫描结果弹窗</div> : null),
+vi.mock("@/app/project/use-project", () => ({
+  useProject: () => ({ currentProject: { id: "wizard-test" } }),
+}));
+vi.mock("../dialogs/scan-result-dialog", () => ({
+  ScanResultDialog: ({ open }: { open: boolean }) => (open ? <div>扫描结果弹窗</div> : null),
 }));
 vi.mock("../../delete-impact-dialog", () => ({
   DeleteImpactDialog: ({
@@ -227,7 +230,7 @@ describe("受控物体", () => {
 });
 
 describe("主控与驱动", () => {
-  it("已联网会真正发起扫描，并把新主控交给结果弹窗", async () => {
+  it("已联网会真正发起扫描，有新主控就打开扫描结果", async () => {
     scanAll.mockResolvedValue([{ ip: "192.168.1.50", plcModel: 1, axis: [] }]);
     render(<StepAddPlc onNavigate={onNavigate} />);
 
@@ -239,9 +242,9 @@ describe("主控与驱动", () => {
     expect(screen.getByText("扫描结果弹窗")).toBeTruthy();
   });
 
-  it("扫到的主控工程里已有时不再提示添加", async () => {
+  it("和工程都对上时不弹窗，只提示一句", async () => {
     store = { ...store, plcs: [plc] };
-    scanAll.mockResolvedValue([{ ip: plc.ip, plcModel: 1, axis: [] }]);
+    scanAll.mockResolvedValue([{ ip: plc.ip, plcModel: 4, axis: [] }]);
     render(<StepAddPlc onNavigate={onNavigate} />);
 
     await act(async () => {
@@ -249,7 +252,7 @@ describe("主控与驱动", () => {
     });
 
     expect(screen.queryByText(/扫描结果/)).toBeNull();
-    expect(toastSuccess).toHaveBeenCalledWith("未发现新主控");
+    expect(toastSuccess).toHaveBeenCalledWith("1 台主控、0 台电机都对上了");
   });
 
   it("还没到现场可以手动添加，暂时不配直接去检查", () => {

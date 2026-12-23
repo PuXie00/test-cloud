@@ -31,7 +31,6 @@ const toSlots = (keys: string[]): ColorSlots =>
 type AlarmReviewPanelProps = {
   alarm: LogRecord;
   state: AlarmReviewState;
-  showDebug: boolean;
   cursor: number | null;
   onCursorChange: (t: number) => void;
 };
@@ -39,7 +38,6 @@ type AlarmReviewPanelProps = {
 export const AlarmReviewPanel = ({
   alarm,
   state,
-  showDebug,
   cursor,
   onCursorChange,
 }: AlarmReviewPanelProps) => {
@@ -50,10 +48,7 @@ export const AlarmReviewPanel = ({
     setSlots(toSlots(review ? pickTrendDevices(review) : []));
   }, [review]);
 
-  const records = useMemo(
-    () => review?.records.filter((r) => showDebug || r.level !== "debug") ?? [],
-    [review, showDebug],
-  );
+  const records = useMemo(() => review?.records ?? [], [review]);
   const operationsBefore = records.filter(
     (r) => r.category === "optRet" && r.timestamp <= alarm.timestamp,
   );

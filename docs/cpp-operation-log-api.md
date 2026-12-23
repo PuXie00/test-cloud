@@ -62,18 +62,18 @@ CREATE TABLE IF NOT EXISTS axis_alarm_snapshot (
 
 | `category` | 含义 | 前端 | 要填的字段 |
 |---|---|---|---|
-| `optCall` | 前端下发的指令 | **只存库，不查、不显示** | C++ 自定 |
+| `optCall` | 前端下发的指令 | `op_group` 为 `config` 的显示为「配置」；**其余只存库，不查、不显示** | `level`、`message`、`user_name`、`op_group` |
 | `optRet` | 操作回码，PLC 回码后写 | 显示为「操作」 | `user_name`、`op_group`、`result_ok`；`op_type`、`addr` 只存库 |
 | `alarm` | 轴报警 | 显示为「报警」，每条都能回看快照 | 只要 `ts`、`level`、`message` |
 | `system` | 状态变化 / 内部细节 | 显示为「系统」 | 只要 `ts`、`level`、`message` |
 
 - 下发指令（`optCall`）和操作回码（`optRet`）各记一条。
 - `result_ok` 直接写 PLC 回的码：`0` 成功、`103` 超时，其它任何值界面都显示为「失败」。
-- `op_type`、`addr` 前端不读、不显示，暂时也不按操作类型筛选；按操作人筛选只约束 `optRet`。
+- `op_type`、`addr` 前端不读、不显示，暂时也不按操作类型筛选；按操作人筛选只约束「操作」（`optRet`）和「配置」（`op_group` 为 `config` 的 `optCall`）。
 - 界面上类别徽标的颜色只看 `level`（信息灰、警告黄、错误红）。失败、超时的回码请用 `warning` 或 `error`，否则看不出来。
 - 没有失败原因字段，需要的话写进 `message`。
 - 报警没有级别、报警码、发生 / 清除状态。
-- 系统内部报错、底层通讯细节等用户无感的内容用 `debug` 级别，前端默认隐藏（筛选「日志级别」选「调试」或「全部（含调试）」才显示）。
+- 系统内部报错、底层通讯细节等用户无感的内容用 `debug` 级别，前端不显示（导出的日志里有）；「配置」指令不要用 `debug`，否则看不到。
 
 **`op_type` 建议取值**（只存库，界面暂不显示）：
 

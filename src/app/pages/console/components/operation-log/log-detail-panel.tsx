@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { LOG_RESULT, type LogRecord } from "@shared/csocket/operation-log";
+import { LOG_RESULT, visibleCategoryOf, type LogRecord } from "@shared/csocket/operation-log";
 import { cn } from "@/app/components/ui/utils";
 import { AlarmReviewPanel } from "./alarm-review-panel";
 import { LogBadge } from "./log-badge";
@@ -17,7 +17,7 @@ import type { AlarmReviewState } from "./use-operation-log";
 const RecordDetail = ({ record }: { record: LogRecord }) => {
   const rows: [string, string][] = [
     ["时间", `${formatDate(record.timestamp)} ${formatClockMs(record.timestamp)}`],
-    ["类别", CATEGORY_LABEL[record.category]],
+    ["类别", CATEGORY_LABEL[visibleCategoryOf(record)]],
     ["日志级别", LOG_LEVEL_LABEL[record.level]],
   ];
   if (record.opGroup) rows.push(["分组", OP_GROUP_LABEL[record.opGroup]]);
@@ -53,7 +53,6 @@ const RecordDetail = ({ record }: { record: LogRecord }) => {
 type LogDetailPanelProps = {
   selected: LogRecord | null;
   review: AlarmReviewState;
-  showDebug: boolean;
   cursor: number | null;
   onCursorChange: (t: number) => void;
   className?: string;
@@ -63,7 +62,6 @@ type LogDetailPanelProps = {
 export const LogDetailPanel = memo(({
   selected,
   review,
-  showDebug,
   cursor,
   onCursorChange,
   className,
@@ -73,7 +71,6 @@ export const LogDetailPanel = memo(({
       <AlarmReviewPanel
         alarm={selected}
         state={review}
-        showDebug={showDebug}
         cursor={cursor}
         onCursorChange={onCursorChange}
       />

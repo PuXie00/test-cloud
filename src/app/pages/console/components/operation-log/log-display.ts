@@ -1,17 +1,17 @@
 import {
   LOG_RESULT,
   VISIBLE_LOG_CATEGORIES,
-  type LogCategory,
+  visibleCategoryOf,
   type LogLevel,
   type LogOpGroup,
   type LogRecord,
   type VisibleLogCategory,
 } from "@shared/csocket/operation-log";
 
-/** optCall（前端下发的指令）只存库不显示；界面上的「操作」是操作回码 optRet */
-export const CATEGORY_LABEL: Record<LogCategory, string> = {
-  optCall: "下发指令",
+/** 「操作」是操作回码 optRet；「配置」是配置类的下发指令 */
+export const CATEGORY_LABEL: Record<VisibleLogCategory, string> = {
   optRet: "操作",
+  config: "配置",
   alarm: "报警",
   system: "系统",
 };
@@ -48,9 +48,9 @@ export const LEVEL_MARKER: Record<LogLevel, string> = {
 
 export const isAlarm = (record: LogRecord): boolean => record.category === "alarm";
 
-/** 徽标：文字按类别（操作 / 报警 / 系统），颜色按日志级别 */
+/** 徽标：文字按类别（操作 / 配置 / 报警 / 系统），颜色按日志级别 */
 export const logBadge = (record: LogRecord): { label: string; className: string } => ({
-  label: CATEGORY_LABEL[record.category],
+  label: CATEGORY_LABEL[visibleCategoryOf(record)],
   className: LEVEL_BADGE[record.level],
 });
 

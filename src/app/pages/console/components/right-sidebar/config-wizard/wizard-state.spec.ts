@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { MotorOnlineStatus } from "@/app/pages/console/hooks/plc-online";
 import type { PlcRuntimeState } from "@/app/pages/console/hooks/plc-runtime-types";
 import type { AxisDefinition, ControlledObject, ControlType, Motor, Plc } from "./config-wizard-types";
 import {
@@ -52,15 +53,12 @@ const setup = (patch: Partial<WizardSetup> = {}): WizardSetup => ({
   ...patch,
 });
 
-const runtimeWith = (connected: readonly number[], discoveredMotors: readonly Motor[] = []) => ({
+const runtimeWith = (connected: readonly number[], statuses: Record<number, MotorOnlineStatus> = {}) => ({
   getPlcRuntime: (plcId: number) =>
-    ({
-      plcId,
-      connection: connected.includes(plcId) ? "connected" : "disconnected",
-      discoveredMotors: discoveredMotors
-        .filter((item) => item.plcId === plcId)
-        .map((item) => ({ id: `d-${item.id}`, plcId, nodeAddress: item.nodeAddress, productModel: item.productModel })),
-    }) as unknown as PlcRuntimeState,
+    ({ plcId, connection: connected.includes(plcId) ? "connected" : "disconnected" }) as unknown as PlcRuntimeState,
+  getPlcOnline: () => ({
+    motorById: new Map(Object.entries(statuses).map(([id, status]) => [Number(id), { status, axis: null }])),
+  }),
 });
 
 describe("getWizardCounts", () => {
@@ -208,7 +206,7 @@ describe("getWizardCapabilities", () => {
     const motors = [motor(10, 9)];
     const capabilities = getWizardCapabilities(
       setup({ objects: [object(1, "singlePointMove", 2)], plcs: [plc(9)], motors }),
-      runtimeWith([9], motors),
+      runtimeWith([9], { 10: "online" }),
       { alignmentConfirmed: false },
     );
     expect(stateOf(capabilities, "debug").state).toBe("ready");
@@ -222,17 +220,19 @@ describe("getWizardCapabilities", () => {
         plcs: [plc(9)],
         motors: [motor(10, 9, { objectId: 1, axisKey: "0" })],
       }),
-      runtimeWith([9]),
+      runtimeWith([9], { 10: "offline" }),
       { alignmentConfirmed: false },
     );
-    expect(stateOf(capabilities, "linked")).toMatchObject({ state: "attention", targetStep: "hardware" });
+    expect(stateOf(capabilities, "linked")).toMatchObject({
+      state: "attention", targetStep: "hardware", detail: expect.stringContaining("1 台电机没扫到"),
+    });
   });
 
-  it("全部绑定、主控已连接且对账一致时可以联动", () => {
+  it("全部绑定、主控已连接且电机都对上时可以联动", () => {
     const motors = [motor(10, 9, { objectId: 1, axisKey: "0" })];
     const capabilities = getWizardCapabilities(
       setup({ objects: [object(1, "singlePointMove", 1)], plcs: [plc(9)], motors }),
-      runtimeWith([9], motors),
+      runtimeWith([9], { 10: "online" }),
       { alignmentConfirmed: false },
     );
     expect(stateOf(capabilities, "linked").state).toBe("ready");

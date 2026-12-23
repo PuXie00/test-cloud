@@ -1,12 +1,12 @@
 import { useCallback, useState, type ReactNode } from "react";
 import type { AssetAlarm } from "@shared/asset/types";
 import { Button } from "@/app/components/ui/button";
+import { DatePicker } from "@/app/components/ui/date-picker";
 import { Input } from "@/app/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/app/components/ui/table";
 import { AssetPager, assetReader, useAssetPage } from "./asset-pagination";
 
 export const assetField = "h-9 rounded-sm border border-border bg-background px-2 text-body-sm text-foreground";
-const dateField = "w-auto [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:[filter:brightness(0)_invert(1)]";
 
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium", hour12: false });
 export const formatAssetTime = (time: number) => timeFormat.format(time);
@@ -59,10 +59,14 @@ export function DailyStats({ id, revision }: HistoryProps) {
     <div className="flex h-full min-h-0 flex-col gap-4">
       <div className="flex shrink-0 flex-wrap items-center gap-3">
         <label className="flex items-center gap-2">起始日期
-          <Input className={dateField} type="date" selectOnFocus={false} max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <DatePicker label="起始日期" max={to} value={from} onValueChange={setFrom}>
+            <Input className="w-auto" type="date" selectOnFocus={false} max={to || undefined} value={from} onChange={(e) => setFrom(e.target.value)} />
+          </DatePicker>
         </label>
         <label className="flex items-center gap-2">截止日期
-          <Input className={dateField} type="date" selectOnFocus={false} min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+          <DatePicker label="截止日期" min={from} value={to} onValueChange={setTo}>
+            <Input className="w-auto" type="date" selectOnFocus={false} min={from || undefined} value={to} onChange={(e) => setTo(e.target.value)} />
+          </DatePicker>
         </label>
         {(from || to) && <Button size="sm" variant="ghost" onClick={() => { setFrom(""); setTo(""); }}>清除日期</Button>}
       </div>
