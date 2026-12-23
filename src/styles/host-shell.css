@@ -42,8 +42,59 @@
     background: color-mix(in srgb, var(--primary) 38%, transparent);
     color: inherit;
   }
-  select{
+  /* 下拉列表画在页面里：系统弹出的列表窗口在内容画出前会先闪一下白底。外观同 ui/select.tsx */
+  select,
+  select::picker(select) {
+    appearance: base-select;
+  }
+
+  /* 文字占满剩余宽度，超长时在箭头前淡出 */
+  select {
+    display: inline-grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
     outline: none;
+  }
+
+  /* 右侧多出的 12px 盖住内边距，免得长文字从箭头后面露出来。lucide chevron-down，颜色同 --muted-foreground（图片里不能用变量） */
+  select::picker-icon {
+    content: "";
+    width: 36px;
+    height: 100%;
+    margin-inline-end: -12px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23869398' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") right 12px center / 16px no-repeat;
+    background-color: inherit;
+    mask-image: linear-gradient(to right, transparent, #000 8px);
+  }
+
+  select::picker(select) {
+    @apply rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md;
+    max-width: calc(100vw - 16px);
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  select option {
+    @apply rounded-sm px-2 py-1.5 text-sm font-normal whitespace-normal pointer-coarse:min-h-10 pointer-coarse:py-2.5;
+  }
+
+  select option:enabled:is(:hover, :focus) {
+    @apply bg-accent text-accent-foreground;
+  }
+
+  select option:disabled {
+    @apply opacity-50;
+  }
+
+  select option::checkmark {
+    content: "";
+    order: 1;
+    width: 16px;
+    height: 16px;
+    margin-inline-start: auto;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23869398' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat;
   }
 
   img,

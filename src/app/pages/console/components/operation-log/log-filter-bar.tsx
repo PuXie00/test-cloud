@@ -73,7 +73,7 @@ export const LogFilterBar = memo(({ filters, onChange, options }: LogFilterBarPr
         aria-label="时间范围"
         value={filters.timePreset}
         onChange={(event) => patch({ timePreset: event.target.value as TimePreset })}
-        className={SELECT_CLASS}
+        className={cn(SELECT_CLASS, "min-w-30")}
       >
         {TIME_PRESET_OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>
