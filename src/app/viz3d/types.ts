@@ -22,8 +22,9 @@ export type Viz3DColorKey =
 
 export type Viz3DColorMap = Record<Viz3DColorKey, number>;
 
-/** 地面网格总尺寸（米），视图菜单可选 */
-export type GridSizeM = 10 | 20 | 40 | 80;
+/** 地面网格总尺寸（米），0 表示不显示网格。 */
+export const GRID_SIZE_PRESETS = [0, 10, 20, 40, 80] as const;
+export type GridSizeM = (typeof GRID_SIZE_PRESETS)[number];
 
 export type AxesConfig = { size: number };
 
@@ -158,7 +159,7 @@ export type SecondaryViewportCellId = Exclude<ViewportCellId, "main">;
 
 /** 工程落盘 / 视口恢复：顶层字段是主格相机，其余格和各页面布局可缺省 */
 export type SavedView = SavedCameraView & {
-  /** 地面网格总尺寸（米） */
+  /** 地面网格总尺寸（米），0 表示隐藏 */
   gridSize: GridSizeM;
   /** 主格以外各格的相机；缺省用该格默认视角 */
   cells?: Partial<Record<SecondaryViewportCellId, SavedCameraView>>;

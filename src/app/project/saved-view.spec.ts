@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyDocument } from "./project-document-empty";
-import { assertProjectDocumentStructure } from "./project-document-assert";
+import { assertProjectDocumentStructure, readStoredProjectDocument } from "./project-document-assert";
 import { createDefaultSavedView, normalizeSavedView } from "./saved-view";
 
 const camera = {
@@ -14,6 +14,15 @@ const camera = {
 };
 
 describe("normalizeSavedView 多格视口", () => {
+  it("工程重新读取后保留无网格选项，缺省或非法尺寸仍回退到 20 米", () => {
+    const document = createEmptyDocument({ id: "p1", name: "测试", author: "admin" });
+    document.view.gridSize = 0;
+    const saved = readStoredProjectDocument(JSON.parse(JSON.stringify(document)));
+    expect(normalizeSavedView(saved.view).gridSize).toBe(0);
+    expect(normalizeSavedView(camera).gridSize).toBe(20);
+    expect(normalizeSavedView({ ...camera, gridSize: -1 }).gridSize).toBe(20);
+  });
+
   it("旧视图（只有主格）原样保留，不补 cells / layout / split", () => {
     const view = normalizeSavedView({ ...createDefaultSavedView() });
     expect(view).toEqual(createDefaultSavedView());

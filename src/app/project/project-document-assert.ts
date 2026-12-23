@@ -15,7 +15,7 @@ import {
 } from "./control-type-code";
 import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from "./project-document-types";
 import { channelTransitionMatcher, checkProgramChannelFields, isProgramChannelIndex } from "./program-channels";
-import { VIEW_PRESETS } from "../viz3d/types";
+import { GRID_SIZE_PRESETS, VIEW_PRESETS } from "../viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
   controlTypeHasMultiLevelParams,
@@ -927,8 +927,6 @@ const validateRules = (value: unknown, path: string, a: StructuralAssertions): v
   });
 };
 
-const GRID_SIZES = [10, 20, 40, 80] as const;
-
 const VIEWPORT_LAYOUTS = ["single", "dual", "quad"] as const;
 const SECONDARY_VIEWPORT_CELLS = [
   "dualRight",
@@ -962,8 +960,8 @@ const validateSavedView = (value: unknown, path: string, a: StructuralAssertions
   const view = a.record(value, path);
   validateSavedCameraView(view, path, a);
   const gridSize = a.finite(view.gridSize, `${path}.gridSize`);
-  if (!(GRID_SIZES as readonly number[]).includes(gridSize)) {
-    a.fail(`${path}.gridSize`, `expected one of ${GRID_SIZES.join(", ")}`);
+  if (!(GRID_SIZE_PRESETS as readonly number[]).includes(gridSize)) {
+    a.fail(`${path}.gridSize`, `expected one of ${GRID_SIZE_PRESETS.join(", ")}`);
   }
   if (view.cells !== undefined) {
     const cells = a.record(view.cells, `${path}.cells`);

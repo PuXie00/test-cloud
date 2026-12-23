@@ -73,12 +73,14 @@ export class SceneManager implements Disposable {
   }
 
   getGridSize(): GridSizeM {
-    return this.gridSize;
+    return this.grid.isEnabled() ? this.gridSize : 0;
   }
 
   setGridSize(size: GridSizeM): void {
     const next = normalizeGridSizeM(size);
-    if (next === this.gridSize) return;
+    // 隐藏时保留已有网格，切回同一尺寸直接复用。
+    this.setGridVisible(next !== 0);
+    if (next === 0 || next === this.gridSize) return;
     this.gridSize = next;
     this.rebuildGrid();
   }

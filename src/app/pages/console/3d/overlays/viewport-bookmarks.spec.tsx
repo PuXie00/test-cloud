@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createDefaultSavedView } from "@/app/project/saved-view";
 import { Viz3DEngine, type SavedView, type ViewportState } from "@/app/viz3d";
@@ -57,11 +57,29 @@ it("轻点网格后可抬手并单独点选网格大小", async () => {
   expect(setGrid).toHaveBeenCalledOnce();
 });
 
+it("网格可选无，重新打开后保留勾选并可切回原尺寸", async () => {
+  const setGrid = vi.spyOn(engine, "setGridSize");
+  render(<ViewMenu />);
+  const trigger = screen.getByRole("button", { name: "视图菜单" });
+  const openGrid = () => {
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "网格" }));
+  };
+  openGrid();
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "无" }));
+  expect(setGrid).toHaveBeenLastCalledWith(0);
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+  openGrid();
+  expect(await screen.findByRole("menuitemradio", { name: "无", checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "20 m" }));
+  expect(setGrid).toHaveBeenLastCalledWith(20);
+});
+
 it("按工程保存命名视角，重新打开菜单可恢复各格相机、分隔及最大化", async () => {
   const first = render(<ViewMenu projectId="a" />);
   fireEvent.click(await openSubmenu());
   fireEvent.change(screen.getByRole("textbox", { name: "视角名称" }), { target: { value: "舞台总览" } });
-  fireEvent.click(screen.getByRole("button", { name: "保存", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
   expect(readViewportBookmarks("a")[0]).toMatchObject({
     name: "舞台总览", view,
     activeCellId: "quadTopRight", maximizedCellId: "quadTopRight",

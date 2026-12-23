@@ -3,10 +3,9 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { hexToColor3 } from "../babylon/utils";
-import type { GridSizeM, Viz3DColorMap } from "../types";
+import { GRID_SIZE_PRESETS, type GridSizeM, type Viz3DColorMap } from "../types";
 
-/** 地面网格总尺寸预设（米）；cell 固定 DEFAULT_GRID_CELL_M */
-export const GRID_SIZE_PRESETS = [10, 20, 40, 80] as const satisfies readonly GridSizeM[];
+export { GRID_SIZE_PRESETS };
 export const DEFAULT_GRID_SIZE_M: GridSizeM = 20;
 export const DEFAULT_GRID_CELL_M = 0.5;
 

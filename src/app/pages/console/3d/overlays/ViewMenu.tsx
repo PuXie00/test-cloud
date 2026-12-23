@@ -44,7 +44,7 @@ const SUB_TRIGGER_CLASS =
   "flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-body-sm outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground";
 
 const GRID_SIZE_OPTIONS: { label: string; size: GridSizeM }[] = GRID_SIZE_PRESETS.map((size) => ({
-  label: `${size} m`,
+  label: size === 0 ? "无" : `${size} m`,
   size,
 }));
 

@@ -432,7 +432,9 @@ export class Viz3DEngine implements Disposable {
   }
 
   setGridVisible(visible: boolean): void {
-    this.sceneManager?.setGridVisible(visible);
+    if (!this.sceneManager || (this.getGridSize() !== 0) === visible) return;
+    this.sceneManager.setGridVisible(visible);
+    this.events.emit("gridSizeChange", this.getGridSize());
   }
 
   getGridSize(): GridSizeM {
@@ -660,20 +662,10 @@ export class Viz3DEngine implements Disposable {
     }
     const before = this.viewportManager.getLayout();
     this.viewportManager.applySavedView(view);
-    this.applyGridSizeFromView(view);
+    this.setGridSize(view.gridSize);
     this.pendingSavedView = null;
     this.emitLayoutChangeIfNeeded(before);
     this.events.emit("viewChange", this.getViewPreset());
-  }
-
-  private applyGridSizeFromView(view: SavedView): void {
-    const next = normalizeGridSizeM(view.gridSize);
-    if (!this.sceneManager) return;
-    const prev = this.sceneManager.getGridSize();
-    this.sceneManager.setGridSize(next);
-    if (prev !== next) {
-      this.events.emit("gridSizeChange", next);
-    }
   }
 
   /** 截当前格为 PNG data URL（最长边约 960px）；多格时只截当前那一格 */
@@ -1954,7 +1946,7 @@ export class Viz3DEngine implements Disposable {
 
     if (this.pendingSavedView && this.viewportManager) {
       this.viewportManager.applySavedView(this.pendingSavedView);
-      this.applyGridSizeFromView(this.pendingSavedView);
+      this.setGridSize(this.pendingSavedView.gridSize);
       this.pendingSavedView = null;
     }
     if (this.viewportManager) {
