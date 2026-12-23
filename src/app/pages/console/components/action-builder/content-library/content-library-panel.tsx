@@ -95,7 +95,7 @@ const AddToProgramDialog = ({ entry, programs, onClose, onInsert }: {
 };
 
 export const ContentLibraryPanel = ({ className }: { className?: string }) => {
-  const startTouchDrag = useTouchHtmlDrag();
+  const startTouchDrag = useTouchHtmlDrag({ inList: true });
   const view = useDisplayDocument().defaultView ?? window;
   const {
     sequences,
@@ -222,12 +222,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         aria-label={rowLabel}
         aria-pressed={selected}
         draggable={canDrag}
-        onTouchStart={(event) => {
-          // 触屏从名称拖动，时长和状态区域保留给列表纵向滚动。
-          if (canDrag && event.target instanceof view.Element && event.target.closest("[data-row-drag]")) {
-            startTouchDrag(event);
-          }
-        }}
+        onTouchStart={startTouchDrag}
         onDragStart={canDrag ? handleRowDragStart(entry) : undefined}
         onClick={(event) => handleRowClick(entry, event)}
         onKeyDown={(event) => {
@@ -246,7 +241,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
         <ListClock className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
 
         <div className="min-w-0 flex-1">
-          <div data-row-drag="" className={cn("flex min-w-0 items-center gap-1.5 pt-1.5", canDrag && "touch-none")}>
+          <div className="flex min-w-0 items-center gap-1.5 pt-1.5">
             <p
               title={selected && canEdit && !picking ? "点击重命名" : undefined}
               // 已选中的序列点名字重命名，不取消选中

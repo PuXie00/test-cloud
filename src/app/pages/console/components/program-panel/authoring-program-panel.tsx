@@ -311,7 +311,7 @@ export const AuthoringProgramPanel = ({ className, title = "节目管理" }: Aut
           ) : undefined
         }
       />
-      <div data-guide="console-action-drop-zone" className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+      <div data-guide="console-action-drop-zone" className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2 any-pointer-coarse:pr-0 any-pointer-coarse:[scrollbar-gutter:stable]">
         {programs.length === 0 && (
           <div className="flex flex-col items-center gap-3 px-4 py-8 text-center">
             <p className="text-body-sm text-muted-foreground">

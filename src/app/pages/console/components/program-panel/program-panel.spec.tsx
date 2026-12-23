@@ -636,8 +636,7 @@ describe("ProgramPanel variants", () => {
     // 动作行与队尾共用宽度，不为触屏滚动再占一列。
     expect(row.parentElement).toBe(screen.getByText("拖入 F1 队尾").parentElement);
     expect(row.classList.contains("touch-pan-y")).toBe(true);
-    expect(within(row).getByText("S1").closest(".touch-none")).toBeTruthy();
-    expect(move.closest(".touch-none")).toBeNull();
+    expect(row.querySelector(".touch-none")).toBeNull();
     fireEvent.click(move);
     const dialog = within(screen.getByRole("dialog", { name: "移动到通道" }));
     fireEvent.click(dialog.getByRole("button", { name: "F2" }));
@@ -676,6 +675,29 @@ describe("ProgramPanel variants", () => {
     expect(stopPreviewMock).toHaveBeenCalledTimes(1);
     fireEvent.click(row);
     expect(togglePreviewMock).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("手指按住已在预览，接着移动就结束预览并拖动这一条", () => {
+    programState.current = {
+      id: "program-a",
+      name: "节目 A",
+      chapters: [{ id: "ch-1", name: "章节 1", items: makeChapterItems(1) }],
+    };
+    render(
+      <ConsoleModeProvider>
+        <ProgramPanel variant="control" />
+      </ConsoleModeProvider>,
+    );
+    const row = screen.getByRole("treeitem", { name: "S1" });
+    vi.useFakeTimers();
+    fireEvent.pointerDown(row, { pointerType: "touch", button: 0, clientX: 4, clientY: 4 });
+    vi.advanceTimersByTime(400);
+    expect(startPreviewMock).toHaveBeenCalledOnce();
+    const setData = vi.fn();
+    expect(fireEvent.dragStart(row, { dataTransfer: { setData } })).toBe(true);
+    expect(stopPreviewMock).toHaveBeenCalledOnce();
+    expect(setData).toHaveBeenCalledWith("application/x-console-item", expect.stringContaining('"chapterId":"ch-1"'));
     vi.useRealTimers();
   });
 });

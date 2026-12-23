@@ -102,7 +102,7 @@ export const ProgramSequenceRow = ({
   onEdit,
   menu,
 }: ProgramSequenceRowProps) => {
-  const startTouchDrag = useTouchHtmlDrag();
+  const startTouchDrag = useTouchHtmlDrag({ inList: true });
   const [editingNote, setEditingNote] = useState<{ item?: ProgramItemRef; note?: string }>();
   const noteButton = useRef<HTMLButtonElement>(null);
   const noteId = useId();
@@ -125,6 +125,7 @@ export const ProgramSequenceRow = ({
   const holdActiveRef = useRef(false);
   const suppressClickRef = useRef(false);
   const pressedControl = useRef(false);
+  const touchPress = useRef(false);
 
   const clearTimer = () => {
     if (timerRef.current != null) {
@@ -189,19 +190,17 @@ export const ProgramSequenceRow = ({
       draggable={draggable}
       onPointerDownCapture={(event) => {
         pressedControl.current = isNestedDragControl(event.currentTarget, event.target);
+        touchPress.current = event.pointerType === "touch";
       }}
-      onTouchStart={(event) => {
-        // 触屏从序号、名称和备注拖动；时长和操作区留给纵向滚动。
-        if (event.target instanceof targetWindow(event.currentTarget).Element && event.target.closest("[data-row-drag]")) {
-          startTouchDrag(event);
-        }
-      }}
+      onTouchStart={startTouchDrag}
       onDragStart={(event) => {
-        if (pressedControl.current || holdActiveRef.current || suppressClickRef.current || !draggable) {
+        // 鼠标按住已在预览时不再拖动；手指要先按住才能上下拖，拖动就结束预览
+        if (pressedControl.current || !draggable
+          || (!touchPress.current && (holdActiveRef.current || suppressClickRef.current))) {
           event.preventDefault();
           return;
         }
-        clearTimer();
+        endHold();
         onDragStart?.(event);
       }}
       aria-selected={ariaSelected ? true : undefined}
@@ -228,7 +227,7 @@ export const ProgramSequenceRow = ({
         "hover:bg-accent",
       )}
     >
-      <div data-row-drag="" className={cn("flex min-w-0 flex-1 items-center gap-2 self-stretch", draggable && "touch-none")}>
+      <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch">
         {/* 不用 cn：tailwind-merge 会把 text-mono-sm 当成颜色类，被颜色覆盖后丢掉字号 */}
         <span className={`shrink-0 font-mono text-mono-sm tabular-nums ${highlightNumber ? "text-primary" : "text-muted-foreground"}`}>
           {itemNumber}

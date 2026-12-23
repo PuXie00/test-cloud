@@ -1,4 +1,5 @@
 import { useEffect, useRef, type TouchEvent as ReactTouchEvent } from "react";
+import { isRowMenuOpen, startTouchRowGesture } from "@/app/components/ics/touch-row-gesture";
 import { targetWindow } from "@/app/display/target-window";
 
 export const isNestedDragControl = (source: HTMLElement, target: EventTarget | null) => {
@@ -7,8 +8,11 @@ export const isNestedDragControl = (source: HTMLElement, target: EventTarget | n
   return !!control && control !== source && source.contains(control);
 };
 
-/** Use the existing HTML drag sources and drop targets for a finger in the same display. */
-export const useTouchHtmlDrag = () => {
+/**
+ * Use the existing HTML drag sources and drop targets for a finger in the same display.
+ * inList: the source is a row of a scrolling list, so vertical swipes keep scrolling it.
+ */
+export const useTouchHtmlDrag = ({ inList = false }: { inList?: boolean } = {}) => {
   const cancelCurrent = useRef<(() => void) | null>(null);
   useEffect(() => () => cancelCurrent.current?.(), []);
 
@@ -25,6 +29,7 @@ export const useTouchHtmlDrag = () => {
     let preview: HTMLElement | undefined;
     let frame = 0;
     let finished = false;
+    const gesture = inList ? startTouchRowGesture(source, first.clientX, first.clientY) : null;
 
     const send = (target: Element, type: string, relatedTarget?: Element | null) =>
       target.dispatchEvent(new view.DragEvent(type, {
@@ -59,6 +64,7 @@ export const useTouchHtmlDrag = () => {
     const cancel = () => {
       if (finished) return;
       finished = true;
+      gesture?.end();
       doc.removeEventListener("touchmove", move, true);
       doc.removeEventListener("touchend", end, true);
       doc.removeEventListener("touchstart", cancel, true);
@@ -76,11 +82,13 @@ export const useTouchHtmlDrag = () => {
       if (event.touches.length !== 1 || !source.isConnected || !source.draggable) return cancel();
       point = event.touches[0];
       if (!transfer) {
-        const dx = Math.abs(point.clientX - first.clientX);
-        const dy = Math.abs(point.clientY - first.clientY);
-        if (Math.hypot(dx, dy) < 6) return;
-        if (source.closest('[data-slot="context-menu-trigger"][data-state="open"]')
-          || !event.cancelable) return cancel();
+        if (isRowMenuOpen(source) || !event.cancelable) return cancel();
+        if (gesture?.isHeld()) event.preventDefault();
+        const intent = gesture ? gesture.read(point.clientX, point.clientY)
+          : Math.hypot(point.clientX - first.clientX, point.clientY - first.clientY) < 6 ? null : "drag";
+        if (!intent) return;
+        if (intent === "scroll") return cancel();
+        gesture?.end();
         transfer = new view.DataTransfer();
         if (!send(source, "dragstart") || transfer.types.length === 0) return cancel();
         preview = doc.createElement("div");
@@ -104,6 +112,7 @@ export const useTouchHtmlDrag = () => {
         const target = updateTarget();
         if (target) send(target, "drop");
       }
+      if (!transfer) gesture?.release();
       cancel();
     };
     cancelCurrent.current = cancel;

@@ -340,7 +340,7 @@ describe("工程结构 · 松手挂载", () => {
     clientX: 45, clientY, pointerId: 5, isPrimary: true, pointerType: "touch", button: 0,
   });
 
-  const start = (selectGroup = false) => {
+  const start = (selectGroup = false, holdMs = 250) => {
     store.objects = [object(40, "源物体"), object(41, "父物体"), { ...object(42, "子物体"), parentId: 41 }];
     const view = renderPanel();
     fireEvent.click(screen.getByText("物体", { exact: true }));
@@ -357,6 +357,8 @@ describe("工程结构 · 松手挂载", () => {
     // jsdom has no layout. The active drag's collision rectangle stays at its source.
     document.elementFromPoint = (_x, y) => y >= 100 && y < 160 ? target : y < 60 ? source : document.body;
     fireEvent.pointerDown(source, point(20));
+    // 上下拖要先按住片刻，直接划是滚动列表
+    act(() => { vi.advanceTimersByTime(holdMs); });
     fireEvent.pointerMove(document, point(35));
     fireEvent.pointerMove(document, point(50));
     return view;
@@ -366,6 +368,13 @@ describe("工程结构 · 松手挂载", () => {
     start();
     fireEvent.pointerUp(document, point(y));
     expect(mountObjects.mock.calls).toEqual([[[40], expected]]);
+  });
+
+  it("没按住就上下划过别的物体，只是滚动列表，不改挂载", () => {
+    start(false, 0);
+    fireEvent.pointerMove(document, point(130));
+    fireEvent.pointerUp(document, point(130));
+    expect(mountObjects).not.toHaveBeenCalled();
   });
 
   it("拖过合法行后在面板外抬手不修改工程", () => {

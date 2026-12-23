@@ -67,7 +67,7 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
         onAddChapter={addChapter}
         showChapterActions={!isProgramEmpty}
       />
-      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+      <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-2 any-pointer-coarse:pr-0 any-pointer-coarse:[scrollbar-gutter:stable]">
         {isProgramEmpty ? (
           <ProgramEmptyGuide />
         ) : (

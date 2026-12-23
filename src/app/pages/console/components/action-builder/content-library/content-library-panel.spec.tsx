@@ -87,9 +87,9 @@ describe("content library panel", () => {
     expect(screen.getByRole("button", { name: "共享斜面" }).textContent).not.toMatch(/tracks/i);
   });
 
-  it("序列行占满列表宽度，触控从名称拖动，时长、状态可纵向滚动", () => {
+  it("序列行占满列表宽度，名称、时长、状态上都能上下滑动列表，也都能拖动", () => {
     const startTouchDrag = vi.fn();
-    vi.spyOn(touchDrag, "useTouchHtmlDrag").mockReturnValue(startTouchDrag);
+    const useTouchDrag = vi.spyOn(touchDrag, "useTouchHtmlDrag").mockReturnValue(startTouchDrag);
     mockBuilder({ draftSequenceIds: new Set([1]) });
     render(<ContentLibraryPanel />);
     const row = screen.getByRole("button", { name: "共享斜面，未保存" });
@@ -98,13 +98,10 @@ describe("content library panel", () => {
     expect(row.parentElement).toBe(screen.getByRole("listbox", { name: "动作序列库列表" }));
     expect(row.draggable).toBe(true);
     expect(row.classList.contains("touch-pan-y")).toBe(true);
-    expect(duration.closest(".touch-none")).toBeNull();
-    fireEvent.touchStart(duration);
-    fireEvent.touchStart(screen.getByText("未保存"));
-    expect(startTouchDrag).not.toHaveBeenCalled();
-    expect(name.closest(".touch-none")).toBeTruthy();
-    fireEvent.touchStart(name);
-    expect(startTouchDrag).toHaveBeenCalledOnce();
+    expect(row.querySelector(".touch-none")).toBeNull();
+    expect(useTouchDrag).toHaveBeenCalledWith({ inList: true });
+    for (const part of [name, duration, screen.getByText("未保存")]) fireEvent.touchStart(part);
+    expect(startTouchDrag).toHaveBeenCalledTimes(3);
     expect(builderState.current.handleSequenceSelect).not.toHaveBeenCalled();
   });
 
