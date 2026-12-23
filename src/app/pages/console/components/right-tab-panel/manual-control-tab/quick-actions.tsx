@@ -7,6 +7,8 @@ type QuickActionsProps = {
   label?: string;
   /** 不能保存的原因 */
   hint?: string | null;
+  /** 面板没显示时按「记录」键却存不了，弹出来的原因 */
+  panelReason?: string;
   /** 存为造型（动作页）：当前位置存成新的单帧序列；不传就没有这个按钮 */
   onSaveShape?: () => void;
   canSaveShape?: boolean;
@@ -17,6 +19,7 @@ export const QuickActions = ({
   onSave,
   label = "保存当前位姿",
   hint = null,
+  panelReason,
   onSaveShape,
   canSaveShape = false,
 }: QuickActionsProps) => (
@@ -29,6 +32,7 @@ export const QuickActions = ({
             type="button"
             disabled={!canSave}
             data-panel-command="Record"
+            data-panel-reason={panelReason}
             onClick={onSave}
             className="inline-flex h-10 flex-1 items-center justify-center gap-1 rounded-sm bg-foreground text-background hover:bg-foreground/80 disabled:pointer-events-none disabled:opacity-40"
           >

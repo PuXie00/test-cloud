@@ -192,7 +192,7 @@ describe("content library panel", () => {
   });
 });
 
-describe("content library copy / paste", () => {
+describe("序列库另存、带到其它工程", () => {
   const handleSequenceCopy = vi.fn();
   const handleSequencePaste = vi.fn();
 
@@ -221,13 +221,61 @@ describe("content library copy / paste", () => {
     expect(insert).toHaveBeenCalledWith("c", { kind: "sequence", refId: 1, channelIndex: 11 }, undefined, "p2");
   });
 
-  it("copies the right-clicked sequence from the context menu", async () => {
-    mockBuilder({ handleSequenceCopy, handleSequencePaste, canPasteSequence: false });
+  it("右键一步另存：复制、粘贴、改名合在一个弹窗里", async () => {
+    const handleSequenceSaveAs = vi.fn((_id: number, name: string): string | null => name === "谢幕" ? "另存失败" : null);
+    mockBuilder({ handleSequenceSaveAs });
     render(<ContentLibraryPanel />);
     await openMenuOn(screen.getByRole("button", { name: "共享斜面" }));
-    const paste = screen.getByRole("menuitem", { name: /粘贴为新序列/ });
-    expect(paste.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitem", { name: /复制「共享斜面」/ }));
+    expect(screen.queryByRole("menuitem", { name: /复制「|粘贴/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "另存「共享斜面」" }));
+    expect(screen.getByRole("dialog", { name: "另存「共享斜面」" })).toBeTruthy();
+    const name = screen.getByRole<HTMLInputElement>("textbox", { name: "序列名" });
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "另存" });
+    // 默认名直接能存，也已全选，打字就换掉
+    expect(name.value).toBe("共享斜面 (2)");
+    expect([name.selectionStart, name.selectionEnd]).toEqual([0, name.value.length]);
+    expect(save.disabled).toBe(false);
+    fireEvent.change(name, { target: { value: "共享斜面" } });
+    expect(screen.getByText("序列名已存在")).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(name, { target: { value: "谢幕" } });
+    fireEvent.click(save);
+    expect(screen.getByText("另存失败")).toBeTruthy();
+    fireEvent.change(name, { target: { value: "斜面 慢" } });
+    fireEvent.click(save);
+    expect(handleSequenceSaveAs).toHaveBeenLastCalledWith(1, "斜面 慢");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("没有「编辑动作序列」权限时不能另存", async () => {
+    mockBuilder({ foreignSequenceName: "外部动作" });
+    render(<TestPermissionsProvider permissions={["program.edit"]}><ContentLibraryPanel /></TestPermissionsProvider>);
+    await openMenuOn(screen.getByRole("button", { name: "共享斜面" }));
+    expect(screen.queryByRole("menuitem", { name: /另存|粘贴/ })).toBeNull();
+  });
+
+  it("打开的那一条滚到看得见的位置", () => {
+    const scrolled: (string | undefined)[] = [];
+    const scrollIntoView = vi.fn(function (this: HTMLElement) { scrolled.push(this.dataset.sequenceId); });
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    const sequences = [sequence, { ...sequence, id: 2, name: "返场" }];
+    mockBuilder({ sequences, selectedSequenceId: 2 });
+    const view = render(<ContentLibraryPanel />);
+    mockBuilder({ sequences, selectedSequenceId: 1 });
+    view.rerender(<ContentLibraryPanel />);
+    mockBuilder({ sequences, selectedSequenceId: null });
+    view.rerender(<ContentLibraryPanel />);
+    expect(scrolled).toEqual(["2", "1"]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  it("复制到其它工程：复制右键点到的那一条，本工程里不出现粘贴", async () => {
+    mockBuilder({ handleSequenceCopy, handleSequencePaste, foreignSequenceName: null });
+    render(<ContentLibraryPanel />);
+    await openMenuOn(screen.getByRole("button", { name: "共享斜面" }));
+    expect(screen.queryByRole("menuitem", { name: /粘贴/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制到其它工程" }));
     expect(handleSequenceCopy).toHaveBeenCalledWith(1);
   });
 
@@ -238,21 +286,23 @@ describe("content library copy / paste", () => {
     await screen.findByRole("menu");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(Boolean(screen.queryByRole("menuitem", { name: "加入节目通道" }))).toBe(editable);
-    fireEvent.click(screen.getByRole("menuitem", { name: "复制「返场」" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制到其它工程" }));
     expect(handleSequenceCopy).toHaveBeenCalledWith(2);
   });
 
-  it("pastes from the context menu on empty space, where copy is unavailable", async () => {
-    mockBuilder({ handleSequenceCopy, handleSequencePaste, canPasteSequence: true });
+  it("在别的工程里可以粘贴，空白处也行；空白处没有可另存、复制的", async () => {
+    mockBuilder({ handleSequenceCopy, handleSequencePaste, foreignSequenceName: "外部动作" });
     render(<ContentLibraryPanel />);
     await openMenuOn(screen.getByRole("listbox", { name: "动作序列库列表" }));
-    expect(screen.getByRole("menuitem", { name: /^复制/ }).getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(screen.getByRole("menuitem", { name: /粘贴为新序列/ }));
+    for (const name of ["另存", "复制到其它工程"]) {
+      expect(screen.getByRole("menuitem", { name }).getAttribute("aria-disabled")).toBe("true");
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "粘贴「外部动作」" }));
     expect(handleSequencePaste).toHaveBeenCalledTimes(1);
   });
 
   it("leaves Ctrl+C / V to the timeline even when a row has focus", () => {
-    mockBuilder({ handleSequenceCopy, handleSequencePaste, canPasteSequence: true });
+    mockBuilder({ handleSequenceCopy, handleSequencePaste, foreignSequenceName: "外部动作" });
     render(<ContentLibraryPanel />);
     const row = screen.getByRole("button", { name: "共享斜面" });
     expect(fireEvent.keyDown(row, { key: "c", ctrlKey: true })).toBe(true);
@@ -262,11 +312,11 @@ describe("content library copy / paste", () => {
   });
 
   it("shows no shortcut hints in the sequence menu", async () => {
-    mockBuilder({ handleSequenceCopy, handleSequencePaste, canPasteSequence: true });
+    mockBuilder({ handleSequenceCopy, handleSequencePaste, foreignSequenceName: "外部动作" });
     render(<ContentLibraryPanel />);
     await openMenuOn(screen.getByRole("button", { name: "共享斜面" }));
-    expect(screen.getByRole("menuitem", { name: /^复制/ }).textContent).not.toMatch(/C$/);
-    expect(screen.getByRole("menuitem", { name: /粘贴为新序列/ }).textContent).toBe("粘贴为新序列");
+    expect(screen.getByRole("menuitem", { name: /^复制/ }).textContent).toBe("复制到其它工程");
+    expect(screen.getByRole("menuitem", { name: /^粘贴/ }).textContent).toBe("粘贴「外部动作」");
   });
 });
 

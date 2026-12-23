@@ -398,6 +398,8 @@ const {
   previewSequenceIdRef: { current: null as number | null },
 }));
 
+vi.mock("../../hooks/use-edit-sequence", () => ({ useEditSequence: () => null }));
+
 vi.mock("../../hooks/use-sequence-preview", () => ({
   useSequencePreview: () => ({
     sequenceId: previewSequenceIdRef.current,

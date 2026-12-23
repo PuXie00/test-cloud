@@ -47,11 +47,12 @@ type ClipboardContextMenuProps = {
   children: ReactNode;
   disabled?: boolean;
   copyLabel: string;
-  pasteLabel: string;
   canCopy: boolean;
-  canPaste: boolean;
   onCopy: () => void;
-  onPaste: () => void;
+  pasteLabel?: string;
+  canPaste?: boolean;
+  /** 不传就不显示「粘贴」 */
+  onPaste?: () => void;
   /** 右键时先于菜单打开调用，用来记下右键点到的是哪一项 */
   onContextMenu?: (event: MouseEvent<HTMLElement>) => void;
   /** 菜单项是否显示 Ctrl/⌘+C / V 提示；没有快捷键的列表传 false */
@@ -66,7 +67,7 @@ export const ClipboardContextMenu = ({
   copyLabel,
   pasteLabel,
   canCopy,
-  canPaste,
+  canPaste = true,
   onCopy,
   onPaste,
   onContextMenu,
@@ -93,10 +94,12 @@ export const ClipboardContextMenu = ({
         {copyLabel}
         {showShortcuts ? <ContextMenuShortcut>{shortcutHint("C")}</ContextMenuShortcut> : null}
       </ContextMenuItem>
-      <ContextMenuItem className="text-body-sm" disabled={!canPaste} onSelect={onPaste}>
-        {pasteLabel}
-        {showShortcuts ? <ContextMenuShortcut>{shortcutHint("V")}</ContextMenuShortcut> : null}
-      </ContextMenuItem>
+      {onPaste ? (
+        <ContextMenuItem className="text-body-sm" disabled={!canPaste} onSelect={onPaste}>
+          {pasteLabel}
+          {showShortcuts ? <ContextMenuShortcut>{shortcutHint("V")}</ContextMenuShortcut> : null}
+        </ContextMenuItem>
+      ) : null}
     </ContextMenuContent>
   </ContextMenu>
 );

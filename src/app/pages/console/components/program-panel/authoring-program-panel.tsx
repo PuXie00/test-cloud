@@ -2,8 +2,6 @@ import { Fragment, useMemo, useRef, useState, type DragEvent } from "react";
 import { usePermissions } from "@/app/auth/permissions";
 import { ChevronDown, ChevronRight, Lock, NotebookPen, Plus, Spline } from "lucide-react";
 import { PanelHeader } from "@/app/components/ics/panel-header";
-import { Button } from "@/app/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import { cn } from "@/app/components/ui/utils";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
@@ -29,6 +27,7 @@ import { isForcedTrajectory } from "../forced-trajectory-badge";
 import { ChannelTransitionRow } from "./channel-transition-row";
 import { ProgramChannelSelector } from "./program-channel-selector";
 import { groupProgramIndices } from "./program-utils";
+import { ProgramItemActionDialog } from "./program-item-action-dialog";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { ChapterRenameButton } from "./chapter-rename-button";
@@ -72,9 +71,7 @@ const AuthoredChapterSection = ({
   const [channel, setChannel] = useState(0);
   const [dropTarget, setDropTarget] = useState<{ channel: number; index?: number } | null>(null);
   const [noteDraft, setNoteDraft] = useState<{ channel: number; original: string } | null>(null);
-  const [itemAction, setItemAction] = useState<
-    { entryId: string; kind: "remove" } | { entryId: string; kind: "move"; destination: number } | null
-  >(null);
+  const [itemAction, setItemAction] = useState<{ entryId: string; kind: "remove" | "move" } | null>(null);
   const noteButton = useRef<HTMLButtonElement>(null);
   const canEdit = usePermissions().can("program.edit");
   const readNoteItem = useProgramNoteItem(programId, chapter.id, "authoring");
@@ -212,7 +209,7 @@ const AuthoredChapterSection = ({
                 onPreviewHoldStart={meta && (() => onPreviewHoldStart(meta.refId))} onPreviewHoldEnd={onPreviewHoldEnd}
                 onMoveUp={movable && position > 0 ? () => onMove(chapter.id, index, indices[position - 1]!, channel, programId) : undefined}
                 onMoveDown={movable && position + 1 < indices.length ? () => onMove(chapter.id, index, indices[position + 1]! + 1, channel, programId) : undefined}
-                onChooseChannel={movable ? () => setItemAction({ entryId: id, kind: "move", destination: channel }) : undefined}
+                onChooseChannel={movable ? () => setItemAction({ entryId: id, kind: "move" }) : undefined}
                 onRemove={movable ? () => setItemAction({ entryId: id, kind: "remove" }) : undefined}
               />
             </Fragment>
@@ -228,41 +225,18 @@ const AuthoredChapterSection = ({
           subject="通道" note={noteDraft.original} itemChanged={(chapter.channelNotes?.[noteDraft.channel] ?? "") !== noteDraft.original}
           trigger={noteButton.current} onSave={(text) => onSaveChannelNote(noteDraft.channel, text)} onClose={() => setNoteDraft(null)} />}
         {itemAction && actionItem && canEdit && (
-          <Dialog open onOpenChange={open => { if (!open) setItemAction(null); }}>
-            <DialogContent aria-describedby={undefined} className="gap-3 sm:max-w-sm">
-              <DialogHeader><DialogTitle>{itemAction.kind === "move" ? "移动到通道" : "移除节目条目"}</DialogTitle></DialogHeader>
-              <p className="text-body-md">
-                {chapter.name} · F{actionItem.channelIndex + 1} · 第 {channels[actionItem.channelIndex]!.indexOf(actionIndex) + 1} 项 · {itemMetaById.get(`sequence:${actionItem.id}`)?.name ?? actionItem.name}
-              </p>
-              {itemAction.kind === "move" && (
-                <ProgramChannelSelector channels={channels} notes={chapter.channelNotes} selected={itemAction.destination}
-                  onSelect={destination => setItemAction({ ...itemAction, destination })} />
-              )}
-              {itemAction.kind === "move" && itemAction.destination === lockedChannel && (
-                <p className="text-body-sm text-warning">F{lockedChannel + 1} 正在编辑过渡，保存或取消后再移入</p>
-              )}
-              {droppedTransitions > 0 && (itemAction.kind === "remove" || itemAction.destination !== actionItem.channelIndex) && (
-                <p className="text-body-sm text-warning">将同时丢弃 {droppedTransitions} 个自定义过渡</p>
-              )}
-              <DialogFooter>
-                <Button variant="outline" className="pointer-coarse:min-h-10" onClick={() => setItemAction(null)}>取消</Button>
-                {itemAction.kind === "move" ? (
-                  <Button className="pointer-coarse:min-h-10"
-                    disabled={itemAction.destination === actionItem.channelIndex || itemAction.destination === lockedChannel}
-                    onClick={() => {
-                    onMove(chapter.id, actionIndex, items.length, itemAction.destination, programId, actionItem.entryId);
-                    setChannel(itemAction.destination);
-                    setItemAction(null);
-                  }}>移入 F{itemAction.destination + 1} 队尾</Button>
-                ) : (
-                  <Button variant="destructive" className="pointer-coarse:min-h-10" onClick={() => {
-                    onRemove(chapter.id, actionIndex, programId, actionItem.entryId);
-                    setItemAction(null);
-                  }}>确认移除</Button>
-                )}
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          <ProgramItemActionDialog key={`${itemAction.kind}/${itemAction.entryId}`} kind={itemAction.kind}
+            location={`${chapter.name} · F${actionItem.channelIndex + 1} · 第 ${channels[actionItem.channelIndex]!.indexOf(actionIndex) + 1} 项 · ${itemMetaById.get(`sequence:${actionItem.id}`)?.name ?? actionItem.name}`}
+            channelIndex={actionItem.channelIndex} channels={channels} notes={chapter.channelNotes}
+            droppedTransitions={droppedTransitions}
+            blockedReason={(dest) => itemAction.kind === "move" && dest === lockedChannel
+              ? `F${dest + 1} 正在编辑过渡，保存或取消后再移入` : null}
+            onMove={(dest) => {
+              onMove(chapter.id, actionIndex, items.length, dest, programId, actionItem.entryId);
+              setChannel(dest);
+            }}
+            onRemove={() => onRemove(chapter.id, actionIndex, programId, actionItem.entryId)}
+            onClose={() => setItemAction(null)} />
         )}
       </>}
     </div>

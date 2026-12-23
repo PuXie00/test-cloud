@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
+import { toast } from 'sonner'
 import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
 import { panelLampColor, type PanelLampState } from './panel-lights'
-import { panelOverlaySelector, readPanelFocus, subscribePanelFocus } from './panel-focus'
+import { focusBlockReason, panelOverlaySelector, readPanelFocus, subscribePanelFocus } from './panel-focus'
 import { getPanelFieldCommand } from './panel-keypad'
 import { resolvePanelEditorCommand, subscribePanelEditorCommands } from './panel-editor-commands'
 
@@ -19,6 +20,7 @@ type Context = {
 const digits = Array.from({ length: 10 }, (_, digit) => 'Digit' + digit)
 const fieldKeys = [...digits, 'Decimal', 'Backspace', 'Sign', 'Delete', 'Enter', 'Copy', 'Paste', 'Undo', 'Redo']
 const contextKeys = ['Couple', 'Reset', 'Enable', 'Focus', 'Copy', 'Paste', 'Delete', 'Escape', 'Check', 'Record']
+const manualKeys: Readonly<Record<string, string>> = { Couple: '耦合', Enable: '使能', Reset: '复位', Record: '保存位姿' }
 const functionKeys = [...new Set([...fieldKeys, ...contextKeys, 'Select', 'Info', 'Save',
   'PrevPage', 'NextPage', 'PrevChapter', 'NextChapter', 'Build', 'Program', 'Control', 'Show'])]
 const marker = 'button[data-panel-command]'
@@ -37,6 +39,14 @@ function visibleTargets(doc: Document | null) {
   const scope = doc.activeElement?.closest('[data-panel-command-scope]') ?? doc
   return Array.from(scope.querySelectorAll<HTMLButtonElement>(marker)).filter(button =>
     !button.closest(hidden) && (button.checkVisibility?.({ visibilityProperty: true }) ?? true))
+}
+
+/** 控制页的手动控制一直挂着，没显示时、在别的屏幕上时也从它取按钮。整个控制台只有一份，不会认错对象。 */
+function manualButton(windows: readonly Window[], key: string) {
+  if (!(key in manualKeys)) return
+  const buttons = windows.filter(view => !view.closed).flatMap(view =>
+    Array.from(view.document.querySelectorAll<HTMLButtonElement>(`[data-panel-manual] button[data-panel-command="${key}"]`)))
+  return buttons.length === 1 ? buttons[0] : undefined
 }
 
 function buttonCommand(buttons: HTMLButtonElement[], doc: Document): Command | undefined {
@@ -114,9 +124,20 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
       if (contextKeys.includes(key)) {
         const editor = resolvePanelEditorCommand(key, doc, windows)
         if (editor) return editor
-        return buttonCommand(targets.filter(button => button.dataset.panelCommand === key), doc)
+        const visible = targets.filter(button => button.dataset.panelCommand === key)
+        const manual = visible.length === 0 && manualButton(windows, key)
+        return buttonCommand(manual ? [manual] : visible, doc)
       }
       return current.current.commands[key]
+    }
+    /** 手动控制没显示时，这几个键按了没反应要说明原因。弹窗开着时一看便知，不用再说。 */
+    const explain = (key: string, focus: ReturnType<typeof readPanelFocus>) => {
+      const button = manualButton(windows, key)
+      if (!live() || focus.hasModal || !button?.closest('[hidden]')) return
+      const reason = panel.getStatus().stopBlocked ? '正在总停止，结束后再操作'
+        : focusBlockReason(focus)
+          ?? (key !== 'Record' && !current.current.plcOnline ? `未连接主控，不能${manualKeys[key]}` : button.dataset.panelReason)
+      if (reason) toast.warning(reason, { id: 'panel-function-key' })
     }
     const draw = () => {
       const focus = readPanelFocus(windows)
@@ -155,7 +176,10 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
       if (detail.control === 'Go' ? !current.current.commands.Go : !functionKeys.includes(detail.control)) return
       const focus = readPanelFocus(windows)
       const action = resolve(detail.control, focus, visibleTargets(focus.document))
-      if (!action?.run || action.state === 'pending') return
+      if (!action?.run || action.state === 'pending') {
+        if (action?.state !== 'pending') explain(detail.control, focus)
+        return
+      }
       held.add(detail.control)
       // A panel snapshot may contain several edges. The next key must see a newly opened dialog or page.
       flushSync(action.run)

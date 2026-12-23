@@ -33,8 +33,13 @@ export type ManualControlPreview = {
   name?: string;
 };
 
-export const formatPreviewNotice = (name?: string): string =>
-  name ? `正在预览「${name}」，无法操作` : "正在预览动作序列，无法操作";
+const previewText = (name?: string): string => name ? `正在预览「${name}」` : "正在预览动作序列";
+
+export const formatPreviewNotice = (name?: string): string => `${previewText(name)}，无法操作`;
+
+/** 面板没显示时按键板用不了，除了原因还要写明怎么退出。三屏里「返回」键只认有焦点的那块屏，不提按键 */
+export const formatPreviewExit = (name: string | undefined, singleScreen: boolean): string =>
+  `${previewText(name)}，${singleScreen ? "按「返回」" : "退出预览"}后可操作`;
 
 export type ManualControlTarget = {
   name: string;

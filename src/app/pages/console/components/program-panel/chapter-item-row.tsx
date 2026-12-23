@@ -2,6 +2,7 @@ import { formatDurationSeconds } from "../action-builder/timeline/timeline-data"
 import type { ChapterItem } from "./program-data";
 import { ProgramSequenceRow } from "./program-sequence-row";
 import { isForcedTrajectory } from "../forced-trajectory-badge";
+import type { ProgramSequenceRowProps } from "./program-sequence-row";
 import type { ReadProgramNoteItem } from "./use-program-note-item";
 
 type ChapterItemRowProps = {
@@ -22,6 +23,8 @@ type ChapterItemRowProps = {
   onPreviewHoldStart?: () => void;
   onPreviewHoldEnd?: () => void;
   onDragStart?: (event: React.DragEvent) => void;
+  onEdit?: () => void;
+  menu?: ProgramSequenceRowProps["menu"];
 };
 
 export const ChapterItemRow = ({
@@ -42,6 +45,8 @@ export const ChapterItemRow = ({
   onPreviewHoldStart,
   onPreviewHoldEnd,
   onDragStart,
+  onEdit,
+  menu,
 }: ChapterItemRowProps) => {
   const name = item.sequence.name;
   const durationMs = item.sequence.durationMs;
@@ -74,6 +79,8 @@ export const ChapterItemRow = ({
       onDoubleClick={onDoubleClick}
       onPreviewHoldStart={onPreviewHoldStart}
       onPreviewHoldEnd={onPreviewHoldEnd}
+      onEdit={onEdit}
+      menu={menu}
     />
   );
 };

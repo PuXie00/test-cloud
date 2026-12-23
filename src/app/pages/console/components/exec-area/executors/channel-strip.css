@@ -32,6 +32,25 @@
 .executor-chapter-buttons button:enabled:hover, .executor-channel-scroll button:enabled:hover { background: var(--muted); }
 .executor-chapter-buttons button:disabled, .executor-channel-scroll button:disabled { opacity: .4; }
 
+.fader-banks {
+  display: grid;
+  /* 四条通道各不窄于 92px，加上间距和留边 */
+  grid-template-columns: repeat(3, minmax(388px, 1fr));
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+.fader-bank {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(92px, 1fr));
+  gap: 4px;
+  min-width: 0;
+  min-height: 0;
+  padding: 4px;
+  border-radius: 6px;
+  background: var(--background);
+}
+
 /* Keep both key pairs and the fader travel aligned across all twelve channels. */
 .channel-strip {
   --phase-color: var(--muted-foreground);

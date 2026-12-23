@@ -18,7 +18,7 @@ const fields = [
 const CONDITION_HINT = "仅开启虚轴1时启用";
 
 /**
- * 起点的默认过渡（按 C 过渡到这条、双选生成过渡时用）是高级参数，默认收起；收起时也标出自定义、按上限。
+ * 起点的默认过渡（按 C 过渡到这条、双选生成过渡时用）默认展开；收起后也标出自定义、按上限。
  * 起始位姿可能来自预设或引用，参数始终属于当前序列的对应模型：起点只有一个模型时不写名字（选中的就是它），
  * 预设、引用的起点有几个模型时才用名字区分。
  */
@@ -79,7 +79,7 @@ export const TransitionDefaultsFields = ({
 
   return (
     <section aria-label="默认过渡" className="mt-3">
-      <Collapsible className="min-w-0">
+      <Collapsible defaultOpen className="min-w-0">
         {/* 不用原生 button：只读时（fieldset disabled）也要能展开查看 */}
         <CollapsibleTrigger asChild>
           <div

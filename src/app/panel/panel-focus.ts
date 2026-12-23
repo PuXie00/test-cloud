@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useConsoleDisplays } from '@/app/display/console-displays'
+import { getPanelFieldCommand } from './panel-keypad'
 
 // The action library is a permanent listbox. Only popup lists take over the console.
 export const panelOverlaySelector = '[role="dialog"],[role="alertdialog"],[role="menu"],[data-slot="select-content"]'
@@ -36,6 +37,15 @@ export function readPanelFocus(windows: readonly Window[]) {
     canEditField: !!activeElement && !activeElement.closest('[hidden], [aria-hidden="true"], [inert]') &&
       modals.every(modal => modal.contains(activeElement)),
   }
+}
+
+/** 弹窗或输入框占着焦点时，按键板不操作设备。说明原因和怎么解除。 */
+export function focusBlockReason(focus: ReturnType<typeof readPanelFocus>): string | undefined {
+  if (focus.hasModal) return '先处理打开的窗口或菜单，再操作'
+  if (!focus.editing || !focus.document) return
+  // 下拉框、多行文本等按「确定」离不开，只能点别处。
+  return getPanelFieldCommand('Enter', focus.document, () => true)
+    ? '正在输入，按「确定」后再操作' : '输入框或选项框还占着焦点，点一下别处再操作'
 }
 
 export function subscribePanelFocus(windows: readonly Window[], listener: () => void) {

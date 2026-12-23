@@ -12,6 +12,7 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useProject } from "@/app/project/use-project";
 import { usePermissions } from "@/app/auth/permissions";
+import { usePanelMotionTarget } from "@/app/panel/panel-motion";
 import { PanelMotionDisplay, PanelMotionNotice } from "@/app/panel/panel-motion-display";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useCoupleFlow } from "../../../hooks/use-couple-flow";
@@ -24,7 +25,7 @@ import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { QuickActions } from "./quick-actions";
 import { poseFromControlSnapshot, poseFromShadow } from "./pose-from-control-snapshot";
 import { unionDimensions } from "./shared-dimensions";
-import { resolveManualControlAvailability } from "./manual-control-availability";
+import { formatPreviewExit, resolveManualControlAvailability } from "./manual-control-availability";
 import { resolveObjectStatusLabel } from "../../monitor-grid/object-status-badge";
 import { isCoupledModelStatus } from "../../monitor-grid/monitor-status";
 import {
@@ -37,8 +38,16 @@ import {
   AlertDialogTitle,
 } from "@/app/components/ui/alert-dialog";
 
+/** 没有手动运动权限时没有点动面板，推了摇杆也要知道为什么不动 */
+const NoJogPermission = () => {
+  usePanelMotionTarget(null, "当前账号没有手动运动权限");
+  return null;
+};
+
 type ManualControlPanelProps = {
   statusOnly?: boolean;
+  /** 面板没显示，只供按键板使用：屏幕按钮和 3D 视图里的方向键不再点动，摇杆、旋钮和点动速度设置照旧 */
+  background?: boolean;
   /** 三屏控制页已有常驻幅度表。动作页预览遮住手控时保留表单状态并撤销点动目标。 */
   panelMotion?: "workspace" | "compact" | "hidden";
   mainActions?: ReactNode;
@@ -71,6 +80,7 @@ type ManualControlPanelProps = {
 /** 手动控制：状态条 / 点动 / 维度控制 / 快捷操作；控制页与动作页共用 */
 export const ManualControlPanel = ({
   statusOnly = false,
+  background = false,
   panelMotion = "compact",
   mainActions,
   saveDisabled = false,
@@ -130,6 +140,12 @@ export const ManualControlPanel = ({
   };
   const offlineHint = !offline ? null
     : onDimensionWrite ? "离线，没有实际位置可取" : hasShadow ? null : "离线时保存影子，先调出影子";
+  // 面板没显示时看不到上面这些提示，按键板用不了的原因要能单独说清
+  const panelReason = previewing ? formatPreviewExit(previewName, panelMotion !== "workspace")
+    : availability.notice ?? "所选物体没有状态数据，暂不能操作";
+  const saveReason = !availability.allowed("savePose") ? panelReason
+    : saveBlockedReason ?? offlineHint ?? (saveDisabled ? "尚未编排节目，没有章节可存" : panelReason);
+  const showMotion = panelMotion === "compact" && !background;
 
   // 存为造型：选中的物体；没选就存所有有位置数据的物体
   const shapeIds =
@@ -214,6 +230,7 @@ export const ManualControlPanel = ({
         status={statusLabels.join(" / ")}
         objectStatus={statusKeys.length === 1 ? (statusKeys[0] ?? "offline") : "offline"}
         notice={primary || previewing ? availability.notice : null}
+        panelReason={panelReason}
         allowed={operation => availability.allowed(operation) &&
           (selectedIds.length === snapshots.length || !["couple", "enable", "reset"].includes(operation))}
         coupleBusy={couple.busy}
@@ -227,27 +244,31 @@ export const ManualControlPanel = ({
         onHome={handleHome}
         onStop={handleStop}
       />
+      {!canMove && background && <NoJogPermission />}
       {canMove && !statusOnly && (
         <>
           <JogControl
-            motionDisplay={panelMotion === "compact" && <PanelMotionDisplay variant="compact" />}
-            motionNotice={panelMotion === "compact" && <PanelMotionNotice />}
+            motionDisplay={showMotion && <PanelMotionDisplay variant="compact" />}
+            motionNotice={showMotion && <PanelMotionNotice />}
             objectIds={selectedIds}
             dimensions={dimensions}
             editingPose={!!onDimensionWrite}
-            disabled={panelMotion === "hidden" || !availability.allowed("jog")}
+            disabled={background || panelMotion === "hidden" || !availability.allowed("jog")}
             panelDisabled={panelMotion === "hidden" || !availability.allowed("dimension")}
+            panelReason={panelReason}
             settingsDisabled={!availability.allowed("jogSettings")}
           />
-          <DimensionControl
-            objectIds={selectedIds}
-            disabled={!availability.allowed("dimension")}
-            goDisabled={!availability.allowed("go")}
-            onClear={onClearTargets}
-            onWrite={onDimensionWrite}
-            showCurrent={showCurrentValues}
-            onCaptureAxis={onCaptureAxis}
-          />
+          {!background && (
+            <DimensionControl
+              objectIds={selectedIds}
+              disabled={!availability.allowed("dimension")}
+              goDisabled={!availability.allowed("go")}
+              onClear={onClearTargets}
+              onWrite={onDimensionWrite}
+              showCurrent={showCurrentValues}
+              onCaptureAxis={onCaptureAxis}
+            />
+          )}
         </>
       )}
       {canWritePose && onSaveCurrentPose && !statusOnly && (
@@ -256,6 +277,7 @@ export const ManualControlPanel = ({
           onSave={handleSaveCurrentPose}
           label={offline && !onDimensionWrite ? "保存影子位姿" : saveLabel}
           hint={saveBlockedReason ?? offlineHint}
+          panelReason={saveReason}
           onSaveShape={onSaveShape ? handleSaveShape : undefined}
           canSaveShape={!previewing && shapeIds.length > 0 && (!offline || hasShadow)}
         />

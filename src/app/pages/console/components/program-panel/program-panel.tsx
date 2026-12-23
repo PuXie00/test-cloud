@@ -2,6 +2,7 @@ import { cn } from "@/app/components/ui/utils";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
 import { getProgramTransitionIssues } from "../action-builder/channel-transition-summary";
 import { useProject } from "@/app/project/use-project";
+import { useEditSequence } from "../../hooks/use-edit-sequence";
 import { useProgram } from "../../hooks/use-program";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { AuthoringProgramPanel } from "./authoring-program-panel";
@@ -26,7 +27,11 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
     renameChapter,
     addChapter,
     isProgramEmpty,
+    moveItemInChannel,
+    moveItemToChannel,
+    removeItem,
   } = useProgram();
+  const editSequence = useEditSequence();
   const { currentProject } = useProject();
   const { sequenceId: previewSequenceId, togglePreview, startPreview, stopPreview } =
     useSequencePreview();
@@ -77,6 +82,11 @@ const ControlProgramPanel = ({ className }: { className?: string }) => {
               onSaveItemNote={(index, sequenceId, text, entryId) =>
                 setProgramItemNote(program.id, chapter.id, index, sequenceId, text, entryId)
               }
+              onMoveItem={(entryId, direction) => moveItemInChannel(chapter.id, entryId, direction)}
+              onMoveItemToChannel={(index, channel, entryId) =>
+                moveItemToChannel(chapter.id, index, chapter.id, channel, entryId)}
+              onRemoveItem={(entryId) => removeItem(chapter.id, entryId)}
+              onEditSequence={editSequence ?? undefined}
               onItemDragStart={handleItemDragStart}
               onClickItem={(item) => togglePreview(item.sequence.id)}
               onPreviewHoldStart={(item) =>

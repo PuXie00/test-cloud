@@ -89,8 +89,8 @@ export type ActionBuilderContextValue = {
   timelinePxPerSecond: number;
   /** 剪贴板里有动作块（可来自别的序列或工程） */
   canPasteBlock: boolean;
-  /** 剪贴板里有整条动作序列（可来自别的工程） */
-  canPasteSequence: boolean;
+  /** 剪贴板里从别的工程复制来的序列名；没有，或就是本工程的（本工程里用另存），为 null */
+  foreignSequenceName: string | null;
   /** 运动区间阶段的填法（按时间 / 按速度），本次运行期间记住 */
   phaseInputMode: PhaseInputMode;
   handlePhaseInputModeChange: (mode: PhaseInputMode) => void;
@@ -215,6 +215,8 @@ export type ActionBuilderContextValue = {
   handleBlockPaste: () => void;
   handleSequenceCopy: (sequenceId: number) => void;
   handleSequencePaste: () => void;
+  /** 另存：把编辑器里看到的内容存成一条新序列，排在原序列后面并打开它；原序列和它的草稿不动。返回错误文案，成功为 null */
+  handleSequenceSaveAs: (sequenceId: number, name: string) => string | null;
   handleTimelinePxPerSecondChange: (pxPerSecond: number) => void;
   /** 错峰：选中的区间（每台一段）到达不动，起点依次晚 gapMs 出发 */
   handleStaggerSegments: (keys: readonly string[], gapMs: number) => void;

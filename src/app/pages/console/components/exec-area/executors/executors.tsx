@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import { useProject } from "@/app/project/use-project";
+import { useEditSequence } from "../../../hooks/use-edit-sequence";
 import { useProgram } from "../../../hooks/use-program";
 import { useExecutorSlots } from "../../../hooks/use-executor-slots";
 import { useExecCards } from "../../../hooks/use-exec-cards";
@@ -15,6 +16,10 @@ import { FaderSlot } from "./fader-slot";
 import type { ChannelDestination, ChannelTransfer } from "./channel-controls";
 import { OtherExecTasks } from "../exec-cards/exec-cards";
 import { resolveChannelCardOwners } from "../channel-card-owners";
+
+/** 实体面板的推杆四支一块、共三块，界面照样分块，抬手就能对上 */
+const FADER_BANK_SIZE = 4;
+const FADER_BANKS = Array.from({ length: PROGRAM_CHANNEL_COUNT / FADER_BANK_SIZE }, (_, bank) => bank * FADER_BANK_SIZE);
 
 type ExecutorsProps = {
   transfer?: ChannelTransfer;
@@ -40,6 +45,7 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
   const { currentProject } = useProject();
   // 动作页里有没保存的草稿：推子槽提醒，运行的仍是上次保存的版本
   const { draftSequenceIds } = useActionBuilder();
+  const editSequence = useEditSequence();
   const { sequenceId: previewSequenceId, togglePreview, startPreview, stopPreview } =
     useSequencePreview();
   const document = currentProject?.document;
@@ -94,69 +100,70 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
       </ExecutorPaginationBar>
       <div className="min-h-0 min-w-0 flex-1">
         <div ref={railRef} onScroll={measureScroll} className="custom-scrollbar h-full min-w-0 overflow-x-auto overflow-y-hidden overscroll-x-contain [&::-webkit-scrollbar]:h-2">
-          <div
-            data-guide="console-action-exec-cards"
-            className="grid h-full w-full gap-1"
-            style={{ gridTemplateColumns: `repeat(${PROGRAM_CHANNEL_COUNT}, minmax(92px, 1fr))` }}
-          >
-            {faderSlots.map((slot) => {
-              const task = attached[slot.index];
-              const channelTasks = owners.filter((owner) => owner.slot?.index === slot.index).map((owner) => owner.card);
-              const maxPercent = task?.maxSpeedPercent ?? slot.maxSpeedPercent;
-              const repairMessage =
-                document && slot.sequence
-                  ? getMotionItemRepairIssue(document, "sequence", slot.sequence.id)?.message ??
-                    null
-                  : null;
-              return (
-                <FaderSlot
-                  key={`${slot.chapterId}:${slot.index}`}
-                  hardwareOnline={hardwareOnline}
-                  transfer={transfer}
-                  slot={slot}
-                  task={task}
-                  channelTasks={channelTasks}
-                  onNavigate={(destination) => onNavigateChannel(slot.index, destination)}
-                  onContinue={task ? () => onContinue(task.id) : undefined}
-                  onReverse={task ? () => onReverseBack(task.id) : undefined}
-                  onStop={stop}
-                  onClose={task ? () => close(task.id) : undefined}
-                  faderPosition={task ? speedPercentToFader(task.speedPercent, maxPercent) : slot.faderValue}
-                  onTaskSpeedChange={task ? (percent) => {
-                    setSpeed(task.id, percent);
-                    setFaderValue(slot.itemKey, speedPercentToFader(percent, maxPercent));
-                  } : undefined}
-                  repairMessage={repairMessage}
-                  unsaved={slot.sequence ? draftSequenceIds.has(slot.sequence.id) : false}
-                  isPreviewing={previewSequenceId === slot.sequence?.id}
-                  onPreviewToggle={() =>
-                    slot.sequence &&
-                    togglePreview(slot.sequence.id, {
-                      faderPercent: slot.speedPercent,
-                      ...slot.runOptions,
-                    })
-                  }
-                  onPreviewHoldStart={() =>
-                    slot.sequence &&
-                    startPreview(slot.sequence.id, {
-                      faderPercent: slot.speedPercent,
-                      autoplay: true,
-                      holdMode: true,
-                      ...slot.runOptions,
-                    })
-                  }
-                  onPreviewHoldEnd={stopPreview}
-                  onGo={() => slot.sequence && onTriggerSequence(slot.index, slot.sequence.id)}
-                  onCancelReady={() => onCancelReady(slot.itemKey)}
-                  onRunOptionsChange={(patch) => setSlotRunOptions(slot.itemKey, patch)}
-                  onFaderChange={(value) => {
-                    setFaderValue(slot.itemKey, value);
-                    if (task) setSpeed(task.id, faderToSpeedPercent(value, maxPercent));
-                  }}
-                  onAssignFromDrag={handleAssignFromDrag(slot.index)}
-                />
-              );
-            })}
+          <div data-guide="console-action-exec-cards" className="fader-banks">
+            {FADER_BANKS.map((first) => (
+              <div key={first} role="group" aria-label={`F${first + 1}–F${first + FADER_BANK_SIZE}`} className="fader-bank">
+                {faderSlots.slice(first, first + FADER_BANK_SIZE).map((slot) => {
+                  const task = attached[slot.index];
+                  const channelTasks = owners.filter((owner) => owner.slot?.index === slot.index).map((owner) => owner.card);
+                  const maxPercent = task?.maxSpeedPercent ?? slot.maxSpeedPercent;
+                  const repairMessage =
+                    document && slot.sequence
+                      ? getMotionItemRepairIssue(document, "sequence", slot.sequence.id)?.message ??
+                        null
+                      : null;
+                  return (
+                    <FaderSlot
+                      key={`${slot.chapterId}:${slot.index}`}
+                      hardwareOnline={hardwareOnline}
+                      transfer={transfer}
+                      slot={slot}
+                      task={task}
+                      channelTasks={channelTasks}
+                      onNavigate={(destination) => onNavigateChannel(slot.index, destination)}
+                      onContinue={task ? () => onContinue(task.id) : undefined}
+                      onReverse={task ? () => onReverseBack(task.id) : undefined}
+                      onStop={stop}
+                      onClose={task ? () => close(task.id) : undefined}
+                      faderPosition={task ? speedPercentToFader(task.speedPercent, maxPercent) : slot.faderValue}
+                      onTaskSpeedChange={task ? (percent) => {
+                        setSpeed(task.id, percent);
+                        setFaderValue(slot.itemKey, speedPercentToFader(percent, maxPercent));
+                      } : undefined}
+                      repairMessage={repairMessage}
+                      unsaved={slot.sequence ? draftSequenceIds.has(slot.sequence.id) : false}
+                      isPreviewing={previewSequenceId === slot.sequence?.id}
+                      onPreviewToggle={() =>
+                        slot.sequence &&
+                        togglePreview(slot.sequence.id, {
+                          faderPercent: slot.speedPercent,
+                          ...slot.runOptions,
+                        })
+                      }
+                      onPreviewHoldStart={() =>
+                        slot.sequence &&
+                        startPreview(slot.sequence.id, {
+                          faderPercent: slot.speedPercent,
+                          autoplay: true,
+                          holdMode: true,
+                          ...slot.runOptions,
+                        })
+                      }
+                      onPreviewHoldEnd={stopPreview}
+                      onGo={() => slot.sequence && onTriggerSequence(slot.index, slot.sequence.id)}
+                      onCancelReady={() => onCancelReady(slot.itemKey)}
+                      onEdit={editSequence && slot.sequence ? () => editSequence(slot.sequence!.id) : undefined}
+                      onRunOptionsChange={(patch) => setSlotRunOptions(slot.itemKey, patch)}
+                      onFaderChange={(value) => {
+                        setFaderValue(slot.itemKey, value);
+                        if (task) setSpeed(task.id, faderToSpeedPercent(value, maxPercent));
+                      }}
+                      onAssignFromDrag={handleAssignFromDrag(slot.index)}
+                    />
+                  );
+                })}
+              </div>
+            ))}
           </div>
         </div>
       </div>

@@ -24,6 +24,8 @@ type ManualPanelInput = {
   dimensions: readonly DimensionDescriptor[];
   /** null 表示勾选「默认速度」，由当前参与点动的模型提供参数。 */
   customParams: ((dim: DimensionDescriptor) => VirtualAxisJogParams) | null;
+  /** 速度换成界面上的单位 */
+  formatSpeed?: (velocity: number, dim: DimensionDescriptor) => string;
   editingPose: boolean;
   entries: readonly GoReadyEntry[];
   arm: (entries: GoReadyEntry[], mode: "rel") => void;
@@ -75,6 +77,11 @@ function modelJogParams(
   return { maxSpeed, accelSeconds, deviceParams };
 }
 
+/** 名字最多列三个，再多就写前两个 */
+const nameTargets = (names: readonly string[]): string =>
+  names.length === 1 ? names[0]!
+    : `${names.length} 台：${names.length > 3 ? `${names.slice(0, 2).join("、")} 等` : names.join("、")}`;
+
 /** 只描述当前手动页允许操作的对象；按住、调速与松开由面板统一处理。离线时只给影子，不给点动。 */
 export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | null {
   const { selectedIds, snapshots, objects, motors, editingPose } = input;
@@ -115,6 +122,9 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
     });
     const axisIndex = VIRTUAL_AXES.indexOf(axis);
     const states = group.map(({ snapshot: { descriptor: { id, name }, modelStatus } }) => ({ id, name, modelStatus }));
+    const refusal = offline ? "所选物体离线，连上后才能点动" : jogRefusalReason(states, axisIndex);
+    // 默认档每台按各自的速度走，说最快的那台
+    const fastest = Math.max(...(deviceParams ? Object.values(deviceParams).map(params => params.maxSpeed) : [maxSpeed]));
     const preview = (delta: number) => {
       if (!Number.isFinite(delta) || !delta) return;
       // P 按每台速度和方向积分。R/Y 已换算成角度，目标对齐一位小数，GO 和保存的就是界面上看到的值。
@@ -135,13 +145,15 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
     return {
       label: dim.label,
       detail: editingPose ? "已选位姿，影子锁定" : !complete ? "位置不完整" : `${ids.length}/${selectedIds.length} 个物体`,
+      summary: [nameTargets(states.map(state => state.name)),
+        input.formatSpeed && `最快 ${input.formatSpeed(fastest, dim)}`].filter(Boolean).join(" · "),
       ids,
       modelRunDirections,
       deviceParams,
       maxSpeed: canJog ? maxSpeed : 0,
       accelSeconds,
       running: group.some(({ snapshot }) => snapshot.modelStatus === 17),
-      refusal: offline ? "所选物体离线，连上后才能点动" : jogRefusalReason(states, axisIndex),
+      refusal,
       clear: () => {
         // 选中的一组一起停，免得点动其中一台时别的还在往回走
         const moves = input.clearForJog?.(selectedIds);
@@ -149,6 +161,9 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
       },
       onJogStart: manualIds.length ? () => input.cancel(manualIds) : undefined,
       preview: !editingPose && (offline || available) && complete && (axis !== "v1" || hasSpeed) ? preview : undefined,
+      previewRefusal: editingPose ? "已选位姿，影子锁定"
+        : axis === "v1" && !hasSpeed ? "没有可用的点动速度，请检查速度参数"
+          : complete ? refusal : "位置数据不完整，暂不能调影子",
     };
   });
   const mode = editingPose ? "pose" : "manual";

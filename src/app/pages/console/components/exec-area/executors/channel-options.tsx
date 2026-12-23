@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Check, Ellipsis, Minus, Plus } from "lucide-react";
+import { Check, Ellipsis, Minus, Pencil, Plus } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
 import { cn } from "@/app/components/ui/utils";
 import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
@@ -19,6 +19,7 @@ type ChannelOptionsProps = {
   taskMenu?: ReactNode;
   onChange?: (patch: Partial<SlotRunOptions>) => void;
   onCancelReady?: () => void;
+  onEdit?: () => void;
   onSpeedChange?: (percent: number) => void;
 };
 
@@ -28,7 +29,7 @@ const options = [
   { key: "reverse", name: "反向" },
 ] as const;
 
-export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo}: ChannelOptionsProps) {
+export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onEdit, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo}: ChannelOptionsProps) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -59,6 +60,11 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
           {slot.nextSequence && <div className="mt-1 break-words text-body-sm text-muted-foreground">下一条 · {slot.nextSequence.name}{slot.nextItemNote && ` · ${slot.nextItemNote}`}</div>}
           {notice && <div className="text-body-sm text-warning">{notice}</div>}
         </div>
+        {onEdit && (
+          <button type="button" className="channel-menu-row gap-2 !justify-start" onClick={() => { setOpen(false); onEdit(); }}>
+            <Pencil className="size-4" aria-hidden />编辑动作
+          </button>
+        )}
         {taskMenu}
         {(slot.phase === "ready" || slot.hasHeldPreparation) && onCancelReady && (
           <button type="button" disabled={slot.isBusy} className="channel-menu-row text-warning" onClick={() => {setOpen(false); onCancelReady();}}>取消准备</button>

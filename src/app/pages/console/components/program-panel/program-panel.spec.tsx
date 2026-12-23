@@ -26,11 +26,22 @@ const okSequence: ActionSequenceConfig = {
   segments: [],
 };
 
+const inUseKeys = vi.hoisted(() => new Set<string>());
+const editSequence = vi.hoisted(() => vi.fn());
+vi.mock("../../hooks/use-edit-sequence", () => ({ useEditSequence: () => editSequence }));
+vi.mock("../../hooks/use-executor-slots", () => ({
+  programItemKey: (chapterId: string, entryId: string) => `${chapterId}/${entryId}`,
+  useExecutorSlots: () => ({ slotForProgramItem: (key: string) => ({ phase: inUseKeys.has(key) ? "running" : "idle", isBusy: false }) }),
+}));
+
 const { programState, programActions, actionBuilderState, documentRef } = vi.hoisted(() => ({
   programActions: {
     setProgramItemNote: vi.fn(() => true),
     setCurrentChapter: vi.fn(),
     renameChapter: vi.fn(() => true),
+    moveItemInChannel: vi.fn(() => true),
+    moveItemToChannel: vi.fn(),
+    removeItem: vi.fn(() => true),
     nextPage: vi.fn(),
     prevPage: vi.fn(),
   },
@@ -81,6 +92,9 @@ vi.mock("../../hooks/use-program", () => ({
     currentPageIndex: 0,
     setCurrentChapter: programActions.setCurrentChapter,
     renameChapter: programActions.renameChapter,
+    moveItemInChannel: programActions.moveItemInChannel,
+    moveItemToChannel: programActions.moveItemToChannel,
+    removeItem: programActions.removeItem,
     nextPage: programActions.nextPage,
     prevPage: programActions.prevPage,
     addChapter: vi.fn(),
@@ -138,6 +152,18 @@ vi.mock("../../hooks/use-sequence-preview", () => ({
   }),
 }));
 
+/** 控制页的各项操作收在「更多操作」菜单里 */
+const openMenu = (location: string) =>
+  fireEvent.keyDown(screen.getByRole("button", { name: `更多操作 ${location}` }), { key: "Enter" });
+const openNote = (location: string, variant = "control") => {
+  if (variant === "authoring") {
+    fireEvent.click(screen.getByRole("button", { name: `编辑动作备注 ${location}` }));
+    return;
+  }
+  openMenu(location);
+  fireEvent.click(screen.getByRole("menuitem", { name: "备注…" }));
+};
+
 const makeChapterItems = (count: number) =>
   Array.from({ length: count }, (_, index) => ({
     kind: "sequence" as const,
@@ -160,6 +186,9 @@ const setNoteProject = (programId: string, chapterId: string, sequenceIds: numbe
 
 afterEach(() => {
   cleanup();
+  inUseKeys.clear();
+  for (const action of [editSequence, programActions.moveItemInChannel, programActions.moveItemToChannel,
+    programActions.removeItem]) action.mockClear();
   programActions.setProgramItemNote.mockClear();
   actionBuilderState.current.handleProgramItemNoteChange.mockClear();
   actionBuilderState.current.handleEditChannelTransitions.mockClear();
@@ -344,19 +373,21 @@ describe("ProgramPanel variants", () => {
       id: "ch-1", name: "开场", items: [...items, { ...items[0]!, entryId: "row-12", note: "开场倒计时" }],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
-    const edit = screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 2 项）" });
+    const edit = screen.getByRole("button", { name: "更多操作 S1（开场 · F1 · 第 2 项）" });
     vi.useFakeTimers();
     fireEvent.pointerDown(edit, { button: 0, clientX: 4, clientY: 4 });
     vi.advanceTimersByTime(450);
     fireEvent.pointerUp(edit);
     vi.useRealTimers();
+    // 按下即打开菜单，先收起
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(startPreviewMock).not.toHaveBeenCalled();
-    fireEvent.click(edit);
+    openNote("S1（开场 · F1 · 第 2 项）");
     expect(screen.getByRole("dialog", { name: /开场.*第 2 项.*S1/ })).toBeTruthy();
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "彩排" } });
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(programActions.setProgramItemNote).not.toHaveBeenCalled();
-    fireEvent.click(edit);
+    openNote("S1（开场 · F1 · 第 2 项）");
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("开场倒计时");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "保存备注" }));
@@ -376,7 +407,7 @@ describe("ProgramPanel variants", () => {
     actionBuilderState.current.programs = [{ id: "p", name: "晚会", type: "program", children: [authoringChapter] }];
     const panel = () => <ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>;
     const { rerender } = render(panel());
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 2 项）" }));
+    openNote("S1（开场 · F1 · 第 2 项）", variant);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "第二次出场" } });
 
     persistedChapter.items = persistedChapter.items.slice().reverse();
@@ -401,7 +432,7 @@ describe("ProgramPanel variants", () => {
     programState.current.chapters = [{ id: "c", name: "开场", items: [item] }];
     const panel = () => <ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>;
     const { rerender } = render(panel());
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
+    openNote("S1（开场 · F1 · 第 1 项）");
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "等灯光" } });
 
     programState.current.chapters = [{ id: "c", name: "开场", items: [{ ...item }] }];
@@ -424,7 +455,7 @@ describe("ProgramPanel variants", () => {
       })),
     }] }];
     render(<ConsoleModeProvider><ProgramPanel variant={variant} /></ConsoleModeProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
+    openNote("S1（开场 · F1 · 第 1 项）", variant);
     expect(screen.getByRole("alert").textContent).toMatch(/条目已变更/);
     expect((screen.getByRole("button", { name: "保存备注" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -437,7 +468,7 @@ describe("ProgramPanel variants", () => {
       id: "c", name: "开场", items: [{ ...item, note: "第一次出场" }, { ...item, entryId: "row-1" }],
     }];
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
-    fireEvent.click(screen.getByRole("button", { name: "编辑动作备注 S1（开场 · F1 · 第 1 项）" }));
+    openNote("S1（开场 · F1 · 第 1 项）");
 
     expect(screen.getByRole("alert").textContent).toMatch(/条目已变更/);
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("第一次出场");
@@ -459,7 +490,7 @@ describe("ProgramPanel variants", () => {
     );
     expect(screen.getByText("等待追光")).toBeTruthy();
     expect(screen.getByText("原节目说明")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /编辑.*备注/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /编辑.*备注|更多操作/ })).toBeNull();
   });
 
   it("演出时仍可在动作行查看备注", () => {
@@ -470,7 +501,7 @@ describe("ProgramPanel variants", () => {
     render(<ConsoleModeProvider><EnterShow /><ProgramPanel variant="control" /></ConsoleModeProvider>);
     fireEvent.click(screen.getByRole("button", { name: "进入演出" }));
     expect(screen.getByRole("treeitem", { name: "S1", description: "等待幕布落下" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /编辑动作备注/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /编辑动作备注|更多操作/ })).toBeNull();
   });
 
   it("control variant shows the loaded chapter and twelve channels", () => {
@@ -646,6 +677,57 @@ describe("ProgramPanel variants", () => {
     fireEvent.click(row);
     expect(togglePreviewMock).not.toHaveBeenCalled();
     vi.useRealTimers();
+  });
+});
+
+describe("控制页的条目操作", () => {
+  const renderControl = () => {
+    transitionProject();
+    return render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
+  };
+  const item = (name: string) => screen.getByRole("menuitem", { name });
+
+  it("编辑直接去动作页，换序按条目身份，都不触发预览", () => {
+    renderControl();
+    fireEvent.click(screen.getByRole("button", { name: "编辑动作 下降" }));
+    expect(editSequence).toHaveBeenCalledWith(2);
+    openMenu("下降（开场 · F1 · 第 2 项）");
+    fireEvent.click(item("上移"));
+    openMenu("下降（开场 · F1 · 第 2 项）");
+    fireEvent.click(item("下移"));
+    expect(programActions.moveItemInChannel.mock.calls).toEqual([["c", "row-1", -1], ["c", "row-1", 1]]);
+    expect(togglePreviewMock).not.toHaveBeenCalled();
+  });
+
+  it("移到别的通道、移除都先确认，并说明会丢弃的过渡", () => {
+    renderControl();
+    openMenu("下降（开场 · F1 · 第 2 项）");
+    fireEvent.click(item("移动到通道…"));
+    let dialog = within(screen.getByRole("dialog", { name: "移动到通道" }));
+    fireEvent.click(dialog.getByRole("button", { name: "F3" }));
+    expect(dialog.getByText("将同时丢弃 1 个自定义过渡")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "移入 F3 队尾" }));
+    expect(programActions.moveItemToChannel).toHaveBeenCalledWith("c", 1, "c", 2, "row-1");
+    fireEvent.click(screen.getByRole("button", { name: "F1" }));
+    openMenu("下降（开场 · F1 · 第 2 项）");
+    fireEvent.click(item("移除…"));
+    dialog = within(screen.getByRole("dialog", { name: "移除节目条目" }));
+    expect(programActions.removeItem).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("button", { name: "确认移除" }));
+    expect(programActions.removeItem).toHaveBeenCalledWith("c", "row-1");
+  });
+
+  it("通道里有动作在准备或运行时不能换序、移走；弹窗开着时启动了也拦住", () => {
+    const view = renderControl();
+    openMenu("复位（开场 · F1 · 第 3 项）");
+    fireEvent.click(item("移除…"));
+    inUseKeys.add("c/row-0");
+    view.rerender(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "确认移除" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    openMenu("复位（开场 · F1 · 第 3 项）");
+    for (const name of ["上移", "移动到通道…", "移除…"]) expect(item(name).hasAttribute("data-disabled")).toBe(true);
+    expect(item("备注…").hasAttribute("data-disabled")).toBe(false);
   });
 });
 

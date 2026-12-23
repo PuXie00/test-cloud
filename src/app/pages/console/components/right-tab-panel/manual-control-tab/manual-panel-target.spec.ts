@@ -110,6 +110,40 @@ describe("手动控制 P/R/Y 目标", () => {
     expect(axes[0]?.preview).toBeUndefined();
   });
 
+  it("写明点动的是哪几台、其中最快的多少：只列有这根虚轴的物体，名字多了只写前两个", () => {
+    const p = page();
+    p.customParams = null;
+    p.formatSpeed = (velocity, dim) => `${velocity} ${dim.unit}/s`;
+    const summaries = () => manualPanelTarget(p)!.axes.map(axis => axis?.summary);
+    expect(summaries()).toEqual([
+      "2 台：物体1、物体2 · 最快 16 mm/s", "物体2 · 最快 1.5 °/s", "物体2 · 最快 0.1 °/s",
+    ]);
+    p.customParams = () => ({ velocity: 10, accelDecelTime: 1 });
+    expect(summaries()[0]).toBe("2 台：物体1、物体2 · 最快 10 mm/s");
+    for (const id of [3, 4]) {
+      p.snapshots = [...p.snapshots, snapshot(id, [height])];
+      p.objects = [...p.objects, { ...p.objects[0], id }];
+      p.selectedIds = [...p.selectedIds, id];
+    }
+    expect(summaries()[0]).toBe("4 台：物体1、物体2 等 · 最快 10 mm/s");
+  });
+
+  it("影子调不了时说清原因：位姿锁定、缺速度参数、位置不完整、正在运动", () => {
+    const p = page();
+    p.customParams = null;
+    const reasons = () => manualPanelTarget(p)!.axes.map(axis => axis?.previewRefusal);
+    expect(reasons()).toEqual([undefined, undefined, undefined]);
+    p.snapshots[1].modelStatus = 17;
+    expect(reasons()).toEqual(Array(3).fill("物体2 正在运动，停稳后再操作"));
+    p.snapshots[1].modelStatus = 16;
+    p.snapshots[1].positions = { h: 100, p: 2 };
+    expect(reasons()).toEqual(Array(3).fill("位置数据不完整，暂不能调影子"));
+    delete p.objects[0].motionParams!.h;
+    expect(reasons()[0]).toBe("没有可用的点动速度，请检查速度参数");
+    p.editingPose = true;
+    expect(reasons()).toEqual(Array(3).fill("已选位姿，影子锁定"));
+  });
+
   it("自定义档按虚轴取支持的设备，共用最小速度上限和明确的点动参数", () => {
     const p = page();
     const { axes } = manualPanelTarget(p)!;

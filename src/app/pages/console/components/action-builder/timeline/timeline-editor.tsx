@@ -704,6 +704,17 @@ export const TimelineEditor = ({
     startPlayheadDrag(event, null);
   };
 
+  /** 游标头：拖动游标；Shift 或面板「选择」键按住时和标尺一样拖选时间段 */
+  const handlePlayheadHeadDown = (event: React.PointerEvent<Element>) => {
+    const frame = scrollFrame();
+    if (event.button === 0 && frame && !readOnlyRefs && (event.shiftKey || panel.isSelectHeld())) {
+      event.preventDefault();
+      startRangeSelect(frame, event, isAdditiveClick(event));
+      return;
+    }
+    handlePlayheadDrag(event);
+  };
+
   /** 标尺内层的横向范围：left 处是视图起点 */
   const rulerFrame = (target: HTMLElement): DragFrame => {
     const rect = target.getBoundingClientRect();
@@ -1353,10 +1364,18 @@ export const TimelineEditor = ({
             <div className="pointer-events-none sticky top-0 z-30 h-0" aria-hidden>
               <div
                 data-testid="timeline-playhead-head"
-                className="absolute top-0 flex h-8 -translate-x-1/2 flex-col items-center"
+                className="absolute top-0 flex h-8 -translate-x-1/2 flex-col items-center any-pointer-coarse:h-10"
                 style={{ left: playheadLeft }}
               >
-                <div className="h-0 w-0 border-x-[5px] border-t-[6px] border-x-transparent border-t-primary" />
+                {/* 只占标尺上半截，下面的整列菱形照常能点 */}
+                <svg
+                  viewBox="0 0 18 20"
+                  onPointerDown={handlePlayheadHeadDown}
+                  className="pointer-events-auto h-5 w-[18px] shrink-0 cursor-ew-resize touch-none text-primary drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)] hover:text-foreground any-pointer-coarse:h-7 any-pointer-coarse:w-[26px]"
+                >
+                  <path d="M2 1h14a1 1 0 0 1 1 1v9l-8 8-8-8V2a1 1 0 0 1 1-1Z" fill="currentColor" stroke="var(--background)" />
+                  <path d="M6.5 4.5v6M9 4.5v6M11.5 4.5v6" stroke="var(--background)" strokeWidth="1.25" strokeLinecap="round" />
+                </svg>
                 <div className="w-0.5 min-h-0 flex-1 bg-primary" />
               </div>
             </div>

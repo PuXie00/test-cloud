@@ -277,17 +277,18 @@ describe("起始位姿的默认过渡", () => {
     limits: { speed: 100, acceleration: 80 },
   };
   const selection = { kind: "block", blockId: "pose" } as const;
-  /** 高级参数默认收起：点标题行展开 */
-  const expand = () => fireEvent.click(screen.getByRole("button", { name: /^默认过渡/ }));
+  /** 点标题行收起或再展开 */
+  const toggle = () => fireEvent.click(screen.getByRole("button", { name: /^默认过渡/ }));
 
-  it("延后开始的首个位姿默认收起，展开后显示搭建值，按显示单位换算，改速度保留加减速度", () => {
+  it("延后开始的首个位姿默认展开，显示搭建值，按显示单位换算，改速度保留加减速度", () => {
     builderState.current.getTransitionDefaults.mockReturnValue(rates);
     renderPanel({ selection }, "m");
-    // 收起时只有一行标题和启用条件，不写模型名
     expect(screen.getByText("仅开启虚轴1时启用")).toBeTruthy();
-    expect(screen.queryByLabelText("默认过渡速度")).toBeNull();
     expect(screen.queryByText("模型 7")).toBeNull();
-    expand();
+    // 收起时只有一行标题和启用条件
+    toggle();
+    expect(screen.queryByLabelText("默认过渡速度")).toBeNull();
+    toggle();
     expect(screen.getByText("未设置")).toBeTruthy();
     expect(screen.getByLabelText("默认过渡速度").textContent).toContain("0.0500m/s");
     expect(screen.getByLabelText("默认过渡加减速度").textContent).toContain("0.0250m/s²");
@@ -305,7 +306,6 @@ describe("起始位姿的默认过渡", () => {
       ...sequence, transitionDefaultsByObject: { 7: { speed: 300, acceleration: 90 } },
     } });
     expect(screen.getByRole("button", { name: /^默认过渡/ }).textContent).toContain("已按上限");
-    expand();
     const group = within(screen.getByRole("group", { name: "默认过渡参数" }));
     expect(group.getByText("已按上限")).toBeTruthy();
     expect(screen.getByLabelText("默认过渡速度").textContent).toContain("100.0mm/s");
@@ -322,7 +322,6 @@ describe("起始位姿的默认过渡", () => {
     expect(screen.queryByLabelText("默认过渡")).toBeNull();
     view.unmount();
     renderPanel({ selection });
-    expand();
     const group = screen.getByRole("group", { name: "默认过渡参数" });
     expect(within(group).getByText("运动参数不完整")).toBeTruthy();
     expect(within(group).queryByRole("button", { name: "增加" })).toBeNull();
@@ -348,7 +347,6 @@ describe("起始位姿的默认过渡", () => {
       selection: { kind: "block", blockId },
     });
     expect(screen.getByRole("button", { name: /^默认过渡/ }).textContent).toContain("自定义");
-    expand();
     // 起点有几个模型时才用名字区分
     expect(within(screen.getByRole("group", { name: `模型 ${a} 默认过渡参数` })).getByText("自定义")).toBeTruthy();
     expect(within(screen.getByRole("group", { name: `模型 ${b} 默认过渡参数` })).getByText("未设置")).toBeTruthy();
