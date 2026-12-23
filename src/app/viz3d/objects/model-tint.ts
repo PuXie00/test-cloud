@@ -5,7 +5,7 @@ import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Scene } from "@babylonjs/core/scene";
-import { applyMaterialBaseColor, createPbrStandardMaterial } from "../materials/pbr-material";
+import { applyMaterialBaseColor, createLitStandardMaterial } from "../materials/pbr-material";
 
 /** GLB 的 PBRMaterial：不直接 import，避免为了类型检查把 PBR 整套打进来 */
 type AlbedoMaterial = Material & { albedoColor: Color3 };
@@ -119,7 +119,7 @@ export class ModelTint {
   }
 
   private fallbackMaterial(): StandardMaterial {
-    this.fallback ??= createPbrStandardMaterial({ scene: this.scene, name: "viz3d-model-tint" });
+    this.fallback ??= createLitStandardMaterial({ scene: this.scene, name: "viz3d-model-tint" });
     return this.fallback;
   }
 }

@@ -3,6 +3,7 @@ import type { LinesMesh } from "@babylonjs/core/Meshes/linesMesh";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
+import { PRESET_LIGHT_LAYER } from "../babylon/layers";
 import {
   cloneHierarchy,
   disposeNodeHierarchy,
@@ -11,7 +12,7 @@ import {
   type WorldBounds,
 } from "../babylon/utils";
 import { resolveVirtualAxisTransform } from "../telemetry/virtual-axis-mapper";
-import { createPbrStandardMaterial } from "../materials/pbr-material";
+import { createLitStandardMaterial } from "../materials/pbr-material";
 import { applyRuntimePivot } from "../objects/runtime-pivot";
 import type { SceneObjectHandle } from "../objects/SceneObjectRegistry";
 import type { SceneObjectConfig, VirtualAxisValues, Viz3DColorMap } from "../types";
@@ -63,7 +64,7 @@ export class GoShadow {
     this.visual = cloneHierarchy(handle.getVisualRoot(), scene, `${prefix}-${handle.id}-visual`);
     this.visual.parent = this.pivot;
 
-    const ghost = createPbrStandardMaterial({
+    const ghost = createLitStandardMaterial({
       scene,
       name: `${prefix}-material-${handle.id}`,
       color: hexToColor3(ghostColor),
@@ -71,6 +72,7 @@ export class GoShadow {
       backFaceCulling: false,
     });
     for (const mesh of this.visual.getChildMeshes(false)) {
+      mesh.layerMask &= ~PRESET_LIGHT_LAYER;
       mesh.material = ghost;
       mesh.isPickable = false;
       // 源物体可能因非成员变淡而 visibility < 1；残影透明度只由 ghost.alpha 决定

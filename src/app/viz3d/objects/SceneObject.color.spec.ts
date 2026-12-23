@@ -41,14 +41,20 @@ describe("SceneObject 颜色", () => {
   });
 
   describe("预设形状", () => {
-    it("改颜色直接改本体材质", () => {
+    it("预设模型以线性颜色更新 PBR 本体，改形状、预览与恢复颜色时复用材质", () => {
       const object = new SceneObject(baseConfig, scene, THEME_FALLBACK);
-      const material = object.getBodyMesh().material as StandardMaterial;
-      expect(hexOf(material.diffuseColor)).toBe("#869398");
+      const material = object.getBodyMesh().material as PBRMaterial;
+      expect(material).toBeInstanceOf(PBRMaterial);
+      const color = () => hexOf(material.albedoColor.toGammaSpace(engine.useExactSrgbConversions));
+      expect(color()).toBe("#869398");
 
-      object.applyConfig({ ...baseConfig, color: "#ff8800" });
+      object.applyConfig({ ...baseConfig, shape: "sphere", color: "#ff8800" });
+      expect(color()).toBe("#ff8800");
+      object.previewColor("#457ab3");
+      expect(color()).toBe("#457ab3");
+      object.previewColor(null);
+      expect(color()).toBe("#ff8800");
       expect(object.getBodyMesh().material).toBe(material);
-      expect(hexOf(material.diffuseColor)).toBe("#ff8800");
     });
   });
 
@@ -188,10 +194,11 @@ describe("SceneObject 颜色", () => {
     it("销毁物体只销毁染色副本，模板材质和贴图还在", () => {
       const object = create(modelConfig({ color: "#00ff00", tintModel: true }));
       const copy = meshOf(object, "plain-a").material!;
+      const texture = textured.diffuseTexture;
       object.dispose();
       expect(scene.materials).not.toContain(copy);
       expect(scene.materials).toEqual(expect.arrayContaining([plain, textured, pbr]));
-      expect(textured.diffuseTexture?.isDisposed?.() ?? false).toBe(false);
+      expect(scene.textures).toContain(texture);
     });
   });
 });

@@ -1,7 +1,7 @@
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
-import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type {
   Disposable,
   HoistTravelInput,
@@ -12,13 +12,14 @@ import type {
   Viz3DColorMap,
 } from "../types";
 import { createPresetMesh } from "./PresetGeometry";
-import { createPbrStandardMaterial, applyMaterialBaseColor } from "../materials/pbr-material";
+import { createPbrStandardMaterial } from "../materials/pbr-material";
 import {
   createFrontOrientationMarker,
   syncFrontOrientationMarker,
 } from "./front-orientation-marker";
 import { HoistPointVisual } from "./HoistPointVisual";
 import { computeHoistPointScale, resolveHoistPointLocalPosition } from "./hoist-point-layout";
+import { PRESET_LIGHT_LAYER } from "../babylon/layers";
 import {
   cloneHierarchy,
   getNodeMetadata,
@@ -53,7 +54,7 @@ export class SceneObject implements Disposable {
   private visual: TransformNode;
   private bodyMesh: Mesh | null = null;
   private frontMarker: Mesh | null = null;
-  private presetMaterial: StandardMaterial | null = null;
+  private presetMaterial: PBRMaterial | null = null;
   /** 导入模型的染色副本材质；仅模型 visual 有 */
   private modelTint: ModelTint | null = null;
   private usesModelVisual = false;
@@ -165,6 +166,7 @@ export class SceneObject implements Disposable {
         nextMesh.rotation.copyFrom(mesh.rotation);
         nextMesh.scaling.copyFrom(mesh.scaling);
         nextMesh.material = mesh.material;
+        nextMesh.layerMask = mesh.layerMask;
         nextMesh.receiveShadows = false;
         setNodeMetadata(nextMesh, "viz3dObjectId", config.id);
         // 保留 material（与 this.presetMaterial 共享），只换几何
@@ -353,11 +355,9 @@ export class SceneObject implements Disposable {
   }
 
   private mountPresetVisual(config: SceneObjectConfig): void {
-    this.presetMaterial = createPbrStandardMaterial({
-      scene: this.scene,
-      color: hexStringToColor3(config.color),
-    });
+    this.presetMaterial = createPbrStandardMaterial({ scene: this.scene });
     const body = createPresetMesh(config.shape, config.dimensions, this.scene, config.holeDimensions);
+    body.layerMask |= PRESET_LIGHT_LAYER;
     body.receiveShadows = false;
     body.material = this.presetMaterial;
     setNodeMetadata(body, "viz3dObjectId", config.id);
@@ -404,7 +404,8 @@ export class SceneObject implements Disposable {
     // 运行状态由驱动单元标签的颜色表达（见 DriveUnitLabels.setStatus），不改物体颜色
     const hex = this.previewColorHex ?? this.config.color;
     if (this.presetMaterial) {
-      applyMaterialBaseColor(this.presetMaterial, hexStringToColor3(hex));
+      // 工程色值为 sRGB，PBR 的反照率使用线性颜色。
+      hexStringToColor3(hex).toLinearSpaceToRef(this.presetMaterial.albedoColor, this.scene.getEngine().useExactSrgbConversions);
       return;
     }
     // 模型默认保持自己的颜色和贴图；打开 tintModel 才把没贴图的部分染成物体颜色（见 ModelTint）

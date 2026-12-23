@@ -107,6 +107,7 @@ import { projectRulerToCell } from "../measure/project-ruler";
 import { resolveMeasurePoint } from "../measure/resolve-measure-point";
 import { selectIdsInScreenRect } from "../picking/box-select-screen";
 import { isTransformToolMode } from "../tool-mode";
+import { PRESET_LIGHT_LAYER, TOP_VIEW_CAPTURE_LAYER } from "../babylon/layers";
 import {
   getWorldBounds,
   getWorldPosition,
@@ -154,9 +155,6 @@ import type {
 } from "../pose-handles/pose-handle-types";
 
 export type { CaptureObjectTopViewOptions, ObjectTopViewCapture } from "./capture-object-top-view";
-
-/** Layer bit used only for offscreen object top-view capture. */
-const TOP_VIEW_CAPTURE_LAYER = 0x4000_0000;
 
 export type Viz3DEventMap = {
   ready: void;
@@ -786,7 +784,7 @@ export class Viz3DEngine implements Disposable {
     try {
       for (const mesh of meshes) {
         if (mesh.name.includes("viz3d-front-marker")) continue;
-        mesh.layerMask = TOP_VIEW_CAPTURE_LAYER;
+        mesh.layerMask = TOP_VIEW_CAPTURE_LAYER | (mesh.layerMask & PRESET_LIGHT_LAYER);
       }
 
       const pngBase64 = await CreateScreenshotUsingRenderTargetAsync(

@@ -1,15 +1,28 @@
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { hexToColor3 } from "../babylon/utils";
 
 export const PBR_MATERIAL_DEFAULTS = {
-  roughness: 0.9,
-  metalness: 0.4,
-  envIntensity: 0.45,
+  roughness: 0.5,
+  metalness: 0.2,
+  directIntensity: 1.55,
+  // 环境光强度由场景统一控制，预设模型不再额外衰减。
+  envIntensity: 1,
 } as const;
 
-export type PbrMaterialOptions = {
+/** 预设模型使用场景的环境贴图，贴图加载或切换时由 Babylon 自动更新。 */
+export const createPbrStandardMaterial = ({ scene }: { scene: Scene }): PBRMaterial => {
+  const material = new PBRMaterial("viz3d-pbr", scene);
+  material.roughness = PBR_MATERIAL_DEFAULTS.roughness;
+  material.metallic = PBR_MATERIAL_DEFAULTS.metalness;
+  material.directIntensity = PBR_MATERIAL_DEFAULTS.directIntensity;
+  material.environmentIntensity = PBR_MATERIAL_DEFAULTS.envIntensity;
+  return material;
+};
+
+type LitStandardMaterialOptions = {
   scene: Scene;
   name?: string;
   color?: Color3;
@@ -23,13 +36,14 @@ export const applyMaterialBaseColor = (material: StandardMaterial, color: Color3
   material.ambientColor = color.clone().scaleInPlace(0.22);
 };
 
-export const createPbrStandardMaterial = (options: PbrMaterialOptions): StandardMaterial => {
-  const material = new StandardMaterial(options.name ?? "viz3d-pbr", options.scene);
+/** 影子和导入模型的后备材质沿用普通光照。 */
+export const createLitStandardMaterial = (options: LitStandardMaterialOptions): StandardMaterial => {
+  const material = new StandardMaterial(options.name ?? "viz3d-standard", options.scene);
   if (options.color) {
     applyMaterialBaseColor(material, options.color);
   }
   material.specularColor = material.specularColor.scale(0.35);
-  material.roughness = PBR_MATERIAL_DEFAULTS.roughness;
+  material.roughness = 0.9;
   if (options.alpha !== undefined) {
     material.alpha = options.alpha;
     material.transparencyMode = StandardMaterial.MATERIAL_ALPHABLEND;
@@ -38,10 +52,6 @@ export const createPbrStandardMaterial = (options: PbrMaterialOptions): Standard
     material.backFaceCulling = options.backFaceCulling;
   }
   return material;
-};
-
-export const applyPbrMaterialDefaults = (material: StandardMaterial): void => {
-  material.roughness = PBR_MATERIAL_DEFAULTS.roughness;
 };
 
 /**

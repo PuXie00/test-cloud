@@ -13,13 +13,15 @@ import {
 } from "../helpers/grid-config";
 import { DomLabelRenderer } from "../labels/DomLabelRenderer";
 import type { Disposable, GridSizeM, SlotRect, Viz3DColorMap } from "../types";
+import { PRESET_LIGHT_LAYER } from "../babylon/layers";
 import { hexToColor3 } from "../babylon/utils";
-import { applySceneEnvironment, createSceneEnvironment, type SceneEnvironmentHandle } from "./scene-environment";
+import { createSceneEnvironment } from "./scene-environment";
 
 const TOP_HEMI_INTENSITY = 0.5;
 const BOTTOM_HEMI_INTENSITY = 0.5;
 const KEY_LIGHT_INTENSITY = 0.65;
 const FILL_LIGHT_INTENSITY = 0.12;
+const PRESET_SIDE_INTENSITY = 0.84;
 
 export class SceneManager implements Disposable {
   readonly scene: Scene;
@@ -31,7 +33,7 @@ export class SceneManager implements Disposable {
   private bottomHemi: HemisphericLight;
   private keyLight: DirectionalLight;
   private fillLight: DirectionalLight;
-  private sceneEnvironment: SceneEnvironmentHandle | null = null;
+  private sceneEnvironment: Disposable | null = null;
 
   constructor(engine: AbstractEngine, colors: Viz3DColorMap) {
     this.scene = new Scene(engine);
@@ -56,9 +58,14 @@ export class SceneManager implements Disposable {
   }
 
   attachEnvironment(): void {
-    this.sceneEnvironment?.dispose();
+    if (this.sceneEnvironment) return;
     this.sceneEnvironment = createSceneEnvironment(this.scene);
-    applySceneEnvironment(this.scene);
+
+    // 仅预设本体用侧光替换底部漫射补光，拉开相邻面的亮度，仍只受四盏灯照明。
+    this.bottomHemi.excludeWithLayerMask = PRESET_LIGHT_LAYER;
+    const side = new DirectionalLight("viz3d-preset-side", new Vector3(-1, -0.34, 0.45), this.scene);
+    side.includeOnlyWithLayerMask = PRESET_LIGHT_LAYER;
+    side.intensity = PRESET_SIDE_INTENSITY;
   }
 
   setGridVisible(visible: boolean): void {
@@ -99,7 +106,6 @@ export class SceneManager implements Disposable {
   dispose(): void {
     this.sceneEnvironment?.dispose();
     this.sceneEnvironment = null;
-    this.scene.environmentTexture = null;
     this.grid.dispose(false, true);
     this.labelRenderer.dispose();
     this.scene.dispose();

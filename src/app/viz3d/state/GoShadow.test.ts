@@ -1,6 +1,8 @@
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { Scene } from "@babylonjs/core/scene";
 import { afterEach, describe, expect, it } from "vitest";
+import { PRESET_LIGHT_LAYER } from "../babylon/layers";
 import { THEME_FALLBACK } from "../engine/ThemeBridge";
 import { SceneObject } from "../objects/SceneObject";
 import { DIMMED_VISIBILITY } from "../objects/scene-object-dim";
@@ -47,6 +49,8 @@ describe("GoShadow", () => {
     );
     expect(shadowMeshes.length).toBeGreaterThan(0);
     expect(shadowMeshes.every((mesh) => mesh.visibility === 1)).toBe(true);
+    expect(shadowMeshes.every((mesh) => (mesh.layerMask & PRESET_LIGHT_LAYER) === 0)).toBe(true);
+    expect(shadowMeshes.every((mesh) => mesh.material instanceof StandardMaterial && mesh.material.alpha === 0.35)).toBe(true);
     shadow.dispose();
   });
 });
