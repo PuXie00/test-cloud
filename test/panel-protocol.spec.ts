@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { encodeLights, KeySnapshots, lampIndex } from '../shared/panel/mapping'
 import { createBoardChallenge, readBoardProfile } from '../electron/hardware-service/auth'
 import { PanelSession } from '../electron/hardware-service/session'
-import type { PanelWorkerMessage } from '../shared/panel/types'
+import type { PanelInput, PanelWorkerMessage } from '../shared/panel/types'
 
 const snapshot = () => {
   const data = Buffer.alloc(256)
@@ -12,6 +12,7 @@ const snapshot = () => {
   return data
 }
 
+const appEnv = { APP_ROOT: '', VITE_PUBLIC: '' }
 const profile = { algorithm: 'sha256', digest: 'hex', challenge: 'digits8', secret: 'test-fixture' } as const
 const challenges = (writes: Buffer[]) => writes.filter(data => data.toString('ascii', 0, 6) === 'check+')
 const keyRequests = (writes: Buffer[]) => writes.filter(data => data.equals(Buffer.from('key+request')))
@@ -88,7 +89,7 @@ describe('按键板协议', () => {
   })
 
   it('默认验证 0x06 加完整的 32 字节 SHA-256 原始摘要', () => {
-    const env = { YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture' }
+    const env = { ...appEnv, YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture' }
     const defaults = readBoardProfile(env)
     expect(defaults).toMatchObject({ algorithm: 'sha256', digest: 'binary' })
     const challenge = createBoardChallenge(defaults!)
@@ -107,7 +108,7 @@ describe('按键板协议', () => {
   })
 
   it('显式选择 hex 时校验 64 个 ASCII 十六进制字符', () => {
-    const env = { YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture', YZ_PANEL_AUTH_DIGEST: 'hex' }
+    const env = { ...appEnv, YZ_PANEL_AUTH_CHALLENGE: 'digits8', YZ_PANEL_AUTH_SECRET: 'test-fixture', YZ_PANEL_AUTH_DIGEST: 'hex' }
     const configured = readBoardProfile(env)
     expect(configured).toMatchObject({ algorithm: 'sha256', digest: 'hex' })
     const challenge = createBoardChallenge(configured!)
@@ -129,7 +130,7 @@ describe('按键板协议', () => {
   })
 
   it('无部署参数时使用厂家 8 位数字挑战以及 Python 参考实现的已知摘要', () => {
-    const factory = readBoardProfile({})
+    const factory = readBoardProfile(appEnv)
     expect(factory?.algorithm).toBe('sha256')
     expect(factory?.digest).toBe('binary')
     expect(factory?.challenge).toBe('digits8')
@@ -137,8 +138,8 @@ describe('按键板协议', () => {
     // 参考值由厂家 Python 的 hashlib.sha256(b"12345678" + AUTH_KEY).digest() 计算。
     const actual = createHash(factory!.algorithm).update('12345678', 'ascii').update(factory!.secret).digest('hex')
     expect(actual).toBe('45a3969d72f4ea6e53aa81826dc53d365788c505d11e8c7dcb068c00e6448fc0')
-    expect(readBoardProfile({ YZ_PANEL_AUTH_SECRET: '' })).toBeNull()
-    expect(readBoardProfile({ YZ_PANEL_AUTH_CHALLENGE: 'invalid' })).toBeNull()
+    expect(readBoardProfile({ ...appEnv, YZ_PANEL_AUTH_SECRET: '' })).toBeNull()
+    expect(readBoardProfile({ ...appEnv, YZ_PANEL_AUTH_CHALLENGE: 'invalid' })).toBeNull()
   })
 
   it('保留显式配置的校验格式', () => {
@@ -262,6 +263,38 @@ describe('按键板协议', () => {
     expect(messages.some(m => m.type === 'input')).toBe(false)
   })
 
+  it('仅在在线会话内给键盘锁变化标记收包时间，重连首帧只同步锁状态', () => {
+    const inputs: PanelInput[] = []
+    const connect = (id: number) => {
+      const writes: Buffer[] = []
+      const session = new PanelSession('desk', id, profile, {
+        send: data => writes.push(data), disconnect: () => {},
+        publish(message) { if (message.type === 'input') inputs.push(message.input) },
+      })
+      session.start(0)
+      session.receive(reply(challenges(writes)[0]), 10)
+      return session
+    }
+    const session = connect(1)
+    const data = snapshot()
+    session.receive(data, 20)
+    data[25] = 1
+    data[211] = 1
+    session.receive(data, 100.5)
+    session.receive(data, 500)
+    data[25] = 0
+    session.receive(data, 900.5)
+    session.offline('断开')
+    data[25] = 1
+    session.receive(data, 950)
+    connect(2).receive(data, 20)
+
+    expect(inputs.filter(input => input.control === 'KeyboardLock')
+      .map(input => [input.session, input.value, input.lockChangedAtMs]))
+      .toEqual([[1, 0, undefined], [1, 1, 100.5], [1, 0, 900.5], [2, 1, undefined]])
+    expect(inputs.find(input => input.control === 'B1')).not.toHaveProperty('lockChangedAtMs')
+  })
+
   it('未验证诊断转为授权会话时要求重新松开已按住的键', () => {
     const messages: PanelWorkerMessage[] = []
     const writes: Buffer[] = []
@@ -275,6 +308,7 @@ describe('按键板协议', () => {
     session.tick(7_500)
     const data = snapshot()
     session.receive(data, 7_501)
+    data[25] = 1
     data[211] = 1
     session.receive(data, 7_510)
     expect(messages.at(-1)).toMatchObject({ input: { type: 'keydown', control: 'B1' } })
@@ -289,6 +323,7 @@ describe('按键板协议', () => {
     data[211] = 0
     session.receive(data, 37_530)
     expect(messages[from]).toMatchObject({ status: { state: 'online' } })
+    expect(messages.some(m => m.type === 'input' && m.input.lockChangedAtMs !== undefined)).toBe(false)
     expect(messages.slice(from).some(m => m.type === 'input' && m.input.control === 'B1')).toBe(false)
     data[211] = 1
     session.receive(data, 37_540)

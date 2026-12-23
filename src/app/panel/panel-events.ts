@@ -21,6 +21,7 @@ export class PanelEvents {
   private readonly lamps = new Map<string, PanelLamp>()
   private diagnostic = false
   private keyLocked = false
+  private logoutPending = false
   private selectInputFocused = false
   private readonly testLamps = new Map<number, PanelLamp>()
   private pendingLights = false
@@ -70,8 +71,28 @@ export class PanelEvents {
     if (!focused && held) this.releaseKey({ ...held, type: 'keyup', value: 0 })
   }
   isHardwareEnabled() { return this.status.state !== 'disabled' }
-  isKeyLocked() { return this.keyLocked }
+  isKeyLocked() { return this.keyLocked || this.logoutPending }
   isDiagnostic() { return this.diagnostic }
+
+  /** 回扭已解锁，退出登录的 IPC 返回前仍拦住同帧普通按键，保留总停和松键。 */
+  async runLockLogout(logout: () => Promise<void>) {
+    if (this.logoutPending) return
+    this.setLogoutPending(true)
+    try {
+      await logout()
+    } finally {
+      this.setLogoutPending(false)
+    }
+  }
+
+  private setLogoutPending(pending: boolean) {
+    this.logoutPending = pending
+    this.emitContextChange()
+  }
+
+  private emitContextChange() {
+    this.emit('contextchange', { keyLocked: this.isKeyLocked(), diagnostic: this.diagnostic })
+  }
 
   private emit<K extends keyof Details>(type: K, detail: Details[K]) {
     this.target.dispatchEvent(new CustomEvent(type, { detail }))
@@ -108,7 +129,7 @@ export class PanelEvents {
     if (this.keyLocked === locked) return
     this.keyLocked = locked
     if (locked) this.releaseHeld()
-    this.emit('contextchange', { keyLocked: locked, diagnostic: this.diagnostic })
+    this.emitContextChange()
   }
 
   private receive(input: PanelInput) {
@@ -124,7 +145,7 @@ export class PanelEvents {
       this.releaseKey(input)
       return
     }
-    if (this.keyLocked && !['StopAll', 'KeyboardLock'].includes(input.control)) return
+    if (this.isKeyLocked() && !['StopAll', 'KeyboardLock'].includes(input.control)) return
     if (input.type === 'keydown' && input.control !== 'KeyboardLock') {
       if (this.held.has(input.control)) return
       if (input.control === 'Select' && !this.selectInputFocused) return
@@ -164,7 +185,7 @@ export class PanelEvents {
     this.diagnostic = active
     this.api?.setDiagnostic(active)
     this.testLamps.clear()
-    this.emit('contextchange', { keyLocked: this.keyLocked, diagnostic: active })
+    this.emitContextChange()
     this.flush()
   }
 

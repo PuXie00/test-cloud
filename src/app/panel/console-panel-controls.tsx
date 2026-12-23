@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PanelInput, PanelStatus } from '@shared/panel/types'
 import { useAuth } from '@/app/auth/use-auth'
 import { usePermissions } from '@/app/auth/permissions'
@@ -15,6 +15,7 @@ import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/co
 import { panel } from './panel-events'
 import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
 import { usePanelFunctionKeys } from './panel-function-keys'
+import { bindPanelLockLogout } from './panel-lock-logout'
 import { usePanelMotionInput } from './panel-motion'
 
 interface Props {
@@ -40,9 +41,9 @@ function ActivePanelControls({
   onStop, onShow, onUndo, onRedo, onSave,
   calibrationOpen, canUndo, canRedo, canSave, saving, status,
 }: Props & { status: PanelStatus }) {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, session } = useAuth()
   const { currentProject } = useProject()
-  const { switchUserOpen } = useConsoleLogin()
+  const { switchUserOpen, logoutInPlace } = useConsoleLogin()
   const { mode, isLocked } = useConsoleMode()
   const { can } = usePermissions()
   const { activeNav, navigate } = useConsoleNav()
@@ -55,6 +56,10 @@ function ActivePanelControls({
   const windows = usePanelWindows()
   const { program, currentChapterId, setCurrentChapter } = useProgram()
   const available = isAuthenticated && !isLocked && !switchUserOpen
+  useLayoutEffect(() => {
+    if (!available || calibrationOpen || status.state !== 'online') return
+    return bindPanelLockLogout(panel, windows, logoutInPlace)
+  }, [available, calibrationOpen, status.state, status.consoleId, status.session, session?.user.id, session?.loggedInAt, windows, logoutInPlace])
   usePanelMotionInput(windows, available && !calibrationOpen && mode !== 'show' && status.state === 'online' &&
     !status.stopBlocked, physicalSession, [currentProject?.id, mode, activeNav, status.session, status.stopGeneration].join('/'))
   useEffect(() => {

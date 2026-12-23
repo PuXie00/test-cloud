@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest'
 import { PanelEvents } from '../src/app/panel/panel-events'
+import { bindPanelLockLogout } from '../src/app/panel/panel-lock-logout'
 import { trackPanelSelectFocus } from '../src/app/panel/panel-focus'
 import { encodeLights, KeySnapshots } from '../shared/panel/mapping'
 import { panelLampColor } from '../src/app/panel/panel-lights'
@@ -23,6 +24,102 @@ function setup() {
   const key = (control: string, session = 1, diagnosticOnly = false) => input({ type:'keydown', control, value:1, consoleId:'desk', session, diagnosticOnly })
   return { api, bus, status, key, resolve, input }
 }
+
+describe('键盘锁快速回扭', () => {
+  function lockSetup() {
+    const { bus, status, input, key } = setup()
+    const logout = vi.fn(async () => {})
+    status(online)
+    const off = bindPanelLockLogout(bus, [window], logout)
+    const turn = (locked: boolean, lockChangedAtMs?: number, diagnosticOnly = false) => {
+      // 主进程先推送锁状态，随后才派发同一报文的输入。
+      status({ ...online, keyLocked: locked })
+      input({ type: locked ? 'keydown' : 'keyup', control: 'KeyboardLock', value: locked ? 1 : 0,
+        session: online.session, consoleId: online.consoleId, lockChangedAtMs, diagnosticOnly })
+    }
+    return { bus, status, key, turn, logout, off }
+  }
+
+  it.each([[99, false], [100, true], [450, true], [800, true], [801, false], [5000, false]] as const)(
+    '锁定立即生效，经过 %i ms 回扭时按硬件收包时间判断退出', async (duration, expected) => {
+      const { bus, turn, logout } = lockSetup()
+      turn(true, 0)
+      expect(bus.isKeyLocked()).toBe(true)
+      expect(logout).not.toHaveBeenCalled()
+      turn(false, duration)
+      await Promise.resolve()
+      expect(logout).toHaveBeenCalledTimes(expected ? 1 : 0)
+      expect(bus.isKeyLocked()).toBe(false)
+    },
+  )
+
+  it('初始锁位、掉线、诊断测试及监听解绑均不触发退出', () => {
+    const { bus, status, turn, logout, off } = lockSetup()
+    turn(true)
+    turn(false, 200)
+    turn(true, 500)
+    status({ ...online, state: 'offline' })
+    turn(false, 700)
+    turn(true, 900)
+    bus.setDiagnostic(true)
+    bus.setDiagnostic(false)
+    turn(false, 1100)
+    turn(true, 1200, true)
+    turn(false, 1400, true)
+    turn(true, 1500)
+    off()
+    turn(false, 1700)
+    expect(logout).not.toHaveBeenCalled()
+  })
+
+  it('弹窗关闭后不补发退出，下次回扭可以正常退出', () => {
+    const { turn, logout } = lockSetup()
+    const dialog = document.body.appendChild(document.createElement('div'))
+    dialog.setAttribute('role', 'dialog')
+    try {
+      turn(true, 100)
+      turn(false, 350)
+    } finally {
+      dialog.remove()
+    }
+    expect(logout).not.toHaveBeenCalled()
+    turn(true, 500)
+    turn(false, 800)
+    expect(logout).toHaveBeenCalledOnce()
+  })
+
+  it('退出期间不重复退出，拦住普通操作，仍能总停', async () => {
+    const { bus, turn, key, logout } = lockSetup()
+    let finish!: () => void
+    logout.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+    const seen: string[] = []
+    bus.addEventListener('keydown', ({ detail }) => seen.push(detail.control))
+    turn(true, 100)
+    key('Go')
+    turn(false, 400)
+    key('Go')
+    key('StopAll')
+    turn(true, 500)
+    turn(false, 800)
+    expect(seen).toEqual(['KeyboardLock', 'StopAll', 'KeyboardLock'])
+    expect(logout).toHaveBeenCalledOnce()
+    finish()
+    await Promise.resolve()
+    expect(bus.isKeyLocked()).toBe(false)
+  })
+
+  it('退出失败后解除临时按键限制，允许下次回扭重试', async () => {
+    const { bus, turn, logout } = lockSetup()
+    logout.mockRejectedValueOnce(new Error('IPC failed'))
+    turn(true, 100)
+    turn(false, 300)
+    await Promise.resolve()
+    expect(bus.isKeyLocked()).toBe(false)
+    turn(true, 500)
+    turn(false, 900)
+    expect(logout).toHaveBeenCalledTimes(2)
+  })
+})
 
 describe('console panel input and feedback', () => {
   it('uses Select press/release edges from the panel protocol and ignores a key held at connect', () => {

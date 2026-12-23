@@ -23,6 +23,8 @@ export interface PanelInput {
   value: number
   consoleId: string
   session: number
+  /** 在线后键盘锁实际变化的收包时间（会话内单调毫秒）。首帧同步不携带。 */
+  lockChangedAtMs?: number
   stopRequest?: { id: string; project: string }
   /** 输入到达主进程当时处于诊断或未认证状态，仅用于观察。 */
   diagnosticOnly?: boolean

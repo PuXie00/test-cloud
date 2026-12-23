@@ -13,12 +13,13 @@ const context = vi.hoisted(() => ({
   go:vi.fn(async () => {}), navigate:vi.fn(), setCurrentChapter:vi.fn(), chapter:'1',
   activeNav:'control', toggleMonitorPanel:vi.fn(),
   views:null as {workspace:{view:Window},panel:{view:Window}} | null,
-  manual:true, permitted:true, switchUser:false,
+  manual:true, permitted:true, switchUser:false, logoutInPlace:vi.fn(async () => {}),
 }))
 const events = new EventTarget()
 vi.mock('../src/app/panel/panel-events', () => ({panel:{
   getStatus:()=>context.status, subscribeStatus:()=>()=>{}, setLights:vi.fn(), setSelectInputFocused:vi.fn(),
   isKeyLocked:()=>!!context.status.keyLocked, isDiagnostic:()=>false,
+  runLockLogout:(logout:()=>Promise<void>)=>logout(),
   addEventListener:(type:string,fn:EventListener)=>events.addEventListener(type,fn),
   removeEventListener:(type:string,fn:EventListener)=>events.removeEventListener(type,fn),
 }}))
@@ -38,7 +39,9 @@ vi.mock('@/app/pages/console/hooks/go-ready-provider',()=>({useGoReady:()=>({
   state:{phase:context.manual?'armed':'idle',entries:context.manual?[{objectId:'5',dispatched:false}]:[]},plan:{},go:context.go,goBlock:()=>null,
 })}))
 vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePhysicalPlcSession:()=>1}))
-vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({switchUserOpen:context.switchUser})}))
+vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({
+  switchUserOpen:context.switchUser, logoutInPlace:context.logoutInPlace,
+})}))
 
 const key = (control:string) => act(()=>{ events.dispatchEvent(new CustomEvent('keydown',{ detail:{control, type:'keydown',value:1,session:1,consoleId:'desk'} })) })
 const release = (control: string) => act(() => { events.dispatchEvent(new CustomEvent('keyup', { detail: { control } })) })
@@ -100,6 +103,30 @@ it('blocks the Info shortcut when hardware is disabled, offline or switching use
   view.rerender(<ConsolePanelControls {...props} />)
   key('Info')
   expect(context.toggleMonitorPanel).not.toHaveBeenCalled()
+})
+
+it('只在正常登录的同一操作会话内快速回扭才原地退出', () => {
+  const view = render(<ConsolePanelControls {...props} />)
+  const turn = (locked: boolean, lockChangedAtMs: number, calibrationOpen = false) => {
+    context.status = { ...context.status, keyLocked: locked }
+    view.rerender(<ConsolePanelControls {...props} calibrationOpen={calibrationOpen} />)
+    const type = locked ? 'keydown' : 'keyup'
+    act(() => { events.dispatchEvent(new CustomEvent(type, { detail: {
+      control: 'KeyboardLock', type, value: locked ? 1 : 0, session: 1, consoleId: 'desk', lockChangedAtMs,
+    } })) })
+  }
+  turn(true, 100, true)
+  turn(false, 300, true)
+  turn(true, 500)
+  context.switchUser = true
+  view.rerender(<ConsolePanelControls {...props} />)
+  context.switchUser = false
+  turn(false, 800)
+  expect(context.logoutInPlace).not.toHaveBeenCalled()
+  turn(true, 1000)
+  turn(false, 1800)
+  expect(context.logoutInPlace).toHaveBeenCalledOnce()
+  expect(props.onStop).not.toHaveBeenCalled()
 })
 
 it('lights the lock indicator while the physical key switch blocks ordinary controls', () => {

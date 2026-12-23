@@ -2,7 +2,7 @@ import { encodeLights, KeySnapshots, LAMP_COUNT } from '../../shared/panel/mappi
 import { PanelMotionSampler } from '../../shared/panel/motion'
 import type { PanelSensitivity } from '../../shared/panel/sensitivity'
 import { frameMotionRatio } from '../../shared/panel/jog'
-import type { PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
+import type { PanelInput, PanelLamp, PanelStatus, PanelWorkerMessage } from '../../shared/panel/types'
 import { type BoardProfile, createBoardChallenge } from './auth'
 
 const CHALLENGE_TIMEOUT_MS = 2_500
@@ -121,7 +121,8 @@ export class PanelSession {
     const changes = this.snapshots.accept(packet)
     if (!changes) return false
     this.lastKeys = now
-    if (this.verified && this.state !== 'online') {
+    const wasOnline = this.state === 'online'
+    if (this.verified && !wasOnline) {
       // 首次同步只使用本会话状态。先发送全黑，再交给 UI 重算当前动作对应的灯。
       this.io.send(blackout)
       this.lastLightRefresh = now
@@ -132,7 +133,9 @@ export class PanelSession {
       this.io.publish({ type: 'heartbeat', consoleId: this.consoleId, session: this.session })
     }
     for (const change of changes) {
-      this.io.publish({ type: 'input', input: { ...change, consoleId: this.consoleId, session: this.session } })
+      const input: PanelInput = { ...change, consoleId: this.consoleId, session: this.session }
+      if (wasOnline && change.control === 'KeyboardLock') input.lockChangedAtMs = now
+      this.io.publish({ type: 'input', input })
     }
     if (this.verified) {
       // 先分派锁定、停止等键边沿，再通知同帧的运动量。定时器只请求快照，不合成输入。
