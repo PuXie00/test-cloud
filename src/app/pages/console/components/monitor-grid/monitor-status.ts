@@ -7,7 +7,7 @@ export type MotorRuntimeStatus = "powerOff" | "error" | "idle" | "moving";
 
 export const MOTOR_STATUS_LABEL: Record<MotorRuntimeStatus, string> = {
   powerOff: "断电",
-  error: "错误",
+  error: "报警",
   idle: "静止",
   moving: "运动",
 };

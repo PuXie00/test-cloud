@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { LayoutGrid, Search, Table2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
-import { AXIS_STATUS } from "./monitor-status";
+import { MOTOR_FILTER_OPTIONS, SELECTED_ONLY } from "./motor-list-filter";
 import { WARNING_BADGE_STYLE } from "./runtime-status-styles";
 import type { ControlledObjectStatus } from "./monitor-data";
 
@@ -24,12 +24,6 @@ type MonitorGridToolbarProps = {
   loadHighCount: number;
 };
 
-/** 状态筛选里的「仅选中」：跟着 3D、列表里的选择走，和状态二选一 */
-export const SELECTED_ONLY = "selected";
-
-/** 电机筛选里的「负载偏高」：只看负载率标黄的 */
-export const LOAD_HIGH_ONLY = "loadHigh";
-
 /** 物体筛选里的「未耦合」：电机还分着、不能整体动的 */
 export const UNCOUPLED_ONLY = "uncoupled";
 
@@ -49,16 +43,6 @@ const OBJECT_STATUS_OPTIONS: { value: ObjectFilter; label: string }[] = [
   { value: "alarm", label: "报警" },
   { value: "disabled", label: "未使能" },
   { value: "offline", label: "离线" },
-];
-
-const MOTOR_STATUS_OPTIONS: { value: string; label: string }[] = [
-  { value: "all", label: "全部状态" },
-  { value: SELECTED_ONLY, label: "仅选中" },
-  { value: LOAD_HIGH_ONLY, label: "负载偏高" },
-  ...Object.entries(AXIS_STATUS).map(([code, entry]) => ({
-    value: code,
-    label: entry.label,
-  })),
 ];
 
 /** 给了图标就只显示图标，文字用作名称和悬停提示；badge 跟在文字后面 */
@@ -140,7 +124,7 @@ export const MonitorGridToolbar = ({
   motorsOfName,
   loadHighCount,
 }: MonitorGridToolbarProps) => {
-  const statusOptions = entity === "object" ? OBJECT_STATUS_OPTIONS : MOTOR_STATUS_OPTIONS;
+  const statusOptions = entity === "object" ? OBJECT_STATUS_OPTIONS : MOTOR_FILTER_OPTIONS;
   const searchPlaceholder = entity === "object" ? "搜索受控物体..." : "搜索物体、电机...";
 
   return (

@@ -8,9 +8,6 @@ import {
   type MotorRuntimeStatus,
 } from "./build-debug-types";
 
-export const displayPosition = (rawPosition: number, originOffset: number): number =>
-  rawPosition - originOffset;
-
 export const telemetryStateValue = (
   telemetry: BuildMotorTelemetry,
   attrId: string,

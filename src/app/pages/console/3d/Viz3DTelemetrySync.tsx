@@ -41,7 +41,7 @@ export const Viz3DTelemetrySync = () => {
   const { snapshots } = useControlledObjects();
   const { activeNav } = useConsoleNav();
   const { sequenceId, resolved } = useSequencePreview();
-  const { uncoupledIds } = useSceneCoupling();
+  const { uncoupledIds, alarmedMotorIds } = useSceneCoupling();
   const [mode, setMode] = useState<ToolMode>(() => engine.getMode());
   const [engineSelection, setEngineSelection] = useState<string[]>(() => engine.getSelection());
 
@@ -84,6 +84,7 @@ export const Viz3DTelemetrySync = () => {
     }
   }, [engine, engineReadyVersion, snapshots, activeNav, virtualAxisObjectIds, previewSkipIds]);
 
+  // 电机报警、恢复时（alarmedMotorIds）吊点跟着露出、收起；物体配置一更新姿态就回到安装位，要接着摆回来
   useEffect(() => {
     const liveSnapshots = selectSnapshotsForTelemetryApply(snapshots, {
       transformMode: isTransformToolMode(mode),
@@ -133,6 +134,7 @@ export const Viz3DTelemetrySync = () => {
     virtualAxisObjectIds,
     previewSkipIds,
     uncoupledIds,
+    alarmedMotorIds,
   ]);
 
   return null;

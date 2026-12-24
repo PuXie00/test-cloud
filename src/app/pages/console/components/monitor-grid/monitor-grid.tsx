@@ -10,13 +10,12 @@ import { useDetailAxes } from "../right-tab-panel/detail-tab/use-detail-axes";
 import { useSelection } from "../../hooks/use-selection";
 import { MonitorEmptyGuide } from "./monitor-empty-guide";
 import {
-  LOAD_HIGH_ONLY,
   MonitorGridToolbar,
-  SELECTED_ONLY,
   UNCOUPLED_ONLY,
   type EntityTab,
   type ObjectFilter,
 } from "./monitor-grid-toolbar";
+import { SELECTED_ONLY, motorPassesFilter, type MotorFilter } from "./motor-list-filter";
 import { buildMotorMonitorRows, groupUncoupledMotors, motorRowMatches } from "./motor-monitor-rows";
 import { MotorMonitorTable } from "./motor-monitor-table";
 import { ObjectMonitorCard } from "./object-monitor-card";
@@ -39,7 +38,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
   const [objectLayout, setObjectLayout] = useState<"card" | "table">("card");
   const [search, setSearch] = useState("");
   const [objectStatusFilter, setObjectStatusFilter] = useState<ObjectFilter>("all");
-  const [motorStatusFilter, setMotorStatusFilter] = useState<string>("all");
+  const [motorStatusFilter, setMotorStatusFilter] = useState<MotorFilter>("all");
   const [objectSort, onObjectSort] = useMonitorSort();
   const [motorSort, onMotorSort] = useMonitorSort();
   // 从卡片进来看某个物体的电机：另记筛选和排序，回到「物体」或改了筛选就用回原来的
@@ -93,10 +92,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
       motorRows.filter((motor) => {
         if (!motorRowMatches(motor, search)) return false;
         if (motorsOf) return motor.objectId === motorsOf.id;
-        if (motorStatusFilter === "all") return true;
-        if (motorStatusFilter === SELECTED_ONLY) return selectedMotorIds.includes(motor.id);
-        if (motorStatusFilter === LOAD_HIGH_ONLY) return motor.loadHigh;
-        return String(motor.axisStatus) === motorStatusFilter;
+        return motorPassesFilter(motor, motorStatusFilter, selectedMotorIds.includes(motor.id));
       }),
     [motorRows, search, motorsOf, motorStatusFilter, selectedMotorIds],
   );
@@ -166,7 +162,7 @@ export const MonitorGrid = ({ className }: MonitorGridProps) => {
           if (entity === "object") {
             setObjectStatusFilter(value as ObjectFilter);
           } else {
-            setMotorStatusFilter(value);
+            setMotorStatusFilter(value as MotorFilter);
             setMotorsOfId(null);
           }
         }}

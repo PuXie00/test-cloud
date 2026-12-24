@@ -35,8 +35,8 @@ export type SceneObjectHandle = {
   getTransform: () => { position: Vec3; rotation: Vec3; scale: Vec3 };
   applyColors: (colors: Viz3DColorMap) => void;
   setDimmed: (dimmed: boolean) => void;
-  getHoistPointRoot: (motorId: string) => TransformNode | undefined;
-  getHoistPointSelectionBoundsTarget: (motorId: string) => TransformNode | undefined;
+  /** 吊点和位置线线头的世界坐标（m），给电机牌子定位 */
+  getHoistTravelEnds: (motorId: string) => { hoist: Vec3; end: Vec3 } | undefined;
   /** 可见且已绑定电机的吊点（电机框选用） */
   listHoistPointSelectionTargets: () => { motorId: string; target: TransformNode }[];
   /** 可见吊点中心（世界坐标，m） */

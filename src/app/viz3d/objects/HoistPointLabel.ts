@@ -13,14 +13,15 @@ import { resolveHoistLabelSize } from "./hoist-point-label-size";
 
 const DPR = typeof window !== "undefined" ? Math.min(window.devicePixelRatio, 2) : 2;
 
-const UNBOUND_BG = "#1d2326";
-const UNBOUND_FG = "#dee3e6";
-const BOUND_BG = "#4cd6fb";
-const BOUND_FG = "#003642";
-/** 选中的轴用浅色框：已绑定的标签本身是青色，青色框和它分不开 */
-export const HOIST_SELECTED_COLOR = "#dee3e6";
-/** 选中框和标签之间留一圈深色，框在青色、深色标签上都看得清 */
-const SELECTED_GAP = "#0e1416";
+/** 贴图边长：凑近看也清楚；远看只有二十来个像素，靠 mipmap 缩小，细框和笔画不会断 */
+const TEXTURE_PX = 256 * DPR;
+
+/** 青色只留给选中的牌子；绑好的只写序号，描一圈深色，压在浅色物体上也看得清；没绑电机的是虚线空框 */
+const TEXT_COLOR = "#dee3e6";
+const TEXT_OUTLINE = "#1b2023";
+const EMPTY_BG = "rgba(27, 32, 35, 0.82)";
+const SELECTED_BG = "#4cd6fb";
+const SELECTED_TEXT = "#003642";
 
 type LabelStyle = { bound: boolean; selected: boolean };
 
@@ -55,6 +56,7 @@ export class HoistPointLabel implements Disposable {
   private style: LabelStyle = { bound: false, selected: false };
   private hasText = false;
   private visible = true;
+  private offsetY = 0;
   private baseWidth = 1;
   private baseHeight = 1;
   /** 多格视口每格一台相机：每格渲染前按那台相机定大小 */
@@ -62,7 +64,7 @@ export class HoistPointLabel implements Disposable {
 
   constructor(scene: Scene) {
     this.scene = scene;
-    this.texture = new DynamicTexture("viz3d-hoist-label", { width: 256, height: 256 }, scene, false);
+    this.texture = new DynamicTexture("viz3d-hoist-label", { width: TEXTURE_PX, height: TEXTURE_PX }, scene, true);
     this.texture.hasAlpha = true;
     this.material = new StandardMaterial("viz3d-hoist-label-mat", scene);
     this.material.diffuseTexture = this.texture;
@@ -99,8 +101,9 @@ export class HoistPointLabel implements Disposable {
     this.redraw();
   }
 
+  /** 牌子按基础尺寸时中心的高度；镜头拉远、牌子放大时底边不动，不压住吊环 */
   setOffsetY(offsetY: number): void {
-    this.plane.position.y = offsetY;
+    this.offsetY = offsetY;
     this.syncSize();
   }
 
@@ -111,6 +114,7 @@ export class HoistPointLabel implements Disposable {
   }
 
   setAppearance(bound: boolean, selected: boolean): void {
+    if (this.style.bound === bound && this.style.selected === selected) return;
     this.style = { bound, selected };
     this.redraw();
   }
@@ -147,55 +151,42 @@ export class HoistPointLabel implements Disposable {
     const baseSize = Math.max(this.baseWidth, this.baseHeight);
     const factor = baseSize > 0 ? size / baseSize : 1;
     this.plane.scaling.set(this.baseWidth * factor, this.baseHeight * factor, 1);
+    this.plane.position.y = this.offsetY + (this.baseHeight * (factor - 1)) / 2;
   }
 
   private redraw(): void {
-    const text = this.text;
     const ctx = this.texture.getContext() as CanvasRenderingContext2D;
-    const DPR2 = DPR * 2;
-    const ASPECT = 1 / 1;
-    const baseHeight = 256 * DPR2;
-    const canvasH = Math.round(baseHeight);
-    const canvasW = Math.round(baseHeight * ASPECT);
+    const { bound, selected } = this.style;
+    /** 牌子边长的百分之一 */
+    const u = TEXTURE_PX / 100;
+    ctx.clearRect(0, 0, TEXTURE_PX, TEXTURE_PX);
 
-    this.texture.scaleTo(canvasW, canvasH);
-    ctx.clearRect(0, 0, canvasW, canvasH);
-
-    const frame = this.style.selected ? 14 * DPR : 0;
-    const gap = this.style.selected ? 7 * DPR : 0;
-    const margin = 6 * DPR + frame + gap;
-    const badgeH = canvasH - margin * 2;
-    const badgeW = badgeH * ASPECT;
-    const badgeX = (canvasW - badgeW) / 2;
-    const badgeY = margin;
-
-    if (this.style.selected) {
-      for (const [color, grow] of [[HOIST_SELECTED_COLOR, frame + gap], [SELECTED_GAP, gap]] as const) {
-        ctx.fillStyle = color;
-        drawRoundedRect(
-          ctx,
-          badgeX - grow,
-          badgeY - grow,
-          badgeW + grow * 2,
-          badgeH + grow * 2,
-          12 * DPR + grow,
-        );
-        ctx.fill();
-      }
+    if (selected || !bound) {
+      ctx.fillStyle = selected ? SELECTED_BG : EMPTY_BG;
+      drawRoundedRect(ctx, 2 * u, 2 * u, 96 * u, 96 * u, 6 * u);
+      ctx.fill();
+    }
+    if (!selected && !bound) {
+      ctx.strokeStyle = TEXT_COLOR;
+      ctx.lineWidth = 6 * u;
+      ctx.setLineDash([17 * u, 11 * u]);
+      drawRoundedRect(ctx, 5 * u, 5 * u, 90 * u, 90 * u, 5 * u);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    const bg = this.style.bound ? BOUND_BG : UNBOUND_BG;
-    const fg = this.style.bound ? BOUND_FG : UNBOUND_FG;
-
-    ctx.fillStyle = bg;
-    drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 12 * DPR);
-    ctx.fill();
-
-    ctx.font = `700 ${Math.round(badgeH * 0.62)}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = fg;
+    ctx.font = `700 ${Math.round(60 * u)}px Inter, system-ui, sans-serif`;
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
-    ctx.fillText(text, canvasW / 2, canvasH / 2 + 1 * DPR);
+    const textArgs = [this.text, 50 * u, 51 * u, 86 * u] as const;
+    if (bound && !selected) {
+      ctx.strokeStyle = TEXT_OUTLINE;
+      ctx.lineWidth = 14 * u;
+      ctx.lineJoin = "round";
+      ctx.strokeText(...textArgs);
+    }
+    ctx.fillStyle = selected ? SELECTED_TEXT : TEXT_COLOR;
+    ctx.fillText(...textArgs);
 
     this.texture.update();
   }

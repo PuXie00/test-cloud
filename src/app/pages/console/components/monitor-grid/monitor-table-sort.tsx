@@ -52,12 +52,14 @@ export function sortMonitorRows<T>(
 type SortableMonitorHeaderProps = {
   columnKey: string;
   label: string;
+  /** 跟在列名后面的单位 */
+  unit?: string;
   sort: MonitorSort;
   onSort: (key: string) => void;
   hint?: string;
 };
 
-export function SortableMonitorHeader({ columnKey, label, sort, onSort, hint }: SortableMonitorHeaderProps) {
+export function SortableMonitorHeader({ columnKey, label, unit, sort, onSort, hint }: SortableMonitorHeaderProps) {
   const direction = sort?.key === columnKey ? sort.direction : undefined;
   const Icon = direction === "ascending" ? ArrowUp : direction === "descending" ? ArrowDown : ArrowUpDown;
   const nextDirection = nextMonitorSort(sort, columnKey)?.direction;
@@ -74,6 +76,7 @@ export function SortableMonitorHeader({ columnKey, label, sort, onSort, hint }: 
         )}
       >
         {label}
+        {unit && <span className="normal-case tracking-normal">{unit}</span>}
         <Icon aria-hidden="true" className={cn("size-3 shrink-0", !direction && "opacity-50 group-hover:opacity-100")} />
       </button>
     </th>

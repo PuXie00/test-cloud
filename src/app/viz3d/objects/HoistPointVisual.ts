@@ -1,12 +1,12 @@
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Quaternion } from "@babylonjs/core/Maths/math.vector";
+import { Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import "@babylonjs/core/Rendering/outlineRenderer";
-import type { Disposable } from "../types";
+import type { Disposable, HoistMotorState, Vec3 } from "../types";
 import type { HoistTravel } from "../telemetry/hoist-travel";
 import { hexStringToColor3, hexToColor3, setNodeMetadata } from "../babylon/utils";
 import { createMarkerMaterial, setMarkerMaterialColor } from "../materials/pbr-material";
@@ -17,23 +17,29 @@ import {
 } from "../hoist-label-mode";
 import { HoistPointLabel } from "./HoistPointLabel";
 
-/** 吊环：已绑定用主色，未绑定用浅灰（和默认灰色物体拉开）；底座深色，在浅色物体上也看得清 */
-const BOUND_COLOR = 0x4cd6fb;
-const UNBOUND_COLOR = 0xc4ccd0;
+/** 吊环：绑了电机是浅色，没绑的是暗灰；底座深色，在浅色物体上也看得清 */
+const BOUND_COLOR = 0xdee3e6;
+const UNBOUND_COLOR = 0x6b777c;
 const BASE_COLOR = 0x262d30;
 const BOUND_GLOW = 0.35;
 const UNBOUND_GLOW = 0.2;
 const BASE_GLOW = 0.1;
-/** 调试的电机实时位置用「实时」绿色，和吊点本身的青色分开；深色描边让它在绿色物体上也看得出 */
-const LIVE_COLOR = 0x4ade80;
+/**
+ * 位置线按电机状态着色：静止浅灰、在动绿、报警红，和别处状态的颜色一致。
+ * 线很细，主题里报警的浅粉红看不出是红的，用同一色系里更正的红；深色描边让它在同色物体上也看得出。
+ */
+const STATE_COLORS: Record<HoistMotorState, number> = { idle: 0xb4bfc4, moving: 0x4ade80, alarm: 0xff5449 };
 const LIVE_GLOW = 0.45;
+/** 吊环底下的圈：选中（要动的）青色，三屏里正在看属性的浅色 */
+const HIGHLIGHT_COLORS: Record<HoistHighlight, number> = { selected: 0x4cd6fb, inspected: 0xdee3e6 };
+const HIGHLIGHT_GLOW = 0.8;
 const LIVE_OUTLINE = hexToColor3(0x0e1416);
 /** 表盘 0° 刻度，与指针区分 */
 const DIAL_ZERO_COLOR = 0xdee3e6;
 const DIAL_ZERO_GLOW = 0.5;
 
-/** 调试显示时整颗吊点置顶：细线穿进物体也可见，吊点各部件之间仍按深度遮挡 */
-const TRAVEL_RENDERING_GROUP = 1;
+/** 显示实时位置或报警时整颗吊点置顶：细线穿进物体、从物体背面看也可见，吊点各部件之间仍按深度遮挡 */
+const TOP_RENDERING_GROUP = 1;
 const MIN_TRAVEL_M = 1e-4;
 
 /**
@@ -59,6 +65,11 @@ const LIVE_RING_THICKNESS = 0.12;
 const LIVE_DOT_DIAMETER = 0.34;
 const LIVE_OUTLINE_WIDTH = 0.035;
 
+/** 选中圈：套在底座外面（scale = 1） */
+const HALO_DIAMETER = 1.55;
+const HALO_THICKNESS = 0.16;
+const HALO_OUTLINE_WIDTH = 0.05;
+
 /**
  * 无极旋转表盘（scale = 1）：圆环半径 1.5，在编号标签俯视范围（半对角线约 0.71）之外；
  * 指针从半径 0.8 起，0° 刻度朝物体正前方 +Z。
@@ -74,12 +85,16 @@ const outlined = (mesh: Mesh, color: Color3, width: number): void => {
   mesh.outlineWidth = width;
 };
 
+export type HoistHighlight = "selected" | "inspected";
+
 export class HoistPointVisual implements Disposable {
   readonly root: TransformNode;
   /** 仅几何体（底座 + 杆 + 吊环）根节点，供选中框包围，排除随相机缩放的 billboard 标签 */
   readonly geometryRoot: TransformNode;
   private readonly baseMaterial: StandardMaterial;
   private readonly eyeMaterial: StandardMaterial;
+  private readonly halo: Mesh;
+  private readonly haloMaterial: StandardMaterial;
   private readonly hoistLabel: HoistPointLabel;
   /** 线性：原位到实时位置的竖直细线，端头圆环标出实时位置 */
   private readonly liveRoot: TransformNode;
@@ -93,6 +108,8 @@ export class HoistPointVisual implements Disposable {
   private travel: HoistTravel | null = null;
   private scale = 0.18;
   private bound = false;
+  private highlight: HoistHighlight | null = null;
+  private motorState: HoistMotorState = "idle";
   private objectColor: string | null = null;
   private axisIndex = 0;
   private motorDisplayIndex: number | null = null;
@@ -107,11 +124,24 @@ export class HoistPointVisual implements Disposable {
     this.eyeMaterial = createMarkerMaterial(scene, "viz3d-hoist-eye-mat", UNBOUND_COLOR, UNBOUND_GLOW);
     this.buildGeometry(scene);
 
+    this.haloMaterial = createMarkerMaterial(scene, "viz3d-hoist-halo-mat", HIGHLIGHT_COLORS.selected, HIGHLIGHT_GLOW);
+    this.halo = MeshBuilder.CreateTorus(
+      "viz3d-hoist-halo",
+      { diameter: HALO_DIAMETER, thickness: HALO_THICKNESS, tessellation: 40 },
+      scene,
+    );
+    this.halo.material = this.haloMaterial;
+    this.halo.parent = this.root;
+    this.halo.isPickable = false;
+    this.halo.receiveShadows = false;
+    this.halo.setEnabled(false);
+    outlined(this.halo, LIVE_OUTLINE, HALO_OUTLINE_WIDTH);
+
     this.hoistLabel = new HoistPointLabel(scene);
     this.hoistLabel.plane.parent = this.root;
 
     // 实时位置与表盘挂在 root 而非 geometryRoot：不进选中框
-    this.liveMaterial = createMarkerMaterial(scene, "viz3d-hoist-live-mat", LIVE_COLOR, LIVE_GLOW);
+    this.liveMaterial = createMarkerMaterial(scene, "viz3d-hoist-live-mat", STATE_COLORS.idle, LIVE_GLOW);
     // 不写深度：编号标签（透明队列，晚于不透明绘制）始终盖在细线上
     this.liveMaterial.disableDepthWrite = true;
     this.liveRoot = new TransformNode("viz3d-hoist-live", scene);
@@ -178,17 +208,39 @@ export class HoistPointVisual implements Disposable {
     );
   }
 
-  /** 搭建调试：null 隐藏实时位置与表盘并恢复正常渲染层 */
+  /** null 隐藏实时位置与表盘并恢复正常渲染层 */
   setTravel(travel: HoistTravel | null): void {
     if (travel === null && this.travel === null) return;
     this.travel = travel;
     this.applyTravel();
   }
 
-  setBound(bound: boolean, selected: boolean): void {
-    this.bound = bound;
+  setMotorState(state: HoistMotorState): void {
+    if (this.motorState === state) return;
+    this.motorState = state;
+    setMarkerMaterialColor(this.liveMaterial, hexToColor3(STATE_COLORS[state]), LIVE_GLOW);
     this.applyBoundColors();
-    this.hoistLabel.setAppearance(bound, selected);
+    this.applyRenderingGroup();
+  }
+
+  setBound(bound: boolean, highlight: HoistHighlight | null): void {
+    this.bound = bound;
+    this.highlight = highlight;
+    this.halo.setEnabled(highlight !== null);
+    if (highlight) setMarkerMaterialColor(this.haloMaterial, hexToColor3(HIGHLIGHT_COLORS[highlight]), HIGHLIGHT_GLOW);
+    this.applyBoundColors();
+    this.hoistLabel.setAppearance(bound, highlight === "selected");
+  }
+
+  /** 吊点和位置线线头的世界坐标（米）；线头没有往下走时不低于吊环顶，挂在上面的牌子不压住吊环 */
+  getTravelEnds(): { hoist: Vec3; end: Vec3 } {
+    const world = this.root.computeWorldMatrix();
+    const at = (localY: number): Vec3 => {
+      const { x, y, z } = Vector3.TransformCoordinates(new Vector3(0, localY, 0), world);
+      return { x, y, z };
+    };
+    const lift = this.travel?.kind === "linear" ? this.travel.lift : 0;
+    return { hoist: at(0), end: at(lift < -MIN_TRAVEL_M ? lift : Math.max(lift, GEOMETRY_TOP * this.scale)) };
   }
 
   /** 未耦合时已绑定的吊环用物体颜色，看得出这些电机是哪个物体的；null 恢复按绑定着色 */
@@ -215,8 +267,10 @@ export class HoistPointVisual implements Disposable {
     this.geometryRoot.dispose(false, false);
     this.liveRoot.dispose(false, false);
     this.dialRoot.dispose(false, false);
+    this.halo.dispose(false, false);
     this.baseMaterial.dispose();
     this.eyeMaterial.dispose();
+    this.haloMaterial.dispose();
     this.liveMaterial.dispose();
     this.dialZeroMaterial.dispose();
     this.root.dispose();
@@ -282,6 +336,8 @@ export class HoistPointVisual implements Disposable {
 
     this.hoistLabel.setSpriteSize(s, s);
     this.liveMarker.scaling.set(s, s, s);
+    this.halo.scaling.set(s, s, s);
+    this.halo.position.y = BASE_HEIGHT * s;
     this.dialRoot.position.set(0, BASE_HEIGHT * s, 0);
     this.dialRoot.scaling.set(s, s, s);
     this.applyBoundColors();
@@ -355,17 +411,27 @@ export class HoistPointVisual implements Disposable {
       this.dialPointer.rotationQuaternion!.set(rotation.x, rotation.y, rotation.z, rotation.w);
     }
 
-    const group = travel ? TRAVEL_RENDERING_GROUP : 0;
+    this.applyRenderingGroup();
+  }
+
+  private applyRenderingGroup(): void {
+    const group = this.travel || this.motorState === "alarm" ? TOP_RENDERING_GROUP : 0;
     for (const mesh of this.root.getChildMeshes(false)) {
       mesh.renderingGroupId = group;
     }
   }
 
+  /** 报警最先，其次选中，再是未耦合物体的颜色 */
+  private boundColor(): Color3 {
+    if (this.motorState === "alarm") return hexToColor3(STATE_COLORS.alarm);
+    if (this.highlight === "selected") return hexToColor3(HIGHLIGHT_COLORS.selected);
+    return this.objectColor ? hexStringToColor3(this.objectColor) : hexToColor3(BOUND_COLOR);
+  }
+
   private applyBoundColors(): void {
-    const boundColor = this.objectColor ? hexStringToColor3(this.objectColor) : hexToColor3(BOUND_COLOR);
     setMarkerMaterialColor(
       this.eyeMaterial,
-      this.bound ? boundColor : hexToColor3(UNBOUND_COLOR),
+      this.bound ? this.boundColor() : hexToColor3(UNBOUND_COLOR),
       this.bound ? BOUND_GLOW : UNBOUND_GLOW,
     );
   }

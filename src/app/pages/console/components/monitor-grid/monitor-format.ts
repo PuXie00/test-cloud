@@ -1,5 +1,9 @@
 import type { DisplayAttribute } from "@shared/config";
-import type { DisplayLengthUnit } from "@/app/project/display-length-units";
+import {
+  formatLengthFamily,
+  isLengthFamilyUnit,
+  type DisplayLengthUnit,
+} from "@/app/project/display-length-units";
 import type { MonitorPositions } from "./monitor-data";
 import { formatMonitorDimension } from "./monitor-display";
 
@@ -17,24 +21,23 @@ export const formatHpyLines = (
   };
 };
 
-/** Format motor table numeric cells; null renders as em dash, zero as plain "0". */
-export const formatMonitorNullableNumber = (value: number | null): string => {
-  if (value === null) return "—";
-  return String(value);
-};
-
 /** 负载率固定一位小数带 %，没有读数显示「—」 */
 export const formatMotorLoadRate = (value: number | null): string =>
   value === null ? "—" : `${value.toFixed(1)}%`;
 
-/** Format an extended state attribute value; enum maps to its label, missing renders as dash. */
+/** 型号特有的读数：枚举写成名称，长度类按会话单位换算，小数最多一位；没有读数显示「—」 */
 export const formatExtendedValue = (
   attr: DisplayAttribute,
   value: number | null | undefined,
+  display: DisplayLengthUnit,
 ): string => {
-  if (value === null || value === undefined) return "—";
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   if (attr.dataType === "enum" && attr.values?.length) {
     return attr.values.find(([enumValue]) => enumValue === value)?.[1] ?? String(value);
   }
-  return String(value);
+  if (attr.unit && isLengthFamilyUnit(attr.unit)) {
+    return formatLengthFamily(value, attr.unit, display, { canonicalPrecision: 1 });
+  }
+  const text = Number.isInteger(value) ? String(value) : value.toFixed(1);
+  return attr.unit === "degC" ? `${text}°` : attr.unit === "%" ? `${text}%` : text;
 };

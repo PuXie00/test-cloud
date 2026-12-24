@@ -1,5 +1,6 @@
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useBuildDebugOptional } from "../components/build-debug/build-debug-context";
+import { useAlarmedMotorIds } from "../hooks/alarmed-motors";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { useUncoupledObjectIds } from "../hooks/uncoupled-objects";
@@ -11,6 +12,8 @@ export type SceneCoupling = {
   uncoupledIds: ReadonlySet<number>;
   /** 调试标签里已耦合的：按整机跟着实际姿态，收起吊点（这些电机不能单独动） */
   coupledIds: ReadonlySet<number>;
+  /** 正在报警的电机：按整机画的物体平时不画吊点，只露出这几台 */
+  alarmedMotorIds: ReadonlySet<number>;
 };
 
 /**
@@ -23,10 +26,12 @@ export const useSceneCoupling = (): SceneCoupling => {
   const previewing = useSequencePreview().sequenceId !== null;
   const debug = useBuildDebugOptional();
   const uncoupled = useUncoupledObjectIds();
+  const alarmed = useAlarmedMotorIds();
   const debugged = activeNav === "devices" && debug?.armed ? debug : null;
   const live = !previewing && (activeNav === "control" || (activeNav === "sequences" && liveMode));
   return {
     uncoupledIds: live || debugged ? uncoupled : NONE,
     coupledIds: debugged?.coupledObjectIds ?? NONE,
+    alarmedMotorIds: live || debugged ? alarmed : NONE,
   };
 };

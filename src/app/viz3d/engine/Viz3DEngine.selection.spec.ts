@@ -17,6 +17,39 @@ const setupPicking = () => {
   return { engine, pick };
 };
 
+describe("画布上的电机牌子", () => {
+  const area = { rect: { left: 100, top: 50, width: 60, height: 20 }, target: { kind: "motor" as const, id: "m2" } };
+
+  it("单击牌子选它代表的电机，不看牌子底下是什么；Ctrl 加选，点在牌子外面照常拾取", () => {
+    const { engine, pick } = setupPicking();
+    engine.setPickMode("motor");
+    engine.setPickAreas([area]);
+    pick.mockReturnValue({ kind: "hoist-axis", objectId: "a", axisKey: "h", motorId: "m1" });
+
+    engine.pickAt(120, 60);
+    expect(engine.getMotorSelectionIds()).toEqual(["m2"]);
+    expect(pick).not.toHaveBeenCalled();
+    engine.pickAt(99, 60, "toggle");
+    expect(engine.getMotorSelectionIds()).toEqual(["m2", "m1"]);
+    engine.pickAt(120, 60, "toggle");
+    expect(engine.getMotorSelectionIds()).toEqual(["m1"]);
+
+    engine.setPickAreas([]);
+    engine.pickAt(120, 60);
+    expect(engine.getMotorSelectionIds()).toEqual(["m1"]);
+  });
+
+  it("三屏里选物体时，点牌子看的是电机", () => {
+    const { engine, pick } = setupPicking();
+    engine.setPickAreas([area]);
+    engine.setSelection(["a"]);
+    pick.mockReturnValue({ kind: "object", id: "a" });
+    engine.pickAt(120, 60);
+    expect(engine.getSelection()).toEqual([]);
+    expect(engine.getMotorSelectionIds()).toEqual(["m2"]);
+  });
+});
+
 describe("3D 单个取消选中", () => {
   it("只移除被点击的物体，点未选中的物体或空白不会更改选中项", () => {
     const { engine, pick } = setupPicking();

@@ -15,15 +15,21 @@ vi.mock("../../hooks/motor-config", () => ({
   getExtendedStateAttrs: (models: string[]) => models.includes("scale") ? attrs : [],
 }));
 
+vi.mock("@/app/project/display-length-unit-provider", () => ({ useSessionDisplayLengthUnit: () => "mm" }));
+
 const motor = (id: number, fields: Partial<MotorMonitorRow> = {}): MotorMonitorRow => ({
   id, displayName: String(id), productModel: "scale", live: true, status: "ready", axisStatus: 2,
   actualPosition: null, actualSpeed: null, actualLoadRate: null, actualTemperature: null,
   actualTorque: null, actualWeight: null, driveAlarmCode: null, extras: {},
-  objectId: null, objectName: null, objectColor: null, uncoupled: false, hoistLabel: null, loadHigh: false, ...fields,
+  objectId: null, objectName: null, objectColor: null, uncoupled: false, hoistLabel: null, rotary: false,
+  loadHigh: false, temperatureHigh: false, ...fields,
 });
 const cells = () => screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell"));
 const ids = () => cells().map(row => Number(row[1]!.textContent!.replace(/^.*#/, "")));
-const selection = { selectedIds: [], onSelect: vi.fn() };
+/** 这一行里标黄的是哪几格 */
+const warned = (row: HTMLElement[]) =>
+  row.flatMap((cell, index) => cell.querySelector(".text-warning") ? [index] : []);
+const selection = { selectedIds: [] as number[], onSelect: vi.fn() };
 
 afterEach(cleanup);
 
@@ -38,8 +44,32 @@ describe("motor monitor table columns", () => {
     expect(screen.getAllByRole("columnheader").slice(0, 3).map(th => th.textContent)).toEqual(["物体", "电机", "负载率"]);
     expect(cells().map(row => row.slice(0, 3).map(cell => cell.textContent)))
       .toEqual([["多点摆1", "吊1 #11", "6.1%"], ["多点摆1", "吊3 #13", "82.6%"], ["—", "#30", "—"]]);
-    expect(cells().map(row => row.map(cell => cell.className.includes("warning")).indexOf(true))).toEqual([-1, 2, -1]);
+    expect(cells().map(warned)).toEqual([[], [2], []]);
     expect(screen.getAllByRole("row").some(row => row.className.includes("warning"))).toBe(false);
+  });
+
+  it("列名后面带单位，报警码跟在状态后面；报警的整行红底，温度偏高的只标黄这个数值", async () => {
+    const readings = { actualLoadRate: 53, actualTemperature: 44, actualSpeed: 100, actualPosition: 1240, actualTorque: 26 };
+    const motors = [
+      motor(6, { ...readings, axisStatus: 3 }),
+      motor(7, { ...readings, driveAlarmCode: 29952 }),
+      motor(8, { ...readings, actualTemperature: 71, temperatureHigh: true }),
+    ];
+    render(<MotorMonitorTable {...selection} selectedIds={[7]} motors={motors} sort={null} onSort={() => {}} />);
+    await screen.findByRole("columnheader", { name: /称重/ });
+    expect(screen.getAllByRole("columnheader").map(th => th.textContent)).toEqual(
+      ["物体", "电机", "负载率", "温度", "状态", "速度mm/s", "位置mm", "力矩", "称重", "编码值", "工作模式", "名称"]);
+    expect(cells().map(row => row.slice(2, 8).map(cell => cell.textContent))).toEqual([
+      ["53.0%", "44°", "运动", "100", "1240", "26%"],
+      ["53.0%", "44°", "报警29952", "100", "1240", "26%"],
+      ["53.0%", "71°", "静止", "100", "1240", "26%"],
+    ]);
+    const [moving, alarmed, hot] = screen.getAllByRole("row").slice(1);
+    expect([moving!, alarmed!, hot!].map(row => row.className.includes("bg-danger"))).toEqual([false, true, false]);
+    // 选中的报警行：红底不变，左边的青线留着
+    expect(alarmed!.className).toContain("border-primary");
+    expect(alarmed!.className).not.toContain("bg-primary");
+    expect(cells().map(warned)).toEqual([[], [], [3]]);
   });
 
   it("行首色条：已耦合的上下行连成一条，未耦合的每行一截，没绑定物体的没有", () => {
@@ -89,7 +119,7 @@ describe("motor monitor table sorting", () => {
     render(<MotorMonitorTable {...selection} motors={motors} sort={{ key: "status", direction: "ascending" }} onSort={() => {}} />);
     await screen.findByRole("columnheader", { name: /称重/ });
     expect(ids()).toEqual([40, 30, 20, 10]);
-    expect(within(screen.getAllByRole("row")[1]!).getByText("错误")).toBeDefined();
+    expect(within(screen.getAllByRole("row")[1]!).getByText("报警")).toBeDefined();
   });
 
   it("sorts model values, enum labels and top-level weights, falling back when the selected column disappears", async () => {

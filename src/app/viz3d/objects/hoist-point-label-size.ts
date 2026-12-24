@@ -1,5 +1,5 @@
 export const DEFAULT_MAX_LABEL_MULTIPLIER = 20;
-export const DEFAULT_LABEL_SCREEN_FRACTION = 0.03;
+export const DEFAULT_LABEL_SCREEN_FRACTION = 0.024;
 
 export type HoistLabelSizeOptions = {
   /** 相机到标签的距离（米） */

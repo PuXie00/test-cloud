@@ -1,7 +1,7 @@
-import { useMemo } from "react";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import { isUncoupledSnapshot } from "../components/monitor-grid/monitor-status";
 import type { ControlledObject } from "../components/right-sidebar/config-wizard/config-wizard-types";
+import { useStableIdSet } from "./stable-id-set";
 import { useControlledObjects } from "./use-controlled-objects";
 import { useProjectStore } from "./use-project-store";
 
@@ -16,10 +16,8 @@ export const uncoupledObjectIds = (
     .map((snapshot) => snapshot.descriptor.id);
 };
 
-/** 成员不变时引用不变，位置刷新不会让用到它的地方重算 */
 export const useUncoupledObjectIds = (): ReadonlySet<number> => {
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
-  const key = uncoupledObjectIds(snapshots, objects).join(",");
-  return useMemo(() => new Set(key === "" ? [] : key.split(",").map(Number)), [key]);
+  return useStableIdSet(uncoupledObjectIds(snapshots, objects));
 };

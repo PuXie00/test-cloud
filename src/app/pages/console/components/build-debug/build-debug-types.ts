@@ -1,9 +1,6 @@
 import type { MotorRuntimeStatus } from "../monitor-grid/monitor-status";
 
-export {
-  MOTOR_STATUS_LABEL,
-  type MotorRuntimeStatus,
-} from "../monitor-grid/monitor-status";
+export type { MotorRuntimeStatus } from "../monitor-grid/monitor-status";
 
 /** 与描述文件 variableStateAttri.id 对齐的模拟字段 */
 export const MOCK_STATE_IDS = {

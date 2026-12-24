@@ -18,6 +18,8 @@ const stubCanvasContext = () => ({
   closePath() {},
   fill() {},
   stroke() {},
+  setLineDash() {},
+  strokeText() {},
   fillText() {},
   measureText: () => ({ width: 10 }),
   save() {},

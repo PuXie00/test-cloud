@@ -39,9 +39,11 @@ const sceneConfigsEqual = (a: SceneObjectConfig, b: SceneObjectConfig): boolean 
   (a.tintModel ?? false) === (b.tintModel ?? false) &&
   a.model?.id === b.model?.id &&
   a.showHoistPoints === b.showHoistPoints &&
-  a.showHoistLabels === b.showHoistLabels &&
+  a.hoistMotorIds?.join(",") === b.hoistMotorIds?.join(",") &&
+  a.hoistLabels === b.hoistLabels &&
   a.uncoupled === b.uncoupled &&
   (a.selectedMotorIds?.join(",") ?? "") === (b.selectedMotorIds?.join(",") ?? "") &&
+  (a.inspectedMotorIds?.join(",") ?? "") === (b.inspectedMotorIds?.join(",") ?? "") &&
   hoistAxesEqual(a.hoistAxes, b.hoistAxes) &&
   sceneKinematicsEqual(a.kinematics, b.kinematics) &&
   (a.parentId ?? null) === (b.parentId ?? null);
@@ -53,31 +55,28 @@ export const Viz3DObjectSync = () => {
   const { treeFocus, multiSelectedMotorIds, multiSelectedIds } = useSelection();
   const { isTriple } = useConsoleDisplays();
   const { snapshots } = useControlledObjects();
-  const { uncoupledIds, coupledIds } = useSceneCoupling();
+  const { uncoupledIds, coupledIds, alarmedMotorIds } = useSceneCoupling();
   const engineReadyVersion = useViz3DReadyVersion(engine);
   const buildDebug = useBuildDebugOptional();
   const prevConfigsRef = useRef<Map<string, SceneObjectConfig>>(new Map());
 
-  const showHoistPoints = activeNav === "devices";
-  const inspectBuild = isTriple && showHoistPoints;
-  const inspectedMotor = !multiSelectedIds.length && treeFocus?.kind === "motor" &&
-    (!multiSelectedMotorIds.length || multiSelectedMotorIds.includes(treeFocus.id))
-    ? treeFocus.id : multiSelectedMotorIds.at(-1) ?? null;
-  const selectedMotorId = inspectBuild ? inspectedMotor
-    : buildDebug?.armed && buildDebug.primaryMotorId
-      ? buildDebug.primaryMotorId
-      : treeFocus?.kind === "motor"
-        ? treeFocus.id
-        : null;
-  const selectedMotorIds = inspectBuild && multiSelectedMotorIds.length ? multiSelectedMotorIds :
-    !inspectBuild && buildDebug?.armed && buildDebug.selectedMotorIds.size > 0
-      ? [...buildDebug.selectedMotorIds]
-      : selectedMotorId
-        ? [selectedMotorId]
-        : undefined;
+  const building = activeNav === "devices";
+  const debugTargets = building && buildDebug?.armed ? buildDebug.selectedMotorIds : null;
+  const debugging = debugTargets !== null;
+  // 三屏能同时看属性和勾选要动的电机：正在看的画浅色圈，青色只留给勾选的。单屏只有一种选中
+  const separateInspection = building && isTriple;
+  const treeMotorIds = treeFocus?.kind === "motor" ? [treeFocus.id] : [];
+  const inspectedMotorIds = !separateInspection ? []
+    : multiSelectedMotorIds.length > 0 ? multiSelectedMotorIds
+      : multiSelectedIds.length > 0 ? [] : treeMotorIds;
+  const selectedMotorIds = debugTargets ? [...debugTargets] : building && !separateInspection ? treeMotorIds : [];
+  // 拼成串再进依赖：每次渲染数组都是新的，成员没变就不用重新同步
+  const selectedKey = selectedMotorIds.join(",");
+  const inspectedKey = inspectedMotorIds.join(",");
 
   const syncObjects = useCallback(() => {
-    const selectedAxisMotors = new Set(selectedMotorIds?.map(String));
+    const selected = new Set(selectedKey.split(","));
+    const inspected = new Set(inspectedKey.split(","));
     const configs: SceneObjectConfig[] = objects.map((object) => {
       const config = sceneConfigForObject(object);
       const hoistAxes = config.hoistAxes?.map((axis) => {
@@ -89,20 +88,20 @@ export const Viz3DObjectSync = () => {
         };
       });
       // 只记自己的电机：别的物体选中电机时配置不变，不会被打回安装位
-      const ownSelected = (hoistAxes ?? []).flatMap(({ motorId }) =>
-        motorId !== null && selectedAxisMotors.has(motorId) ? [motorId] : []);
+      const ownMotorIds = (hoistAxes ?? []).flatMap(({ motorId }) => (motorId === null ? [] : [motorId]));
       const uncoupled = uncoupledIds.has(object.id);
-      // 三屏里查看已耦合物体的某台电机时露出它的吊点，否则在 3D 里找不到这台
-      const pointsShown = showHoistPoints
-        ? !coupledIds.has(object.id) || (inspectBuild && ownSelected.length > 0)
-        : uncoupled;
+      const whole = building ? coupledIds.has(object.id) : !uncoupled;
+      // 按整机画时不画吊点，只露出报警的和三屏里正在查看的那几台，否则在 3D 里找不到是哪台
+      const exposed = ownMotorIds.filter((id) => alarmedMotorIds.has(Number(id)) || inspected.has(id));
       return {
         ...config,
         hoistAxes,
-        selectedMotorIds: pointsShown ? ownSelected : [],
-        showHoistPoints: pointsShown,
-        // 控制页、动作页只画吊环，编号留给搭建页
-        showHoistLabels: showHoistPoints,
+        selectedMotorIds: ownMotorIds.filter((id) => selected.has(id)),
+        inspectedMotorIds: ownMotorIds.filter((id) => inspected.has(id)),
+        showHoistPoints: !whole || exposed.length > 0,
+        hoistMotorIds: whole ? exposed : undefined,
+        // 调试时绑好的电机另有带位置的牌子，只给没绑的留空框；控制页、动作页不带编号
+        hoistLabels: debugging ? "unbound" : building ? "all" : "none",
         uncoupled,
       };
     });
@@ -126,7 +125,7 @@ export const Viz3DObjectSync = () => {
     }
 
     prevConfigsRef.current = new Map(configs.map((config) => [config.id, config]));
-  }, [engine, objects, motors, selectedMotorIds, showHoistPoints, inspectBuild, uncoupledIds, coupledIds]);
+  }, [engine, objects, motors, selectedKey, inspectedKey, building, debugging, uncoupledIds, coupledIds, alarmedMotorIds]);
 
   useEffect(() => {
     const handleReady = () => {

@@ -26,6 +26,7 @@ import type {
   SceneObjectConfig,
   SceneObjectStatus,
   ScreenRect,
+  PickArea,
   PickTarget,
   SelectionMode,
   SetupMotionRangePreview,
@@ -38,6 +39,8 @@ import type {
   Vec3,
   GridSizeM,
   HoistTravelInput,
+  MotorTagAnchor,
+  MotorTagCell,
   SavedView,
   ViewPreset,
   ViewportCellId,
@@ -59,7 +62,6 @@ import { TelemetryController } from "../state/TelemetryController";
 import { SceneManager } from "./SceneManager";
 import { domGetCssVar, readThemeColors } from "./ThemeBridge";
 import { SceneObject } from "../objects/SceneObject";
-import { HOIST_SELECTED_COLOR } from "../objects/HoistPointLabel";
 import { SceneObjectRegistry } from "../objects/SceneObjectRegistry";
 import {
   shouldShowTransformCenterMarker,
@@ -110,7 +112,6 @@ import { isTransformToolMode } from "../tool-mode";
 import { PRESET_LIGHT_LAYER, TOP_VIEW_CAPTURE_LAYER } from "../babylon/layers";
 import {
   getWorldBounds,
-  getWorldPosition,
   type WorldBounds,
 } from "../babylon/utils";
 import type { SceneObjectHandle } from "../objects/SceneObjectRegistry";
@@ -133,6 +134,7 @@ import { DimmedObjects } from "../state/DimmedObjects";
 import {
   DEFAULT_HOIST_LABEL_MODE,
   parseHoistLabelMode,
+  resolveHoistLabelText,
   type HoistLabelMode,
 } from "../hoist-label-mode";
 import { PoseHandleController, type ActionIssueOutline, type PoseHandleHost } from "../pose-handles/PoseHandleController";
@@ -227,8 +229,9 @@ export class Viz3DEngine implements Disposable {
   private setupMotionRangePreview: readonly SetupMotionRangePreview[] = [];
   /** 动作页成员标识：非成员 visibility 0.7；跨 unmount 保留，dispose 时清空 */
   private readonly dimmedObjects = new DimmedObjects();
-  /** 搭建调试吊点位置（key = motorId）；跨 setObjects 保留，新建的吊点也立即显示 */
+  /** 吊点电机的实时情况（key = motorId）；跨 setObjects 保留，新建的吊点也立即显示 */
   private hoistTravel: ReadonlyMap<string, HoistTravelInput> = new Map();
+  private pickAreas: readonly PickArea[] = [];
   /** Session display unit for telemetry labels; default mm until React injects. */
   private displayLengthUnit: DisplayLengthUnit = "mm";
   private slotElement: HTMLElement | null = null;
@@ -564,11 +567,6 @@ export class Viz3DEngine implements Disposable {
     return this.viewportManager?.getCell(id).observeOrientation(listener) ?? (() => {});
   }
 
-  /** 屏幕标签和调试徽章所在的格（主透视格；最大化别的格时为那一格） */
-  getLabelCellId(): ViewportCellId {
-    return this.viewportManager?.getLabelCellId() ?? "main";
-  }
-
   /** 当前格切透视 / 正交 */
   setOrthographicEnabled(enabled: boolean): void {
     if (!this.viewportManager) return;
@@ -812,42 +810,41 @@ export class Viz3DEngine implements Disposable {
     }
   }
 
-  /** 已绑电机吊点在标签格（主透视格）里的投影（画布坐标，供调试徽章锚定） */
-  getBoundHoistScreenPositions(
-    viewportWidth: number,
-    viewportHeight: number,
-  ): Array<{ motorId: string; objectId: string; x: number; y: number; visible: boolean }> {
+  /**
+   * 已绑电机的吊点和位置线线头落在每一格的哪里（画布坐标），给电机牌子定位。
+   * 吊点、线头都不在格子里的不给；有一头在相机后面时投影不可信，两头都用看得见的那一头。
+   */
+  getMotorTagCells(): MotorTagCell[] {
     const manager = this.viewportManager;
     if (!manager || !this.objectRegistry) return [];
-    const labelCellId = manager.getLabelCellId();
-    const cellRect = manager.getCellRect(labelCellId, {
-      left: 0,
-      top: 0,
-      width: viewportWidth,
-      height: viewportHeight,
+    const motors = this.objectRegistry.list().flatMap((handle) =>
+      (handle.getConfig().hoistAxes ?? []).flatMap((axis) => {
+        const ends = axis.motorId ? handle.getHoistTravelEnds(axis.motorId) : undefined;
+        if (!axis.motorId || !ends) return [];
+        const label = resolveHoistLabelText(this.hoistLabelMode, axis.index, axis.motorDisplayIndex);
+        return [{ motorId: axis.motorId, objectId: handle.id, axisIndex: axis.index, label, ends }];
+      }),
+    );
+    return manager.getCellRects(this.getLocalSlotRect()).map(({ id, rect }) => {
+      const camera = manager.getCell(id).camera;
+      const anchors = motors.flatMap(({ ends, ...motor }): MotorTagAnchor[] => {
+        const hoist = projectWorldToCell(ends.hoist, camera, rect);
+        const end = projectWorldToCell(ends.end, camera, rect);
+        if (!hoist.visible && !end.visible) return [];
+        const from = hoist.inFront ? hoist : end;
+        const to = end.inFront ? end : hoist;
+        return [{ ...motor, hoist: { x: from.x, y: from.y }, end: { x: to.x, y: to.y } }];
+      });
+      return { rect, anchors };
     });
-    if (!cellRect) return [];
-    const camera = manager.getCell(labelCellId).camera;
-    const results: Array<{ motorId: string; objectId: string; x: number; y: number; visible: boolean }> = [];
-    for (const handle of this.objectRegistry.list()) {
-      const config = handle.getConfig();
-      const axes = config.hoistAxes ?? [];
-      for (const axis of axes) {
-        if (!axis.motorId) continue;
-        const root = handle.getHoistPointRoot(axis.motorId);
-        if (!root) continue;
-        const world = getWorldPosition(root);
-        const screen = projectWorldToCell(world, camera, cellRect);
-        results.push({
-          motorId: axis.motorId,
-          objectId: handle.id,
-          x: screen.x,
-          y: screen.y,
-          visible: screen.visible,
-        });
-      }
-    }
-    return results;
+  }
+
+  /**
+   * 画布上的牌子占的地方：单击落在里面就选它代表的电机。
+   * 牌子自己不接指针，所以在牌子上拖动、滚轮缩放、触屏手势和在画布上一样。
+   */
+  setPickAreas(areas: readonly PickArea[]): void {
+    this.pickAreas = areas;
   }
 
   /** 当前格切到预设视角 */
@@ -1415,7 +1412,7 @@ export class Viz3DEngine implements Disposable {
     this.dimmedObjects.apply(this.objectRegistry?.list() ?? []);
   }
 
-  /** 搭建调试：按电机实时位置显示吊点粗线（线性）/ 表盘指针（无极旋转）；未列出的吊点隐藏 */
+  /** 按电机实时情况显示吊点的位置线（线性）/ 表盘指针（无极旋转）并着色；未列出的只留吊点 */
   setHoistTravel(inputs: readonly HoistTravelInput[]): void {
     this.hoistTravel = new Map(inputs.map((input) => [input.motorId, input]));
     this.applyHoistTravel();
@@ -1800,7 +1797,7 @@ export class Viz3DEngine implements Disposable {
       return null;
     }
 
-    const pickTarget = this.pickPickableAt(canvasX, canvasY);
+    const pickTarget = this.pickAreaTargetAt(canvasX, canvasY) ?? this.pickPickableAt(canvasX, canvasY);
 
     if (this.pickMode === "motor") {
       return this.pickMotorTarget(pickTarget, mode, clearOnMiss);
@@ -1827,6 +1824,12 @@ export class Viz3DEngine implements Disposable {
           : null;
     this.events.emit("objectClick", { id: hitId, mode });
     return pickTarget;
+  }
+
+  private pickAreaTargetAt(canvasX: number, canvasY: number): PickTarget | null {
+    return this.pickAreas.find(({ rect }) =>
+      canvasX >= rect.left && canvasX <= rect.left + rect.width &&
+      canvasY >= rect.top && canvasY <= rect.top + rect.height)?.target ?? null;
   }
 
   private deselectMotor(id: string): void {
@@ -2028,7 +2031,6 @@ export class Viz3DEngine implements Disposable {
     this.selectionBoxManager = new SelectionBoxManager(
       objectBoundsLookup,
       primaryColorHex(this.colors),
-      HOIST_SELECTED_COLOR,
     );
     this.selectionManager = new SelectionManager((ids) => {
       const visibleIds = ids.filter((id) => registry.get(id));
@@ -2070,15 +2072,6 @@ export class Viz3DEngine implements Disposable {
     );
 
     this.motorSelectionManager = new MotorSelectionManager((motorIds) => {
-      this.selectionBoxManager?.syncMotors(motorIds, (motorId) => {
-        for (const handle of this.objectRegistry?.list() ?? []) {
-          const root = handle.getHoistPointSelectionBoundsTarget(motorId);
-          if (root) {
-            return root;
-          }
-        }
-        return undefined;
-      });
       this.events.emit("motorSelectionChange", motorIds);
     });
 

@@ -51,7 +51,7 @@ describe("classifyModelStatus", () => {
 describe("status labels", () => {
   it("returns known labels", () => {
     expect(axisStatusLabel(0)).toBe("断电");
-    expect(axisStatusLabel(1)).toBe("错误");
+    expect(axisStatusLabel(1)).toBe("报警");
     expect(axisStatusLabel(2)).toBe("静止");
     expect(axisStatusLabel(3)).toBe("运动");
     expect(modelStatusLabel(0)).toBe("未初始化");
@@ -110,8 +110,8 @@ describe("formatMotorAxisStatus", () => {
     expect(formatMotorAxisStatus({ live: false, axisStatus: 3, driveAlarmCode: 0 })).toBe("断电");
     expect(formatMotorAxisStatus({ live: true, axisStatus: 2, driveAlarmCode: 0 })).toBe("静止");
     expect(formatMotorAxisStatus({ live: true, axisStatus: 3, driveAlarmCode: 0 })).toBe("运动");
-    expect(formatMotorAxisStatus({ live: true, axisStatus: 2, driveAlarmCode: 7 })).toBe("错误");
-    expect(formatMotorAxisStatus({ live: true, axisStatus: 1, driveAlarmCode: 0 })).toBe("错误");
+    expect(formatMotorAxisStatus({ live: true, axisStatus: 2, driveAlarmCode: 7 })).toBe("报警");
+    expect(formatMotorAxisStatus({ live: true, axisStatus: 1, driveAlarmCode: 0 })).toBe("报警");
   });
 });
 

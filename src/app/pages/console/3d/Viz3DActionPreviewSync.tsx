@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { useActionPreviewFrame } from "./use-action-preview-poses";
+import { useSceneCoupling } from "./use-scene-coupling";
 import { useViz3DContext } from "./Viz3DProvider";
 
 export const Viz3DActionPreviewSync = () => {
@@ -9,10 +10,12 @@ export const Viz3DActionPreviewSync = () => {
   const { activeNav } = useConsoleNav();
   const { sequenceId: programPreviewId, resolved: programSequence, timeline: programTimeline } = useSequencePreview();
   const { poses, basePoses, livePoses, previewValues } = useActionPreviewFrame();
+  const { alarmedMotorIds } = useSceneCoupling();
   const trialObjectIds = useRef<readonly number[]>([]);
   const livePosesRef = useRef(livePoses);
   livePosesRef.current = livePoses;
 
+  // 电机报警、恢复时（alarmedMotorIds）吊点跟着露出、收起；物体配置一更新姿态就回到安装位，要接着摆回来
   useEffect(() => {
     const actionPoses = activeNav === "sequences" && programPreviewId === null ? poses : undefined;
     const programPreviewing = programPreviewId !== null && programTimeline &&
@@ -30,7 +33,7 @@ export const Viz3DActionPreviewSync = () => {
     }
     for (const [id, pose] of actionPoses ?? []) engine.applyVirtualAxisPose(String(id), pose);
     trialObjectIds.current = actionPoses && previewValues ? [...previewValues.keys()] : [];
-  }, [activeNav, programPreviewId, programSequence, programTimeline, poses, basePoses, previewValues, engine]);
+  }, [activeNav, programPreviewId, programSequence, programTimeline, poses, basePoses, previewValues, engine, alarmedMotorIds]);
 
   return null;
 };

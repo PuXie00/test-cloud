@@ -59,7 +59,7 @@ const whole: SceneObjectConfig = {
   showHoistPoints: false,
 };
 /** 控制页看到的未耦合物体 */
-const apart: SceneObjectConfig = { ...whole, uncoupled: true, showHoistPoints: true, showHoistLabels: false };
+const apart: SceneObjectConfig = { ...whole, uncoupled: true, showHoistPoints: true, hoistLabels: "none" };
 
 describe("SceneObject 未耦合外观", () => {
   let engine: NullEngine;
@@ -92,7 +92,7 @@ describe("SceneObject 未耦合外观", () => {
     expect(outlineColor()).toBe(BLUE);
     expect(outline()!.isPickable).toBe(false);
     expect(shell()).toBeNull();
-    expect(eyeColors()).toEqual([BLUE, "#c4ccd0"]);
+    expect(eyeColors()).toEqual([BLUE, "#6b777c"]);
     expect(labels.map(({ visible }) => visible)).toEqual([false, false]);
 
     object.applyConfig(whole);
@@ -101,9 +101,11 @@ describe("SceneObject 未耦合外观", () => {
     expect(eyeColors()).toEqual([]);
   });
 
-  it("调试页的吊环带编号；预览调色时棱线跟着变，形状没变就沿用原来的线", () => {
-    const object = new SceneObject({ ...apart, showHoistLabels: undefined }, scene, THEME_FALLBACK);
+  it("搭建页的吊环都带编号，调试标签里只有没绑电机的带；预览调色时棱线跟着变，形状没变就沿用原来的线", () => {
+    const object = new SceneObject({ ...apart, hoistLabels: undefined }, scene, THEME_FALLBACK);
     expect(labels.map(({ visible }) => visible)).toEqual([true, true]);
+    object.applyConfig({ ...apart, hoistLabels: "unbound" });
+    expect(labels.map(({ visible }) => visible)).toEqual([false, true]);
     const line = outline();
     object.previewColor("#d0bd03");
     expect(outlineColor()).toBe("#d0bd03");
@@ -115,6 +117,22 @@ describe("SceneObject 未耦合外观", () => {
     expect(outline()).not.toBe(line);
     expect(line!.isDisposed()).toBe(true);
     expect(object.getBodyMesh().visibility).toBeLessThan(0.3);
+  });
+
+  it("耦合的整机只露出点名的那台电机的吊点，报警的变红、不画行程", () => {
+    const alarmed: SceneObjectConfig = { ...whole, showHoistPoints: true, hoistLabels: "none", hoistMotorIds: ["11"] };
+    const object = new SceneObject(alarmed, scene, THEME_FALLBACK);
+    object.applyHoistTravel(new Map([
+      ["11", { motorId: "11", axisKind: "linear", direction: "forward", position: null, state: "alarm" }],
+    ]));
+    expect(eyeColors()).toEqual(["#ff5449"]);
+    expect(scene.getMeshByName("viz3d-hoist-live-line")!.isEnabled()).toBe(false);
+    expect(object.getHoistTravelEnds("11")?.hoist).toEqual({ x: -1, y: 3.25, z: 0 });
+    expect(object.getHoistTravelEnds("12")).toBeUndefined();
+
+    object.applyConfig(whole);
+    expect(eyeColors()).toEqual([]);
+    expect(object.getHoistTravelEnds("11")).toBeUndefined();
   });
 
   it("不在当前动作里而变淡时，棱线也压暗", () => {

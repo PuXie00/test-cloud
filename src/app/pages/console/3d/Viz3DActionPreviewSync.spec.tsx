@@ -47,7 +47,7 @@ vi.mock("../hooks/use-sequence-preview", () => ({
     ? { sequenceId: sequence.id, resolved: resolvedProgram, timeline: programTimeline }
     : { sequenceId: null },
 }));
-vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots }) }));
+vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots, motorSnapshots: [] }) }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects }) }));
 vi.mock("../components/action-builder/use-action-builder", () => ({
   useActionBuilder: () => ({

@@ -476,6 +476,7 @@ export class SceneObject implements Disposable {
     const activeKeys = new Set<string>();
 
     for (const axis of config.hoistAxes) {
+      if (config.hoistMotorIds && !config.hoistMotorIds.includes(axis.motorId ?? "")) continue;
       activeKeys.add(axis.key);
       let visual = this.hoistPoints.get(axis.key);
       if (!visual) {
@@ -491,10 +492,13 @@ export class SceneObject implements Disposable {
       visual.setLabelSource(axis.index, axis.motorDisplayIndex ?? null);
       visual.setLabelMode(this.getHoistLabelMode());
       visual.setBindingIdentity(config.id, axis.key, axis.motorId);
-      const selected = Boolean(axis.motorId) && (config.selectedMotorIds?.includes(axis.motorId!) ?? false);
-      visual.setBound(Boolean(axis.motorId), selected);
+      const { motorId } = axis;
+      visual.setBound(motorId !== null, motorId === null ? null
+        : config.selectedMotorIds?.includes(motorId) ? "selected"
+          : config.inspectedMotorIds?.includes(motorId) ? "inspected" : null);
       visual.setObjectColor(config.uncoupled ? config.color : null);
-      visual.setLabelVisible(config.showHoistLabels !== false);
+      const labels = config.hoistLabels ?? "all";
+      visual.setLabelVisible(labels === "all" || (labels === "unbound" && motorId === null));
     }
 
     for (const [key, visual] of this.hoistPoints) {
@@ -506,14 +510,17 @@ export class SceneObject implements Disposable {
     this.applyAppearance();
   }
 
-  /** 搭建调试：按电机位置显示吊点粗线 / 表盘；表中没有的吊点隐藏 */
+  /** 按电机的实时情况画位置线 / 表盘并着色；表中没有的只留吊点 */
   applyHoistTravel(byMotorId: ReadonlyMap<string, HoistTravelInput>): void {
     for (const axis of this.config.hoistAxes ?? []) {
       const visual = this.hoistPoints.get(axis.key);
       if (!visual) continue;
       const input = axis.motorId ? byMotorId.get(axis.motorId) : undefined;
+      visual.setMotorState(input?.state ?? "idle");
       visual.setTravel(
-        input ? resolveHoistTravel(input.axisKind, input.position, input.direction) : null,
+        input && input.position !== null
+          ? resolveHoistTravel(input.axisKind, input.position, input.direction)
+          : null,
       );
     }
   }
@@ -522,15 +529,6 @@ export class SceneObject implements Disposable {
     for (const visual of this.hoistPoints.values()) {
       visual.setLabelMode(mode);
     }
-  }
-
-  getHoistPointRoot(motorId: string): TransformNode | undefined {
-    for (const visual of this.hoistPoints.values()) {
-      if (getNodeMetadata(visual.root, "viz3dMotorId") === motorId) {
-        return visual.root;
-      }
-    }
-    return undefined;
   }
 
   listHoistPointSelectionTargets(): { motorId: string; target: TransformNode }[] {
@@ -549,10 +547,11 @@ export class SceneObject implements Disposable {
     );
   }
 
-  getHoistPointSelectionBoundsTarget(motorId: string): TransformNode | undefined {
+  /** 吊点和位置线线头的世界坐标；这台电机的吊点没画时为 undefined */
+  getHoistTravelEnds(motorId: string): { hoist: Vec3; end: Vec3 } | undefined {
     for (const visual of this.hoistPoints.values()) {
       if (getNodeMetadata(visual.root, "viz3dMotorId") === motorId) {
-        return visual.selectionBoundsTarget;
+        return visual.getTravelEnds();
       }
     }
     return undefined;

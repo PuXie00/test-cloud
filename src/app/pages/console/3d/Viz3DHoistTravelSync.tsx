@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { useBuildDebugOptional } from "@/app/pages/console/components/build-debug/build-debug-context";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
@@ -6,24 +6,23 @@ import { hoistTravelInputs } from "./hoist-travel-inputs";
 import { useSceneCoupling } from "./use-scene-coupling";
 import { useViz3DContext } from "./Viz3DProvider";
 
-/** 搭建调试 tab 打开时、以及有未耦合物体时，按电机实时位置显示吊点粗线 / 表盘指针；吊点本身不动 */
+/**
+ * 看实际状态时（调试标签，或有未耦合物体、有电机报警时的控制页和「当前位置」），
+ * 按电机实时位置显示吊点粗线 / 表盘指针，并按电机状态着色；吊点本身不动
+ */
 export const Viz3DHoistTravelSync = () => {
   const engine = useViz3DContext();
   const armed = useBuildDebugOptional()?.armed ?? false;
-  const { uncoupledIds, coupledIds } = useSceneCoupling();
-  const active = armed || uncoupledIds.size > 0;
+  const { uncoupledIds, coupledIds, alarmedMotorIds } = useSceneCoupling();
+  const active = armed || uncoupledIds.size > 0 || alarmedMotorIds.size > 0;
   const { motors } = useProjectStore();
   const { motorSnapshots } = useControlledObjects();
-  // 已耦合的整机已经在实际位置上，吊点再画一段就重复了
-  const separateMotors = useMemo(
-    () => motors.filter(({ controlledObjectId }) => controlledObjectId === null || !coupledIds.has(controlledObjectId)),
-    [motors, coupledIds],
-  );
 
   useEffect(() => {
     if (!active) return;
-    engine.setHoistTravel(hoistTravelInputs(separateMotors, motorSnapshots));
-  }, [engine, active, separateMotors, motorSnapshots]);
+    engine.setHoistTravel(hoistTravelInputs(motors, motorSnapshots,
+      (objectId) => (armed ? coupledIds.has(objectId) : !uncoupledIds.has(objectId))));
+  }, [engine, active, armed, motors, motorSnapshots, uncoupledIds, coupledIds]);
 
   useEffect(() => {
     if (!active) return;

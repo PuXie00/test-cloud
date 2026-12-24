@@ -31,7 +31,7 @@ const preview = {
 };
 
 vi.mock("./Viz3DProvider", () => ({ useViz3DContext: () => engine }));
-vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots: [] }) }));
+vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots: [], motorSnapshots: [] }) }));
 vi.mock("../hooks/use-sequence-preview", () => ({ useSequencePreview: () => preview }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects: [] }) }));
 vi.mock("../components/action-builder/use-action-builder", () => ({ useActionBuilder: () => ({ liveMode: false }) }));

@@ -158,7 +158,7 @@ describe("MonitorGrid", () => {
     render(createElement(MonitorGrid));
     switchEntity("电机");
     expect(screen.getByText("负载率")).toBeTruthy();
-    expect(screen.getByText("报警码")).toBeTruthy();
+    expect(screen.queryByText("报警码")).toBeNull();
     expect(screen.queryByLabelText("物体布局")).toBeNull();
     fireEvent.click(screen.getByText("#7"));
     expect(selection.replaceMotors).toHaveBeenCalledWith([7]);

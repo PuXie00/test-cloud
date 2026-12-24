@@ -1,5 +1,7 @@
 import { formatAxisLabel } from "../right-sidebar/config-wizard/axis-utils";
 import type { ControlledObject, Motor } from "../right-sidebar/config-wizard/config-wizard-types";
+import { AXIS_TYPE, resolveAxisType } from "../right-sidebar/property-forms/motor-drive-params";
+import { TEMPERATURE_ALARM_C } from "../build-debug/build-debug-types";
 import type { MotorMonitorSnapshot } from "./monitor-data";
 
 /** 电机监控表的一行：实时读数，加上这台电机吊在哪个物体的哪个点 */
@@ -12,10 +14,17 @@ export type MotorMonitorRow = MotorMonitorSnapshot & {
   uncoupled: boolean;
   /** 吊1、吊2…；没绑定物体为 null */
   hoistLabel: string | null;
+  /** 无极旋转轴：位置、速度是角度 */
+  rotary: boolean;
   loadHigh: boolean;
+  temperatureHigh: boolean;
 };
 
 const LOAD_HIGH_RATIO = 0.8;
+
+/** 电机到这个温度就算偏高，和调试页的告警一致 */
+const isMotorTemperatureHigh = (temperature: number | null): boolean =>
+  temperature !== null && temperature >= TEMPERATURE_ALARM_C;
 
 /** 负载率到「负载率上限」的八成就算偏高；上限没填或填 0（关闭）时按 100% 算 */
 export const isMotorLoadHigh = (loadRate: number | null, loadLimit: Motor["params"][string] | undefined): boolean => {
@@ -27,7 +36,7 @@ export const isMotorLoadHigh = (loadRate: number | null, loadLimit: Motor["param
 export const buildMotorMonitorRows = (
   snapshots: readonly MotorMonitorSnapshot[],
   objects: readonly Pick<ControlledObject, "id" | "name" | "axes" | "color">[],
-  motors: readonly Pick<Motor, "id" | "controlledObjectId" | "axisKey" | "params">[],
+  motors: readonly Pick<Motor, "id" | "axisType" | "controlledObjectId" | "axisKey" | "params">[],
   uncoupledIds: ReadonlySet<number>,
 ): MotorMonitorRow[] => {
   const motorById = new Map(motors.map((motor) => [motor.id, motor]));
@@ -46,7 +55,9 @@ export const buildMotorMonitorRows = (
         objectColor: object?.color ?? null,
         uncoupled: object !== undefined && uncoupledIds.has(object.id),
         hoistLabel: axisIndex < 0 ? null : formatAxisLabel(axisIndex),
+        rotary: resolveAxisType(motor?.axisType) === AXIS_TYPE.continuous,
         loadHigh: isMotorLoadHigh(snapshot.actualLoadRate, motor?.params.loadHigh),
+        temperatureHigh: isMotorTemperatureHigh(snapshot.actualTemperature),
       };
       return { row, objectIndex, axisIndex };
     })

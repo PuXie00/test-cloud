@@ -9,7 +9,7 @@ const snapshot = (id: number, actualLoadRate: number | null = null): MotorMonito
 });
 const axes = (...keys: string[]) => keys.map(key => ({ key, custom: false, mount: { x: 0, z: 0 } }));
 const motor = (id: number, controlledObjectId: number | null, axisKey: string | null, params: Record<string, number> = {}) =>
-  ({ id, controlledObjectId, axisKey, params });
+  ({ id, axisType: 0 as const, controlledObjectId, axisKey, params });
 const NONE: ReadonlySet<number> = new Set();
 
 describe("电机监控表的行", () => {
@@ -50,6 +50,14 @@ describe("电机监控表的行", () => {
     expect(isMotorLoadHigh(null, 80)).toBe(false);
     const rows = buildMotorMonitorRows([snapshot(1, 70), snapshot(2, 70)], [], [motor(1, null, null, { loadHigh: 80 }), motor(2, null, null)], NONE);
     expect(rows.map(row => row.loadHigh)).toEqual([true, false]);
+  });
+
+  it("温度到 70° 算偏高；旋转轴单独标出，位置和速度是角度", () => {
+    const snapshots = [69, 70, null].map((actualTemperature, index) => ({ ...snapshot(index + 1), actualTemperature }));
+    const motors = [motor(1, null, null), { ...motor(2, null, null), axisType: 1 as const }, motor(3, null, null)];
+    const rows = buildMotorMonitorRows(snapshots, [], motors, NONE);
+    expect(rows.map(row => row.temperatureHigh)).toEqual([false, true, false]);
+    expect(rows.map(row => row.rotary)).toEqual([false, true, false]);
   });
 
   it("能按物体名、吊点、编号和电机名称搜索", () => {

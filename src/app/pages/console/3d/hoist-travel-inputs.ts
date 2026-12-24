@@ -1,5 +1,6 @@
-import type { HoistTravelDirection, HoistTravelInput } from "@/app/viz3d";
+import type { HoistMotorState, HoistTravelDirection, HoistTravelInput } from "@/app/viz3d";
 import type { MotorMonitorSnapshot } from "../components/monitor-grid/monitor-data";
+import { motorRuntimeStatusFromLive, type MotorRuntimeStatus } from "../components/monitor-grid/monitor-status";
 import type { Motor } from "../components/right-sidebar/config-wizard/config-wizard-types";
 import {
   AXIS_TYPE,
@@ -15,26 +16,33 @@ const axisDirectionOf = (params: Motor["params"] | undefined): HoistTravelDirect
     ? "reverse"
     : "forward";
 
-/** 已绑定吊点、在线且有实际位置的电机 → 搭建调试吊点显示输入；其余电机的吊点不显示 */
+const HOIST_STATE: Record<MotorRuntimeStatus, HoistMotorState> = {
+  powerOff: "idle",
+  idle: "idle",
+  moving: "moving",
+  error: "alarm",
+};
+
+/**
+ * 已绑定吊点、在线的电机 → 吊点显示输入。
+ * 整机画的物体（isWhole）已经在实际位置上，它的电机只给状态、不给行程，再画一段就重复了。
+ */
 export const hoistTravelInputs = (
   motors: readonly Pick<Motor, "id" | "axisType" | "controlledObjectId" | "params">[],
-  snapshots: readonly Pick<MotorMonitorSnapshot, "id" | "live" | "actualPosition">[],
+  snapshots: readonly Pick<MotorMonitorSnapshot, "id" | "live" | "actualPosition" | "axisStatus" | "driveAlarmCode">[],
+  isWhole: (objectId: number) => boolean,
 ): HoistTravelInput[] => {
-  const positionById = new Map<number, number>();
-  for (const snapshot of snapshots) {
-    if (snapshot.live && snapshot.actualPosition !== null) {
-      positionById.set(snapshot.id, snapshot.actualPosition);
-    }
-  }
+  const snapshotById = new Map(snapshots.map((snapshot) => [snapshot.id, snapshot]));
   return motors.flatMap((motor): HoistTravelInput[] => {
-    const position = positionById.get(motor.id);
-    if (motor.controlledObjectId == null || position === undefined) return [];
+    const snapshot = snapshotById.get(motor.id);
+    if (motor.controlledObjectId == null || !snapshot?.live) return [];
     return [
       {
         motorId: String(motor.id),
         axisKind: resolveAxisType(motor.axisType) === AXIS_TYPE.continuous ? "rotary" : "linear",
         direction: axisDirectionOf(motor.params),
-        position,
+        position: isWhole(motor.controlledObjectId) ? null : snapshot.actualPosition,
+        state: HOIST_STATE[motorRuntimeStatusFromLive(snapshot)],
       },
     ];
   });

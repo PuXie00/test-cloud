@@ -95,11 +95,15 @@ export type SceneObjectConfig = {
   status?: SceneObjectStatus;
   model?: ModelSource;
   hoistAxes?: HoistAxisConfig[];
-  /** 高亮的电机（含主选） */
+  /** 选中的电机：序号牌和吊环变青 */
   selectedMotorIds?: string[];
+  /** 三屏里正在看属性的电机：浅色圈，和选中（要动的）是两回事 */
+  inspectedMotorIds?: string[];
   showHoistPoints?: boolean;
-  /** 吊点上方的编号标签；缺省显示，false 时只画吊环 */
-  showHoistLabels?: boolean;
+  /** 只画这些电机的吊点；缺省全画 */
+  hoistMotorIds?: string[];
+  /** 哪些吊点带序号牌；缺省都带 */
+  hoistLabels?: "all" | "unbound" | "none";
   /** 电机还分着：机身画成玻璃，棱线和吊环用物体颜色 */
   uncoupled?: boolean;
   /** 虚轴 → 3D 姿态的 PLC 运动学参数；缺省表示无虚轴，走遥测 deviceType 映射 */
@@ -238,13 +242,36 @@ export type HoistTravelAxisKind = "linear" | "rotary";
 /** 电机轴方向：正向时位置增大向下 / 俯视顺时针，反向时向上 / 逆时针 */
 export type HoistTravelDirection = "forward" | "reverse";
 
-/** 搭建调试：吊点电机实时位置（线性 mm，无极旋转 °；0 为原位） */
+/** 电机现在怎样，决定吊点上位置线的颜色 */
+export type HoistMotorState = "idle" | "moving" | "alarm";
+
+/** 吊点电机的实时情况（位置：线性 mm，无极旋转 °；0 为原位） */
 export type HoistTravelInput = {
   motorId: string;
   axisKind: HoistTravelAxisKind;
   direction: HoistTravelDirection;
-  position: number;
+  /** null：只按状态变色、不画行程（已耦合的整机已经在实际位置上） */
+  position: number | null;
+  state: HoistMotorState;
 };
+
+/** 电机牌子的锚点：吊点和位置线线头在画布上的位置（CSS px）；没有行程时线头是吊环顶 */
+export type MotorTagAnchor = {
+  motorId: string;
+  objectId: string;
+  /** 第几个吊点，从 0 起 */
+  axisIndex: number;
+  /** 序号牌上的字，跟随「吊点序号 / 电机序号」 */
+  label: string;
+  hoist: { x: number; y: number };
+  end: { x: number; y: number };
+};
+
+/** 一格视口里的电机牌子 */
+export type MotorTagCell = { rect: SlotRect; anchors: MotorTagAnchor[] };
+
+/** 画在画布上面的牌子占的地方（画布坐标）：点在这里等于点中 target */
+export type PickArea = { rect: SlotRect; target: PickTarget };
 
 export type Quat = { x: number; y: number; z: number; w: number };
 

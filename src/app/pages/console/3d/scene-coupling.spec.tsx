@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   armed: false,
   treeFocus: null as { kind: "motor"; id: number } | null,
   status: new Map<number, number | null>(),
+  alarmed: [] as number[],
 }));
 
 /** 场景里现在的样子。和真引擎一样：物体配置一更新，姿态就回到安装位 */
@@ -34,7 +35,7 @@ const scene = vi.hoisted(() => ({
   configs: new Map<string, SceneObjectConfig>(),
   poses: new Map<string, VirtualAxisValues>(),
   labels: new Map<string, string | null>(),
-  travel: [] as string[],
+  travel: [] as [motorId: string, position: number | null, state: string][],
 }));
 
 const engine = {
@@ -57,7 +58,9 @@ const engine = {
     }
   },
   showDriveUnitLabel: (id: string, label: { position: string } | null) => scene.labels.set(id, label?.position ?? null),
-  setHoistTravel: (inputs: HoistTravelInput[]) => { scene.travel = inputs.map(({ motorId }) => motorId); },
+  setHoistTravel: (inputs: HoistTravelInput[]) => {
+    scene.travel = inputs.map(({ motorId, position, state: motorState }) => [motorId, position, motorState]);
+  },
   clearHoistTravel: () => { scene.travel = []; },
   setSequencePreview: vi.fn(),
   clearSequencePreview: vi.fn(),
@@ -87,7 +90,7 @@ const objects = [lift(1), lift(2)];
 const motors = [11, 21].map((id) => ({
   id, plcId: 1, busNo: 0, productModel: "M", axisType: 0, controlledObjectId: Math.floor(id / 10), axisKey: "a", params: {},
 })) as unknown as Motor[];
-const motorSnapshots = motors.map(({ id }) => ({ id, live: true, actualPosition: id })) as MotorMonitorSnapshot[];
+let motorSnapshots: MotorMonitorSnapshot[] = [];
 
 const snapshotOf = (id: number): ControlledObjectSnapshot => {
   const modelStatus = state.status.get(id) ?? null;
@@ -159,16 +162,27 @@ const show = (next: Partial<typeof state> = {}, status: Record<number, number | 
   Object.assign(state, next);
   for (const [id, code] of Object.entries(status)) state.status.set(Number(id), code);
   snapshots = [1, 2].map(snapshotOf);
+  motorSnapshots = motors.map(({ id }) => ({
+    id, live: true, actualPosition: id, axisStatus: state.alarmed.includes(id) ? 1 : 2, driveAlarmCode: 0,
+  })) as MotorMonitorSnapshot[];
 };
 const heightOf = (id: number) => scene.poses.get(String(id))?.v1 ?? 0;
 const lookOf = (id: number) => {
-  const { uncoupled, showHoistPoints, showHoistLabels } = scene.configs.get(String(id))!;
-  return { glass: uncoupled, points: showHoistPoints, labels: showHoistPoints && showHoistLabels, height: heightOf(id) };
+  const { uncoupled, showHoistPoints, hoistMotorIds, hoistLabels } = scene.configs.get(String(id))!;
+  return {
+    glass: uncoupled,
+    points: showHoistPoints ? hoistMotorIds ?? "all" : "none",
+    labels: showHoistPoints ? hoistLabels : "none",
+    height: heightOf(id),
+  };
 };
-const WHOLE = { glass: false, points: false, labels: false };
+const WHOLE = { glass: false, points: "none", labels: "none" };
+const APART = { glass: true, points: "all", labels: "none", height: 0 };
 
 beforeEach(() => {
-  Object.assign(state, { nav: "control", liveMode: false, isTriple: false, previewing: false, armed: false, treeFocus: null });
+  Object.assign(state, {
+    nav: "control", liveMode: false, isTriple: false, previewing: false, armed: false, treeFocus: null, alarmed: [],
+  });
   scene.configs.clear();
   scene.poses.clear();
   scene.labels.clear();
@@ -181,10 +195,45 @@ describe("3D 里按耦合状态换画法", () => {
   it("控制页：未耦合的停在安装位、画成玻璃、露出不带编号的吊环，不写标签；已耦合的照旧", () => {
     render(<Scene />);
     expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
-    expect(lookOf(2)).toEqual({ glass: true, points: true, labels: false, height: 0 });
+    expect(lookOf(2)).toEqual(APART);
     expect(scene.labels.get("1")).toContain("100");
     expect(scene.labels.get("2")).toBeNull();
-    expect(scene.travel).toContain("21");
+    expect(scene.travel).toEqual([["11", null, "idle"], ["21", 21, "idle"]]);
+  });
+
+  it("控制页：已耦合的有电机报警时只露出那一台，物体留在实际位置；恢复后收起", () => {
+    const view = render(<Scene />);
+    show({ alarmed: [11] });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...WHOLE, points: ["11"], height: 100 });
+    expect(scene.travel).toContainEqual(["11", null, "alarm"]);
+    show({ alarmed: [] });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
+  });
+
+  it("没有未耦合的物体时，报警的电机照样露出来并变红", () => {
+    show({ alarmed: [21] }, { 2: IDLE });
+    const view = render(<Scene />);
+    expect(lookOf(2)).toEqual({ ...WHOLE, points: ["21"], height: 200 });
+    expect(scene.travel).toContainEqual(["21", null, "alarm"]);
+    show({ alarmed: [] });
+    view.rerender(<Scene />);
+    expect(scene.travel).toEqual([]);
+  });
+
+  it("「当前位置」里报警的也露出来、不跳回安装位；预览、编排时不画", () => {
+    show({ nav: "sequences", liveMode: true });
+    const view = render(<Scene />);
+    show({ alarmed: [11] });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...WHOLE, points: ["11"], height: 100 });
+    show({ liveMode: false });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toMatchObject(WHOLE);
+    show({ nav: "control", previewing: true });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toMatchObject(WHOLE);
   });
 
   it("耦合、解耦当场换过来，不用等下一帧遥测", () => {
@@ -196,7 +245,7 @@ describe("3D 里按耦合状态换画法", () => {
     expect(scene.travel).toEqual([]);
     show({}, { 1: UNCOUPLED });
     view.rerender(<Scene />);
-    expect(lookOf(1)).toEqual({ glass: true, points: true, labels: false, height: 0 });
+    expect(lookOf(1)).toEqual(APART);
     expect(scene.labels.get("1")).toBeNull();
   });
 
@@ -218,7 +267,7 @@ describe("3D 里按耦合状态换画法", () => {
     expect(lookOf(2)).toEqual({ ...WHOLE, height: 700 });
     show({ previewing: false });
     view.rerender(<Scene />);
-    expect(lookOf(2)).toEqual({ glass: true, points: true, labels: false, height: 0 });
+    expect(lookOf(2)).toEqual(APART);
     expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
   });
 
@@ -229,30 +278,44 @@ describe("3D 里按耦合状态换画法", () => {
     expect(scene.travel).toEqual([]);
     show({ liveMode: true });
     view.rerender(<Scene />);
-    expect(lookOf(2)).toEqual({ glass: true, points: true, labels: false, height: 0 });
+    expect(lookOf(2)).toEqual(APART);
     expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
     expect(scene.labels.get("2")).toBeNull();
   });
 
-  it("调试标签：已耦合的收起吊点、跟着实际姿态，未耦合的带编号；离开后都回到安装位", () => {
+  it("调试标签：已耦合的收起吊点、跟着实际姿态，报警的那台露出来；离开后都回到安装位、全带编号", () => {
     show({ nav: "devices", armed: true });
     const view = render(<Scene />);
     expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
-    expect(lookOf(2)).toEqual({ glass: true, points: true, labels: true, height: 0 });
-    expect(scene.travel).toEqual(["21"]);
+    // 绑好的电机由带位置的牌子标序号，3D 里只给没绑的留空框
+    expect(lookOf(2)).toEqual({ ...APART, labels: "unbound" });
+    expect(scene.travel).toEqual([["11", null, "idle"], ["21", 21, "idle"]]);
+    show({ alarmed: [11] });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ glass: false, points: ["11"], labels: "unbound", height: 100 });
     show({ armed: false });
     view.rerender(<Scene />);
-    for (const id of [1, 2]) expect(lookOf(id)).toEqual({ glass: false, points: true, labels: true, height: 0 });
+    for (const id of [1, 2]) expect(lookOf(id)).toEqual({ glass: false, points: "all", labels: "all", height: 0 });
+  });
+
+  it("工程树里选中的电机在搭建页变青，换到控制页就不再标", () => {
+    show({ nav: "devices", treeFocus: { kind: "motor", id: 21 } });
+    const view = render(<Scene />);
+    expect(scene.configs.get("2")).toMatchObject({ selectedMotorIds: ["21"], inspectedMotorIds: [] });
+    show({ nav: "control" });
+    view.rerender(<Scene />);
+    expect(scene.configs.get("2")!.selectedMotorIds).toEqual([]);
   });
 
   it("三屏里查看已耦合物体的电机：露出它的吊点，物体不会跳回安装位", () => {
     show({ nav: "devices", armed: true, isTriple: true });
     const view = render(<Scene />);
-    expect(lookOf(1)).toMatchObject({ points: false, height: 100 });
+    expect(lookOf(1)).toMatchObject({ points: "none", height: 100 });
     show({ treeFocus: { kind: "motor", id: 11 } });
     view.rerender(<Scene />);
-    expect(lookOf(1)).toEqual({ glass: false, points: true, labels: true, height: 100 });
-    expect(scene.configs.get("1")!.selectedMotorIds).toEqual(["11"]);
-    expect(scene.configs.get("2")!.selectedMotorIds).toEqual([]);
+    expect(lookOf(1)).toEqual({ glass: false, points: ["11"], labels: "unbound", height: 100 });
+    // 正在看属性的画浅色圈，青色只给勾选要动的
+    expect(scene.configs.get("1")).toMatchObject({ selectedMotorIds: [], inspectedMotorIds: ["11"] });
+    expect(scene.configs.get("2")).toMatchObject({ selectedMotorIds: [], inspectedMotorIds: [] });
   });
 });

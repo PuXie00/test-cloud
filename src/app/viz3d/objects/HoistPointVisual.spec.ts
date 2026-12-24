@@ -44,6 +44,8 @@ describe("HoistPointVisual", () => {
 
   const mesh = (name: string) => scene.getMeshByName(name)!;
   const colorOf = (name: string) => (mesh(name).material as StandardMaterial).diffuseColor;
+  const hex = (name: string) => colorOf(name).toHexString().toLowerCase();
+  const eye = () => hex("viz3d-hoist-eye");
   const label = () => labels[labels.length - 1]!;
 
   beforeEach(() => {
@@ -70,29 +72,76 @@ describe("HoistPointVisual", () => {
     }
   });
 
-  it("colors the eye by binding: primary when bound, light gray when not", () => {
-    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0xc4ccd0))).toBe(true);
-    visual.setBound(true, false);
-    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0x4cd6fb))).toBe(true);
+  it("绑了电机的吊环是浅色，没绑的是暗灰；青色不用来表示绑定", () => {
+    expect(eye()).toBe("#6b777c");
+    visual.setBound(true, null);
+    expect(eye()).toBe("#dee3e6");
     expect(colorOf("viz3d-hoist-stem")).toBe(colorOf("viz3d-hoist-eye"));
+    expect(mesh("viz3d-hoist-halo").isEnabled()).toBe(false);
+  });
+
+  it("选中时吊环变青、底下多一圈青色；三屏里只是在看属性的，圈是浅色、吊环不变", () => {
+    visual.setBound(true, "selected");
+    expect(eye()).toBe("#4cd6fb");
+    expect(mesh("viz3d-hoist-halo").isEnabled()).toBe(true);
+    expect(hex("viz3d-hoist-halo")).toBe("#4cd6fb");
+    expect(mesh("viz3d-hoist-halo").isPickable).toBe(false);
+
+    visual.setBound(true, "inspected");
+    expect(eye()).toBe("#dee3e6");
+    expect(hex("viz3d-hoist-halo")).toBe("#dee3e6");
+
+    visual.setBound(true, null);
+    expect(mesh("viz3d-hoist-halo").isEnabled()).toBe(false);
   });
 
   it("未耦合时绑了电机的吊环用物体颜色，没绑的仍是灰的，取消后换回来", () => {
     visual.setObjectColor("#d0bd03");
-    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0xc4ccd0))).toBe(true);
-    visual.setBound(true, false);
-    expect(colorOf("viz3d-hoist-eye").toHexString().toLowerCase()).toBe("#d0bd03");
+    expect(eye()).toBe("#6b777c");
+    visual.setBound(true, null);
+    expect(eye()).toBe("#d0bd03");
     visual.setObjectColor(null);
-    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0x4cd6fb))).toBe(true);
+    expect(eye()).toBe("#dee3e6");
   });
 
-  it("draws the live position in green, apart from the hoist's own color", () => {
-    visual.setBound(true, false);
+  it("位置线静止时浅灰、在动时绿、报警时红；报警的吊环也变红，选中也盖不住", () => {
+    visual.setBound(true, null);
     visual.setTravel(resolveHoistTravel("linear", 300, "forward"));
-    const live = colorOf("viz3d-hoist-live-ring");
-    expect(live.equals(hexToColor3(0x4ade80))).toBe(true);
-    expect(live.equals(colorOf("viz3d-hoist-eye"))).toBe(false);
+    expect(hex("viz3d-hoist-live-ring")).toBe("#b4bfc4");
     expect(mesh("viz3d-hoist-live-ring").renderOutline).toBe(true);
+
+    visual.setMotorState("moving");
+    expect(hex("viz3d-hoist-live-line")).toBe("#4ade80");
+    expect(eye()).toBe("#dee3e6");
+
+    visual.setMotorState("alarm");
+    visual.setBound(true, "selected");
+    expect(hex("viz3d-hoist-live-ring")).toBe("#ff5449");
+    expect(eye()).toBe("#ff5449");
+    expect(hex("viz3d-hoist-halo")).toBe("#4cd6fb");
+
+    visual.setMotorState("idle");
+    expect(eye()).toBe("#4cd6fb");
+  });
+
+  it("没有行程时报警的吊点也画在最上层，从物体背面看得到", () => {
+    visual.setMotorState("alarm");
+    expect(mesh("viz3d-hoist-eye").renderingGroupId).toBe(1);
+    visual.setMotorState("idle");
+    expect(mesh("viz3d-hoist-eye").renderingGroupId).toBe(0);
+  });
+
+  it("牌子挂的那一头：往下走时在线头上，没有行程或往上走时不低于吊环顶", () => {
+    (visual.root.parent as TransformNode).position.set(1, 5, 2);
+    const ringTop = 5 + 1.075 * SCALE;
+    expect(visual.getTravelEnds().hoist).toEqual({ x: 1, y: 5, z: 2 });
+    expect(visual.getTravelEnds().end.y).toBeCloseTo(ringTop);
+    visual.setTravel({ kind: "linear", lift: -0.3 });
+    expect(visual.getTravelEnds().end.y).toBeCloseTo(4.7);
+    visual.setTravel({ kind: "linear", lift: 0.05 });
+    expect(visual.getTravelEnds().end.y).toBeCloseTo(ringTop);
+    visual.setTravel({ kind: "linear", lift: 0.8 });
+    expect(visual.getTravelEnds().end.y).toBeCloseTo(5.8);
   });
 
   it("runs a line down to a ring at the live position and leaves the label above the hoist", () => {
@@ -119,7 +168,7 @@ describe("HoistPointVisual", () => {
     visual.setTravel(resolveHoistTravel("rotary", 90, "forward"));
     expect(mesh("viz3d-hoist-dial-ring").isEnabled()).toBe(true);
     expect(mesh("viz3d-hoist-live-line").isEnabled()).toBe(false);
-    expect(colorOf("viz3d-hoist-dial-needle").equals(hexToColor3(0x4ade80))).toBe(true);
+    expect(colorOf("viz3d-hoist-dial-needle")).toBe(colorOf("viz3d-hoist-dial-ring"));
   });
 
   it("puts the whole hoist on top while debugging and back afterwards", () => {
@@ -144,7 +193,7 @@ describe("HoistPointVisual", () => {
     visual.dispose();
     expect(scene.meshes.length).toBeLessThan(meshesBefore);
     expect(scene.getMeshByName("viz3d-hoist-eye")).toBeNull();
-    expect(scene.materials.length).toBe(materialsBefore - 4);
+    expect(scene.materials.length).toBe(materialsBefore - 5);
     // afterEach 再释放一次也不报错
   });
 });
