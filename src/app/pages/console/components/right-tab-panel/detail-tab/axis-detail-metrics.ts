@@ -1,3 +1,4 @@
+import type { AttrEnumValue } from "@shared/config";
 import { formatLengthFamilyValue, getDisplayLengthFamilyUnit, type DisplayLengthUnit } from "@/app/project/display-length-units";
 import { AXIS_DETAIL_STALE_MS, type AxisDetailSample } from "./axis-detail-series";
 
@@ -30,7 +31,7 @@ export const GROUP_METRICS: Record<Exclude<Group, "io">, MetricKey[]> = {
   electrical: ["motorPhaseCurrent", "dcBusVoltage", "controlBusVoltage"],
 };
 
-export type DetailAxis = { id: number; name: string };
+export type DetailAxis = { id: number; name: string; productModel?: string };
 export type DetailViewData = {
   axes: readonly DetailAxis[];
   samples: ReadonlyMap<number, readonly AxisDetailSample[]>;
@@ -63,3 +64,28 @@ export function sampleAt(
 export const readingAt = (
   samples: readonly AxisDetailSample[] | undefined, key: string, source: Source, at: number,
 ) => sampleAt(samples, key, source, at)?.values[key];
+
+// 兼容尚未配置 values 的旧版电机描述文件。
+const DEFAULT_IO_SIGNALS = {
+  ioInputState: [[1, "上限位"], [2, "下限位"], [4, "极限开关"], [8, "刹车1反馈"], [16, "刹车2反馈"]],
+  ioOutputState: [[1, "DO1"], [2, "DO2"], [4, "DO3"]],
+} satisfies Record<string, AttrEnumValue[]>;
+
+/** 每个值都是独立的位掩码，一次轮询可能同时命中多个信号。 */
+export function readIOSignals(key: keyof typeof DEFAULT_IO_SIGNALS, word: number | undefined, values?: AttrEnumValue[]) {
+  const flags = values?.length ? values : DEFAULT_IO_SIGNALS[key];
+  let other = word ?? 0;
+  const states = flags.map(([mask, name]) => {
+    other &= ~mask;
+    return { name, active: word == null ? undefined : (word & mask) !== 0 };
+  });
+  const active = states.filter(state => state.active).map(state => state.name);
+  if (other) {
+    // 未命名位保留在展开详情中，避免把未知信号当作全关。
+    active.push("其他信号");
+    for (let bit = 0; bit < 32; bit++) {
+      if ((other >>> bit) & 1) states.push({ name: `未定义位 ${bit}`, active: true });
+    }
+  }
+  return { states, active, missing: word == null };
+}

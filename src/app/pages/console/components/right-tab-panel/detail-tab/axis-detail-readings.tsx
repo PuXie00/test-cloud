@@ -3,17 +3,20 @@ import { ChevronDown, ChevronRight, CircleMinus, Clock3, TimerOff, Unplug } from
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { getCachedMotorModelConfig } from "../../../hooks/motor-config";
 import { formatClockMs } from "../../operation-log/log-display";
 import { AXIS_DETAIL_STALE_MS, type AxisDetailSample } from "./axis-detail-series";
-import { formatReading, GROUP_METRICS, METRICS, metricUnit, readingAt, TABS, type DetailViewData, type Group, type MetricKey } from "./axis-detail-metrics";
+import { formatReading, GROUP_METRICS, METRICS, metricUnit, readingAt, readIOSignals, TABS, type DetailViewData, type Group, type MetricKey } from "./axis-detail-metrics";
 
-const IO_FIELDS = [
-  { key: "ioInputState", label: "输入字", digits: 8 }, { key: "ioOutputState", label: "输出字", digits: 8 },
-  { key: "driveStatusWord", label: "驱动状态字", digits: 4 }, { key: "ethercatNetworkLinkState", label: "EtherCAT 状态", digits: 4 },
+const SIGNAL_FIELDS = [
+  { key: "ioInputState", label: "输入状态" }, { key: "ioOutputState", label: "输出状态" },
+] as const;
+const STATUS_FIELDS = [
+  { key: "driveStatusWord", label: "驱动状态字" }, { key: "ethercatNetworkLinkState", label: "EtherCAT 状态" },
 ] as const;
 
-function hexWord(value: number | undefined, digits: number) {
-  return value == null ? "—" : `0x${(value >>> 0).toString(16).toUpperCase().padStart(digits, "0")}`;
+function hexWord(value: number | undefined) {
+  return value == null ? "—" : `0x${(value >>> 0).toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
 function SourceStatus({ history, source, now, supported }: {
@@ -32,17 +35,18 @@ function SourceStatus({ history, source, now, supported }: {
   </span>;
 }
 
-function BitStates({ label, word, expanded }: { label: string; word: number | undefined; expanded: boolean }) {
+function SignalStates({ label, states }: { label: string; states: ReturnType<typeof readIOSignals>["states"] }) {
   return <div className="space-y-1">
     <div className="text-body-sm text-muted-foreground">{label}</div>
-    <div className={cn("grid grid-cols-8 gap-0.5", expanded && "sm:grid-cols-[repeat(16,minmax(0,1fr))]")}>
-      {Array.from({ length: 32 }, (_, bit) => {
-        const state = word == null ? "—" : (word >>> bit) & 1;
-        return <span key={bit} title={`${label} ${bit} = ${state}`}
-          aria-label={`${label} ${bit} = ${state}`}
-          className={cn("flex flex-col items-center rounded-xs bg-input-background py-0.5 font-mono text-[10px] text-muted-foreground",
-            state === 1 && "bg-primary/15 text-primary")}>
-          <span>{bit.toString().padStart(2, "0")}</span><b>{state}</b>
+    <div className="flex flex-wrap gap-1">
+      {states.map(({ name, active }) => {
+        const status = active == null ? "暂无数据" : active ? "有信号" : "无信号";
+        return <span key={name} title={status} aria-label={`${name} ${status}`}
+          className={cn("inline-flex items-center gap-1 rounded-xs px-1.5 py-1",
+            active ? "bg-primary/15 text-primary" : "bg-input-background text-muted-foreground")}>
+          {active == null ? <span aria-hidden>—</span> :
+            <span aria-hidden className={cn("size-1.5 rounded-full", active ? "bg-primary" : "border border-current")} />}
+          {name}
         </span>;
       })}
     </div>
@@ -61,7 +65,7 @@ type Props = DetailViewData & {
 
 export function AxisDetailReadings({ axes, samples, now, diagnosticIds, expanded, group, onGroupChange, onMetricChange, colorOf, ioAxis, onIOAxisChange }: Props) {
   const display = useSessionDisplayLengthUnit();
-  const ioFields = expanded ? IO_FIELDS : IO_FIELDS.slice(0, 2);
+  const ioFields = expanded ? [...SIGNAL_FIELDS, ...STATUS_FIELDS] : SIGNAL_FIELDS;
   const metrics = group === "io" ? [] : GROUP_METRICS[group];
   const sources = group === "io" ? ["diagnostic" as const] : [...new Set(metrics.map(key => METRICS[key].source))];
   const header = "whitespace-nowrap px-1 py-1.5 text-right align-bottom font-medium";
@@ -91,6 +95,11 @@ export function AxisDetailReadings({ axes, samples, now, diagnosticIds, expanded
             const history = samples.get(axis.id);
             const diagnostic = (key: string) => readingAt(history, key, "diagnostic", now);
             const showBits = group === "io" && axis.id === ioAxis;
+            const attributes = group === "io" && axis.productModel
+              ? getCachedMotorModelConfig(axis.productModel)?.stateAttributes : undefined;
+            const signals = group === "io" ? SIGNAL_FIELDS.map(({ key, label }) => ({
+              key, label, ...readIOSignals(key, diagnostic(key), attributes?.find(attr => attr.id === key)?.values),
+            })) : [];
             const name = <><span className="inline-block size-1.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf(axis.id) }} />
               <span className="shrink-0 font-mono text-mono-sm" title={axis.name}>#{axis.id}</span>
               {expanded && <span className="truncate max-w-60" title={axis.name}>{axis.name}</span>}
@@ -105,19 +114,27 @@ export function AxisDetailReadings({ axes, samples, now, diagnosticIds, expanded
                     {showBits ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}{name}
                   </button> : <span className="inline-flex items-center gap-1">{name}</span>}
                 </th>
-                {group === "io" ? ioFields.map(field =>
-                  <td key={field.key} className={cell}>{hexWord(diagnostic(field.key), field.digits)}</td>) : metrics.map(key => {
+                {group === "io" ? <>
+                  {signals.map(({ key, active, missing }) => <td key={key} className="px-1 py-1.5 text-right">
+                    {active.length ? <div className="flex flex-wrap justify-end gap-y-0.5 text-primary">
+                      {active.map((name, i) => <span key={name} className="whitespace-nowrap">
+                        <span>{name}</span>{i < active.length - 1 && "、"}
+                      </span>)}
+                    </div> : <span className="text-muted-foreground">{missing ? "—" : "无"}</span>}
+                  </td>)}
+                  {expanded && STATUS_FIELDS.map(field =>
+                    <td key={field.key} className={cell}>{hexWord(diagnostic(field.key))}</td>)}
+                </> : metrics.map(key => {
                   const value = readingAt(history, key, METRICS[key].source, now);
                   return <td key={key} className={cell}>{value == null ? "—" : formatReading(key, value, display)}</td>;
                 })}
               </tr>
               {showBits && <tr><td colSpan={ioFields.length + 1} className="bg-background px-2 py-2">
                 <div className="space-y-2">
-                  {!expanded && <dl className="grid grid-cols-[1fr_auto] gap-x-2 text-body-sm">{IO_FIELDS.slice(2).map(field =>
+                  {!expanded && <dl className="grid grid-cols-[1fr_auto] gap-x-2 text-body-sm">{STATUS_FIELDS.map(field =>
                     <Fragment key={field.key}><dt className="text-muted-foreground">{field.label}</dt>
-                      <dd className="font-mono text-mono-sm">{hexWord(diagnostic(field.key), field.digits)}</dd></Fragment>)}</dl>}
-                  <BitStates label="输入" word={diagnostic("ioInputState")} expanded={expanded} />
-                  <BitStates label="输出" word={diagnostic("ioOutputState")} expanded={expanded} />
+                      <dd className="font-mono text-mono-sm">{hexWord(diagnostic(field.key))}</dd></Fragment>)}</dl>}
+                  {signals.map(({ key, label, states }) => <SignalStates key={key} label={label} states={states} />)}
                 </div>
               </td></tr>}
             </Fragment>;
