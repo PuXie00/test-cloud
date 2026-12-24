@@ -6,12 +6,12 @@ import { canOpenProject } from "@/app/project/project-compat";
 import { ProjectIpcError } from "@/app/project/project-ipc";
 import { RENAME_UNSAVED_REASON } from "@/app/project/project-provider";
 import { useProject } from "@/app/project/use-project";
-import type { ProjectVersionEntry } from "@/app/project/project-types";
+import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
 import { NewProjectDialog } from "./new-project-dialog";
 import { ProjectCardGrid } from "./project-card-grid";
 import { ProjectCenterHeader } from "./project-center-header";
 import { ProjectDetailSidebar } from "./project-detail-sidebar";
-import { CreateProjectBackupDialog, RestoreProjectBackupDialog } from "./project-backup-dialogs";
+import { CreateProjectBackupDialog, RestoreProjectVersionDialog } from "./project-backup-dialogs";
 
 type ProjectCenterScreenProps = {
   /** page = 独立路由页；overlay = Console 内全屏弹窗 */
@@ -44,8 +44,6 @@ export const ProjectCenterScreen = ({
     exportProject,
     pendingRecovery,
     refreshHistory,
-    restoreVersion,
-    restoreUnopenableVersion,
     loading,
     error,
     searchQuery,
@@ -61,8 +59,7 @@ export const ProjectCenterScreen = ({
   const [renameOpen, setRenameOpen] = useState(false);
   const [opening, setOpening] = useState(false);
   const [backupTarget, setBackupTarget] = useState<string | null>(null);
-  const [restoreTarget, setRestoreTarget] = useState<{ name: string; entry: ProjectVersionEntry } | null>(null);
-  const [historyBusy, setHistoryBusy] = useState(false);
+  const [restoreTarget, setRestoreTarget] = useState<{ project: ProjectRecord; entry: ProjectVersionEntry } | null>(null);
   const startupRecoveryShown = useRef(false);
 
   useEffect(() => {
@@ -198,38 +195,6 @@ export const ProjectCenterScreen = ({
     }
   };
 
-  const handleRestore = async (entry: ProjectVersionEntry) => {
-    if (!entry.historyId || !selectedProject || historyBusy) return;
-    if (entry.kind === "manual") {
-      setRestoreTarget({ name: selectedProject.folderName, entry });
-      return;
-    }
-    const ok = await window.toolAPI.confirm({
-      title: "恢复版本",
-      message: `确认恢复到「${entry.version}」？`,
-      detail: "当前配置将先自动备份。",
-    });
-    if (!ok) return;
-    setHistoryBusy(true);
-    try {
-      if (!canOpenProject(selectedProject)) {
-        // 版本过高、读不了的工程打不开，直接恢复成本软件能读的历史版本
-        await restoreUnopenableVersion(selectedProject.folderName, entry.historyId);
-      } else {
-        if (currentProject?.folderName !== selectedProject.folderName) {
-          await openProject(selectedProject.folderName);
-        }
-        await restoreVersion(entry.historyId);
-      }
-      toast.success(`已恢复版本「${entry.version}」`);
-    } catch (err) {
-      if (err instanceof ProjectIpcError && err.code === "CANCELLED") return;
-      toast.error(err instanceof Error ? err.message : "恢复失败");
-    } finally {
-      setHistoryBusy(false);
-    }
-  };
-
   const showBack = isOverlay || !!currentProject;
 
   return (
@@ -277,9 +242,8 @@ export const ProjectCenterScreen = ({
           onExport={canManageFiles ? () => void handleExport() : undefined}
           onDelete={canDelete ? () => void handleDelete() : undefined}
           deleteDisabled={selectedIsOpen}
-          onRestore={canManageFiles ? (entry) => void handleRestore(entry) : undefined}
+          onRestore={canManageFiles && selectedProject ? (entry) => setRestoreTarget({ project: selectedProject, entry }) : undefined}
           onBackup={can("project.save") && selectedProject ? () => setBackupTarget(selectedProject.folderName) : undefined}
-          busy={historyBusy}
         />
       </div>
 
@@ -289,7 +253,7 @@ export const ProjectCenterScreen = ({
         onCreate={handleCreate}
       />
       {backupTarget && <CreateProjectBackupDialog name={backupTarget} onClose={() => setBackupTarget(null)} />}
-      {restoreTarget && <RestoreProjectBackupDialog {...restoreTarget} onClose={() => setRestoreTarget(null)} />}
+      {restoreTarget && <RestoreProjectVersionDialog {...restoreTarget} onClose={() => setRestoreTarget(null)} />}
       <NewProjectDialog
         open={saveAsOpen}
         onOpenChange={setSaveAsOpen}

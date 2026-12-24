@@ -1012,12 +1012,25 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       if (!folderName) {
         throw new ProjectIpcError("NO_CURRENT", "请先打开或选择工程");
       }
+      const isCurrent = currentProjectRef.current?.folderName === folderName;
+      if (isCurrent && (setupLockRef.current || runningSequenceIdsRef.current.size > 0)) {
+        throw new ProjectIpcError("PROJECT_BUSY", "请先停止正在运行的动作");
+      }
+      const capture = isCurrent ? captureProjectRecovery() : undefined;
+      if (isCurrent && !capture) throw new ProjectIpcError("EDIT_IN_PROGRESS", "请先完成当前编辑");
+      const unsaved = capture !== undefined && (capture.drafts.length > 0 ||
+        currentConfigurationStateRef.current?.id !== historyRef.current.savedStateId);
       const epoch = ++sessionLoadEpochRef.current;
       setIsRestoringVersion(true);
       isRestoringVersionRef.current = true;
       try {
-        if (currentProjectRef.current?.folderName !== folderName) {
+        if (!isCurrent) {
           unwrapResult(await api.open({ name: folderName }));
+          if (epoch !== sessionLoadEpochRef.current) return;
+        }
+        // restoreHistory 只备份盘上的工程，没保存的修改和动作草稿在这里另存一份
+        if (unsaved && api.recovery) {
+          unwrapResult(await api.recovery.backup({ name: folderName, label: "恢复前备份", capture }));
           if (epoch !== sessionLoadEpochRef.current) return;
         }
         const raw = unwrapResult(await api.restoreHistory({ historyId }));
@@ -1079,7 +1092,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
         }
       }
     },
-    [selectedProject?.folderName, resetSessionHistory, resetAutosave],
+    [selectedProject?.folderName, captureProjectRecovery, resetSessionHistory, resetAutosave],
   );
 
   /** 版本过高、读不了的工程打不开：不打开，直接恢复成本软件能读的历史版本，再刷新列表 */

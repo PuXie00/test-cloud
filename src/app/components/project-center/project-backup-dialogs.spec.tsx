@@ -1,13 +1,20 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { CreateProjectBackupDialog, RestoreProjectBackupDialog } from "./project-backup-dialogs";
+import { CreateProjectBackupDialog, RestoreProjectVersionDialog } from "./project-backup-dialogs";
 import { ProjectRecoveryDialog } from "./project-recovery-dialog";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
+import { ProjectIpcError } from "@/app/project/project-ipc";
+import { GZ_2025_RECORD } from "@/app/project/test-fixtures";
+import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
 
 const actions = vi.hoisted(() => ({
   createProjectBackup: vi.fn(),
+  currentProject: null,
+  openProject: vi.fn(),
   restoreProjectBackup: vi.fn(),
+  restoreVersion: vi.fn(),
+  restoreUnopenableVersion: vi.fn(),
   resolveProjectRecovery: vi.fn(),
   pendingRecovery: {
     point: { id: "p1", createdAt: new Date(2026, 11, 1, 16, 36, 42).toISOString(), draftCount: 1 },
@@ -17,15 +24,16 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => actions }));
 vi.mock("@/app/auth/use-auth", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
-const entry = { historyId: "m1", version: "联排前", date: "2026-12-01 16:36" };
-const confirm = vi.fn();
+const entry: ProjectVersionEntry = {
+  kind: "manual", historyId: "m1", version: "联排前", date: "2026-12-24 18:52",
+  createdAt: new Date(2026, 11, 24, 18, 52).toISOString(),
+};
 
 beforeEach(() => {
-  vi.stubGlobal("toolAPI", { confirm });
   actions.pendingRecovery.officialReadable = true;
   actions.pendingRecovery.busy = false;
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 it("当前编辑版本可以留空名称备份，无须先保存", async () => {
   const close = vi.fn();
@@ -39,15 +47,74 @@ it("当前编辑版本可以留空名称备份，无须先保存", async () => {
   expect(actions.createProjectBackup).toHaveBeenCalledWith("测试工程", undefined);
 });
 
-it("取消覆盖可继续将手动备份恢复为副本", async () => {
-  confirm.mockResolvedValue(false);
-  render(<RestoreProjectBackupDialog name="测试工程" entry={entry} onClose={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "覆盖原工程" }));
-  const asCopy = screen.getByRole("button", { name: "恢复为副本" }) as HTMLButtonElement;
-  await waitFor(() => expect(asCopy.disabled).toBe(false));
+const restoreDialog = (patch: Partial<ProjectRecord> = {}, version: ProjectVersionEntry = entry) => {
+  const close = vi.fn();
+  render(<RestoreProjectVersionDialog project={{ ...GZ_2025_RECORD, folderName: "测试工程", name: "测试工程", ...patch }}
+    entry={version} onClose={close} />);
+  return close;
+};
+const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+it("恢复手动备份：写明恢复到哪一刻，点一次「恢复」就完成", async () => {
+  const close = restoreDialog();
+  expect(screen.getByRole("alertdialog", {
+    name: "恢复到该版本",
+    description: /将工程「测试工程」恢复到「2026年12月24日 星期四 18:52」的版本「联排前」。\s*当前版本会先自动备份。/,
+  })).toBeTruthy();
+  click("恢复");
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(actions.restoreProjectBackup.mock.calls).toEqual([["测试工程", "m1", false]]);
+});
+
+it("只有取消和恢复两个按钮，取消不恢复", () => {
+  const close = restoreDialog();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["取消", "恢复"]);
+  click("取消");
+  expect(close).toHaveBeenCalledOnce();
   expect(actions.restoreProjectBackup).not.toHaveBeenCalled();
-  fireEvent.click(asCopy);
-  expect(actions.restoreProjectBackup).toHaveBeenCalledWith("测试工程", "m1", true);
+});
+
+it("恢复失败时原因留在弹窗里，可以再试", async () => {
+  actions.restoreProjectBackup.mockRejectedValueOnce(new Error("请先停止正在运行的动作"));
+  const close = restoreDialog();
+  click("恢复");
+  expect((await screen.findByRole("alert")).textContent).toBe("请先停止正在运行的动作");
+  expect(close).not.toHaveBeenCalled();
+  click("恢复");
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+});
+
+it("工程打不开时，说明会新建副本，按钮不变", async () => {
+  const close = restoreDialog({ compat: "invalid" });
+  expect(screen.getByRole("alertdialog", { name: "恢复为副本", description: /无法直接恢复，.*新建一个副本，原工程不变/ })).toBeTruthy();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["取消", "恢复"]);
+  click("恢复");
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(actions.restoreProjectBackup.mock.calls).toEqual([["测试工程", "m1", true]]);
+});
+
+it("恢复时才发现原工程盖不回去：改为新建副本，再点一次恢复", async () => {
+  actions.restoreProjectBackup.mockRejectedValueOnce(new ProjectIpcError("RECOVERY_CONFLICT", "原工程无法覆盖，可恢复为副本"));
+  const close = restoreDialog();
+  click("恢复");
+  await screen.findByRole("alertdialog", { name: "恢复为副本" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(close).not.toHaveBeenCalled();
+  click("恢复");
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(actions.restoreProjectBackup.mock.calls).toEqual([["测试工程", "m1", false], ["测试工程", "m1", true]]);
+});
+
+it.each([
+  ["未打开的工程先打开再恢复", {}, true],
+  ["打不开的工程直接恢复", { compat: "too-new" as const }, false],
+])("旧版历史恢复到原工程：%s", async (_, patch, opens) => {
+  const close = restoreDialog(patch, { ...entry, kind: undefined });
+  click("恢复");
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(actions.openProject).toHaveBeenCalledTimes(opens ? 1 : 0);
+  if (opens) expect(actions.restoreVersion).toHaveBeenCalledWith("m1");
+  else expect(actions.restoreUnopenableVersion).toHaveBeenCalledWith("测试工程", "m1");
 });
 
 it("恢复选择只显示上次编辑时间，并提供三个操作", () => {

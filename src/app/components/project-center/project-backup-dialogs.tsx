@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { toast } from "sonner";
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/app/components/ui/alert-dialog";
 import { Button } from "@/app/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import { Input } from "@/app/components/ui/input";
-import type { ProjectVersionEntry } from "@/app/project/project-types";
+import { canOpenProject } from "@/app/project/project-compat";
+import { ProjectIpcError } from "@/app/project/project-ipc";
+import type { ProjectRecord, ProjectVersionEntry } from "@/app/project/project-types";
+import { formatVersionMoment } from "@/app/project/project-utils";
 import { useProject } from "@/app/project/use-project";
 
-type BackupDialogProps = {
-  name: string;
-  onClose: () => void;
-};
-
-export const CreateProjectBackupDialog = ({ name, onClose }: BackupDialogProps) => {
+export const CreateProjectBackupDialog = ({ name, onClose }: { name: string; onClose: () => void }) => {
   const { createProjectBackup } = useProject();
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,47 +59,73 @@ export const CreateProjectBackupDialog = ({ name, onClose }: BackupDialogProps) 
   );
 };
 
-export const RestoreProjectBackupDialog = ({
-  name, entry, onClose,
-}: BackupDialogProps & { entry: ProjectVersionEntry }) => {
-  const { restoreProjectBackup } = useProject();
+/** 恢复到历史版本，恢复到原工程；手动备份盖不回去时新建副本 */
+export const RestoreProjectVersionDialog = ({ project, entry, onClose }: {
+  project: ProjectRecord;
+  entry: ProjectVersionEntry;
+  onClose: () => void;
+}) => {
+  const { currentProject, openProject, restoreProjectBackup, restoreUnopenableVersion, restoreVersion } = useProject();
+  const name = project.folderName;
+  const openable = canOpenProject(project);
+  const manual = entry.kind === "manual";
+  // 手动备份不能盖到读不出来的工程上
+  const [asCopy, setAsCopy] = useState(manual && !openable);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const restore = async (asCopy: boolean) => {
+  const moment = entry.createdAt ? formatVersionMoment(new Date(entry.createdAt)) : entry.date;
+  const version = (
+    <><time dateTime={entry.createdAt} className="whitespace-nowrap text-foreground">「{moment}」</time>的版本「{entry.version}」</>
+  );
+
+  const restoreEntry = async (historyId: string) => {
+    if (manual) return restoreProjectBackup(name, historyId, asCopy);
+    if (!openable) return restoreUnopenableVersion(name, historyId);
+    if (currentProject?.folderName !== name) await openProject(name);
+    return restoreVersion(historyId);
+  };
+
+  const restore = async () => {
     if (!entry.historyId || busy) return;
     setBusy(true);
     setError("");
     try {
-      if (!asCopy && !(await window.toolAPI.confirm({
-        title: "覆盖工程",
-        message: `用「${entry.version}」覆盖工程「${name}」？`,
-        detail: "覆盖前会备份当前版本。",
-        danger: true,
-        confirmLabel: "覆盖",
-      }))) return;
-      await restoreProjectBackup(name, entry.historyId, asCopy);
-      toast.success(asCopy ? "已恢复为工程副本" : "已恢复工程");
+      await restoreEntry(entry.historyId);
+      toast.success(asCopy ? "已恢复为工程副本" : `已恢复到「${moment}」的版本`);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "恢复失败");
-    } finally {
+      const code = err instanceof ProjectIpcError ? err.code : "";
+      // 列表显示后工程文件才坏掉或被换掉：改成新建副本，由用户再确认一次
+      if (code === "RECOVERY_CONFLICT" && !asCopy) setAsCopy(true);
+      else if (code !== "CANCELLED") setError(err instanceof Error ? err.message : "恢复失败");
       setBusy(false);
     }
   };
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="bg-card sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>恢复备份</DialogTitle>
-          <DialogDescription>{name} · {entry.version} · {entry.date}</DialogDescription>
-        </DialogHeader>
+    <AlertDialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <AlertDialogContent className="bg-card sm:max-w-md">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{asCopy ? "恢复为副本" : "恢复到该版本"}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="grid gap-2">
+              {asCopy ? (
+                <p>工程「{project.name}」无法直接恢复，将用{version}新建一个副本，原工程不变。</p>
+              ) : (
+                <>
+                  <p>将工程「{project.name}」恢复到{version}。</p>
+                  <p>当前版本会先自动备份。</p>
+                </>
+              )}
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
         {error && <p role="alert" className="text-body-sm text-destructive">{error}</p>}
-        <DialogFooter>
-          <Button variant="secondary" disabled={busy} onClick={() => void restore(false)}>覆盖原工程</Button>
-          <Button autoFocus disabled={busy} onClick={() => void restore(true)}>恢复为副本</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <AlertDialogFooter className="flex-row justify-end">
+          <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <Button disabled={busy} onClick={() => void restore()}>{busy ? "正在恢复…" : "恢复"}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 };
