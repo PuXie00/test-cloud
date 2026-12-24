@@ -334,7 +334,7 @@ export class CsocketApiService {
       }
       if (optCmd === 'Info|axis') {
         if (Number(envelope.addr) === Number(AXIS_DETAIL_ADDRESS)) return
-          // console.log('Info|axis', JSON.stringify(msg));
+          console.log('Info|axis', JSON.stringify(msg));
         this.axisDetailBase.ingest(msg)
         const axes = this.axisInfo.ingest(msg)
         if (axes) {
@@ -914,7 +914,11 @@ export class CsocketApiService {
     if(isNotTMaped.length > 0) {
       result.push(this.sendBuilt('Opera|syncAdjustSpeed', '', isNotTMaped, opts))
     }
-    return Promise.all(result)
+    console.log('actionSpeedScale result', result)
+    return Promise.all(result).then((acks) => {
+      console.log('actionSpeedScale acks', acks)
+      return acks
+    })
   }
 
   // 动作停止 Stop
