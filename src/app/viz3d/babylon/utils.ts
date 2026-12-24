@@ -21,9 +21,9 @@ export const hexStringToColor3 = (hex: string): Color3 => {
   return Color3.FromHexString(normalized);
 };
 
+/** 写时换一份新的：Babylon 克隆节点时 metadata 共用同一份，直接改会串到模板和其它克隆上 */
 export const setNodeMetadata = (node: TransformNode, key: string, value: unknown): void => {
-  node.metadata = node.metadata ?? {};
-  node.metadata[key] = value;
+  node.metadata = { ...node.metadata, [key]: value };
 };
 
 export const getNodeMetadata = (node: TransformNode, key: string): unknown =>

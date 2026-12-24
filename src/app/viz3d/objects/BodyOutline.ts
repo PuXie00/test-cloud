@@ -14,18 +14,18 @@ import type { Dimensions } from "./PresetGeometry";
 
 /** 屏幕像素，镜头拉远也看得清形状 */
 const OUTLINE_WIDTH = 2;
-const SHELL_ALPHA = 0.12;
+const SHELL_ALPHA = 0.16;
 
-export type UncoupledGlassShape = {
-  /** 形状没变时沿用已有的线 */
+export type BodyOutlineShape = {
+  /** 形状和线型没变时沿用已有的线 */
   key: string;
-  outline: () => Vec3[][];
+  paths: () => Vec3[][];
   /** 外面套的玻璃盒；预设形状的机身自己就是玻璃，不用套 */
   shell: Dimensions | null;
 };
 
-/** 未耦合物体的玻璃外观：棱线（和导入模型的外盒）用物体颜色，机身本身由 SceneObject 变淡 */
-export class UncoupledGlass implements Disposable {
+/** 机身变透明时撑住形状的棱线（和导入模型的外盒）；机身本身由 SceneObject 变淡 */
+export class BodyOutline implements Disposable {
   private key: string | null = null;
   private outline: Mesh | null = null;
   private shell: Mesh | null = null;
@@ -35,11 +35,11 @@ export class UncoupledGlass implements Disposable {
     private readonly parent: TransformNode,
   ) {}
 
-  show(shape: UncoupledGlassShape, color: Color3): void {
+  show(shape: BodyOutlineShape, color: Color3): void {
     if (this.key !== shape.key) {
       this.hide();
       this.key = shape.key;
-      this.outline = this.createOutline(shape.outline(), color);
+      this.outline = this.createOutline(shape.paths(), color);
       this.shell = shape.shell && this.createShell(shape.shell, color);
       return;
     }
@@ -61,7 +61,7 @@ export class UncoupledGlass implements Disposable {
 
   private createOutline(paths: readonly Vec3[][], color: Color3): Mesh {
     const outline = CreateGreasedLine(
-      "viz3d-uncoupled-outline",
+      "viz3d-body-outline",
       { points: paths.map((path) => path.map(({ x, y, z }) => new Vector3(x, y, z))) },
       {
         width: OUTLINE_WIDTH,
@@ -76,10 +76,10 @@ export class UncoupledGlass implements Disposable {
   }
 
   private createShell({ w, h, d }: Dimensions, color: Color3): Mesh {
-    const shell = MeshBuilder.CreateBox("viz3d-uncoupled-shell", { width: w, height: h, depth: d }, this.scene);
+    const shell = MeshBuilder.CreateBox("viz3d-body-shell", { width: w, height: h, depth: d }, this.scene);
     shell.material = createLitStandardMaterial({
       scene: this.scene,
-      name: "viz3d-uncoupled-shell-mat",
+      name: "viz3d-body-shell-mat",
       color,
       alpha: SHELL_ALPHA,
       backFaceCulling: false,

@@ -102,6 +102,8 @@ const snapshotOf = (id: number): ControlledObjectSnapshot => {
     values: {}, targets: {}, speed: 0, torquePercent: 0, temperatureC: 0, history: [],
     live: modelStatus !== null, modelStatus,
     positions: modelStatus === null ? null : { h: id * 100 },
+    // 断开前最后收到的位置
+    lastPositions: modelStatus === null ? { h: id * 100 } : undefined,
   };
 };
 let snapshots: ControlledObjectSnapshot[] = [];
@@ -168,16 +170,17 @@ const show = (next: Partial<typeof state> = {}, status: Record<number, number | 
 };
 const heightOf = (id: number) => scene.poses.get(String(id))?.v1 ?? 0;
 const lookOf = (id: number) => {
-  const { uncoupled, showHoistPoints, hoistMotorIds, hoistLabels } = scene.configs.get(String(id))!;
+  const { uncoupled, offline, showHoistPoints, hoistMotorIds, hoistLabels } = scene.configs.get(String(id))!;
   return {
-    glass: uncoupled,
+    body: offline ? "hollow" : uncoupled ? "glass" : "solid",
     points: showHoistPoints ? hoistMotorIds ?? "all" : "none",
     labels: showHoistPoints ? hoistLabels : "none",
     height: heightOf(id),
   };
 };
-const WHOLE = { glass: false, points: "none", labels: "none" };
-const APART = { glass: true, points: "all", labels: "none", height: 0 };
+const WHOLE = { body: "solid", points: "none", labels: "none" };
+const APART = { body: "glass", points: "all", labels: "none", height: 0 };
+const HOLLOW = { body: "hollow", points: "none", labels: "none" };
 
 beforeEach(() => {
   Object.assign(state, {
@@ -191,7 +194,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("3D 里按耦合状态换画法", () => {
+describe("3D 里按耦合、在线状态换画法", () => {
   it("控制页：未耦合的停在安装位、画成玻璃、露出不带编号的吊环，不写标签；已耦合的照旧", () => {
     render(<Scene />);
     expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
@@ -249,15 +252,50 @@ describe("3D 里按耦合状态换画法", () => {
     expect(scene.labels.get("1")).toBeNull();
   });
 
-  it("超速解耦仍写出报警，离线不当成未耦合", () => {
+  it("超速解耦仍写出报警", () => {
     const view = render(<Scene />);
     show({}, { 2: OVERSPEED });
     view.rerender(<Scene />);
-    expect(lookOf(2)).toMatchObject({ glass: true, height: 0 });
+    expect(lookOf(2)).toEqual(APART);
     expect(scene.labels.get("2")).toBe("超速解耦");
-    show({}, { 2: null });
+  });
+
+  it("控制页：断线的只剩虚线空壳，停在断开前最后的位置、不写标签；连上后当场恢复", () => {
+    const view = render(<Scene />);
+    show({}, { 1: null, 2: null });
     view.rerender(<Scene />);
-    expect(lookOf(2)).toMatchObject(WHOLE);
+    expect(lookOf(1)).toEqual({ ...HOLLOW, height: 100 });
+    // 断开前未耦合的，现在不知道还耦没耦合：收起吊点，不再当成未耦合
+    expect(lookOf(2)).toEqual({ ...HOLLOW, height: 200 });
+    expect([scene.labels.get("1"), scene.labels.get("2")]).toEqual([null, null]);
+    show({}, { 1: IDLE, 2: UNCOUPLED });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...WHOLE, height: 100 });
+    expect(lookOf(2)).toEqual(APART);
+  });
+
+  it("离线只在看实际状态时画成空壳：预览、编排、搭建照样画实体，「当前位置」和控制页一样", () => {
+    show({ previewing: true }, { 1: null });
+    const view = render(<Scene />);
+    expect(lookOf(1)).toMatchObject(WHOLE);
+    show({ previewing: false });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...HOLLOW, height: 100 });
+    show({ nav: "sequences" });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toMatchObject(WHOLE);
+    show({ liveMode: true });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toEqual({ ...HOLLOW, height: 100 });
+    show({ nav: "devices", liveMode: false });
+    view.rerender(<Scene />);
+    expect(lookOf(1)).toMatchObject({ body: "solid", points: "all" });
+  });
+
+  it("调试标签：离线的画成空壳，吊点还在，能认出是哪几台电机", () => {
+    show({ nav: "devices", armed: true }, { 1: null });
+    render(<Scene />);
+    expect(lookOf(1)).toEqual({ body: "hollow", points: "all", labels: "unbound", height: 0 });
   });
 
   it("预览动作时一律按整机画，结束后回到未耦合的样子", () => {
@@ -292,10 +330,10 @@ describe("3D 里按耦合状态换画法", () => {
     expect(scene.travel).toEqual([["11", null, "idle"], ["21", 21, "idle"]]);
     show({ alarmed: [11] });
     view.rerender(<Scene />);
-    expect(lookOf(1)).toEqual({ glass: false, points: ["11"], labels: "unbound", height: 100 });
+    expect(lookOf(1)).toEqual({ body: "solid", points: ["11"], labels: "unbound", height: 100 });
     show({ armed: false });
     view.rerender(<Scene />);
-    for (const id of [1, 2]) expect(lookOf(id)).toEqual({ glass: false, points: "all", labels: "all", height: 0 });
+    for (const id of [1, 2]) expect(lookOf(id)).toEqual({ body: "solid", points: "all", labels: "all", height: 0 });
   });
 
   it("工程树里选中的电机在搭建页变青，换到控制页就不再标", () => {
@@ -313,7 +351,7 @@ describe("3D 里按耦合状态换画法", () => {
     expect(lookOf(1)).toMatchObject({ points: "none", height: 100 });
     show({ treeFocus: { kind: "motor", id: 11 } });
     view.rerender(<Scene />);
-    expect(lookOf(1)).toEqual({ glass: false, points: ["11"], labels: "unbound", height: 100 });
+    expect(lookOf(1)).toEqual({ body: "solid", points: ["11"], labels: "unbound", height: 100 });
     // 正在看属性的画浅色圈，青色只给勾选要动的
     expect(scene.configs.get("1")).toMatchObject({ selectedMotorIds: [], inspectedMotorIds: ["11"] });
     expect(scene.configs.get("2")).toMatchObject({ selectedMotorIds: [], inspectedMotorIds: [] });
