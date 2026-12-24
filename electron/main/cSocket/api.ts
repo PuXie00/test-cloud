@@ -334,7 +334,7 @@ export class CsocketApiService {
       }
       if (optCmd === 'Info|axis') {
         if (Number(envelope.addr) === Number(AXIS_DETAIL_ADDRESS)) return
-          console.log('Info|axis', JSON.stringify(msg));
+          // console.log('Info|axis', JSON.stringify(msg));
         this.axisDetailBase.ingest(msg)
         const axes = this.axisInfo.ingest(msg)
         if (axes) {
