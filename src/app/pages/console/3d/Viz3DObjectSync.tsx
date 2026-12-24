@@ -42,6 +42,7 @@ const sceneConfigsEqual = (a: SceneObjectConfig, b: SceneObjectConfig): boolean 
   a.hoistMotorIds?.join(",") === b.hoistMotorIds?.join(",") &&
   a.hoistLabels === b.hoistLabels &&
   a.uncoupled === b.uncoupled &&
+  a.offline === b.offline &&
   (a.selectedMotorIds?.join(",") ?? "") === (b.selectedMotorIds?.join(",") ?? "") &&
   (a.inspectedMotorIds?.join(",") ?? "") === (b.inspectedMotorIds?.join(",") ?? "") &&
   hoistAxesEqual(a.hoistAxes, b.hoistAxes) &&
@@ -55,7 +56,7 @@ export const Viz3DObjectSync = () => {
   const { treeFocus, multiSelectedMotorIds, multiSelectedIds } = useSelection();
   const { isTriple } = useConsoleDisplays();
   const { snapshots } = useControlledObjects();
-  const { uncoupledIds, coupledIds, alarmedMotorIds } = useSceneCoupling();
+  const { uncoupledIds, offlineIds, coupledIds, alarmedMotorIds } = useSceneCoupling();
   const engineReadyVersion = useViz3DReadyVersion(engine);
   const buildDebug = useBuildDebugOptional();
   const prevConfigsRef = useRef<Map<string, SceneObjectConfig>>(new Map());
@@ -103,6 +104,7 @@ export const Viz3DObjectSync = () => {
         // 调试时绑好的电机另有带位置的牌子，只给没绑的留空框；控制页、动作页不带编号
         hoistLabels: debugging ? "unbound" : building ? "all" : "none",
         uncoupled,
+        offline: offlineIds.has(object.id),
       };
     });
 
@@ -125,7 +127,7 @@ export const Viz3DObjectSync = () => {
     }
 
     prevConfigsRef.current = new Map(configs.map((config) => [config.id, config]));
-  }, [engine, objects, motors, selectedKey, inspectedKey, building, debugging, uncoupledIds, coupledIds, alarmedMotorIds]);
+  }, [engine, objects, motors, selectedKey, inspectedKey, building, debugging, uncoupledIds, offlineIds, coupledIds, alarmedMotorIds]);
 
   useEffect(() => {
     const handleReady = () => {

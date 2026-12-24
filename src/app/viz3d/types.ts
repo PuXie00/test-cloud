@@ -104,8 +104,10 @@ export type SceneObjectConfig = {
   hoistMotorIds?: string[];
   /** 哪些吊点带序号牌；缺省都带 */
   hoistLabels?: "all" | "unbound" | "none";
-  /** 电机还分着：机身画成玻璃，棱线和吊环用物体颜色 */
+  /** 电机还分着：机身画成亮玻璃，棱线和吊环用物体颜色 */
   uncoupled?: boolean;
+  /** 没有实时数据：机身只剩虚线空壳。和 uncoupled 不会同时成立 */
+  offline?: boolean;
   /** 虚轴 → 3D 姿态的 PLC 运动学参数；缺省表示无虚轴，走遥测 deviceType 映射 */
   kinematics?: VirtualAxisKinematics;
   /**

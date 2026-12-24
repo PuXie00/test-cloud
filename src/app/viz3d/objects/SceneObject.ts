@@ -35,6 +35,7 @@ import {
   uniformScaleForWidth,
 } from "../loaders/model-native-size";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import {
   DEFAULT_HOIST_LABEL_MODE,
@@ -44,14 +45,21 @@ import { applyVisibility, DIMMED_VISIBILITY } from "./scene-object-dim";
 import { applyRuntimePivot, resetRuntimePivot } from "./runtime-pivot";
 import { resolveHoistTravel } from "../telemetry/hoist-travel";
 import { ModelTint } from "./model-tint";
-import { boxOutlinePaths, presetOutlinePaths } from "./preset-outline";
-import { UncoupledGlass, type UncoupledGlassShape } from "./UncoupledGlass";
+import { boxOutlinePaths, dashedPaths, presetOutlinePaths } from "./preset-outline";
+import { BodyOutline, type BodyOutlineShape } from "./BodyOutline";
 
 export type ModelTemplateProvider = (id: string) => TransformNode | undefined;
 
-/** 未耦合时机身淡成玻璃，靠棱线看形状；导入模型的细节都在机身上，淡得少一些 */
-const UNCOUPLED_VISIBILITY = 0.2;
-const UNCOUPLED_MODEL_VISIBILITY = 0.3;
+/** 未耦合、离线时机身透明，靠棱线看形状；未耦合的导入模型细节都在机身上，淡得少一些 */
+const SEE_THROUGH_VISIBILITY = 0.28;
+const UNCOUPLED_MODEL_VISIBILITY = 0.45;
+/** 朝向条比机身淡得少，仍看得出朝哪边 */
+const SEE_THROUGH_MARKER_VISIBILITY = 0.45;
+/** 未耦合的玻璃自带一点光（占本色的比例），背光的面也不发黑 */
+const GLASS_GLOW = 0.2;
+/** 棱线往白里提多少：未耦合是亮边，离线只提到暗色也看得清 */
+const UNCOUPLED_LINE_WHITE = 0.5;
+const OFFLINE_LINE_WHITE = 0.2;
 
 export class SceneObject implements Disposable {
   readonly id: string;
@@ -70,7 +78,7 @@ export class SceneObject implements Disposable {
   private fallbackBodyMesh: Mesh | null = null;
   private visualRevision = 0;
   private dimmed = false;
-  private readonly glass: UncoupledGlass;
+  private readonly outline: BodyOutline;
 
   constructor(
     config: SceneObjectConfig,
@@ -86,7 +94,7 @@ export class SceneObject implements Disposable {
 
     this.runtimePivot = new TransformNode(`viz3d-object-${config.id}-pivot`, scene);
     this.runtimePivot.parent = this.root;
-    this.glass = new UncoupledGlass(scene, this.runtimePivot);
+    this.outline = new BodyOutline(scene, this.runtimePivot);
 
     this.visual = new TransformNode(`viz3d-object-${config.id}-visual`, scene);
     this.rebuildVisual(config);
@@ -277,50 +285,65 @@ export class SceneObject implements Disposable {
     this.applyAppearance();
   }
 
-  /** 把变淡、未耦合写到 visual 与全部吊点；visual / 吊点重建后必须重放 */
+  /** 把变淡、未耦合、离线写到 visual 与全部吊点；visual / 吊点重建后必须重放 */
   private applyAppearance(): void {
+    const { uncoupled = false, offline = false } = this.config;
     const visibility = this.dimmed ? DIMMED_VISIBILITY : 1;
-    const glassVisibility = this.usesModelVisual ? UNCOUPLED_MODEL_VISIBILITY : UNCOUPLED_VISIBILITY;
-    applyVisibility(this.visual, this.config.uncoupled ? glassVisibility : visibility);
+    if (uncoupled || offline) {
+      applyVisibility(this.visual, uncoupled && this.usesModelVisual ? UNCOUPLED_MODEL_VISIBILITY : SEE_THROUGH_VISIBILITY);
+      if (this.frontMarker) this.frontMarker.visibility = SEE_THROUGH_MARKER_VISIBILITY;
+    } else {
+      applyVisibility(this.visual, visibility);
+    }
+    if (this.presetMaterial) {
+      // 玻璃连里侧的面一起画，比只画朝外的面更亮、有厚度；离线的是空壳，不画里侧
+      this.presetMaterial.backFaceCulling = !uncoupled;
+      this.presetMaterial.separateCullingPass = uncoupled;
+    }
     for (const hoist of this.hoistPoints.values()) {
       applyVisibility(hoist.root, visibility);
     }
-    this.syncGlass();
+    this.syncOutline();
   }
 
-  private syncGlass(): void {
-    if (!this.config.uncoupled) {
-      this.glass.hide();
+  private syncOutline(): void {
+    const { uncoupled, offline, color } = this.config;
+    if (!uncoupled && !offline) {
+      this.outline.hide();
       return;
     }
-    const color = hexStringToColor3(this.previewColorHex ?? this.config.color);
+    const line = Color3.Lerp(
+      hexStringToColor3(this.previewColorHex ?? color),
+      Color3.White(),
+      uncoupled ? UNCOUPLED_LINE_WHITE : OFFLINE_LINE_WHITE,
+    );
     // 棱线不吃 visibility，变淡时直接压暗
-    this.glass.show(this.glassShape(), this.dimmed ? color.scale(DIMMED_VISIBILITY) : color);
+    this.outline.show(this.outlineShape(), this.dimmed ? line.scale(DIMMED_VISIBILITY) : line);
   }
 
-  private glassShape(): UncoupledGlassShape {
-    const { shape, dimensions, holeDimensions } = this.config;
-    if (!this.usesModelVisual) {
-      return {
-        key: [shape, dimensions.w, dimensions.h, dimensions.d, holeDimensions?.w, holeDimensions?.d].join("/"),
-        outline: () => presetOutlinePaths(shape, dimensions, holeDimensions),
-        shell: null,
-      };
-    }
+  private outlineShape(): BodyOutlineShape {
+    const { shape, dimensions, holeDimensions, offline } = this.config;
+    const model = this.usesModelVisual;
+    const size = model ? this.modelSize() : dimensions;
     // 导入模型不逐边描：桁架这类镂空模型描完比实心的还亮，看着像已经耦合
+    const edges = () => (model ? boxOutlinePaths(size) : presetOutlinePaths(shape, dimensions, holeDimensions));
+    return {
+      key: [offline ? "dashed" : "solid", model ? "model" : shape, size.w, size.h, size.d, holeDimensions?.w, holeDimensions?.d].join("/"),
+      paths: () => (offline ? dashedPaths(edges(), size) : edges()),
+      shell: model && !offline ? size : null,
+    };
+  }
+
+  /** 导入模型按配置的宽等比缩放后的实际大小 */
+  private modelSize(): SceneObjectConfig["dimensions"] {
     const native = getTemplateNativeSizeM(this.visual);
     const scale = this.visual.scaling.x;
-    const size = native ? { w: native.w * scale, h: native.h * scale, d: native.d * scale } : dimensions;
-    return {
-      key: ["model", size.w, size.h, size.d].join("/"),
-      outline: () => boxOutlinePaths(size),
-      shell: size,
-    };
+    return native ? { w: native.w * scale, h: native.h * scale, d: native.d * scale } : this.config.dimensions;
   }
 
   dispose(): void {
     this.clearHoistPoints();
-    this.glass.dispose();
+    this.outline.dispose();
     this.fallbackBodyMesh?.dispose(false, true);
     this.fallbackBodyMesh = null;
     this.detachVisual();
@@ -445,10 +468,12 @@ export class SceneObject implements Disposable {
   private refreshColor(): void {
     // 运行状态由驱动单元标签的颜色表达（见 DriveUnitLabels.setStatus），不改物体颜色
     const hex = this.previewColorHex ?? this.config.color;
-    if (this.config.uncoupled) this.syncGlass();
+    this.syncOutline();
     if (this.presetMaterial) {
+      const { albedoColor, emissiveColor } = this.presetMaterial;
       // 工程色值为 sRGB，PBR 的反照率使用线性颜色。
-      hexStringToColor3(hex).toLinearSpaceToRef(this.presetMaterial.albedoColor, this.scene.getEngine().useExactSrgbConversions);
+      hexStringToColor3(hex).toLinearSpaceToRef(albedoColor, this.scene.getEngine().useExactSrgbConversions);
+      albedoColor.scaleToRef(this.config.uncoupled ? GLASS_GLOW : 0, emissiveColor);
       return;
     }
     // 模型默认保持自己的颜色和贴图；打开 tintModel 才把没贴图的部分染成物体颜色（见 ModelTint）

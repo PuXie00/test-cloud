@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { GreasedLineSimpleMaterial } from "@babylonjs/core/Materials/GreasedLine/greasedLineSimpleMaterial";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import { MeshBuilder } from "@babylonjs/core/Meshes/meshBuilder";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode";
@@ -60,14 +62,23 @@ const whole: SceneObjectConfig = {
 };
 /** 控制页看到的未耦合物体 */
 const apart: SceneObjectConfig = { ...whole, uncoupled: true, showHoistPoints: true, hoistLabels: "none" };
+const offline: SceneObjectConfig = { ...whole, offline: true };
 
-describe("SceneObject 未耦合外观", () => {
+/** 往白里提亮后的物体颜色：未耦合是亮边，离线只提一点 */
+const brightened = (hex: string, white: number) =>
+  Color3.Lerp(Color3.FromHexString(hex), Color3.White(), white).toHexString().toLowerCase();
+const UNCOUPLED_LINE = brightened(BLUE, 0.5);
+const OFFLINE_LINE = brightened(BLUE, 0.2);
+
+describe("SceneObject 未耦合、离线外观", () => {
   let engine: NullEngine;
   let scene: Scene;
 
-  const outline = () => scene.getMeshByName("viz3d-uncoupled-outline");
-  const shell = () => scene.getMeshByName("viz3d-uncoupled-shell");
+  const outline = () => scene.getMeshByName("viz3d-body-outline");
+  const shell = () => scene.getMeshByName("viz3d-body-shell");
   const outlineColor = () => (outline()!.material as GreasedLineSimpleMaterial).color?.toHexString().toLowerCase();
+  const marker = () => scene.getMeshByName("viz3d-front-marker")!;
+  const bodyMaterial = (object: SceneObject) => object.getBodyMesh().material as PBRMaterial;
   const eyeColors = () =>
     scene.meshes.filter((mesh) => mesh.name === "viz3d-hoist-eye")
       .map((mesh) => (mesh.material as StandardMaterial).diffuseColor.toHexString().toLowerCase());
@@ -82,23 +93,50 @@ describe("SceneObject 未耦合外观", () => {
     engine.dispose();
   });
 
-  it("机身淡成玻璃、棱线和绑了电机的吊环用物体颜色、不带编号；耦合后恢复实心", () => {
+  it("机身淡成亮玻璃、棱线提亮、绑了电机的吊环用物体颜色、不带编号；耦合后恢复实心", () => {
     const object = new SceneObject(whole, scene, THEME_FALLBACK);
     expect(object.getBodyMesh().visibility).toBe(1);
     expect(outline()).toBeNull();
 
     object.applyConfig(apart);
     expect(object.getBodyMesh().visibility).toBeLessThan(0.3);
-    expect(outlineColor()).toBe(BLUE);
+    expect(marker().visibility).toBeGreaterThan(object.getBodyMesh().visibility);
+    // 里外两面都画、自带一点光，背光的面才不会融进背景
+    expect(bodyMaterial(object).backFaceCulling).toBe(false);
+    expect(bodyMaterial(object).emissiveColor.b).toBeGreaterThan(0);
+    expect(outlineColor()).toBe(UNCOUPLED_LINE);
     expect(outline()!.isPickable).toBe(false);
     expect(shell()).toBeNull();
     expect(eyeColors()).toEqual([BLUE, "#6b777c"]);
     expect(labels.map(({ visible }) => visible)).toEqual([false, false]);
 
     object.applyConfig(whole);
-    expect(object.getBodyMesh().visibility).toBe(1);
+    expect([object.getBodyMesh().visibility, marker().visibility]).toEqual([1, 1]);
+    expect(bodyMaterial(object).backFaceCulling).toBe(true);
+    expect(bodyMaterial(object).emissiveColor.equals(Color3.Black())).toBe(true);
     expect(outline()).toBeNull();
     expect(eyeColors()).toEqual([]);
+  });
+
+  it("离线只剩虚线空壳：不画里侧、不发光，颜色还认得出；重新连上恢复实心", () => {
+    const object = new SceneObject(apart, scene, THEME_FALLBACK);
+    const solidEdges = outline()!;
+    const solidVertices = solidEdges.getTotalVertices();
+
+    object.applyConfig(offline);
+    expect(object.getBodyMesh().visibility).toBeLessThan(0.3);
+    expect(marker().visibility).toBeGreaterThan(object.getBodyMesh().visibility);
+    expect(bodyMaterial(object).backFaceCulling).toBe(true);
+    expect(bodyMaterial(object).emissiveColor.equals(Color3.Black())).toBe(true);
+    expect(outlineColor()).toBe(OFFLINE_LINE);
+    // 实线换成虚线：每条棱断成几段，顶点多出来
+    expect(solidEdges.isDisposed()).toBe(true);
+    expect(outline()!.getTotalVertices()).toBeGreaterThan(solidVertices * 2);
+    expect(eyeColors()).toEqual([]);
+
+    object.applyConfig(whole);
+    expect(object.getBodyMesh().visibility).toBe(1);
+    expect(outline()).toBeNull();
   });
 
   it("搭建页的吊环都带编号，调试标签里只有没绑电机的带；预览调色时棱线跟着变，形状没变就沿用原来的线", () => {
@@ -108,9 +146,9 @@ describe("SceneObject 未耦合外观", () => {
     expect(labels.map(({ visible }) => visible)).toEqual([false, true]);
     const line = outline();
     object.previewColor("#d0bd03");
-    expect(outlineColor()).toBe("#d0bd03");
+    expect(outlineColor()).toBe(brightened("#d0bd03", 0.5));
     object.previewColor(null);
-    expect(outlineColor()).toBe(BLUE);
+    expect(outlineColor()).toBe(UNCOUPLED_LINE);
     object.applyConfig({ ...apart, position: { x: 1, y: 2, z: 3 } });
     expect(outline()).toBe(line);
     object.applyConfig({ ...apart, dimensions: { w: 2, h: 0.5, d: 2 } });
@@ -135,17 +173,20 @@ describe("SceneObject 未耦合外观", () => {
     expect(object.getHoistTravelEnds("11")).toBeUndefined();
   });
 
-  it("不在当前动作里而变淡时，棱线也压暗", () => {
-    const object = new SceneObject(apart, scene, THEME_FALLBACK);
+  it.each([
+    ["未耦合", apart, UNCOUPLED_LINE],
+    ["离线", offline, OFFLINE_LINE],
+  ])("%s的不在当前动作里而变淡时，棱线也压暗", (_, config, line) => {
+    const object = new SceneObject(config, scene, THEME_FALLBACK);
     const { r, g, b } = (outline()!.material as GreasedLineSimpleMaterial).color!;
     object.setDimmed(true);
     const dimmed = (outline()!.material as GreasedLineSimpleMaterial).color!;
     expect([dimmed.r, dimmed.g, dimmed.b]).toEqual([r, g, b].map((value) => value * DIMMED_VISIBILITY));
     object.setDimmed(false);
-    expect(outlineColor()).toBe(BLUE);
+    expect(outlineColor()).toBe(line);
   });
 
-  it("导入模型外面套一个同尺寸的玻璃盒，只描盒子的棱", () => {
+  it("导入模型外面套一个同尺寸的玻璃盒，只描盒子的棱；离线时盒子只剩虚线", () => {
     const template = new TransformNode("template", scene);
     MeshBuilder.CreateBox("truss", { width: 2, height: 1, depth: 1 }, scene).parent = template;
     setTemplateNativeSizeM(template, { w: 2, h: 1, d: 1 });
@@ -159,7 +200,13 @@ describe("SceneObject 未耦合外观", () => {
     expect(outline()).not.toBeNull();
     const body = object.getVisualRoot().getChildMeshes(false);
     expect(body.length).toBeGreaterThan(0);
-    for (const mesh of body) expect(mesh.visibility).toBeCloseTo(0.3);
+    for (const mesh of body) expect(mesh.visibility).toBeCloseTo(0.45);
+
+    object.applyConfig({ ...offline, model: { id: "m1" } });
+    expect(shell()).toBeNull();
+    const line = outline()!.getBoundingInfo();
+    expect(line.maximum.subtract(line.minimum).asArray().map((value) => Number(value.toFixed(3)))).toEqual([4, 2, 2]);
+    for (const mesh of body) expect(mesh.visibility).toBeLessThan(0.3);
   });
 
   it("销毁物体时棱线、玻璃盒和它们的材质一起清掉", () => {
