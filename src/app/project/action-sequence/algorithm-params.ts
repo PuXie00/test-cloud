@@ -1,5 +1,5 @@
 /**
- * python/就近计算 与 python/调速范围计算 共用的 算法参数.json 结构。
+ * python/就近算法 与 python/调速范围算法 共用的 JSON 结构。
  * 字段名照搬 JSON（含 BaseHight1、lLenth_inside 等原拼写），三个算法读同一份 models。
  */
 
@@ -32,7 +32,16 @@ export type ActionSegment = {
   coefficient_segments?: CoefficientPiece[];
 } & Partial<Record<CoefficientName, Hpy>>;
 
-export type AlgorithmModel = {
+export type HoistStages = {
+  AdjustDistance?: number[];
+  nSections?: number;
+  deceleration_ratio?: number;
+  adjustDistanceList?: { adjustDistance: number }[];
+  decelerationRatio?: number;
+};
+
+export type AlgorithmModel = HoistStages & {
+  geometry?: HoistStages;
   plc_id: string;
   model_id: number;
   device_id: number;
@@ -63,7 +72,7 @@ export type AlgorithmModel = {
   /** 吊点 [x,y] 或 [x,y,z] */
   point_init_pos?: Array<[number, number] | Hpy>;
   betainit?: number;
-  /** 无极旋转（4）的 H 姿态周期。控台按角度传 360，软行程另传 min/max_position_HPY。 */
+  /** 旧接口的一圈角度。就近的周期由 min/max_position_HPY 决定。 */
   workingStroke?: number;
 };
 
@@ -73,6 +82,10 @@ export type AlgorithmSettings = {
   model_type_scheme?: "business" | "geometry";
   coarse_step_ms?: number;
   fine_step_ms?: number;
+  nonforced_frame_step_ms?: number;
+  entry_velocity_tolerance?: number;
+  entry_position_tolerance?: number;
+  entry_max_skip_ms?: number | null;
   [key: string]: unknown;
 };
 
@@ -174,7 +187,7 @@ export const evaluatePiece = (
   return { positions, velocities };
 };
 
-/** bisect_right：第一个大于 value 的下标 */
+/** bisect_left：第一个大于等于 value 的下标 */
 export const bisectLeft = (sorted: readonly number[], value: number): number => {
   let low = 0;
   let high = sorted.length;

@@ -317,15 +317,15 @@ describe("evaluateStartGate from a reference frame (任务卡继续 / 反向回)
     });
   });
 
-  it("takes the next keyframe from the reference frame along the direction for a non-forced sequence", () => {
+  it("接回非强制当前段时排除运行方向的终点，反向不会选到已完成的 0ms", () => {
     const sequence = roundTripSequence(false);
     expect(gate(sequence, 210, { nearest: true, referenceFrameMs: 1500 })).toMatchObject({
       status: "at-start",
       plan: { targetFrameMs: 2000, direction: 1 },
     });
     expect(gate(sequence, 10, { nearest: true, reverse: true, referenceFrameMs: 1500 })).toMatchObject({
-      status: "at-start",
-      plan: { targetFrameMs: 0, direction: -1 },
+      status: "transition",
+      plan: { targetFrameMs: 2000, direction: -1, prepareTimeMs: 1433 },
     });
   });
 

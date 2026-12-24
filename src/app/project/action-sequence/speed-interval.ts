@@ -1,58 +1,13 @@
 /**
- * python/调速范围计算 的数值工具：math.nextafter、math.fsum 和向外舍入的双精度区间 _SpeedInterval。
+ * python/调速范围算法 的双精度区间。运算向外舍入，避免低估实轴峰速。
  */
 
-const float = new Float64Array(1);
-const bits = new BigInt64Array(float.buffer);
+import { nextAfter } from "./algorithm-params";
 
-/** math.nextafter(x, +inf) */
-export const nextUp = (value: number): number => {
-  if (Number.isNaN(value) || value === Number.POSITIVE_INFINITY) return value;
-  if (value === 0) return Number.MIN_VALUE;
-  float[0] = value;
-  bits[0] = value > 0 ? bits[0]! + 1n : bits[0]! - 1n;
-  return float[0];
-};
+export { fsum } from "./algorithm-params";
 
-/** math.nextafter(x, -inf) */
-export const nextDown = (value: number): number => -nextUp(-value);
-
-/** math.fsum：Shewchuk 部分和，结果按 CPython 的方式做最后一次舍入 */
-export const fsum = (values: readonly number[]): number => {
-  const partials: number[] = [];
-  for (const value of values) {
-    let x = value;
-    let count = 0;
-    for (let index = 0; index < partials.length; index += 1) {
-      let y = partials[index]!;
-      if (Math.abs(x) < Math.abs(y)) [x, y] = [y, x];
-      const hi = x + y;
-      const lo = y - (hi - x);
-      if (lo !== 0) partials[count++] = lo;
-      x = hi;
-    }
-    partials.length = count;
-    partials.push(x);
-  }
-  let n = partials.length;
-  if (n === 0) return 0;
-  n -= 1;
-  let hi = partials[n]!;
-  let lo = 0;
-  while (n > 0) {
-    const x = hi;
-    const y = partials[--n]!;
-    hi = x + y;
-    lo = y - (hi - x);
-    if (lo !== 0) break;
-  }
-  if (n > 0 && ((lo < 0 && partials[n - 1]! < 0) || (lo > 0 && partials[n - 1]! > 0))) {
-    const y = lo * 2;
-    const x = hi + y;
-    if (y === x - hi) hi = x;
-  }
-  return hi;
-};
+export const nextUp = (value: number): number => nextAfter(value, Number.POSITIVE_INFINITY);
+export const nextDown = (value: number): number => nextAfter(value, Number.NEGATIVE_INFINITY);
 
 export const comb = (n: number, k: number): number => {
   let result = 1;
@@ -70,6 +25,9 @@ export class SpeedInterval {
   constructor(lo: number, hi?: number) {
     this.lo = lo;
     this.hi = hi === undefined ? lo : hi;
+    if (!(Number.isFinite(this.lo) && Number.isFinite(this.hi) && this.lo <= this.hi)) {
+      throw new Error("精算区间无效或数值溢出");
+    }
   }
 
   static outward(lo: number, hi: number): SpeedInterval {
@@ -143,8 +101,28 @@ export class SpeedInterval {
     return Math.max(Math.abs(this.lo), Math.abs(this.hi));
   }
 
+  minAbs(): number {
+    return this.lo <= 0 && this.hi >= 0 ? 0 : Math.min(Math.abs(this.lo), Math.abs(this.hi));
+  }
+
+  widen(steps: number): SpeedInterval {
+    let { lo, hi } = this;
+    for (let i = 0; i < steps; i++) {
+      lo = nextDown(lo);
+      hi = nextUp(hi);
+    }
+    return new SpeedInterval(lo, hi);
+  }
+
+  /** 底数为 [0,1] 内的倾角比例，幂随指数增大而减小。 */
+  power(exponent: SpeedInterval): SpeedInterval {
+    const range = new SpeedInterval(this.lo ** exponent.hi, this.hi ** exponent.lo).widen(8);
+    return new SpeedInterval(Math.max(0, range.lo), Math.min(1, range.hi));
+  }
+
   /** 扫描端点和区间内的三角函数极值；大角度直接用 [-1,1] 保守包围 */
   trig(cosine = false): SpeedInterval {
+    if (this.isZero()) return new SpeedInterval(cosine ? 1 : 0);
     if (this.hi - this.lo >= 2 * Math.PI || Math.max(Math.abs(this.lo), Math.abs(this.hi)) > 1e6) {
       return new SpeedInterval(-1, 1);
     }
@@ -153,10 +131,8 @@ export class SpeedInterval {
     const first = Math.floor(this.lo / (Math.PI / 2)) - 1;
     const last = Math.ceil(this.hi / (Math.PI / 2)) + 1;
     // 对三角函数端点和 pi 常量外扩 8 ulp
-    let piRange = new SpeedInterval(Math.PI);
-    for (let index = 0; index < 8; index += 1) piRange = SpeedInterval.outward(piRange.lo, piRange.hi);
     for (let k = first; k <= last; k += 1) {
-      const critical = piRange.mul(k / 2);
+      const critical = PI_RANGE.mul(k / 2);
       if (critical.lo <= this.hi && critical.hi >= this.lo) {
         const quarter = ((k % 4) + 4) % 4;
         values.push(cosine ? [1, 0, -1, 0][quarter]! : [0, 1, 0, -1][quarter]!);
@@ -173,6 +149,7 @@ export class SpeedInterval {
 }
 
 export const interval = (lo: number, hi?: number): SpeedInterval => new SpeedInterval(lo, hi);
+const PI_RANGE = interval(Math.PI).widen(8);
 
 /** heapq 等价的二叉堆：比较函数返回负数表示 left 先出 */
 export class BinaryHeap<T> {

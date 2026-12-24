@@ -1,739 +1,195 @@
 import {
-  AXIS_NAMES,
-  axesOf,
-  axisIndex,
-  bisectLeft,
-  bisectRight,
-  COEFFICIENT_NAMES,
-  CURVE_TICK_FRAME,
-  evaluatePiece,
-  finiteNumber,
-  fsum,
-  hpyOf,
-  nextAfter,
-  pythonMod,
-  ulp,
-  type AlgorithmModel,
-  type AlgorithmSettings,
-  type AxisName,
-  type CoefficientName,
-  type Hpy,
-  type NearestParameters,
-  type RuntimeModelState,
+  AXIS_NAMES, COEFFICIENT_NAMES, bisectRight, fsum, hpyOf, nextAfter, pythonMod, ulp,
+  type CoefficientPiece, type Hpy, type NearestParameters,
 } from "./algorithm-params";
-import { minimumMotionProfile, scaleMotionParameters, type AxisVad } from "./nearest-start-motion";
-import {
-  forcedPrepareMotorBound,
-  prepareEntryGeometry,
-  type MotorGeometry,
-} from "./nonforced-motor";
+import { axisDelta, modelClock, readEntryModels, type EntryModel, type ModelClock } from "./entry-model";
+import { BinaryHeap } from "./speed-interval";
 
-/**
- * 逐项移植 python/强制就近算法/就近接入计算.py 的停稳同步准备：
- * 业务模型 2 单点、3 多级升降、4 无极旋转、7 普通多点、9 XY 多点。
- * 无极旋转的 H 是纯姿态：当前位置和准备目标取 L+((H-L)%P)（L 为软行程下限，P 为 workingStroke），
- * 按周期取最短距离；软行程宽度 ≥ P 时覆盖整圈，允许曲线跨零（350→360→0），上限可以超过 P；
- * 部分软行程不能借周期穿过禁用区。1006 只传原帧：原帧位置本身须在 PLC 准备软行程内。
- * 指定帧直接接入；有停止参考时先在当前原段找可执行最近点。
- * 按最大 V/A/D 规划零速起止 Move，所有模型同时到达。
- * 真实电机速度用正解的整路径区间上界检查，超限后全组乘同一个比例。
- * 非强制带速接入不在这里：trajectory_run=false 交给 nonforced-entry。
- */
-
-export const NEAREST_ALGORITHM_VERSION = "v9_five_models_rotation_pose_20261120";
-export const FRAME_SELECTION_VERSION = "current_original_segment_first_20261029";
-
-const UINT32_MAX = 4294967295;
-const MAX_PREPARE_TIME_MS = UINT32_MAX;
-
-type GeometryKind = 1 | 4 | 8 | 9;
-
-type FlatPiece = {
-  segment_id: number;
-  start_frame: number;
-  end_frame: number;
-  start_HPY: Hpy;
-  target_HPY: Hpy;
-} & Record<CoefficientName, Hpy>;
-
-type Route = { plc_id: string; model_id: number; device_id: number; model_type: number };
-
-type VadHpy = { velocity: Hpy; acceleration: Hpy; deceleration: Hpy };
-
-type EntryModel = {
-  index: number;
-  route: Route;
-  kind: GeometryKind;
-  motorNum: number;
-  pieces: FlatPiece[];
-  pieceStarts: number[];
-  boundaries: number[];
-  supported: readonly AxisName[];
-  maxMotorVelocity: number;
-  /** 7/9 的凸包几何；单点与多级升降没有 */
-  motorGeometry: MotorGeometry | null;
-  current: Hpy;
-  /** Python 的 active_axes_by_model：准备轴 */
-  prepare: AxisName[];
-  follow: AxisName[];
-  defaults: VadHpy;
-  max: VadHpy;
-  /** 虚轴行程；没给时不限 */
-  minPosition: Hpy;
-  maxPosition: Hpy;
-  /** 无极旋转 H 的周期（_rotation_period_H）；其他模型为 null */
-  rotationPeriod: number | null;
-  /** 无极旋转软行程正好是 [0, 周期]：位置由 PLC 轴 MODULO 处理 */
-  fullPeriod: boolean;
-  /** 全周期时 PLC 判断循环闭合用的原始首尾位置（显式端点优先，不取模） */
-  loopEndpoints: [Hpy, Hpy] | null;
-};
-
-type EntryInputs = {
-  trajectoryRun: boolean;
-  direction: 1 | -1;
-  loopOnce: boolean;
-  loopCount: number;
-  nearestStart: boolean;
-  useSpecifiedTime: boolean;
-  specifiedTimeMs: number;
-  stoppedTimeMs: number | null;
-  coarseStep: number;
-  fineStep: number;
-  models: EntryModel[];
-};
-
-export type NearestEntryStartMode = "action_boundary" | "nearest";
-
-/**
- * specified_frame：固定接入指定帧；current_segment_first：先在停止参考所在原段找，找不到再沿方向逐段找；
- * directional_nearest：没有参考帧时按方向搜全程（非强制关键帧也用它）；action_boundary：首末边界
- */
-export type NearestEntryFrameSelectionMode =
-  | "specified_frame"
-  | "current_segment_first"
-  | "directional_nearest"
-  | "action_boundary";
-
-/** evaluated_frames 是实际评分次数；full_fine_grid_covered 表示细网格都比较过或被安全排除 */
-export type NearestSearchStatistics = {
-  method: "position_envelope_branch_and_bound";
-  evaluated_frames: number;
-  bound_intervals: number;
-  pruned_grid_frames: number;
-  full_fine_grid_covered: true;
-  fine_grid_frames: number;
-  normalized_position_tolerance: number;
-  /** 校验不可执行而被排除的候选帧数 */
-  infeasible_frames: number;
-};
-
-export type NearestSegmentSearchPhase = "current_segment" | "directional_fallback";
-
-/** 当前段优先时实际尝试过的原段窗口 */
-export type NearestSegmentSearchAttempt = {
-  range_ms: [number, number];
-  phase: NearestSegmentSearchPhase;
-  index: number;
-  reference_frame_ms: number | null;
-  status: "planned" | "infeasible";
-  reason?: string;
-};
-
-export type NearestEntryModelResult = Route & {
+/** python/就近算法/强制/强制就近.py 的 calculate_nearest_entry。 */
+export type NearestEntryModelResult = {
+  model_id: number;
   current_HPY: Hpy;
-  curve_target_HPY: Hpy;
   target_HPY: Hpy;
   velocity_HPY: Hpy;
   acceleration_HPY: Hpy;
   deceleration_HPY: Hpy;
   execute_HPY: [boolean, boolean, boolean];
-  expected_arrival_ms: number;
-  motor_velocity_upper_bound: number;
-  max_motor_velocity: number;
-};
-
-export type NearestEntryPayload = {
-  plc_id: string;
-  selectedCurveTimeMs: number;
-  loopCount: number;
-  prepareTimeMs: number;
-  devices: {
-    deviceID: number;
-    model_id: number;
-    velocity_HPY: Hpy;
-    acceleration_HPY: Hpy;
-    deceleration_HPY: Hpy;
-    execute_HPY: [boolean, boolean, boolean];
-  }[];
 };
 
 export type NearestEntryResult = {
-  status: "planned";
-  can_dispatch: true;
-  message: string;
-  requires_group_wait: boolean;
-  trajectory_run: boolean;
-  reverse: boolean;
-  effective_loop_once: boolean;
-  effective_loop_count: number;
-  loop_fallback: { plc_id: string; model_id: number; axis: AxisName; reason: string }[];
-  /** 选中的原曲线公共接入帧，ms；搜索模式下可以不同于输入的停止帧 */
-  selected_curve_time_ms: number;
-  frame_selection_mode: NearestEntryFrameSelectionMode;
-  frame_selection_version: string;
-  /** 指定模式为指定帧，搜索模式为输入停止帧（未给为 null）；不是最终接入帧 */
-  reference_frame_ms: number | null;
-  search_origin_frame_ms: number;
-  /** 实际允许的原曲线搜索区间 [最小帧, 最大帧] */
-  search_range_ms: [number, number];
-  selection_metric: "nearest_position";
-  position_metric: string;
-  /** 强制方向搜索的区间包络统计；其它方式为空对象 */
-  search_statistics: NearestSearchStatistics | Record<string, never>;
-  /** 当前段优先：先查的原段、最终选中的原段、选中时所处阶段和逐段尝试记录；其它方式为 null / 空 */
-  reference_segment_range_ms: [number, number] | null;
-  selected_segment_range_ms: [number, number] | null;
-  segment_search_phase: NearestSegmentSearchPhase | null;
-  segment_search_attempts: NearestSegmentSearchAttempt[];
-  /** 所有模型共同准备耗时，ms */
   prepare_time_ms: number;
-  /** 1006 prepareTimeMs：共同准备耗时向上取整 */
   prepare_time_ms_ceil: number;
-  start_mode: NearestEntryStartMode;
+  selected_curve_time_ms: number;
+  reverse: boolean;
+  effective_loop_count: number;
   motor_limit_scale: number;
-  stationary_plc_ids: string[];
-  all_stationary: boolean;
   devices: { plc_id: string; models: NearestEntryModelResult[] }[];
-  "1006_payloads": NearestEntryPayload[];
-  skipped_candidates: { frame_ms: number; reason: string }[];
-  algorithm_version: string;
 };
 
-const GEOMETRY_KIND_BY_BUSINESS: Record<number, GeometryKind> = { 2: 1, 3: 1, 4: 4, 7: 8, 9: 9 };
+const MAX_MS = 0xffffffff;
 
-const SUPPORTED_AXES: Record<GeometryKind, readonly AxisName[]> = {
-  1: ["H"],
-  4: ["H"],
-  8: ["H", "P", "Y"],
-  9: ["H", "P", "Y"],
+type Curve = EntryModel & {
+  count: number;
+  starts: number[];
+  pieces: CoefficientPiece[];
+};
+type Track = Curve & { clock: ModelClock };
+type Axis = {
+  track: Track;
+  i: number;
+  enabled: boolean;
+  velocity: number;
+  selectionSpeed: number;
+  acceleration: number;
+  constant: boolean;
 };
 
-const isInteger = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value);
-
-const errorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-const isClose = (left: number, right: number, relTol: number): boolean =>
-  left === right || Math.abs(left - right) <= relTol * Math.max(Math.abs(left), Math.abs(right));
-
-const lastOf = <T>(items: readonly T[]): T => items[items.length - 1]!;
-
-/** _adapt_shared_nearest_parameters 的时间单位：同时给两种且不同则拒绝 */
-const curveTimeUnitOf = (settings: AlgorithmSettings): number => {
-  const names = ["forced_coefficient_time_unit_ms", "curve_time_unit_ms"] as const;
-  const units: number[] = [];
-  for (const name of names) {
-    if (!(name in settings)) continue;
-    const value = finiteNumber(settings[name], name);
-    if (value <= 0) throw new Error(`${name}必须大于0`);
-    units.push(value);
-  }
-  if (units.length === 2 && units[0] !== units[1]) {
-    throw new Error("forced_coefficient_time_unit_ms与curve_time_unit_ms不一致");
-  }
-  return units[0] ?? 100;
-};
-
-/** runtime.models 按 model_id 关联真实位置、速度和停稳状态 */
-const runtimeStatesOf = (parameters: NearestParameters): Map<number, RuntimeModelState> => {
-  const items = parameters.models;
-  if (
-    !Array.isArray(items) ||
-    items.length === 0 ||
-    items.some((model) => typeof model !== "object" || model === null)
-  ) {
-    throw new Error("公共models必须为非空模型对象列表");
-  }
-  const runtime = parameters.runtime;
-  if (typeof runtime !== "object" || runtime === null || !Array.isArray(runtime.models)) {
-    throw new Error("runtime必须是对象，且runtime.models必须为列表");
-  }
-  const models = new Map<number, AlgorithmModel>();
-  for (const model of items) {
-    const key = model.model_id;
-    if (!isInteger(key) || key <= 0 || models.has(key)) {
-      throw new Error("公共models的model_id必须是全动作唯一正整数");
+const prepareCurve = (source: EntryModel): Curve => {
+  const { model, current, lower, upper, periods } = source;
+  const kind = model.model_type;
+  if (![2, 3, 4, 7, 9].includes(kind)) throw new Error(`不支持的模型类型：${kind}`);
+  const count = kind === 7 || kind === 9 ? 3 : 1;
+  if (kind === 4) {
+    if (lower[0] > 0 || upper[0] < 0 ||
+        [lower[0], upper[0]].some((v) => Math.abs(v - Math.round(v / 360) * 360) > 1e-6)) {
+      throw new Error(`模型${model.model_id}的H轴上下限须包含0且均为360°的整数倍`);
     }
-    models.set(key, model);
+    if (periods[0]) current[0] = lower[0] + pythonMod(current[0] - lower[0], periods[0]);
   }
-  const states = new Map<number, RuntimeModelState>();
-  for (const state of runtime.models) {
-    if (typeof state !== "object" || state === null) throw new Error("runtime.models每项必须是对象");
-    const key = state.model_id;
-    if (!isInteger(key) || key <= 0 || states.has(key) || !models.has(key)) {
-      throw new Error("runtime模型编号重复、无效或不属于本动作");
-    }
-    states.set(key, state);
+  for (let i = 0; i < count; i++) {
+    const valid = i === 2 && periods[2]
+      ? current[2] >= lower[2] && current[2] < lower[2] + periods[2]
+      : current[i]! >= lower[i]! - 1e-9 && current[i]! <= upper[i]! + 1e-9;
+    if (!valid) throw new Error(`模型${model.model_id}的${AXIS_NAMES[i]}轴当前位置超出软行程`);
   }
-  if (states.size !== models.size) throw new Error("runtime.models必须完整覆盖本动作全部模型");
-  for (const [key, original] of models) {
-    const state = states.get(key)!;
-    for (const route of ["plc_id", "device_id"] as const) {
-      const expected = original[route] ?? (route === "device_id" ? original.model_id : undefined);
-      if (route in state && (typeof state[route] !== typeof expected || state[route] !== expected)) {
-        throw new Error(`runtime模型${key}的${route}与静态模型路由冲突`);
-      }
+  if (!model.segments?.length) throw new Error("模型列表和运动段不能为空");
+  const pieces: CoefficientPiece[] = [];
+  let previous = 0;
+  for (const segment of model.segments) {
+    const { start_frame: start, end_frame: end } = segment;
+    if (![start, end].every((t) => Number.isInteger(t) && t >= 0 && t <= MAX_MS)) {
+      throw new Error("原动作时间必须为无符号32位整数毫秒");
     }
-    hpyOf(state.position_HPY, "runtime.position_HPY");
-    const velocity = hpyOf(state.velocity_HPY, "runtime.velocity_HPY");
-    if (typeof state.standstill !== "boolean") throw new Error("runtime.standstill必须明确为bool");
-    if (state.standstill && velocity.some((value) => Math.abs(value) > 1e-7)) {
-      throw new Error("runtime.standstill=true与非零速度矛盾");
-    }
-  }
-  return states;
-};
-
-/** 原动作段 → 平铺系数阶段；系数按时间单位换算到 100ms 曲线变量，端点与连续性一并校验 */
-const flattenSegments = (
-  model: AlgorithmModel,
-  unit: number,
-  /** 全周期无极旋转的 H 周期：端点与连续性按周期同余比较（350→360 后 0→10） */
-  period: number | null,
-): { pieces: FlatPiece[]; boundaries: number[] } => {
-  const segments = model.segments;
-  if (!Array.isArray(segments) || segments.length === 0) {
-    throw new Error("每模型segments须为非空原动作段列表");
-  }
-  const flat: FlatPiece[] = [];
-  const boundaries = new Set<number>();
-  let previous: number | null = null;
-  // _entry_positions_equal：只有 H 按周期比较，P/Y 仍要求原数值连续
-  const closeTo = (left: Hpy, right: Hpy) =>
-    left.every(
-      (value, axis) =>
-        Math.abs(axis === 0 && period !== null ? rotationDelta(value, right[axis]!, period) : right[axis]! - value) <=
-        1e-5,
-    );
-  for (const segment of segments) {
-    if (typeof segment !== "object" || segment === null) {
-      throw new Error("segments每一项必须是动作段对象");
-    }
-    const start = segment.start_frame;
-    const end = segment.end_frame;
-    if (
-      ![start, end].every((value) => isInteger(value) && value >= 0 && value <= UINT32_MAX) ||
-      end <= start
-    ) {
-      throw new Error("原动作帧须为uint32整数毫秒，且end_frame>start_frame");
-    }
-    if (previous !== null && start < previous) throw new Error("原动作段须按时间排序且不能重叠");
-    previous = end;
-    boundaries.add(start);
-    boundaries.add(end);
-    const pieces = segment.coefficient_segments ?? [segment];
-    if (!Array.isArray(pieces) || pieces.length === 0) {
-      throw new Error("coefficient_segments必须为非空列表");
-    }
-    const firstIndex = flat.length;
+    if (start < previous || start >= end) throw new Error("原动作段时间重叠或无效");
     let cursor = start;
-    for (const piece of pieces) {
-      if (typeof piece !== "object" || piece === null) {
-        throw new Error("coefficient_segments每一项必须是系数阶段对象");
-      }
-      const pieceEnd = piece.end_frame ?? cursor;
-      // 曲线相位分界来自梯形加减速时长，可以不是整毫秒；原动作段（关键帧）仍须整毫秒
-      if (
-        piece.start_frame !== cursor ||
-        typeof pieceEnd !== "number" ||
-        !Number.isFinite(pieceEnd) ||
-        pieceEnd <= cursor ||
-        pieceEnd > end
-      ) {
-        throw new Error("系数阶段必须完整、连续覆盖原动作段");
-      }
-      const coefficients = {} as Record<CoefficientName, Hpy>;
-      COEFFICIENT_NAMES.forEach((name, degree) => {
-        const scale = (100 / unit) ** degree;
-        const values = hpyOf(piece[name], name).map((value) => value * scale) as Hpy;
-        if (!values.every(Number.isFinite)) throw new Error("系数时间单位换算后超出浮点范围");
-        coefficients[name] = values;
-      });
-      const normalized: FlatPiece = {
-        segment_id: piece.segment_id ?? segment.segment_id ?? flat.length,
-        start_frame: cursor,
-        end_frame: pieceEnd,
-        start_HPY: [0, 0, 0],
-        target_HPY: [0, 0, 0],
-        ...coefficients,
-      };
-      for (const [frame, name] of [
-        [normalized.start_frame, "start_HPY"],
-        [normalized.end_frame, "target_HPY"],
-      ] as const) {
-        const evaluated = evaluatePiece(normalized, frame).positions;
-        if (!evaluated.every(Number.isFinite)) throw new Error("系数阶段端点计算超出浮点范围");
-        const given = piece[name];
-        if (given !== undefined && !closeTo(evaluated, hpyOf(given, name))) {
-          throw new Error("系数阶段端点与位置字段不一致");
-        }
-        normalized[name] = evaluated;
-      }
-      const prior = flat[flat.length - 1];
-      if (prior && !closeTo(prior.target_HPY, normalized.start_HPY)) {
-        throw new Error("相邻系数阶段或原动作空档前后的位置不连续");
-      }
-      flat.push(normalized);
-      cursor = pieceEnd;
+    for (const piece of segment.coefficient_segments ?? [segment]) {
+      if (piece.start_frame !== cursor || !Number.isFinite(piece.end_frame) ||
+          !(cursor < piece.end_frame && piece.end_frame <= end)) throw new Error("系数阶段时间必须连续");
+      for (const name of COEFFICIENT_NAMES) hpyOf(piece[name], `模型${model.model_id}的系数${name}`);
+      pieces.push(piece as CoefficientPiece);
+      cursor = piece.end_frame;
     }
-    if (cursor !== end) throw new Error("系数阶段没有覆盖到原动作末帧");
-    for (const [value, name] of [
-      [flat[firstIndex]!.start_HPY, "start_HPY"],
-      [lastOf(flat).target_HPY, "target_HPY"],
-    ] as const) {
-      const given = segment[name];
-      if (given !== undefined && !closeTo(value, hpyOf(given, name))) {
-        throw new Error("原动作端点与abcdef/系数阶段不一致");
-      }
-    }
+    if (cursor !== end) throw new Error("系数阶段未覆盖完整运动段");
+    previous = end;
   }
-  return { pieces: flat, boundaries: [...boundaries].sort((left, right) => left - right) };
+  return { ...source, count, pieces, starts: pieces.map((p) => p.start_frame) };
 };
 
-/** _rotation_delta：周期内的最短有符号位移（半周期取正方向） */
-const rotationDelta = (current: number, target: number, period: number): number => {
-  let delta = pythonMod(target - current, period);
-  if (delta > period / 2) delta -= period;
-  return delta;
+const position = (piece: CoefficientPiece, i: number, t: number): number =>
+  piece.a[i]! + t * (piece.b[i]! + t * (piece.c[i]! + t * (piece.d[i]! + t * (piece.e[i]! + t * piece.f[i]!))));
+
+const localFrame = ({ first, last, begin, end }: ModelClock, frame: number): number => {
+  if (frame >= first && frame < last) return frame;
+  if (frame <= begin) return first;
+  if (frame >= end) return last;
+  return first + pythonMod(frame - first, last - first);
 };
 
-/** _rotation_position：纯姿态 H 在允许区间上的代表值 L+((H-L)%P)；不改原曲线 */
-const rotationPosition = (model: EntryModel, value: number): number => {
-  const lower = model.minPosition[0];
-  return lower + pythonMod(value - lower, model.rotationPeriod!);
+const targetAt = (curve: Curve, frame: number, unit: number): Hpy => {
+  const piece = curve.pieces[bisectRight(curve.starts, frame) - 1]!;
+  const t = (Math.min(frame, piece.end_frame) - piece.start_frame) / unit;
+  return [position(piece, 0, t), position(piece, 1, t), position(piece, 2, t)];
 };
 
-/** _entry_axis_delta：无极旋转的 H 按最短周期距离，其余为普通差值 */
-const entryAxisDelta = (model: EntryModel, axis: number, current: number, target: number): number =>
-  axis === 0 && model.rotationPeriod !== null ? rotationDelta(current, target, model.rotationPeriod) : target - current;
-
-/** _entry_interval_distance：当前位置到 [lower, upper] 的距离；无极旋转看周期上的任一像 */
-const entryIntervalDistance = (
-  model: EntryModel,
-  axis: number,
-  current: number,
-  lower: number,
-  upper: number,
-): number => {
-  const period = axis === 0 ? model.rotationPeriod : null;
-  if (period === null) return Math.max(0, lower - current, current - upper);
-  if (upper - lower >= period) return 0;
-  const firstImage = current + Math.ceil((lower - current) / period) * period;
-  if (firstImage <= upper) return 0;
-  return Math.min(Math.abs(rotationDelta(current, lower, period)), Math.abs(rotationDelta(current, upper, period)));
+const effectiveLoopCount = (curves: Curve[], loops: number, unit: number): number => {
+  if (!Number.isInteger(loops) || loops < 0 || loops > 65535) throw new Error("循环次数无效");
+  if (loops === 1) return 1;
+  for (const curve of curves) {
+    const { model, pieces } = curve;
+    const first = model.segments[0]!;
+    const last = model.segments[model.segments.length - 1]!;
+    const start = first.start_HPY ?? pieces[0]!.start_HPY ?? targetAt(curve, first.start_frame, unit);
+    const end = last.target_HPY ?? pieces[pieces.length - 1]!.target_HPY ?? targetAt(curve, last.end_frame, unit);
+    const axes = model.follow_axes ?? model.active_axes ?? AXIS_NAMES;
+    if (AXIS_NAMES.some((axis, i) => axes.includes(axis) && Math.abs(start[i]! - end[i]!) > 0.001)) return 1;
+  }
+  return loops;
 };
 
-/**
- * _validate_rotation_prepare：部分软行程时 PLC 走最短路，半周期等距无法确定方向，
- * 穿过禁用区也不行；两种都只让这个候选不可执行，可以继续找下一原段
- */
-const validateRotationPrepare = (model: EntryModel, current: number, target: number): void => {
-  if (model.fullPeriod) return;
-  const period = model.rotationPeriod!;
-  const lower = model.minPosition[0];
-  const upper = model.maxPosition[0];
-  const delta = rotationDelta(current, target, period);
-  if (Math.abs(Math.abs(delta) - period / 2) <= Math.max(1e-9, period * 1e-12)) {
-    throw new EntryWindowInfeasibleError("无极旋转半周期同距候选无法确定PLC方向，需改选可确定方向的帧");
-  }
-  const end = current + delta;
-  if (Math.min(current, end) < lower - 1e-9 || Math.max(current, end) > upper + 1e-9) {
-    throw new EntryWindowInfeasibleError("无极旋转的PLC最短路会穿越软行程禁用区");
-  }
+const isConstant = (track: Track, i: number): boolean =>
+  track.pieces.every((p) => p.a[i] === track.pieces[0]!.a[i] &&
+    !p.b[i] && !p.c[i] && !p.d[i] && !p.e[i] && !p.f[i]);
+
+const prepareAxis = (track: Track, i: number): Axis => {
+  const { model } = track;
+  const enabled = track.axes.includes(AXIS_NAMES[i]!);
+  const v = model.default_velocity_HPY[i]!;
+  const a = model.default_acceleration_HPY[i]!;
+  const acceleration = Number.isFinite(a) && a > 0 && a <= model.max_acceleration_HPY[i]! &&
+    a <= model.max_deceleration_HPY[i]! ? a : 0;
+  // 无有效参数的轴只有在无需移动时才能接入。
+  const velocity = Number.isFinite(v) && v > 0 && v <= model.max_velocity_HPY[i]! && acceleration > 0 ? v : 0;
+  // 保留控台原有选帧口径。modelForStart 已把本次准备速度写入 max_velocity_HPY。
+  const selectionSpeed = model.max_velocity_HPY[i]!;
+  return { track, i, enabled, velocity, acceleration, selectionSpeed, constant: isConstant(track, i) };
 };
 
-/** _normalize_inputs：建立内部编号，几何类型与业务类型在入口转换 */
-const normalizeInputs = (parameters: NearestParameters): EntryInputs => {
-  if (typeof parameters !== "object" || parameters === null) throw new Error("parameters必须是对象");
-  const command = parameters.command;
-  const settings = parameters.settings ?? {};
-  if (typeof command !== "object" || command === null || typeof settings !== "object") {
-    throw new Error("command/settings必须是对象");
+const distanceTo = ({ track, i }: Axis, target: number): number => {
+  const period = track.periods[i]!;
+  if (!(target >= track.lower[i]! - 1e-9 && target <= track.upper[i]! + 1e-9)) return Infinity;
+  if (i === 2 && period && (target < 0 || target >= period)) return Infinity;
+  let distance = Math.abs(target - track.current[i]!);
+  if (period) {
+    distance %= period;
+    distance = Math.min(distance, period - distance);
   }
-  if (typeof command.trajectory_run !== "boolean") {
-    throw new Error("command.trajectory_run必须明确为true或false");
-  }
-  const flag = (name: string, fallback: boolean): boolean => {
-    const value = name in command ? command[name] : fallback;
-    if (typeof value !== "boolean") throw new Error(`command.${name}必须为bool`);
-    return value;
-  };
-  const reverse = flag("reverse", false);
-  const loopOnceFlag = flag("loop_once", true);
-  const nearestStart = flag("nearest_start", true);
-  const useSpecifiedTime = flag("use_specified_time", false);
-  // 显式循环数为准；未提供时兼容 loop_once，true=1，false=0（PLC 无限循环）
-  const loopCount = "loop_count" in command ? command.loop_count : loopOnceFlag ? 1 : 0;
-  if (!isInteger(loopCount) || loopCount < 0 || loopCount > 65535) {
-    throw new Error("command.loop_count必须是0到65535的整数");
-  }
-  const specified = "specified_time_ms" in command ? command.specified_time_ms : 0;
-  const stopped = command.stopped_time_ms ?? null;
-  for (const [name, value] of [
-    ["specified_time_ms", specified],
-    ["stopped_time_ms", stopped],
-  ] as const) {
-    if (value === null && name === "stopped_time_ms") continue;
-    if (!isInteger(value) || value < 0 || value > UINT32_MAX) {
-      throw new Error(`command.${name}必须是uint32整数毫秒，停止帧可为null`);
-    }
-  }
-  const scheme = settings.model_type_scheme ?? "business";
-  if (scheme !== "business" && scheme !== "geometry") {
-    throw new Error("settings.model_type_scheme只能是business或geometry");
-  }
-  const unit = curveTimeUnitOf(settings);
-  const coarse = finiteNumber("coarse_step_ms" in settings ? settings.coarse_step_ms : 100, "coarse_step_ms");
-  const fine = finiteNumber("fine_step_ms" in settings ? settings.fine_step_ms : 10, "fine_step_ms");
-  if (
-    Math.min(unit, coarse, fine) <= 0 ||
-    !Number.isInteger(coarse) ||
-    !Number.isInteger(fine) ||
-    fine > coarse
-  ) {
-    throw new Error("系数时间单位须>0；搜索步长须为整数ms且0<细步长<=粗步长");
-  }
-  const states = runtimeStatesOf(parameters);
+  return distance > 1e-12 ? distance : 0;
+};
 
-  const models: EntryModel[] = [];
-  const seen = new Set<string>();
-  const deviceRoutes = new Set<string>();
-  parameters.models.forEach((original, offset) => {
-    const index = offset + 1;
-    const plcId = original.plc_id;
-    const modelId = original.model_id;
-    const deviceId = original.device_id ?? modelId;
-    if (typeof plcId !== "string" || plcId.trim() === "") throw new Error("每模型plc_id必须是非空字符串");
-    if (!isInteger(modelId) || modelId < 0) throw new Error("model_id必须是非负整数；不同PLC可以重号");
-    if (!isInteger(deviceId) || deviceId < 1 || deviceId > 65535) {
-      throw new Error("device_id必须为1到65535的整数，与PLC协议一致");
-    }
-    const modelKey = JSON.stringify([plcId, modelId]);
-    const deviceKey = JSON.stringify([plcId, deviceId]);
-    if (seen.has(modelKey) || deviceRoutes.has(deviceKey)) {
-      throw new Error("同一PLC中的model_id/device_id不能重复");
-    }
-    seen.add(modelKey);
-    deviceRoutes.add(deviceKey);
+const costAt = (axis: Axis, frame: number, unit: number): number => {
+  const { track, i, enabled, velocity } = axis;
+  const local = localFrame(track.clock, frame);
+  const piece = track.pieces[bisectRight(track.starts, local) - 1]!;
+  const t = (Math.min(local, piece.end_frame) - piece.start_frame) / unit;
+  const distance = distanceTo(axis, position(piece, i, t));
+  if (!distance || (!enabled && distance <= 1e-5)) return 0;
+  return enabled && velocity && axis.selectionSpeed > 0 ? distance / axis.selectionSpeed : Infinity;
+};
 
-    const businessKind = original.model_type;
-    if (!isInteger(businessKind)) throw new Error("model_type必须为整数");
-    let kind: GeometryKind;
-    if (scheme === "business") {
-      const mapped = GEOMETRY_KIND_BY_BUSINESS[businessKind];
-      if (!mapped) throw new Error("业务模型类型仅支持2单点、3多级升降、4无极旋转、7多点摆、9XY多点摆");
-      kind = mapped;
-    } else if (businessKind === 1 || businessKind === 4 || businessKind === 8 || businessKind === 9) {
-      kind = businessKind;
-    } else {
-      throw new Error("几何模型类型仅支持1(H)、4(无极旋转)、8(普通多点)、9(XY多点)");
-    }
-    let pointInitPos: Array<[number, number, number]> | undefined;
-    if (original.point_init_pos !== undefined) {
-      if (!Array.isArray(original.point_init_pos)) throw new Error("point_init_pos必须是XYZ吊点列表");
-      pointInitPos = original.point_init_pos.map((point) => {
-        if (!Array.isArray(point) || (point.length !== 2 && point.length !== 3)) {
-          throw new Error("吊点须为[x,y]或[x,y,z]");
-        }
-        const values = point.map((value) => finiteNumber(value, "point_init_pos XYZ"));
-        return (
-          values.length === 2 ? [values[0]!, values[1]!, 0] : [values[0]!, values[1]!, values[2]!]
-        ) as [number, number, number];
-      });
-    }
-    const multiPoint = kind === 8 || kind === 9;
-    const motorNum = original.motor_num ?? (multiPoint ? (pointInitPos?.length ?? 0) : 1);
-    if (!isInteger(motorNum) || motorNum <= 0) throw new Error("motor_num必须为正整数");
-    const motorGeometry = !multiPoint
-      ? null
-      : prepareEntryGeometry({
-            model_type: kind === 9 ? 9 : 7,
-            Baseheight1: original.Baseheight1,
-            Baseheight2: original.Baseheight2,
-            maxheight: original.maxheight,
-            betainit: original.betainit ?? 0,
-            point_init_pos: pointInitPos,
-          });
-    if (motorGeometry && motorNum !== motorGeometry.points.length) {
-      throw new Error("motor_num须与原吊点数量一致");
-    }
-    let minPosition: Hpy =
-      original.min_position_HPY === undefined
-        ? [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
-        : hpyOf(original.min_position_HPY, "min_position_HPY");
-    let maxPosition: Hpy =
-      original.max_position_HPY === undefined
-        ? [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
-        : hpyOf(original.max_position_HPY, "max_position_HPY");
-    let rotationPeriod: number | null = null;
-    if (kind === 4) {
-      // workingStroke 是转台一圈：控台按角度固定传 360，与电机工作行程无关；不能用软行程宽度代替
-      const period = finiteNumber(original.workingStroke, "workingStroke");
-      minPosition = hpyOf(original.min_position_HPY, "min_position_HPY");
-      maxPosition = hpyOf(original.max_position_HPY, "max_position_HPY");
-      if (period <= 0 || !(0 <= minPosition[0] && minPosition[0] < maxPosition[0])) {
-        throw new Error("无极旋转workingStroke须为真实正周期，H软行程须满足0<=下限<上限");
-      }
-      rotationPeriod = period;
-    }
-    // _rotation_full_period：软行程宽度至少一个真实周期即覆盖整圈（上限可超过周期）
-    const fullPeriod = rotationPeriod !== null && maxPosition[0] - minPosition[0] >= rotationPeriod;
-
-    const state = states.get(modelId)!;
-    const current = hpyOf(state.position_HPY, "current_HPY");
-    // 停稳反馈按纯姿态归一：周期 360、下限 0 时 725 与 5 是同一姿态
-    if (rotationPeriod !== null) current[0] = minPosition[0] + pythonMod(current[0] - minPosition[0], rotationPeriod);
-    if (state.standstill === false) {
-      throw new Error(`${plcId}/${modelId}尚未停稳，不能用零速准备规划`);
-    }
-    const currentVelocity = hpyOf(state.velocity_HPY, "current_velocity_HPY");
-    if (currentVelocity.some((value) => Math.abs(value) > 1e-7)) {
-      throw new Error(`${plcId}/${modelId}当前速度非零，请停稳后准备`);
-    }
-    const follow = axesOf(original.follow_axes ?? original.active_axes, "follow_axes");
-    const prepare = axesOf(original.prepare_axes ?? follow, "prepare_axes");
-    const supported = SUPPORTED_AXES[kind];
-    if (!follow.every((axis) => prepare.includes(axis)) || !prepare.every((axis) => supported.includes(axis))) {
-      throw new Error("prepare_axes须包含follow_axes，且不得加入模型不存在的轴");
-    }
-    const defaults: VadHpy = {
-      velocity: hpyOf(original.default_velocity_HPY, "default_velocity_HPY", true),
-      acceleration: hpyOf(original.default_acceleration_HPY, "default_acceleration_HPY", true),
-      deceleration: hpyOf(original.default_deceleration_HPY, "default_deceleration_HPY", true),
-    };
-    const max: VadHpy = {
-      velocity: hpyOf(original.max_velocity_HPY, "max_velocity_HPY", true),
-      acceleration: hpyOf(original.max_acceleration_HPY, "max_acceleration_HPY", true),
-      deceleration: hpyOf(original.max_deceleration_HPY, "max_deceleration_HPY", true),
-    };
-    for (const name of prepare) {
-      const axis = axisIndex(name);
-      for (const field of ["velocity", "acceleration", "deceleration"] as const) {
-        if (defaults[field][axis] > max[field][axis]) throw new Error("默认准备V/A/D不能超过对应最大值");
-      }
-    }
-    const maxMotorVelocity = finiteNumber(original.max_motor_velocity, "max_motor_velocity");
-    if (maxMotorVelocity <= 0) throw new Error("max_motor_velocity必须大于0");
-
-    const { pieces, boundaries } = flattenSegments(original, unit, fullPeriod ? rotationPeriod : null);
-    let loopEndpoints: [Hpy, Hpy] | null = null;
-    if (fullPeriod) {
-      // PLC 循环按保存的首尾位置原值判断，保留显式端点，不用取模值替代
-      const firstSegment = original.segments[0]!;
-      const lastSegment = lastOf(original.segments);
-      const firstPiece = (firstSegment.coefficient_segments ?? [firstSegment])[0]!;
-      const lastPieces: readonly { target_HPY?: Hpy }[] = lastSegment.coefficient_segments ?? [lastSegment];
-      const lastPiece = lastOf(lastPieces);
-      loopEndpoints = [
-        hpyOf(firstSegment.start_HPY ?? firstPiece.start_HPY ?? pieces[0]!.start_HPY, "start_HPY"),
-        hpyOf(lastSegment.target_HPY ?? lastPiece.target_HPY ?? lastOf(pieces).target_HPY, "target_HPY"),
-      ];
-    }
-    // 非 follow 轴整条曲线必须固定；系数很小也可能在长段累积成位移，按全段变化上界判断
-    for (let axis = 0; axis < 3; axis += 1) {
-      if (follow.includes(AXIS_NAMES[axis]!)) continue;
-      const fixed = pieces[0]!.start_HPY[axis]!;
-      for (const piece of pieces) {
-        const uEnd = (piece.end_frame - piece.start_frame) / 100;
-        let variation = 0;
-        COEFFICIENT_NAMES.slice(1).forEach((name, offset) => {
-          variation += Math.abs(piece[name][axis]!) * uEnd ** (offset + 1);
-        });
-        if (!Number.isFinite(variation) || Math.abs(piece.a[axis]! - fixed) + variation > 1e-5) {
-          throw new Error("非follow_axes轴的原曲线必须固定，不能漏填活动轴");
-        }
-      }
-    }
-
-    models.push({
-      index,
-      route: { plc_id: plcId, model_id: modelId, device_id: deviceId, model_type: businessKind },
-      kind,
-      motorNum,
-      pieces,
-      pieceStarts: pieces.map((piece) => piece.start_frame),
-      boundaries,
-      supported,
-      maxMotorVelocity,
-      motorGeometry,
-      current,
-      prepare,
-      follow,
-      defaults,
-      max,
-      minPosition,
-      maxPosition,
-      rotationPeriod,
-      fullPeriod,
-      loopEndpoints,
-    });
+/** 停止点所在公共段优先。只按运动模型的原动作段分界，循环接缝按需展开。 */
+function* searchRanges(
+  tracks: Track[], start: number, end: number, reference: number | null | undefined, reverse: boolean,
+): Generator<[number, number]> {
+  if (reference == null) {
+    yield [start, end];
+    return;
+  }
+  if (!Number.isInteger(reference) || reference < start || reference > end) {
+    throw new Error("停止时间必须是动作范围内的整数毫秒");
+  }
+  const boundaries = tracks.filter((track) => ![0, 1, 2].every((i) => isConstant(track, i))).map(({ clock, model }) => {
+    const offsets = new Set(model.segments.flatMap((s) => [s.start_frame - clock.first, s.end_frame - clock.first]));
+    return { clock, offsets: [...offsets].sort((a, b) => a - b) };
   });
-
-  return {
-    trajectoryRun: command.trajectory_run,
-    direction: reverse ? -1 : 1,
-    loopOnce: loopCount === 1,
-    loopCount,
-    nearestStart,
-    useSpecifiedTime,
-    specifiedTimeMs: specified as number,
-    stoppedTimeMs: stopped as number | null,
-    coarseStep: coarse,
-    fineStep: fine,
-    models,
-  };
-};
-
-/** _map_prepare_frame：按 PLC 真实循环数映射公共帧；0 在 PLC 对应 10000000 次 */
-const mapPrepareFrame = (
-  globalFrame: number,
-  first: number,
-  last: number,
-  direction: 1 | -1,
-  loopCount: number,
-): number => {
-  if (loopCount === 1) return globalFrame;
-  const period = last - first;
-  const actualCount = loopCount === 0 ? 10000000 : loopCount;
-  if (direction > 0) {
-    if (globalFrame <= first) return first;
-    if (globalFrame >= first + period * actualCount) return last;
-  } else {
-    if (globalFrame >= last) return last;
-    // PLC 反向结束边界使用严格小于
-    if (globalFrame < last - period * actualCount) return first;
+  let cursor = Math.min(end - 1, Math.max(start, reference - Number(reverse)));
+  while (start <= cursor && cursor < end) {
+    let left = start;
+    let right = end;
+    for (const { clock, offsets } of boundaries) {
+      if (cursor < clock.begin) right = Math.min(right, clock.begin);
+      else if (cursor >= clock.end) left = Math.max(left, clock.end);
+      else {
+        // begin 与 first 相差整圈，反向连续循环时从 first 取余可避免超大毫秒数损失精度。
+        const offset = pythonMod(cursor - clock.first, clock.last - clock.first);
+        const index = bisectRight(offsets, offset);
+        left = Math.max(left, cursor - offset + offsets[index - 1]!);
+        right = Math.min(right, cursor - offset + offsets[index]!);
+      }
+    }
+    yield [left, right];
+    cursor = reverse ? left - 1 : right;
   }
-  // PLC getPosAllLoop 先移除完整周期，再在当前周期求值；整周期点回到首帧
-  return first + pythonMod(globalFrame - first, period);
-};
-
-/** 强制 evaluate_model：首帧前取起点、末帧后取终点，空档保持上一段末值 */
-const forcedTargetAt = (model: EntryModel, globalFrame: number, inputs: EntryInputs): Hpy => {
-  const first = model.pieces[0]!;
-  const last = lastOf(model.pieces);
-  const frame = mapPrepareFrame(globalFrame, first.start_frame, last.end_frame, inputs.direction, inputs.loopCount);
-  if (frame <= first.start_frame) return [...first.start_HPY];
-  if (frame >= last.end_frame) return [...last.target_HPY];
-  const piece = model.pieces[bisectRight(model.pieceStarts, frame) - 1]!;
-  if (frame >= piece.end_frame) return [...piece.target_HPY];
-  return evaluatePiece(piece, frame).positions;
-};
-
-/** 全组最大 |目标-当前|/速度；静止轴代价为 0，需要位移但速度为 0 时为无穷 */
-const axisCost = (delta: number, velocity: number): number =>
-  delta <= 1e-12 ? 0 : velocity > 0 ? delta / velocity : Number.POSITIVE_INFINITY;
+}
 
 const BINOMIAL: readonly (readonly number[])[] = [
   [1],
@@ -806,875 +262,203 @@ const polynomialPositionBounds = (
   }
 };
 
-/** heapq：按元组逐项比较的最小堆 */
-const tupleHeap = <T extends readonly number[]>() => {
-  const items: T[] = [];
-  const less = (left: T, right: T): boolean => {
-    for (let index = 0; index < left.length; index += 1) {
-      if (left[index]! < right[index]!) return true;
-      if (left[index]! > right[index]!) return false;
-    }
-    return false;
-  };
-  const swap = (left: number, right: number) => {
-    [items[left], items[right]] = [items[right]!, items[left]!];
-  };
-  return {
-    get size() {
-      return items.length;
-    },
-    peek: (): T | undefined => items[0],
-    push: (item: T) => {
-      items.push(item);
-      let index = items.length - 1;
-      while (index > 0) {
-        const parent = (index - 1) >> 1;
-        if (!less(items[index]!, items[parent]!)) break;
-        swap(index, parent);
-        index = parent;
+/** 在单轮内包住所有系数阶段和段间保持，不跨接缝插值。 */
+const axisBounds = (axis: Axis, left: number, right: number, unit: number): [number, number] => {
+  const { track, i } = axis;
+  const { pieces, starts, clock } = track;
+  let lo = localFrame(clock, left);
+  let hi = localFrame(clock, right);
+  if (lo > hi || (clock.end - clock.begin > clock.last - clock.first && right - left >= clock.last - clock.first)) {
+    lo = clock.first;
+    hi = clock.last;
+  }
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = bisectRight(starts, lo) - 1; index < pieces.length; index++) {
+    const piece = pieces[index]!;
+    if (piece.start_frame > hi) break;
+    const start = (Math.min(piece.end_frame, Math.max(lo, piece.start_frame)) - piece.start_frame) / unit;
+    const end = (Math.min(hi, piece.end_frame) - piece.start_frame) / unit;
+    const [a, b] = polynomialPositionBounds(COEFFICIENT_NAMES.map((k) => piece[k][i]!), start, end);
+    low = Math.min(low, a);
+    high = Math.max(high, b);
+  }
+  return [low, high];
+};
+
+const intervalCost = (axis: Axis, low: number, high: number): number => {
+  const { track, i } = axis;
+  const current = track.current[i]!;
+  const period = track.periods[i]!;
+  if (low > track.upper[i]! + 1e-9 || high < track.lower[i]! - 1e-9) return Infinity;
+  let distance = Math.max(0, low - current, current - high);
+  if (period) {
+    if (high - low >= period || current + Math.ceil((low - current) / period) * period <= high) return 0;
+    distance = Math.min(Math.abs(axisDelta(low - current, period)), Math.abs(axisDelta(high - current, period)));
+  }
+  if (!axis.enabled) return distance <= 1e-5 ? 0 : Infinity;
+  if (distance <= 1e-12) return 0;
+  return axis.velocity && axis.selectionSpeed > 0 ? distance / axis.selectionSpeed : Infinity;
+};
+
+/** 原控台按最大归一化位移选帧，同分取运行方向上的首帧。只用包络排除不可能更优的区间。 */
+const prepareSearch = (axes: Axis[], unit: number, reverse: boolean, fine: number, coarse: number) => {
+  if (!Number.isInteger(fine) || !Number.isInteger(coarse) || fine <= 0 || coarse < fine) {
+    throw new Error("搜索步长须为整数ms且0<细步长<=粗步长");
+  }
+  const varying = axes.filter((axis) => !axis.constant);
+  let fixed = 0;
+  let tolerance = 0;
+  for (const axis of axes) {
+    const { track, i, selectionSpeed } = axis;
+    if (axis.constant) fixed = Math.max(fixed, costAt(axis, track.clock.first, unit));
+    if (!axis.enabled || !(selectionSpeed > 0)) continue;
+    const bounds = axisBounds(axis, track.clock.first, track.clock.last, unit);
+    const scale = Math.max(1, Math.abs(track.current[i]!), ...bounds.filter(Number.isFinite).map(Math.abs));
+    tolerance = Math.max(tolerance, Math.max(1e-12, 32 * ulp(scale)) / selectionSpeed);
+  }
+  return (start: number, end: number): number | undefined => {
+    if (!Number.isFinite(fixed)) return undefined;
+    const direction = reverse ? -1 : 1;
+    const origin = reverse ? end : start;
+    const span = end - start;
+    if (!varying.length) return origin;
+    let minimum = Infinity;
+    // 相对全局最小值判同分，防止微小舍入误差逐帧累积。
+    const ties = new BinaryHeap<{ offset: number; score: number }>((a, b) => a.offset - b.offset);
+    const consider = (offset: number) => {
+      let score = fixed;
+      for (const axis of varying) {
+        score = Math.max(score, costAt(axis, origin + direction * offset, unit));
+        if (!Number.isFinite(score) || score > minimum + tolerance) return;
       }
-    },
-    pop: (): T | undefined => {
-      const top = items[0];
-      const last = items.pop();
-      if (items.length > 0 && last !== undefined) {
-        items[0] = last;
-        let index = 0;
-        for (;;) {
-          const left = index * 2 + 1;
-          const right = left + 1;
-          let smallest = index;
-          if (left < items.length && less(items[left]!, items[smallest]!)) smallest = left;
-          if (right < items.length && less(items[right]!, items[smallest]!)) smallest = right;
-          if (smallest === index) break;
-          swap(index, smallest);
-          index = smallest;
-        }
-      }
-      return top;
-    },
-  };
-};
-
-/** 实际选帧方式与范围，说明输入帧没有被直接当成目标 */
-type FrameSelection = {
-  mode: NearestEntryFrameSelectionMode;
-  referenceFrameMs: number | null;
-  searchOriginMs: number;
-  searchRange: [number, number];
-  statistics?: NearestSearchStatistics;
-  referenceSegmentRange?: [number, number];
-  selectedSegmentRange?: [number, number];
-  segmentSearchPhase?: NearestSegmentSearchPhase;
-  segmentSearchAttempts?: NearestSegmentSearchAttempt[];
-};
-
-type SelectedFrame = {
-  frame: number;
-  targets: Map<number, Hpy>;
-  startMode: NearestEntryStartMode;
-  selection: FrameSelection;
-  /** 有候选校验时，最终帧的准备 Move 已经算好 */
-  validatedMotion?: EntryMotion;
-};
-
-/** 候选帧校验：行程与同步准备都能算出来才算可执行，不可执行时抛错 */
-type FrameValidator = (frame: number, targets: Map<number, Hpy>) => EntryMotion;
-
-/** _EntryWindowInfeasible：窗口里的已覆盖候选都没有可执行的准备方案，可以按方向继续下一原段 */
-class EntryWindowInfeasibleError extends Error {}
-
-type EntryWindow = {
-  range_ms: [number, number];
-  phase: NearestSegmentSearchPhase;
-  index: number;
-  reference_frame_ms: number | null;
-};
-
-/** 只认可严格证明整条恒定的模型：准备轴上任何非零系数、端点不一致都不算 */
-const strictlyStationary = (model: EntryModel): boolean => {
-  const axes = model.prepare.map(axisIndex);
-  let constants: number[] | null = null;
-  for (const piece of model.pieces) {
-    constants ??= axes.map((axis) => piece.a[axis]!);
-    for (const [offset, axis] of axes.entries()) {
-      const constant = constants[offset]!;
-      if (piece.a[axis] !== constant) return false;
-      if (COEFFICIENT_NAMES.slice(1).some((name) => piece[name][axis] !== 0)) return false;
-      if (piece.start_HPY[axis] !== constant || piece.target_HPY[axis] !== constant) return false;
-    }
-  }
-  return constants !== null;
-};
-
-/**
- * _entry_prioritized_windows：先给停止参考所在的公共原动作段（不是系数阶段），再沿运行方向逐段给出。
- * 有运动的模型的原段边界合成公共窗口，严格恒定的模型不切窗；强制循环按各模型周期推边界，不展开循环次数。
- * 参考恰好在边界上时正向归右段、反向归左段，首末钳到可用段。
- */
-function* entryPrioritizedWindows(inputs: EntryInputs): Generator<EntryWindow> {
-  const { models, direction } = inputs;
-  if (models.length === 0) throw new Error("当前段优先搜索需要非空模型列表");
-  type Descriptor = { anchor: number; end: number; period: number; offsets: number[] };
-  const descriptors: Descriptor[] = [];
-  let globalStart = Number.POSITIVE_INFINITY;
-  let globalEnd = Number.NEGATIVE_INFINITY;
-  for (const model of models) {
-    const first = Math.trunc(model.pieces[0]!.start_frame);
-    const last = Math.trunc(lastOf(model.pieces).end_frame);
-    if (last <= first) throw new Error("模型原动作时间范围无效");
-    globalStart = Math.min(globalStart, first);
-    globalEnd = Math.max(globalEnd, last);
-    // 恒定模型只影响全动作范围，不用它的无运动关键帧切碎其他模型的当前段
-    if (strictlyStationary(model)) continue;
-    const boundaries = [...new Set([first, last, ...model.boundaries.map(Math.trunc)])].sort((a, b) => a - b);
-    if (boundaries[0]! < first || lastOf(boundaries) > last) throw new Error("原动作段边界超出模型首末范围");
-    const period = last - first;
-    const count = inputs.trajectoryRun ? (inputs.loopCount === 0 ? 10000000 : inputs.loopCount) : 1;
-    const anchor = inputs.trajectoryRun && direction < 0 ? last - period * count : first;
-    descriptors.push({ anchor, end: anchor + period * count, period, offsets: boundaries.map((value) => value - first) });
-  }
-
-  const reference = inputs.stoppedTimeMs;
-  if (reference === null) {
-    yield { range_ms: [globalStart, globalEnd], phase: "directional_fallback", index: 0, reference_frame_ms: null };
-    return;
-  }
-  if (!Number.isInteger(reference) || reference < globalStart || reference > globalEnd) {
-    throw new Error("停止参考帧必须是动作首末范围内的整数毫秒");
-  }
-  if (descriptors.length === 0) {
-    yield { range_ms: [globalStart, globalEnd], phase: "current_segment", index: 0, reference_frame_ms: reference };
-    return;
-  }
-
-  /** 帧落在第几个周期、周期内偏移多少；整数运算，不用浮点除法取整 */
-  const cycleOf = (descriptor: Descriptor, frame: number) => {
-    const local = pythonMod(frame - descriptor.anchor, descriptor.period);
-    return { base: frame - local, local };
-  };
-  const floorInModel = (descriptor: Descriptor, frame: number): number | null => {
-    if (frame < descriptor.anchor) return null;
-    if (frame >= descriptor.end) return descriptor.end;
-    const { base, local } = cycleOf(descriptor, frame);
-    return base + descriptor.offsets[bisectRight(descriptor.offsets, local) - 1]!;
-  };
-  const ceilInModel = (descriptor: Descriptor, frame: number): number | null => {
-    if (frame <= descriptor.anchor) return descriptor.anchor;
-    if (frame > descriptor.end) return null;
-    if (frame === descriptor.end) return descriptor.end;
-    const { base, local } = cycleOf(descriptor, frame);
-    return base + descriptor.offsets[bisectLeft(descriptor.offsets, local)]!;
-  };
-  // 原段边界都是整毫秒：±1 得到严格前驱 / 后继，不引入浮点容差
-  const previousBoundary = (frame: number, inclusive = false): number | null => {
-    const query = inclusive ? frame : frame - 1;
-    if (query < globalStart) return null;
-    let result = globalStart;
-    for (const descriptor of descriptors) {
-      const boundary = floorInModel(descriptor, query);
-      if (boundary !== null && globalStart <= boundary && boundary <= globalEnd) result = Math.max(result, boundary);
-    }
-    return result;
-  };
-  const nextBoundary = (frame: number, inclusive = false): number | null => {
-    const query = inclusive ? frame : frame + 1;
-    if (query > globalEnd) return null;
-    let result = globalEnd;
-    for (const descriptor of descriptors) {
-      const boundary = ceilInModel(descriptor, query);
-      if (boundary !== null && globalStart <= boundary && boundary <= globalEnd) result = Math.min(result, boundary);
-    }
-    return result;
-  };
-
-  let left: number | null;
-  let right: number | null;
-  if (direction > 0) {
-    left = previousBoundary(reference, true);
-    right = nextBoundary(reference);
-    if (right === null) {
-      // 全动作末端没有右段，用最后一个公共段
-      right = globalEnd;
-      left = previousBoundary(reference);
-    }
-  } else {
-    left = previousBoundary(reference);
-    right = nextBoundary(reference, true);
-    if (left === null) {
-      left = globalStart;
-      right = nextBoundary(reference);
-    }
-  }
-  let index = 0;
-  while (left !== null && right !== null && left < right) {
-    yield {
-      range_ms: [left, right],
-      phase: index === 0 ? "current_segment" : "directional_fallback",
-      index,
-      reference_frame_ms: reference,
+      minimum = Math.min(minimum, score);
+      while (ties.size && ties.peek()!.score > minimum + tolerance) ties.pop();
+      if (!ties.size || offset < ties.peek()!.offset || score < ties.peek()!.score) ties.push({ offset, score });
     };
-    index += 1;
-    if (direction > 0) [left, right] = [right, nextBoundary(right)];
-    else [left, right] = [previousBoundary(left), left];
+
+    // 粗网格先给出上界，细网格覆盖整个窗口，包括不对齐步长的末端。
+    const scanGrid = (step: number) => {
+      const visit = (first: number, last: number) => {
+        if (first > last) return;
+        const startOffset = first * step;
+        const best = ties.peek();
+        if (best && startOffset >= best.offset && best.score <= fixed + tolerance) return;
+        if (last - first <= 7) {
+          for (let j = first; j <= last; j++) consider(j * step);
+          return;
+        }
+        const a = origin + direction * startOffset;
+        const b = origin + direction * last * step;
+        for (const axis of varying) {
+          const bounds = axisBounds(axis, Math.min(a, b), Math.max(a, b), unit);
+          const lower = intervalCost(axis, ...bounds);
+          if (!Number.isFinite(lower) || lower > minimum + tolerance ||
+              (best && startOffset >= best.offset && lower >= best.score)) return;
+        }
+        const middle = Math.floor((first + last) / 2);
+        consider(middle * step);
+        visit(first, middle - 1);
+        visit(middle + 1, last);
+      };
+      visit(1, Math.floor((span - 1) / step));
+    };
+    consider(0);
+    if (minimum === fixed) return origin;
+    consider(span);
+    scanGrid(coarse);
+    if (fine !== coarse) scanGrid(fine);
+    const selected = ties.peek();
+    return selected && origin + direction * selected.offset;
+  };
+};
+
+/** 各轴按本次参数独立停稳，最长时间向上取整给 1006。先到的轴保持等待。 */
+export const forcedAxisSeconds = (distance: number, velocity: number, acceleration: number): number =>
+  distance <= velocity ** 2 / acceleration
+    ? 2 * Math.sqrt(distance / acceleration)
+    : distance / velocity + velocity / acceleration;
+
+export const calculateNearestEntry = (parameters: NearestParameters): NearestEntryResult => {
+  const { command, settings } = parameters;
+  if (command.trajectory_run !== true) throw new Error("当前算法仅支持强制轨迹");
+  const { reverse = false, nearest_start: nearest = true, use_specified_time: specified = false } = command;
+  if (![reverse, nearest, specified].every((v) => typeof v === "boolean")) {
+    throw new Error("运行方向和启动方式必须为布尔值");
   }
-}
+  const unit = settings?.forced_coefficient_time_unit_ms;
+  if (!unit || !Number.isFinite(unit) || unit <= 0) throw new Error("系数时间单位必须大于0");
+  const curves = readEntryModels(parameters, 1e-7).map(prepareCurve);
+  const loops = effectiveLoopCount(curves, command.loop_count ?? (command.loop_once === false ? 0 : 1), unit);
+  const tracks = curves.map((curve) => {
+    const { pieces } = curve;
+    const clock = modelClock(pieces[0]!.start_frame, pieces[pieces.length - 1]!.end_frame, reverse, loops || 10000000);
+    return { ...curve, clock };
+  });
+  const axes = tracks.map((track) => Array.from({ length: track.count }, (_, i) => prepareAxis(track, i)));
+  const start = Math.min(...tracks.map((track) => track.clock.first));
+  const end = Math.max(...tracks.map((track) => track.clock.last));
+  let frame: number | undefined;
+  if (specified) {
+    frame = command.specified_time_ms ?? 0;
+    if (!Number.isInteger(frame) || frame < start || frame > end) throw new Error("指定时间必须是动作范围内的整数毫秒");
+  } else if (!nearest) {
+    frame = reverse ? end : start;
+  } else {
+    const search = prepareSearch(axes.flat(), unit, reverse, settings?.fine_step_ms ?? 10, settings?.coarse_step_ms ?? 100);
+    for (const [left, right] of searchRanges(tracks, start, end, command.stopped_time_ms, reverse)) {
+      frame = search(left, right);
+      if (frame !== undefined) break;
+    }
+  }
+  if (frame === undefined) throw new Error("未找到可用的公共接入帧");
 
-/**
- * calculate_forced_nearest_position：指定帧优先，直接在该帧接入；非就近取动作边界。
- * 就近且有停止参考帧时，参考帧只用来定位原动作段：先在整段（参考帧两侧都行）找可执行的最近帧，
- * 整段都不可执行才沿运行方向逐段往后找；没有参考帧时按方向搜全程。
- * 段内按归一化位置差评分：粗搜给出上界，再用位置包络分支定界覆盖细网格；
- * 数值等价的同位置取运行方向上先遇到的帧，区间终点也参与比较。只有可执行的候选才收紧上界。
- */
-const selectForcedFrame = (inputs: EntryInputs, validator: FrameValidator | null): SelectedFrame => {
-  const { models, direction } = inputs;
-  const globalStart = Math.min(...models.map((model) => model.pieces[0]!.start_frame));
-  const globalEnd = Math.max(...models.map((model) => lastOf(model.pieces).end_frame));
-  const targetsAt = (frame: number) =>
-    new Map(models.map((model) => [model.index, forcedTargetAt(model, frame, inputs)]));
-
-  if (inputs.nearestStart && !inputs.useSpecifiedTime && inputs.stoppedTimeMs !== null) {
-    const attempts: NearestSegmentSearchAttempt[] = [];
-    let referenceWindow: [number, number] | null = null;
-    for (const window of entryPrioritizedWindows(inputs)) {
-      referenceWindow ??= [...window.range_ms];
-      let result: SelectedFrame;
-      try {
-        result = directionalSearch(inputs, window.range_ms, validator);
-      } catch (error) {
-        if (!(error instanceof EntryWindowInfeasibleError)) throw error;
-        attempts.push({ ...window, status: "infeasible", reason: error.message });
+  const groups = new Map<string, NearestEntryModelResult[]>();
+  let seconds = 0;
+  for (const [index, track] of tracks.entries()) {
+    const { current, model } = track;
+    const plc = String(model.plc_id);
+    const target = targetAt(track, localFrame(track.clock, frame), unit);
+    const velocity: Hpy = [0, 0, 0];
+    const acceleration: Hpy = [0, 0, 0];
+    const execute: [boolean, boolean, boolean] = [false, false, false];
+    for (const axis of axes[index]!) {
+      const { i } = axis;
+      const distance = distanceTo(axis, target[i]!);
+      if (!distance) continue;
+      const name = `模型${model.model_id}的${AXIS_NAMES[i]}轴`;
+      if (!Number.isFinite(distance)) throw new Error(`${name}目标超出软行程或PLC原生周期范围`);
+      if (!axis.enabled) {
+        if (distance > 1e-5) throw new Error(`${name}需要移动但未参与准备`);
         continue;
       }
-      attempts.push({ ...window, status: "planned" });
-      return {
-        ...result,
-        selection: {
-          ...result.selection,
-          mode: "current_segment_first",
-          referenceSegmentRange: referenceWindow,
-          selectedSegmentRange: [...window.range_ms],
-          segmentSearchPhase: window.phase,
-          segmentSearchAttempts: attempts,
-        },
-      };
+      if (!axis.acceleration) throw new Error(`${name}默认加减速度无效或超限`);
+      if (!axis.velocity) throw new Error(`${name}默认速度无效或超限`);
+      seconds = Math.max(seconds, forcedAxisSeconds(distance, axis.velocity, axis.acceleration));
+      velocity[i] = axis.velocity;
+      acceleration[i] = axis.acceleration;
+      execute[i] = true;
     }
-    throw new EntryWindowInfeasibleError("当前原段及运行方向后续原段均无可执行接入方案");
-  }
-
-  if (inputs.useSpecifiedTime) {
-    const specified = inputs.specifiedTimeMs;
-    if (!Number.isInteger(specified) || specified < globalStart || specified > globalEnd) {
-      throw new Error(`specified_time_ms必须在${globalStart}到${globalEnd}之间且为整数毫秒`);
-    }
-    return {
-      frame: specified,
-      targets: targetsAt(specified),
-      startMode: "nearest",
-      selection: {
-        mode: "specified_frame",
-        referenceFrameMs: specified,
-        searchOriginMs: specified,
-        searchRange: [specified, specified],
-      },
-    };
-  }
-  if (!inputs.nearestStart) {
-    const frame = direction > 0 ? globalStart : globalEnd;
-    return {
-      frame,
-      targets: targetsAt(frame),
-      startMode: "action_boundary",
-      selection: { mode: "action_boundary", referenceFrameMs: null, searchOriginMs: frame, searchRange: [frame, frame] },
-    };
-  }
-  return directionalSearch(inputs, null, validator);
-};
-
-/**
- * 就近的方向搜索：window 给定时只在这个公共原段里找（两侧都行），否则正向 [停止帧, 末帧]、反向 [首帧, 停止帧]。
- * 有 validator 时，不可执行的候选不参与比较；窗口内没有可执行候选时抛 EntryWindowInfeasibleError。
- */
-const directionalSearch = (
-  inputs: EntryInputs,
-  window: [number, number] | null,
-  validator: FrameValidator | null,
-): SelectedFrame => {
-  const { models, direction } = inputs;
-  const globalStart = Math.min(...models.map((model) => model.pieces[0]!.start_frame));
-  const globalEnd = Math.max(...models.map((model) => lastOf(model.pieces).end_frame));
-  const targetsAt = (frame: number) =>
-    new Map(models.map((model) => [model.index, forcedTargetAt(model, frame, inputs)]));
-
-  const stopped = inputs.stoppedTimeMs;
-  if (stopped !== null && (!Number.isInteger(stopped) || stopped < globalStart || stopped > globalEnd)) {
-    throw new Error("stopped_time_ms必须是动作首末范围内的整数毫秒");
-  }
-  const origin = stopped ?? (direction > 0 ? globalStart : globalEnd);
-  const [searchStart, searchEnd] = window ?? (direction > 0 ? [origin, globalEnd] : [globalStart, origin]);
-  const statistics: NearestSearchStatistics = {
-    method: "position_envelope_branch_and_bound",
-    evaluated_frames: 0,
-    bound_intervals: 0,
-    pruned_grid_frames: 0,
-    full_fine_grid_covered: true,
-    fine_grid_frames: 0,
-    normalized_position_tolerance: 0,
-    infeasible_frames: 0,
-  };
-  const axesByModel = new Map(models.map((model) => [model.index, model.prepare.map(axisIndex)]));
-  const wholeModelBounds = new Map<number, Map<number, [number, number]>>();
-  const polynomialBoundsCache = new Map<string, [number, number]>();
-
-  /** 分段、空档保持和端点都纳入外包；循环跨出首末帧时保守地用整个模型的范围 */
-  const modelPositionBounds = (
-    model: EntryModel,
-    leftFrame: number,
-    rightFrame: number,
-  ): Map<number, [number, number]> => {
-    const pieces = model.pieces;
-    const first = pieces[0]!.start_frame;
-    const last = lastOf(pieces).end_frame;
-    if (!inputs.loopOnce && (leftFrame < first || rightFrame > last)) return wholeModelBounds.get(model.index)!;
-    const left = Math.max(first, Math.min(last, leftFrame));
-    const right = Math.max(first, Math.min(last, rightFrame));
-    const atLeft = forcedTargetAt(model, left, inputs);
-    const atRight = forcedTargetAt(model, right, inputs);
-    const axes = axesByModel.get(model.index)!;
-    const result = new Map(
-      axes.map((axis): [number, [number, number]] => [
-        axis,
-        [Math.min(atLeft[axis]!, atRight[axis]!), Math.max(atLeft[axis]!, atRight[axis]!)],
-      ]),
-    );
-    for (let index = Math.max(0, bisectRight(model.pieceStarts, left) - 1); index < pieces.length; index += 1) {
-      const piece = pieces[index]!;
-      const start = piece.start_frame;
-      const end = piece.end_frame;
-      if (start > right) break;
-      const lo = Math.max(left, start);
-      const hi = Math.min(right, end);
-      for (const axis of axes) {
-        const bounds = result.get(axis)!;
-        if (lo <= hi) {
-          const coefficients = COEFFICIENT_NAMES.map((name) => piece[name][axis]!);
-          const uStart = (lo - start) / CURVE_TICK_FRAME;
-          const uEnd = (hi - start) / CURVE_TICK_FRAME;
-          const key = `${coefficients.join(",")}|${uStart}|${uEnd}`;
-          let cached = polynomialBoundsCache.get(key);
-          if (cached === undefined) {
-            cached = polynomialPositionBounds(coefficients, uStart, uEnd);
-            polynomialBoundsCache.set(key, cached);
-          }
-          bounds[0] = Math.min(bounds[0], cached[0]);
-          bounds[1] = Math.max(bounds[1], cached[1]);
-        }
-        // PLC 在首末帧、空档用明确的端点值，不能只包系数值
-        for (const [frame, value] of [
-          [start, piece.start_HPY[axis]!],
-          [end, piece.target_HPY[axis]!],
-        ] as const) {
-          if (left <= frame && frame <= right) {
-            bounds[0] = Math.min(bounds[0], value);
-            bounds[1] = Math.max(bounds[1], value);
-          }
-        }
-      }
-    }
-    return result;
-  };
-
-  // 只用来消掉多项式求值的数值尾差，不放宽现场位置 / 速度的执行容差
-  let scoreTolerance = 0;
-  for (const model of models) {
-    const bounds = modelPositionBounds(model, model.pieces[0]!.start_frame, lastOf(model.pieces).end_frame);
-    wholeModelBounds.set(model.index, bounds);
-    for (const [axis, [lower, upper]] of bounds) {
-      const current = model.current[axis]!;
-      const velocity = model.max.velocity[axis]!;
-      const finiteScale = [1, Math.abs(current), ...[lower, upper].filter(Number.isFinite).map(Math.abs)];
-      const positionEpsilon = Math.max(1e-12, 32 * ulp(Math.max(...finiteScale)));
-      if (velocity > 0) scoreTolerance = Math.max(scoreTolerance, positionEpsilon / velocity);
-    }
-  }
-
-  // 位置差除以各轴最大速度统一 H/P/Y 量纲；同分还要算完剩余轴，不能把没算完的同分当成最近
-  const scoreFrame = (frame: number, cutoff: number): number => {
-    statistics.evaluated_frames += 1;
-    let score = 0;
-    for (const model of models) {
-      const target = forcedTargetAt(model, frame, inputs);
-      for (const name of model.prepare) {
-        const axis = axisIndex(name);
-        score = Math.max(
-          score,
-          axisCost(Math.abs(entryAxisDelta(model, axis, model.current[axis], target[axis])), model.max.velocity[axis]),
-        );
-      }
-      if (score > cutoff) break;
-    }
-    return score;
-  };
-
-  type Best = { frame: number; score: number };
-  // 数值等价窗口固定围绕真正的最小代价，不逐次放宽；窗口内取运行方向上先遇到的帧
-  let minimumScore = Number.POSITIVE_INFINITY;
-  const equivalent = tupleHeap<[number, number, number]>();
-  const validatedFrames = new Set<number>();
-  const rejectedFrames = new Map<number, string>();
-  const consider = (frame: number, best: Best | null): Best | null => {
-    if (rejectedFrames.has(frame)) return best;
-    const score = scoreFrame(frame, minimumScore + scoreTolerance);
-    if (score > minimumScore + scoreTolerance) return best;
-    if (validator && !validatedFrames.has(frame)) {
-      try {
-        validator(frame, targetsAt(frame));
-        validatedFrames.add(frame);
-      } catch (error) {
-        rejectedFrames.set(frame, errorMessage(error));
-        return best;
-      }
-    }
-    // 只有可执行的候选才能收紧上界：不可执行的零误差点不能排除本段其他点
-    minimumScore = Math.min(minimumScore, score);
-    if (score <= minimumScore + scoreTolerance) equivalent.push([direction * frame, frame, score]);
-    while (equivalent.size > 0 && equivalent.peek()![2] > minimumScore + scoreTolerance) equivalent.pop();
-    const [, selectedFrame, selectedScore] = equivalent.peek()!;
-    return { frame: selectedFrame, score: selectedScore };
-  };
-
-  const scan = (start: number, end: number, step: number): Best | null => {
-    let current: Best | null = null;
-    const epsilon = Math.abs(step) * 1e-9;
-    let frame = start;
-    while ((step > 0 && frame <= end + epsilon) || (step < 0 && frame >= end - epsilon)) {
-      if (current !== null && minimumScore === 0 && direction * frame >= direction * current.frame) break;
-      current = consider(frame, current);
-      frame += step;
-    }
-    // 参考帧可能不与步长对齐：区间终点也要参与比较
-    return consider(end, current);
-  };
-
-  const coarse = inputs.coarseStep;
-  const fine = inputs.fineStep;
-  // 粗搜只给出代价上界
-  let best = direction > 0 ? scan(searchStart, searchEnd, coarse) : scan(searchEnd, searchStart, -coarse);
-
-  // 整个允许方向的细网格都要比较或被位置包络安全排除，不能只细搜粗搜最优的一个盆地
-  const gridOrigin = direction > 0 ? searchStart : searchEnd;
-  const gridCount = Math.floor((searchEnd - searchStart) / fine + 1e-10) + 1;
-  statistics.fine_grid_frames = gridCount;
-  statistics.normalized_position_tolerance = scoreTolerance;
-  const gridFrame = (index: number): number => gridOrigin + direction * index * fine;
-
-  const intervalBound = (firstIndex: number, lastIndex: number): number => {
-    statistics.bound_intervals += 1;
-    const a = gridFrame(firstIndex);
-    const b = gridFrame(lastIndex);
-    let lowerScore = 0;
-    for (const model of models) {
-      for (const [axis, [lower, upper]] of modelPositionBounds(model, Math.min(a, b), Math.max(a, b))) {
-        const current = model.current[axis]!;
-        const delta = entryIntervalDistance(model, axis, current, lower, upper);
-        lowerScore = Math.max(lowerScore, axisCost(delta, model.max.velocity[axis]!));
-      }
-    }
-    return lowerScore;
-  };
-
-  /** 下界已超出等价窗口，或在当前最优之后且不可能改善真正最小代价的区间不用再看 */
-  const competitive = (lower: number, firstIndex: number): boolean => {
-    if (lower > minimumScore + scoreTolerance) return false;
-    if (best === null) return true;
-    return !(
-      direction * gridFrame(firstIndex) >= direction * best.frame &&
-      (minimumScore === 0 || lower >= best.score)
-    );
-  };
-
-  const pending = tupleHeap<[number, number, number]>();
-  pending.push([intervalBound(0, gridCount - 1), 0, gridCount - 1]);
-  while (pending.size > 0) {
-    const [lower, firstIndex, lastIndex] = pending.pop()!;
-    if (!competitive(lower, firstIndex)) {
-      statistics.pruned_grid_frames += lastIndex - firstIndex + 1;
-      continue;
-    }
-    if (lastIndex - firstIndex <= 7) {
-      for (let index = firstIndex; index <= lastIndex; index += 1) best = consider(gridFrame(index), best);
-      continue;
-    }
-    const middle = Math.floor((firstIndex + lastIndex) / 2);
-    best = consider(gridFrame(middle), best);
-    for (const [firstChild, lastChild] of [
-      [firstIndex, middle - 1],
-      [middle + 1, lastIndex],
-    ] as const) {
-      if (firstChild > lastChild) continue;
-      const childLower = intervalBound(firstChild, lastChild);
-      if (competitive(childLower, firstChild)) pending.push([childLower, firstChild, lastChild]);
-      else statistics.pruned_grid_frames += lastChild - firstChild + 1;
-    }
-  }
-  if (best === null) throw new EntryWindowInfeasibleError("本原段窗口内没有可执行的准备接入点");
-  const targets = targetsAt(best.frame);
-  statistics.infeasible_frames = rejectedFrames.size;
-  return {
-    frame: best.frame,
-    targets,
-    startMode: "nearest",
-    selection: {
-      mode: "directional_nearest",
-      referenceFrameMs: stopped,
-      searchOriginMs: origin,
-      searchRange: [searchStart, searchEnd],
-      statistics,
-    },
-    // 不缓存每个候选的整份 Move，只在最终帧重算一次
-    ...(validator ? { validatedMotion: validator(best.frame, targets) } : {}),
-  };
-};
-
-/** _prepare_targets：非准备轴保持当前；可动固定轴不一致时要求显式加入准备 */
-const prepareTargets = (inputs: EntryInputs, posSet: Map<number, Hpy>): Map<number, Hpy> => {
-  const result = new Map<number, Hpy>();
-  for (const model of inputs.models) {
-    const target = [...posSet.get(model.index)!] as Hpy;
-    if (model.rotationPeriod !== null) target[0] = rotationPosition(model, target[0]);
-    AXIS_NAMES.forEach((name, axis) => {
-      if (model.prepare.includes(name)) return;
-      if (model.supported.includes(name) && Math.abs(target[axis] - model.current[axis]) > 1e-5) {
-        throw new Error("固定姿态与当前不一致：须把该可动轴加入prepare_axes");
-      }
-      target[axis] = model.current[axis];
-    });
-    result.set(model.index, target);
-  }
-  return result;
-};
-
-type EntryMotion = {
-  frame: number;
-  startMode: NearestEntryStartMode;
-  targets: Map<number, Hpy>;
-  velSet: Map<number, VadHpy>;
-  maxRunTimeSec: number;
-  motorLimitScale: number;
-  motorChecks: Map<number, { limit: number; upperBound: number }>;
-};
-
-/**
- * calculate_synchronized_entry_move：停稳后的零速起止 Move，HPY 不超限、移动轴同时到达；
- * 实轴速度上界超限时所有模型乘同一个 k，不能各自降速破坏同步。
- */
-const synchronizedEntryMove = (
-  inputs: EntryInputs,
-  frame: number,
-  startMode: NearestEntryStartMode,
-  targets: Map<number, Hpy>,
-): EntryMotion => {
-  type AxisProfile = { distance: number; peak: number; time: number; acceleration: number; deceleration: number };
-  const profiles = new Map<number, Map<number, AxisProfile>>();
-  const minimumTimes: number[] = [];
-  for (const model of inputs.models) {
-    const id = model.route.model_id;
-    const current = model.current;
-    const target = targets.get(model.index)!;
-    if (!target.every(Number.isFinite)) throw new Error(`模型${id}的起终点必须是有限H/P/Y三项`);
-    const axes = model.prepare.map(axisIndex);
-    for (let axis = 0; axis < 3; axis += 1) {
-      if (!axes.includes(axis as 0 | 1 | 2) && Math.abs(target[axis]! - current[axis]!) > 1e-5) {
-        throw new Error(`模型${id}的非活动轴无法到达此目标`);
-      }
-    }
-    const axisProfiles = new Map<number, AxisProfile>();
-    if (model.kind === 4) validateRotationPrepare(model, current[0], target[0]);
-    for (const axis of axes) {
-      const distance = Math.abs(entryAxisDelta(model, axis, current[axis], target[axis]));
-      let acceleration = model.max.acceleration[axis];
-      let deceleration = model.max.deceleration[axis];
-      if (inputs.trajectoryRun) {
-        // PLC 实际 D=A；最大 A/D 是各自上限，取较小值才能同时满足
-        acceleration = Math.min(acceleration, deceleration);
-        deceleration = acceleration;
-      }
-      if (distance > 1e-12 && !isClose(acceleration, deceleration, 1e-12)) {
-        throw new Error("当前PLC准备Move要求A=D，不能按独立D规划后让PLC仍用A");
-      }
-      const { peak, time } = minimumMotionProfile(distance, model.max.velocity[axis], acceleration, deceleration);
-      if (!Number.isFinite(peak) || !Number.isFinite(time)) throw new Error(`模型${id}的运动计算超出数值范围`);
-      if (distance > 1e-12 && (peak <= 0 || time <= 0)) {
-        throw new Error(`模型${id}的非零位移运动参数过小，超出数值范围`);
-      }
-      axisProfiles.set(axis, { distance, peak, time, acceleration, deceleration });
-      minimumTimes.push(time);
-    }
-    profiles.set(model.index, axisProfiles);
-  }
-
-  // 按最慢轴的耗时同步；停留轴输出零参数
-  let synchronizedTime = minimumTimes.reduce((max, time) => Math.max(max, time), 0);
-  const velSet = new Map<number, VadHpy>();
-  for (const model of inputs.models) {
-    const params: VadHpy = { velocity: [0, 0, 0], acceleration: [0, 0, 0], deceleration: [0, 0, 0] };
-    for (const [axis, profile] of profiles.get(model.index)!) {
-      if (profile.distance <= 1e-12) continue;
-      let vad: AxisVad = {
-        velocity: profile.peak,
-        acceleration: profile.acceleration,
-        deceleration: profile.deceleration,
-      };
-      if (synchronizedTime > profile.time) {
-        // 原来 2 秒、同步 5 秒：k=2/5，速度乘 k，加减速度乘 k²
-        vad = scaleMotionParameters(vad, profile.time / synchronizedTime);
-      }
-      if (![vad.velocity, vad.acceleration, vad.deceleration].every((value) => Number.isFinite(value) && value > 0)) {
-        throw new Error(`模型${model.route.model_id}同步后的移动轴V/A/D超出数值范围`);
-      }
-      params.velocity[axis] = vad.velocity;
-      params.acceleration[axis] = vad.acceleration;
-      params.deceleration[axis] = vad.deceleration;
-    }
-    velSet.set(model.index, params);
-  }
-
-  const motorChecks = new Map<number, { limit: number; upperBound: number }>();
-  let motorScale = 1;
-  for (const model of inputs.models) {
-    const limit = model.maxMotorVelocity;
-    if (!Number.isFinite(limit) || limit <= 0) {
-      throw new Error(`模型${model.route.model_id}的最大电机速度必须为有限正数`);
-    }
-    const params = velSet.get(model.index)!;
-    const bound = forcedPrepareMotorBound({
-      kind: model.kind,
-      motorNum: model.motorNum,
-      modelId: model.route.model_id,
-      geometry: model.motorGeometry,
-      current: model.current,
-      target: targets.get(model.index)!,
-      velocity: params.velocity,
-      acceleration: params.acceleration,
-      deceleration: params.deceleration,
-      totalTime: synchronizedTime,
-    });
-    if (bound > 0) motorScale = Math.min(motorScale, limit / (bound * (1 + 1e-9)));
-    motorChecks.set(model.index, { limit, upperBound: bound });
-  }
-
-  if (motorScale < 1) {
-    for (const params of velSet.values()) {
-      for (let axis = 0; axis < 3; axis += 1) {
-        const scaled = scaleMotionParameters(
-          {
-            velocity: params.velocity[axis]!,
-            acceleration: params.acceleration[axis]!,
-            deceleration: params.deceleration[axis]!,
-          },
-          motorScale,
-        );
-        if (params.velocity[axis]! > 0 && Math.min(scaled.velocity, scaled.acceleration, scaled.deceleration) <= 0) {
-          throw new Error("电机限速要求的参数过小，超出浮点可计算范围");
-        }
-        params.velocity[axis] = scaled.velocity;
-        params.acceleration[axis] = scaled.acceleration;
-        params.deceleration[axis] = scaled.deceleration;
-      }
-    }
-    synchronizedTime /= motorScale;
-    if (!Number.isFinite(synchronizedTime)) throw new Error("限速后的运行时间超出数值范围");
-  }
-  for (const check of motorChecks.values()) check.upperBound *= motorScale;
-
-  return {
-    frame,
-    startMode,
-    targets,
-    velSet,
-    maxRunTimeSec: synchronizedTime,
-    motorLimitScale: motorScale,
-    motorChecks,
-  };
-};
-
-/**
- * calculate_nearest_entry（停稳同步准备）：输入公共 models + runtime，返回选帧、共同准备时间
- * 与各设备 V/A，1006 按 prepare_time_ms_ceil 与 velocity_HPY / acceleration_HPY 下发。不修改输入。
- */
-export const calculateNearestEntry = (parameters: NearestParameters): NearestEntryResult => {
-  const inputs = normalizeInputs(parameters);
-
-  // 对齐 XML autoFunFB.start 的 canLoop：非闭合动作回退单次，全组统一
-  const loopFallback: NearestEntryResult["loop_fallback"] = [];
-  if (!inputs.loopOnce) {
-    for (const model of inputs.models) {
-      const [first, last] = model.loopEndpoints ?? [model.pieces[0]!.start_HPY, lastOf(model.pieces).target_HPY];
-      for (const name of model.follow) {
-        const axis = axisIndex(name);
-        if (Math.abs(first[axis] - last[axis]) > 0.001) {
-          loopFallback.push({
-            plc_id: model.route.plc_id,
-            model_id: model.route.model_id,
-            axis: name,
-            reason: "首尾位置不闭合，按XML规则改为单次",
-          });
-        }
-      }
-    }
-    if (loopFallback.length > 0) {
-      inputs.loopOnce = true;
-      inputs.loopCount = 1;
-    }
-  }
-
-  let motion: EntryMotion | null = null;
-  let curveTargets = new Map<number, Hpy>();
-  let selection: FrameSelection | null = null;
-  const skipped: NearestEntryResult["skipped_candidates"] = [];
-  if (inputs.trajectoryRun) {
-    // 零速起止准备沿每个虚轴单调移动：当前点和目标点都在行程内才可执行
-    const limits = new Map<number, [Hpy, Hpy]>();
-    for (const model of inputs.models) {
-      if (model.minPosition.some((lower, axis) => lower > model.maxPosition[axis]!)) {
-        throw new Error("虚轴行程下限不能大于上限");
-      }
-      const lower = [...model.minPosition] as Hpy;
-      const upper = [...model.maxPosition] as Hpy;
-      for (const name of model.supported) {
-        const axis = axisIndex(name);
-        const current = model.current[axis]!;
-        if (current < lower[axis]! - 1e-9 || current > upper[axis]! + 1e-9) {
-          throw new Error(`模型${model.index}当前位置已超出${name}行程`);
-        }
-      }
-      limits.set(model.index, [lower, upper]);
-    }
-    const outOfStroke = (model: EntryModel, target: Hpy): boolean => {
-      const [lower, upper] = limits.get(model.index)!;
-      return model.supported.some((name) => {
-        const axis = axisIndex(name);
-        return target[axis]! < lower[axis]! - 1e-9 || target[axis]! > upper[axis]! + 1e-9;
-      });
-    };
-    const validateFrame = (
-      frame: number,
-      targets: Map<number, Hpy>,
-      startMode: NearestEntryStartMode = "nearest",
-    ): EntryMotion => {
-      // 1006 只传原帧，PLC 重新求值后夹到软限：原帧位置须先在软行程内，
-      // 不能把 365 先取模成 5 就当 PLC 会准备到 5
-      for (const model of inputs.models) {
-        if (outOfStroke(model, targets.get(model.index)!)) {
-          throw new Error(`模型${model.index}的原曲线候选目标超出PLC准备软行程`);
-        }
-      }
-      const prepared = prepareTargets(inputs, targets);
-      for (const model of inputs.models) {
-        if (outOfStroke(model, prepared.get(model.index)!)) {
-          throw new Error(`模型${model.index}的候选准备目标超出虚轴行程`);
-        }
-      }
-      return synchronizedEntryMove(inputs, frame, startMode, prepared);
-    };
-    // 就近（非指定帧）时只比较可执行的候选，没有停止参考帧也一样
-    const searchNearest = inputs.nearestStart && !inputs.useSpecifiedTime;
-    const selected = selectForcedFrame(inputs, searchNearest ? validateFrame : null);
-    selection = selected.selection;
-    curveTargets = selected.targets;
-    motion = selected.validatedMotion ?? validateFrame(selected.frame, selected.targets, selected.startMode);
-  } else {
-    throw new Error("非强制就近请调用非强制就近接入");
-  }
-
-  // 1006 原帧须为整数，所有目标都按该整数帧求出
-  const frame = motion.frame;
-  if (!Number.isInteger(frame)) throw new Error("选中帧无法直接编码为整数ms，请使用整数搜索步长/原动作帧");
-  const durationMs = motion.maxRunTimeSec * 1000;
-  if (!Number.isFinite(durationMs) || durationMs < 0) throw new Error("准备耗时换算成毫秒后超出浮点范围");
-  // 共同等待只向上取整，不缩短原计算时间；全部静止时 0ms 合法
-  const prepareTimeMsCeil = Math.ceil(durationMs);
-  if (prepareTimeMsCeil > MAX_PREPARE_TIME_MS) throw new Error("共同准备时长超过uint32毫秒范围，不能编码到1006");
-
-  const grouped = new Map<string, { plc_id: string; models: NearestEntryModelResult[] }>();
-  for (const model of inputs.models) {
-    const params = motion.velSet.get(model.index)!;
-    const target = motion.targets.get(model.index)!;
-    const check = motion.motorChecks.get(model.index)!;
-    const execute = [0, 1, 2].map(
-      (axis) => Math.abs(entryAxisDelta(model, axis, model.current[axis]!, target[axis]!)) > 1e-12,
-    ) as [boolean, boolean, boolean];
-    const result: NearestEntryModelResult = {
-      ...model.route,
-      current_HPY: [...model.current],
-      curve_target_HPY: [...curveTargets.get(model.index)!],
-      target_HPY: [...target],
-      velocity_HPY: [...params.velocity],
-      acceleration_HPY: [...params.acceleration],
-      deceleration_HPY: [...params.deceleration],
-      execute_HPY: execute,
-      expected_arrival_ms: execute.some(Boolean) ? durationMs : 0,
-      motor_velocity_upper_bound: check.upperBound,
-      max_motor_velocity: check.limit,
-    };
-    const group = grouped.get(model.route.plc_id) ?? { plc_id: model.route.plc_id, models: [] };
-    group.models.push(result);
-    grouped.set(model.route.plc_id, group);
-  }
-  const stationaryPlcIds = [...grouped.values()]
-    .filter((group) => !group.models.some((model) => model.execute_HPY.some(Boolean)))
-    .map((group) => group.plc_id);
-  const requiresGroupWait = durationMs > 0 && stationaryPlcIds.length > 0;
-  // 每台 PLC 收到相同的准备时长；目标仍由 PLC 按公共帧计算
-  const payloads: NearestEntryPayload[] = [...grouped.values()].map((group) => ({
-    plc_id: group.plc_id,
-    selectedCurveTimeMs: frame,
-    loopCount: inputs.loopCount,
-    prepareTimeMs: prepareTimeMsCeil,
-    devices: group.models.map((model) => ({
-      deviceID: model.device_id,
+    if (!groups.has(plc)) groups.set(plc, []);
+    groups.get(plc)!.push({
       model_id: model.model_id,
-      velocity_HPY: model.velocity_HPY,
-      acceleration_HPY: model.acceleration_HPY,
-      deceleration_HPY: model.deceleration_HPY,
-      execute_HPY: model.execute_HPY,
-    })),
-  }));
+      current_HPY: current,
+      target_HPY: target,
+      velocity_HPY: velocity,
+      acceleration_HPY: acceleration,
+      deceleration_HPY: [...acceleration],
+      execute_HPY: execute,
+    });
+  }
+  const ms = seconds * 1000;
+  if (!Number.isFinite(ms) || ms > MAX_MS) throw new Error("准备时间超出PLC毫秒范围");
   return {
-    status: "planned",
-    can_dispatch: true,
-    message: requiresGroupWait
-      ? "同步准备参数计算完成；整台静止PLC按共同结束时刻等待"
-      : "全组同步准备参数计算完成",
-    requires_group_wait: requiresGroupWait,
-    trajectory_run: inputs.trajectoryRun,
-    reverse: inputs.direction < 0,
-    effective_loop_once: inputs.loopOnce,
-    effective_loop_count: inputs.loopCount,
-    loop_fallback: loopFallback,
+    prepare_time_ms: ms,
+    prepare_time_ms_ceil: Math.ceil(ms),
     selected_curve_time_ms: frame,
-    frame_selection_mode: selection.mode,
-    frame_selection_version: FRAME_SELECTION_VERSION,
-    reference_frame_ms: selection.referenceFrameMs,
-    search_origin_frame_ms: selection.searchOriginMs,
-    search_range_ms: selection.searchRange,
-    selection_metric: "nearest_position",
-    position_metric: "max(distance(target,current)/max_velocity_HPY); type4 uses modulo distance",
-    search_statistics: selection.statistics ?? {},
-    reference_segment_range_ms: selection.referenceSegmentRange ?? null,
-    selected_segment_range_ms: selection.selectedSegmentRange ?? null,
-    segment_search_phase: selection.segmentSearchPhase ?? null,
-    segment_search_attempts: selection.segmentSearchAttempts ?? [],
-    prepare_time_ms: durationMs,
-    prepare_time_ms_ceil: prepareTimeMsCeil,
-    start_mode: motion.startMode,
-    motor_limit_scale: motion.motorLimitScale,
-    stationary_plc_ids: stationaryPlcIds,
-    all_stationary: durationMs === 0,
-    devices: [...grouped.values()],
-    "1006_payloads": payloads,
-    skipped_candidates: skipped,
-    algorithm_version: NEAREST_ALGORITHM_VERSION,
+    reverse,
+    effective_loop_count: loops,
+    motor_limit_scale: 1,
+    devices: Array.from(groups, ([plc_id, models]) => ({ plc_id, models })),
   };
 };

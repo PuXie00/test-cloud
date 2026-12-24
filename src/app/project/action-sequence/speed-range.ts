@@ -1,35 +1,15 @@
 import {
   COEFFICIENT_NAMES,
+  fsum,
   type ActionSegment,
   type AlgorithmModel,
   type CoefficientPiece,
   type Hpy,
   type RangeParameters,
 } from "./algorithm-params";
-import {
-  motorInstantaneousSpeedOf,
-  motorSpeedUpperOf,
-  prepareEntryGeometry,
-  type MotorGeometry,
-} from "./nonforced-motor";
-import {
-  BinaryHeap,
-  comb,
-  fsum,
-  interval as I,
-  nextUp,
-  SpeedInterval,
-} from "./speed-interval";
+import { motorSpeedPeak } from "./motor-speed";
 
-/**
- * 逐项移植 python/调速范围计算/调速范围计算.py（2026-11-20 五模型版）的 calculate_range_result：
- * 模型 2 单点、3 多级升降、4 无极旋转、7 普通多点摆、9 XY多点摆。非强制先按单点 / 同步非单点 / 不同步分类，
- * 再取 虚轴 max_velocity_HPY ÷ 原曲线峰速、√(虚轴最大加/减速度 ÷ 原曲线双向加减速峰值)、
- * 实轴限速 ÷ 正解电机峰速 的最小值。max_factor 相对原动作，1 = 100%；unlimited 时无有限上限。
- * 多点 / XY 的正解速度与非强制就近共用（nonforced-motor.ts，两份 Python 的这几个函数相同）。
- * 不做 action_signature：范围每次现算，不缓存。
- */
-
+/** python/调速范围算法/adjust_speed.py 的 calculate_range，保留控台对能力、行程、角度的输入校验。 */
 export const RANGE_RESULT_VERSION = "shared_json_v2";
 
 export type SpeedRangeResult = {
@@ -168,228 +148,6 @@ export const findUnitIntervalRoots = (input: readonly number[]): number[] => {
   return [...new Set(roots)].sort((left, right) => left - right);
 };
 
-type Curves = SpeedInterval[][];
-
-/** 多项式转 Bernstein 控制值；velocity=true 时先求导再乘每秒换算 */
-const bernsteinControls = (
-  piece: Piece,
-  axis: number,
-  velocity: boolean,
-  duration: SpeedInterval,
-  rate: SpeedInterval,
-): SpeedInterval[] => {
-  const raw = COEFFICIENT_NAMES.map((name) => coefficientOf(piece, name, axis));
-  let coefficients = velocity
-    ? [1, 2, 3, 4, 5].map((index) => I(raw[index]!).mul(index).mul(rate))
-    : raw.map((value) => I(value));
-  while (coefficients.length > 1 && coefficients[coefficients.length - 1]!.isZero()) {
-    coefficients = coefficients.slice(0, -1);
-  }
-  let power = I(1);
-  const scaled: SpeedInterval[] = [];
-  for (const coefficient of coefficients) {
-    scaled.push(coefficient.mul(power));
-    power = power.mul(duration);
-  }
-  const degree = scaled.length - 1;
-  const controls: SpeedInterval[] = [];
-  for (let i = 0; i <= degree; i += 1) {
-    let value = I(0);
-    for (let k = 0; k <= i; k += 1) {
-      value = value.add(scaled[k]!.mul(I(comb(i, k)).div(comb(degree, k))));
-    }
-    controls.push(value);
-  }
-  if (!controls.every((control) => Number.isFinite(control.lo) && Number.isFinite(control.hi))) {
-    throw new Error("多点多项式区间溢出，请检查系数数值范围");
-  }
-  return controls;
-};
-
-/** de Casteljau 在中点二分 */
-const splitControls = (controls: SpeedInterval[]): [SpeedInterval[], SpeedInterval[]] => {
-  const left = [controls[0]!];
-  const right = [controls[controls.length - 1]!];
-  let row = controls;
-  while (row.length > 1) {
-    row = row.slice(0, -1).map((value, index) => value.add(row[index + 1]!).mul(0.5));
-    left.push(row[0]!);
-    right.push(row[row.length - 1]!);
-  }
-  return [left, right.reverse()];
-};
-
-const controlRange = (controls: SpeedInterval[]): SpeedInterval =>
-  I(Math.min(...controls.map((control) => control.lo)), Math.max(...controls.map((control) => control.hi)));
-
-/** 加速度为 0 的候选点：c..f 求导后的根，按段内比例 x∈[0,1] */
-const accelerationRoots = (piece: Piece, axis: number, unitMs: number): number[] => {
-  const uEnd = (Number(piece.end_frame) - Number(piece.start_frame)) / unitMs;
-  const [c, d, e, f] = (["c", "d", "e", "f"] as const).map((name) => coefficientOf(piece, name, axis)) as [number, number, number, number];
-  return findUnitIntervalRoots([2 * c, 6 * d * uEnd, 12 * e * uEnd * uEnd, 20 * f * uEnd * uEnd * uEnd]);
-};
-
-type HeapEntry = { negativeUpper: number; sequence: number; left: number; right: number; curves: Curves };
-
-const heapOrder = (left: HeapEntry, right: HeapEntry): number =>
-  left.negativeUpper - right.negativeUpper || left.sequence - right.sequence;
-
-/**
- * calculate_multi_piece_max_velocity：多点 / XY 一个系数阶段的实轴峰速上界。
- * 按上界细分到相对 0.01% 或绝对 1e-9，最多 4096 次；预算用完仍保留上界。
- */
-const multiPieceMaxVelocity = (piece: Piece, geometry: MotorGeometry, unitMs: number, xy: boolean): number => {
-  const start = Number(piece.start_frame);
-  const end = Number(piece.end_frame);
-  calculateVirtualState(piece, start, unitMs);
-  const duration = I(end).sub(start).div(unitMs);
-  const rate = I(1000).div(unitMs);
-  const curves: Curves = [false, true].flatMap((velocity) =>
-    [0, 1, 2].map((axis) => bernsteinControls(piece, axis, velocity, duration, rate)),
-  );
-  const isZeroCurve = (curve: SpeedInterval[]) => curve.length === 1 && curve[0]!.isZero();
-  if (curves.slice(3).every(isZeroCurve)) return 0;
-  // P 恒为 0（XY 为 P、Y 都恒为 0）时正解只是 H 平移，Y 只改方向不改绳长
-  const pureH = (xy ? [1, 2] : [1]).every((axis) => isZeroCurve(curves[axis]!));
-  const bound = (current: Curves): number => {
-    const values = current.map(controlRange);
-    return pureH ? values[3]!.maxAbs() : motorSpeedUpperOf(values.slice(0, 3), values.slice(3), geometry, xy);
-  };
-  const instantaneous = (x: number): number => {
-    const timeMs = x === 0 ? start : x === 1 ? end : start + x * (end - start);
-    const { positions, velocities } = calculateVirtualState(piece, timeMs, unitMs);
-    return pureH ? Math.abs(velocities[0]) : motorInstantaneousSpeedOf(positions, velocities, geometry, xy);
-  };
-  const candidates = new Set([0, 0.5, 1]);
-  for (const axis of [0, 1, 2]) {
-    for (const root of accelerationRoots(piece, axis, unitMs)) candidates.add(root);
-  }
-  let best = Math.max(...[...candidates].map(instantaneous));
-  const heap = new BinaryHeap<HeapEntry>(heapOrder);
-  heap.push({ negativeUpper: -Math.max(best, bound(curves)), sequence: 0, left: 0, right: 1, curves });
-  let sequence = 0;
-  let retired = best;
-  for (let iteration = 0; iteration < 4096; iteration += 1) {
-    const top = heap.peek();
-    if (!top) return nextUp(Math.max(best, retired));
-    const maximum = Math.max(best, retired, -top.negativeUpper);
-    if (maximum - best <= Math.max(1e-9, best * 1e-4)) return nextUp(maximum);
-    const entry = heap.pop()!;
-    if (-entry.negativeUpper <= best) {
-      retired = Math.max(retired, -entry.negativeUpper);
-      continue;
-    }
-    const middle = (entry.left + entry.right) * 0.5;
-    if (middle === entry.left || middle === entry.right) return nextUp(maximum);
-    best = Math.max(best, instantaneous(middle));
-    const halves = entry.curves.map(splitControls);
-    const sides: Array<[number, number]> = [
-      [entry.left, middle],
-      [middle, entry.right],
-    ];
-    sides.forEach(([left, right], side) => {
-      const child = halves.map((pair) => pair[side]!);
-      const upper = bound(child);
-      if (upper <= best) {
-        retired = Math.max(retired, upper);
-      } else {
-        sequence += 1;
-        heap.push({ negativeUpper: -upper, sequence, left, right, curves: child });
-      }
-    });
-  }
-  const top = heap.peek();
-  return nextUp(Math.max(best, retired, top ? -top.negativeUpper : best));
-};
-
-/** 峰速复用键：几何、系数时间单位、各阶段时长及全部 abcdef；绝对开始帧不影响峰速 */
-const segmentVelocityKey = (segment: SegmentLike, geometryKey: string, unitMs: number): string =>
-  JSON.stringify([
-    geometryKey,
-    unitMs,
-    piecesOf(segment).map((piece) => [
-      Number(piece.end_frame) - Number(piece.start_frame),
-      COEFFICIENT_NAMES.map((name) => (piece[name] ?? []).map(Number)),
-    ]),
-  ]);
-
-/** _virtual_peak_velocities：各轴原曲线峰速；多点倾角、XY 两个角全程须在 (-90,90) 内 */
-const virtualPeakVelocities = (model: AlgorithmModel, unitMs: number): Hpy => {
-  const peaks: Hpy = [0, 0, 0];
-  for (const segment of model.segments) {
-    calculateVirtualState(segment, Number(segment.start_frame), unitMs);
-    for (const piece of piecesOf(segment)) {
-      const start = Number(piece.start_frame);
-      const end = Number(piece.end_frame);
-      const duration = (end - start) / unitMs;
-      const first = calculateVirtualState(piece, start, unitMs).velocities;
-      const last = calculateVirtualState(piece, end, unitMs).velocities;
-      for (let axis = 0; axis < 3; axis += 1) {
-        const [b, c, d, e, f] = (["b", "c", "d", "e", "f"] as const).map((name) => coefficientOf(piece, name, axis)) as [number, number, number, number, number];
-        let peak = Math.max(Math.abs(first[axis]!), Math.abs(last[axis]!));
-        const acceleration = [2 * c, 6 * d * duration, 12 * e * duration ** 2, 20 * f * duration ** 3];
-        for (const fraction of findUnitIntervalRoots(acceleration)) {
-          const { velocities } = calculateVirtualState(piece, start + fraction * (end - start), unitMs);
-          peak = Math.max(peak, Math.abs(velocities[axis]!));
-        }
-        if (!Number.isFinite(peak)) throw new Error("原曲线峰速必须是有限数值");
-        peaks[axis] = Math.max(peaks[axis]!, peak);
-        const angleAxis = (model.model_type === 7 && axis === 1) || (model.model_type === 9 && (axis === 1 || axis === 2));
-        if (angleAxis) {
-          const velocityCoefficients = [b, 2 * c * duration, 3 * d * duration ** 2, 4 * e * duration ** 3, 5 * f * duration ** 4];
-          const frames = [start, end, ...findUnitIntervalRoots(velocityCoefficients).map((x) => start + x * (end - start))];
-          for (const frame of frames) {
-            const { positions } = calculateVirtualState(piece, frame, unitMs);
-            if (Math.abs(positions[axis]!) >= 90) {
-              throw new Error(`模型${model.model_id ?? "?"}的${HPY_NAMES[axis]}倾角须在(-90,90)内`);
-            }
-          }
-        }
-      }
-    }
-  }
-  return peaks;
-};
-
-/** _virtual_peak_accelerations：速度幅值增大（A）、减小（D）时的加速度峰值，单位每秒平方 */
-const virtualPeakAccelerations = (model: AlgorithmModel, unitMs: number): [Hpy, Hpy] => {
-  const accelerating: Hpy = [0, 0, 0];
-  const decelerating: Hpy = [0, 0, 0];
-  const rate = 1000 / unitMs;
-  for (const segment of model.segments) {
-    for (const piece of piecesOf(segment)) {
-      const duration = (Number(piece.end_frame) - Number(piece.start_frame)) / unitMs;
-      for (let axis = 0; axis < 3; axis += 1) {
-        const [b, c, d, e, f] = (["b", "c", "d", "e", "f"] as const).map((name) => coefficientOf(piece, name, axis)) as [number, number, number, number, number];
-        const velocity = [b, 2 * c * duration, 3 * d * duration ** 2, 4 * e * duration ** 3, 5 * f * duration ** 4];
-        const acceleration = [2 * c, 6 * d * duration, 12 * e * duration ** 2, 20 * f * duration ** 3];
-        // Python any()：非 0（含 NaN）为真
-        if (!acceleration.some((value) => value !== 0)) continue;
-        const jerk = acceleration.slice(1).map((value, index) => (index + 1) * value);
-        const boundaries = [
-          ...new Set([0, 1, ...findUnitIntervalRoots(velocity), ...findUnitIntervalRoots(acceleration)]),
-        ].sort((left, right) => left - right);
-        const extrema = findUnitIntervalRoots(jerk);
-        for (let index = 0; index + 1 < boundaries.length; index += 1) {
-          const left = boundaries[index]!;
-          const right = boundaries[index + 1]!;
-          const middle = (left + right) * 0.5;
-          const middleV = polynomialAt(velocity, middle);
-          const middleA = polynomialAt(acceleration, middle);
-          if (middleV === 0 || middleA === 0) continue;
-          const candidates = [left, right, ...extrema.filter((value) => left < value && value < right)];
-          let peak = Math.max(...candidates.map((fraction) => Math.abs(polynomialAt(acceleration, fraction))));
-          peak = peak * rate * rate;
-          if (!Number.isFinite(peak)) throw new Error("原曲线加减速度峰值必须是有限数值");
-          const result = middleV > 0 === middleA > 0 ? accelerating : decelerating;
-          result[axis] = Math.max(result[axis]!, peak);
-        }
-      }
-    }
-  }
-  return [accelerating, decelerating];
-};
-
 /** max_velocity_HPY / max_acceleration_HPY / max_deceleration_HPY：三个有限非负数 */
 const hpyLimitsOf = (supplied: unknown, shapeMessage: string, valueMessage: string): Hpy => {
   if (!Array.isArray(supplied) || supplied.length !== 3) throw new Error(shapeMessage);
@@ -458,206 +216,176 @@ const validateRotationCurve = (model: AlgorithmModel, unitMs: number): void => {
   }
 };
 
-/** calculate_velocity_adjust：分类、虚轴限速、已提供的虚轴加减速度、实轴限速共同允许的倍率 */
-const calculateVelocityAdjust = (
-  models: readonly AlgorithmModel[],
-  unitMs: number,
-  classificationMaxFactor: number,
-): number => {
-  let allowed = classificationMaxFactor;
-  // 只在本次计算中复用相同动作段的峰速
-  const segmentCache = new Map<string, number>();
+/** 在各单调区间二分变号点，同时保留原有边界，避免漏掉重根。 */
+const addRoots = (times: number[], evaluate: (t: number) => number): number[] => {
+  const result = new Set(times);
+  for (let j = 1; j < times.length; j++) {
+    let left = times[j - 1]!;
+    let right = times[j]!;
+    const a = evaluate(left);
+    const b = evaluate(right);
+    if (!((a < 0 && b > 0) || (a > 0 && b < 0))) continue;
+    for (let iteration = 0; iteration < 60; iteration++) {
+      const mid = (left + right) / 2;
+      if (mid === left || mid === right) break;
+      const v = evaluate(mid);
+      if (v === 0) {
+        left = right = mid;
+        break;
+      }
+      if ((v > 0) === (a > 0)) left = mid;
+      else right = mid;
+    }
+    result.add((left + right) / 2);
+  }
+  return [...result].sort((a, b) => a - b);
+};
+
+/** 倍率不区分正反向，加速度、减速度上限都要与两个方向中的较大峰值比较。 */
+const axisPeaks = (
+  piece: CoefficientPiece, i: number, duration: number, scale: number, checkTilt: boolean,
+): [speed: number, acceleration: number, angle: number] => {
+  const a = piece.a[i]!;
+  const b = piece.b[i]!;
+  const c = piece.c[i]!;
+  const d = piece.d[i]!;
+  const e = piece.e[i]!;
+  const f = piece.f[i]!;
+  if (!d && !e && !f && !checkTilt) {
+    const end = b + 2 * c * duration;
+    return [Math.max(Math.abs(b), Math.abs(end)) * scale, Math.abs(2 * c) * scale ** 2, 0];
+  }
+  const velocity = (t: number) => b + t * (2 * c + t * (3 * d + t * (4 * e + t * 5 * f)));
+  const acceleration = (t: number) => 2 * c + t * (6 * d + t * (12 * e + t * 20 * f));
+  const jerk = (t: number) => 6 * d + t * (24 * e + t * 60 * f);
+  let times = [0, duration];
+  if (f) {
+    const vertex = -e / (5 * f);
+    if (0 < vertex && vertex < duration) times.splice(1, 0, vertex);
+  }
+  times = addRoots(times, jerk);
+  times = addRoots(times, acceleration);
+  const peak = Math.max(...times.map((t) => Math.abs(velocity(t)))) * scale;
+  times = addRoots(times, velocity);
+  const peakAD = Math.max(...times.map((t) => Math.abs(acceleration(t)))) * scale ** 2;
+  const angle = checkTilt
+    ? Math.max(...times.map((t) => Math.abs(a + t * (b + t * (c + t * (d + t * (e + t * f)))))))
+    : 0;
+  return [peak, peakAD, angle];
+};
+
+/** 只比较同一原动作段中实际有运动的虚轴，逐个系数阶段判断同步。 */
+const synchronized = (pieces: CoefficientPiece[], unit: number): boolean => {
+  const axes = [0, 1, 2].filter((i) => pieces.some((p) => p.b[i] || p.c[i] || p.d[i] || p.e[i] || p.f[i]));
+  if (axes.length <= 1) return true;
+  for (const p of pieces) {
+    const duration = (p.end_frame - p.start_frame) / unit;
+    let reference: string | undefined;
+    for (const i of axes) {
+      if (p.d[i] || p.e[i] || p.f[i]) return false;
+      const start = p.b[i]!;
+      const c = p.c[i]!;
+      let phase = start ? "匀速" : "静止";
+      if (c) {
+        const end = start + 2 * c * duration;
+        const tolerance = 1e-12 * Math.max(Math.abs(start), Math.abs(end));
+        if ((start < -tolerance && end > tolerance) || (start > tolerance && end < -tolerance)) return false;
+        phase = Math.abs(end) > Math.abs(start) ? "加速" : "减速";
+      }
+      if (reference !== undefined && reference !== phase) return false;
+      reference = phase;
+    }
+  }
+  return true;
+};
+
+export const calculateRangeResult = ({ command, settings, models }: RangeParameters): SpeedRangeResult => {
+  const forced = command?.trajectory_run;
+  if (typeof forced !== "boolean") throw new Error("trajectory_run必须是true或false");
+  const unit = settings?.forced_coefficient_time_unit_ms;
+  if (!unit || !Number.isFinite(unit) || unit <= 0) throw new Error("系数时间单位必须是有限的正数");
+  if (!models?.length) throw new Error("模型列表不能为空");
+  const scale = 1000 / unit;
+  let allowSpeedUp = true;
+  let factor = Infinity;
   for (const model of models) {
     const kind = model.model_type;
+    const label = `模型${model.model_id}`;
     if (!(kind in SUPPORTED_MODEL_TYPES)) throw unsupportedModelType(kind);
-    const label = `模型${model.model_id ?? "?"}`;
-    if (kind === 4) validateRotationCurve(model, unitMs);
-    const velocityLimits = hpyLimitsOf(
+    if (!model.segments?.length) throw new Error(`${label}缺少运动段`);
+    if (kind === 4) validateRotationCurve(model, unit);
+    if (!Number.isFinite(model.max_motor_velocity) || model.max_motor_velocity <= 0) {
+      throw new Error(`${label}的max_motor_velocity须为有限正数`);
+    }
+    const maxVelocity = hpyLimitsOf(
       model.max_velocity_HPY,
       `${label}需要H/P/Y三个max_velocity_HPY最大速度`,
       `${label}的max_velocity_HPY须为三个有限非负数`,
     );
-    const peaks = virtualPeakVelocities(model, unitMs);
-    peaks.forEach((peak, axis) => {
-      if (!(peak > 0)) return;
-      if (velocityLimits[axis] === 0) throw new Error(`${label}的${HPY_NAMES[axis]}最大速度为0，但原曲线包含运动`);
-      allowed = Math.min(allowed, velocityLimits[axis]! / peak);
-    });
-    if (CAPABILITY_FIELDS.some((name) => model[name] !== undefined)) {
-      // 此接口没有方向字段，时间反向时 A/D 互换，范围须同时覆盖两种方向
-      const [accelerating, decelerating] = virtualPeakAccelerations(model, unitMs);
-      const bothDirections = accelerating.map((value, axis) => Math.max(value, decelerating[axis]!));
-      for (const name of CAPABILITY_FIELDS) {
-        if (model[name] === undefined) continue;
-        const limits = hpyLimitsOf(
-          model[name],
-          `${label}的${name}须提供H/P/Y三个真实能力`,
-          `${label}的${name}须为三个有限非负数`,
-        );
-        bothDirections.forEach((peak, axis) => {
-          if (!(peak > 0)) return;
-          if (limits[axis] === 0) throw new Error(`${label}的${HPY_NAMES[axis]}轴${name}为0，但原曲线需要相应加减速`);
-          allowed = Math.min(allowed, Math.sqrt(limits[axis]!) / Math.sqrt(peak));
-        });
-      }
-    }
-    const motorLimit = Number(model.max_motor_velocity);
-    if (!Number.isFinite(motorLimit) || motorLimit <= 0) throw new Error(`${label}的max_motor_velocity须为有限正数`);
-    let motorPeak: number;
-    if (isSingleAxisModel(kind)) {
-      motorPeak = peaks[0];
-    } else {
-      const points = model.point_init_pos;
-      if (kind === 9 && Array.isArray(points) && model.motor_num !== undefined && model.motor_num !== points.length) {
-        throw new Error("motor_num须与吊点数量一致");
-      }
-      const geometry = prepareEntryGeometry(model as unknown as Record<string, unknown>);
-      const geometryKey = JSON.stringify([
-        kind,
-        geometry.points,
-        geometry.base1,
-        geometry.base2,
-        geometry.maxHeight,
-        geometry.beta,
-      ]);
-      motorPeak = 0;
-      for (const segment of model.segments) {
-        const key = segmentVelocityKey(segment, geometryKey, unitMs);
-        let peak = segmentCache.get(key);
-        if (peak === undefined) {
-          peak = Math.max(...piecesOf(segment).map((piece) => multiPieceMaxVelocity(piece, geometry, unitMs, kind === 9)));
-          segmentCache.set(key, peak);
-        }
-        motorPeak = Math.max(motorPeak, peak);
-      }
-    }
-    if (motorPeak > 0) allowed = Math.min(allowed, motorLimit / motorPeak);
-  }
-  return allowed;
-};
-
-type AxisPhase = [name: string, startMs: number, endMs: number];
-
-/** 非强制按单点 / 同步非单点 / 不同步分类；只要任意非单点模型有一段不同步，整个动作最高 100% */
-const classifyNonForced = (
-  models: readonly AlgorithmModel[],
-  unitMs: number,
-): { category: string; maxFactor: number } => {
-  let allSinglePoint = true;
-  let allNonSingleSynchronized = true;
-  for (const model of models) {
-    if (!(model.model_type in SUPPORTED_MODEL_TYPES)) throw unsupportedModelType(model.model_type);
-    if (!model.segments || model.segments.length === 0) throw new Error("每个模型至少需要一段动作");
-    // 单点、多级升降、无极旋转不需要比较多个虚轴的同步情况
-    if (isSingleAxisModel(model.model_type)) continue;
-    allSinglePoint = false;
+    const count = isSingleAxisModel(kind) ? 1 : 3;
+    const peaks: Hpy = [0, 0, 0];
+    const acceleration: Hpy = [0, 0, 0];
+    const stages: CoefficientPiece[] = [];
     for (const segment of model.segments) {
-      calculateVirtualState(segment, segment.start_frame, unitMs);
-      const pieces = piecesOf(segment);
-      const movingAxisPhases: Array<[AxisPhase[], boolean]> = [];
-      let segmentSynchronized = true;
-      for (let axis = 0; axis < 3; axis += 1) {
-        const axisPhases: AxisPhase[] = [];
-        let axisMoves = false;
-        let trapezoidConfirmed = true;
-        for (const piece of pieces) {
-          const startVelocity = calculateVirtualState(piece, Number(piece.start_frame), unitMs).velocities[axis]!;
-          const endVelocity = calculateVirtualState(piece, Number(piece.end_frame), unitMs).velocities[axis]!;
-          // 只在同步分类时消除零速残差，不修改原轨迹
-          const tolerance = 1e-12 * Math.max(Math.abs(startVelocity), Math.abs(endVelocity));
-          const phaseStartVelocity = Math.abs(startVelocity) <= tolerance ? 0 : startVelocity;
-          const phaseEndVelocity = Math.abs(endVelocity) <= tolerance ? 0 : endVelocity;
-          const startMs = Number(piece.start_frame);
-          const endMs = Number(piece.end_frame);
-          const stationary = (["b", "c", "d", "e", "f"] as const).every((name) => coefficientOf(piece, name, axis) === 0);
-          let phaseName: string;
-          if (stationary) {
-            phaseName = "静止";
-          } else {
-            axisMoves = true;
-            if ((["d", "e", "f"] as const).some((name) => coefficientOf(piece, name, axis) !== 0)) {
-              trapezoidConfirmed = false;
-              phaseName = "未确认";
-            } else if (coefficientOf(piece, "c", axis) === 0) {
-              phaseName = "匀速";
-            } else if (
-              (phaseStartVelocity < 0 && 0 < phaseEndVelocity) ||
-              (phaseEndVelocity < 0 && 0 < phaseStartVelocity)
-            ) {
-              trapezoidConfirmed = false;
-              phaseName = "未确认";
-            } else if (Math.abs(phaseEndVelocity) > Math.abs(phaseStartVelocity)) {
-              phaseName = "加速";
-            } else {
-              phaseName = "减速";
-            }
-          }
-          // 同一阶段可能被拆成几组系数，合并后再比较实际起止时间
-          const previous = axisPhases[axisPhases.length - 1];
-          if (previous && previous[0] === phaseName) previous[2] = endMs;
-          else axisPhases.push([phaseName, startMs, endMs]);
+      const pieces = piecesOf(segment) as CoefficientPiece[];
+      let cursor = segment.start_frame;
+      for (const piece of pieces) {
+        const duration = (piece.end_frame - piece.start_frame) / unit;
+        if (piece.start_frame !== cursor || !Number.isFinite(duration) || duration <= 0) {
+          throw new Error(`${label}运动阶段时间异常`);
         }
-        if (axisMoves) movingAxisPhases.push([axisPhases, trapezoidConfirmed]);
-      }
-      // 只有一个虚轴运动时，没有多个运动虚轴之间的不同步问题
-      if (movingAxisPhases.length > 1) {
-        const reference = movingAxisPhases[0]![0];
-        for (const [axisPhases, confirmed] of movingAxisPhases) {
-          if (!confirmed || axisPhases.length !== reference.length) {
-            segmentSynchronized = false;
-            break;
-          }
-          const mismatch = axisPhases.some(
-            (actual, index) =>
-              actual[0] !== reference[index]![0] ||
-              Math.abs(actual[1] - reference[index]![1]) > 1e-6 ||
-              Math.abs(actual[2] - reference[index]![2]) > 1e-6,
-          );
-          if (mismatch) {
-            segmentSynchronized = false;
-            break;
+        cursor = piece.end_frame;
+        for (const name of COEFFICIENT_NAMES) {
+          const values = piece[name];
+          if (!Array.isArray(values) || values.length !== 3 || !values.every(Number.isFinite)) {
+            throw new Error(`${label}系数${name}必须包含 H/P/Y 三个有限数值`);
           }
         }
+        stages.push(piece);
+        for (let i = 0; i < count; i++) {
+          const tilt = (i === 1 && kind === 7) || (kind === 9 && i > 0);
+          const [v, ad, angle] = axisPeaks(piece, i, duration, scale, tilt);
+          if (![v, ad, angle].every(Number.isFinite)) throw new Error(`${label}原曲线峰值必须是有限数值`);
+          if (angle >= 90) throw new Error(`${label}的${HPY_NAMES[i]}倾角须在(-90,90)内`);
+          peaks[i] = Math.max(peaks[i]!, v);
+          acceleration[i] = Math.max(acceleration[i]!, ad);
+        }
       }
-      if (!segmentSynchronized) allNonSingleSynchronized = false;
+      if (!pieces.length || cursor !== segment.end_frame) throw new Error(`${label}运动阶段未覆盖完整运动段`);
+      if (!forced && count === 3 && !synchronized(pieces, unit)) allowSpeedUp = false;
     }
+    peaks.forEach((peak, i) => {
+      if (!peak) return;
+      if (!maxVelocity[i]) throw new Error(`${label}的${HPY_NAMES[i]}最大速度为0，但原曲线包含运动`);
+      factor = Math.min(factor, maxVelocity[i]! / peak);
+    });
+    for (const name of CAPABILITY_FIELDS) {
+      if (model[name] === undefined) continue;
+      const limits = hpyLimitsOf(model[name], `${label}的${name}须提供H/P/Y三个真实能力`, `${label}的${name}须为三个有限非负数`);
+      acceleration.forEach((peak, i) => {
+        if (!peak) return;
+        if (!limits[i]) throw new Error(`${label}的${HPY_NAMES[i]}轴${name}为0，但原曲线需要相应加减速`);
+        factor = Math.min(factor, Math.sqrt(limits[i]! / peak));
+      });
+    }
+    const motor = count === 1 ? peaks[0] : motorSpeedPeak(model, stages, peaks, unit);
+    if (motor > 0) factor = Math.min(factor, model.max_motor_velocity / motor);
   }
-  if (allSinglePoint) {
-    const category = models.some((model) => model.model_type === 4)
+
+  let category = "强制轨迹：按原始曲线计算";
+  if (!allowSpeedUp) {
+    factor = Math.min(1, factor);
+    category = "不同步或未确认同步的非单点：只能降速，最高100%";
+  } else if (!forced) {
+    if (models.some((m) => !isSingleAxisModel(m.model_type))) category = "同步非单点：可升速、可降速";
+    else category = models.some((m) => m.model_type === 4)
       ? "全部单点/多级升降/无极旋转：可升速、可降速"
       : "全部单点/多级升降：可升速、可降速";
-    return { category, maxFactor: Number.POSITIVE_INFINITY };
   }
-  if (allNonSingleSynchronized) {
-    return { category: "同步非单点：可升速、可降速", maxFactor: Number.POSITIVE_INFINITY };
-  }
-  return { category: "不同步或未确认同步的非单点：只能降速，最高100%", maxFactor: 1 };
-};
-
-/** calculate_range_result：失败抛错，调用方不得沿用旧结果 */
-export const calculateRangeResult = (parameters: RangeParameters): SpeedRangeResult => {
-  const trajectoryRun = parameters.command?.trajectory_run;
-  if (typeof trajectoryRun !== "boolean") throw new Error("trajectory_run必须是true或false");
-  const models = parameters.models;
-  if (!Array.isArray(models) || models.length === 0) throw new Error("models 不能为空，至少需要一个模型");
-  // 两种运行方式共用系数时间单位
-  const unitMs = Number(parameters.settings?.forced_coefficient_time_unit_ms);
-  if (!Number.isFinite(unitMs) || unitMs <= 0) throw new Error("系数时间单位必须是有限的正数");
-  let category = "强制轨迹：按原始曲线计算";
-  let classificationMaxFactor = Number.POSITIVE_INFINITY;
-  if (!trajectoryRun) {
-    const classified = classifyNonForced(models, unitMs);
-    category = classified.category;
-    classificationMaxFactor = classified.maxFactor;
-  }
-  const velocityAdjust = calculateVelocityAdjust(models, unitMs, classificationMaxFactor);
-  if (Number.isNaN(velocityAdjust) || velocityAdjust <= 0) {
-    throw new Error("最大调速倍率必须大于0，请检查原动作和电机限速");
-  }
-  const unlimited = velocityAdjust === Number.POSITIVE_INFINITY;
+  if (!(factor > 0)) throw new Error("最大调速倍率必须大于0，请检查原动作和电机限速");
   return {
-    max_factor: unlimited ? null : velocityAdjust,
-    unlimited,
+    max_factor: factor === Infinity ? null : factor,
+    unlimited: factor === Infinity,
     action_category: category,
     range_version: RANGE_RESULT_VERSION,
   };

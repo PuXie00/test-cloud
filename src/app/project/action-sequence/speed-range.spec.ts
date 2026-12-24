@@ -6,7 +6,7 @@ import { fsum, nextDown, nextUp, SpeedInterval } from "./speed-interval";
 import { calculateRangeResult, findUnitIntervalRoots } from "./speed-range";
 
 /**
- * 期望值由 python/调速范围计算/调速范围计算.py（2026-11-20 五模型版）对同一份 算法参数.json 计算得到。
+ * 期望值由 python/调速范围算法/adjust_speed.py 对原来的五模型 算法参数.json 计算得到。
  * 示例 models：100 单点(2)、101 多级升降(3)、102 普通多点摆(7，四吊点)、103 XY多点摆(9，X 轴上两吊点)、
  * 400 无极旋转(4，周期 360，350° 连续转到 370°)。
  */
@@ -33,6 +33,18 @@ const onlyModel = (index: number, edit?: (model: AlgorithmModel) => void) => (pa
 };
 
 describe("calculateRangeResult", () => {
+  it("matches the supplied adjust_speed.py input", () => {
+    const input = JSON.parse(
+      readFileSync(path.resolve(__dirname, "../../../../python/调速范围算法/输入.json"), "utf8").replace(/^\uFEFF/, ""),
+    ) as RangeParameters;
+    expect(calculateRangeResult(input)).toEqual({
+      max_factor: 1.5,
+      unlimited: false,
+      action_category: "同步非单点：可升速、可降速",
+      range_version: "shared_json_v2",
+    });
+  });
+
   it("takes the smallest ratio of every model", () => {
     // 包内示例：H 峰速 100mm/s、上限 150；多点 P/Y 峰速 2°/s、上限 3°/s，均为 150%
     expect(range(true)).toEqual({
@@ -50,8 +62,8 @@ describe("calculateRangeResult", () => {
   it.each([
     [0, 5],
     [1, 5],
-    [2, 4.045722432090806],
-    [3, 4.134169492901804],
+    [2, 4.04600338511836],
+    [3, 4.134571833258712],
   ])("bounds the motor speed of model index %i on its own", (index, expected) => {
     expect(range(true, onlyModel(index)).max_factor).toBeCloseTo(expected, 12);
   });
@@ -63,15 +75,16 @@ describe("calculateRangeResult", () => {
     });
   });
 
-  it("caps an unsynchronized non-single-point action at 100%", () => {
+  it.each([[150, 1], [65, 0.65]])("不同步时仍按所有物体中更低的速度上限计算（H 上限 %s）", (limit, factor) => {
     const result = range(false, (parameters) => {
+      parameters.models[0]!.max_velocity_HPY[0] = limit;
       const first = parameters.models[2]!.segments[0]!;
       first.c![1] = 0;
       first.b![1] = 0.01;
       parameters.models = [parameters.models[0]!, parameters.models[2]!];
     });
     expect(result).toMatchObject({
-      max_factor: 1,
+      max_factor: factor,
       unlimited: false,
       action_category: "不同步或未确认同步的非单点：只能降速，最高100%",
     });
@@ -160,8 +173,8 @@ describe("continuous rotation (type 4)", () => {
 
 describe("multi-point geometry", () => {
   it.each([
-    ["on the Y axis", [[0, -500, 0], [0, 300, 0]], 4.526811035560968],
-    ["with one end at the origin", [[0, 0, 0], [700, 0, 0]], 4.999991486294694],
+    ["on the Y axis", [[0, -500, 0], [0, 300, 0]], 4.527069564889344],
+    ["with one end at the origin", [[0, 0, 0], [700, 0, 0]], 4.999991486294524],
   ])("accepts two XY hoists %s", (_, points, expected) => {
     const result = range(true, onlyModel(3, (model) => (model.point_init_pos = points as AlgorithmModel["point_init_pos"])));
     expect(result.max_factor).toBeCloseTo(expected, 12);

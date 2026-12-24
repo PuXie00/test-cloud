@@ -1,0 +1,180 @@
+{
+  "prepare_time_ms": 3339.3333333333335,
+  "prepare_time_ms_ceil": 3340,
+  "selected_curve_time_ms": 2000,
+  "reverse": false,
+  "effective_loop_count": 1,
+  "motor_limit_scale": 1.0,
+  "devices": [
+    {
+      "plc_id": "1",
+      "models": [
+        {
+          "model_id": 100,
+          "current_HPY": [
+            2400.0,
+            0.0,
+            0.0
+          ],
+          "target_HPY": [
+            2100.0,
+            0.0,
+            0.0
+          ],
+          "velocity_HPY": [
+            150.0,
+            0.0,
+            0.0
+          ],
+          "acceleration_HPY": [
+            2000,
+            0.0,
+            0.0
+          ],
+          "deceleration_HPY": [
+            2000,
+            0.0,
+            0.0
+          ],
+          "execute_HPY": [
+            true,
+            false,
+            false
+          ]
+        },
+        {
+          "model_id": 101,
+          "current_HPY": [
+            2420.0,
+            0,
+            0
+          ],
+          "target_HPY": [
+            2120.0,
+            0.0,
+            0.0
+          ],
+          "velocity_HPY": [
+            150.0,
+            0.0,
+            0.0
+          ],
+          "acceleration_HPY": [
+            2000,
+            0.0,
+            0.0
+          ],
+          "deceleration_HPY": [
+            2000,
+            0.0,
+            0.0
+          ],
+          "execute_HPY": [
+            true,
+            false,
+            false
+          ]
+        },
+        {
+          "model_id": 104,
+          "current_HPY": [
+            352,
+            0,
+            0
+          ],
+          "target_HPY": [
+            351.5,
+            0.0,
+            0.0
+          ],
+          "velocity_HPY": [
+            60,
+            0.0,
+            0.0
+          ],
+          "acceleration_HPY": [
+            120,
+            0.0,
+            0.0
+          ],
+          "deceleration_HPY": [
+            120,
+            0.0,
+            0.0
+          ],
+          "execute_HPY": [
+            true,
+            false,
+            false
+          ]
+        },
+        {
+          "model_id": 102,
+          "current_HPY": [
+            2440.0,
+            8.0,
+            352.0
+          ],
+          "target_HPY": [
+            2160.0,
+            2.0,
+            2.0
+          ],
+          "velocity_HPY": [
+            150.0,
+            3.0,
+            3.0
+          ],
+          "acceleration_HPY": [
+            2000,
+            500,
+            500
+          ],
+          "deceleration_HPY": [
+            2000,
+            500,
+            500
+          ],
+          "execute_HPY": [
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "model_id": 103,
+          "current_HPY": [
+            2460.0,
+            8.0,
+            8.0
+          ],
+          "target_HPY": [
+            2160.0,
+            2.0,
+            2.0
+          ],
+          "velocity_HPY": [
+            300,
+            3,
+            3
+          ],
+          "acceleration_HPY": [
+            2000,
+            500,
+            500
+          ],
+          "deceleration_HPY": [
+            2000,
+            500,
+            500
+          ],
+          "execute_HPY": [
+            true,
+            true,
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

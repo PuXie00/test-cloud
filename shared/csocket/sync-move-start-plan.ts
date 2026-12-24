@@ -10,7 +10,7 @@ export type SyncMoveVirtualAxis = {
 
 /**
  * syncMovePrepare（0x010A）下发的非强制接入计划，GO（syncMovebegin，0x010B）时执行。
- * 上位机按 python/非强制就近接入.py 算出（TS 移植：src/app/project/action-sequence/nonforced-entry.ts）。
+ * 上位机按 python/就近算法/非强制/非强制就近.py 算出（TS 移植：src/app/project/action-sequence/nonforced-entry.ts）。
  *
  * 字段
  * - direction：true 正向，false 反向。
@@ -31,7 +31,7 @@ export type SyncMoveVirtualAxis = {
  * 5. 倍率：计划按 100% 算。GO 一律按 100% 起步；接入帧之前收到的倍率（包括 GO 前刚下发的推子倍率）
  *    都推迟到接入帧，再按帧表“运行中改倍率”的规则生效。准备 Move 不按倍率缩放：缩放后接入速度对不上，
  *    倍率 > 1 时还会超出设备能力。
- * 6. 准备 Move 默认按设备最大能力计算。启用序列默认过渡参数的轴按该参数规划，原帧表仍按设备能力校验。
+ * 6. 带速接入按设备最大能力规划，回起点采用默认参数。序列过渡参数只约束准备，原帧表按设备能力校验。
  * 7. transitionSec 为 0：已在接入点（at-start），原地保持的 Move 照发，GO 后直接从 targetFrameMs 开始。
  */
 export type SyncMoveStartPlan = {

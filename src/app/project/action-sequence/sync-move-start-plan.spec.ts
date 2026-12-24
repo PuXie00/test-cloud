@@ -20,21 +20,17 @@ describe("toSyncMoveStartPlan", () => {
           axes: [
             {
               axis: "v1",
-              from: 1100,
               to: 1000,
               velocity: 122.47,
               acceleration: 150,
               deceleration: 140,
-              durationSec: 1.63,
             },
             {
               axis: "v3",
-              from: -1,
               to: 0.5,
               velocity: 1.2,
               acceleration: 1.5,
               deceleration: 1.4,
-              durationSec: 1.63,
             },
           ],
         },
@@ -115,12 +111,10 @@ describe("toSyncMoveStartPlan", () => {
           axes: [
             {
               axis: "v2",
-              from: 2,
               to: 0.4,
               velocity: 2,
               acceleration: 0.7,
               deceleration: 0.7,
-              durationSec: 2,
             },
           ],
         },
@@ -228,7 +222,7 @@ describe("toSyncMovePrepareItems", () => {
         },
       },
     ]);
-    expect(item?.startPlan).toEqual({
+    expect(item && "startPlan" in item && item.startPlan).toEqual({
       direction: false,
       nearest: false,
       targetFrameMs: 16000,

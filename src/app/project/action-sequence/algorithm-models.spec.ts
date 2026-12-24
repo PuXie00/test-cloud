@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALGORITHM_SETTINGS, buildAlgorithmModels } from "./algorithm-models";
+import { ALGORITHM_SETTINGS, buildAlgorithmModels, withAlgorithmModelType } from "./algorithm-models";
 import { evaluatePiece, type AlgorithmModel } from "./algorithm-params";
 import { calculateNearestEntry } from "./nearest-entry";
 import type { HpyPose } from "./nearest-start-motion";
@@ -70,7 +70,7 @@ describe("buildAlgorithmModels", () => {
     });
   });
 
-  it("uses a 360° period and model soft limits regardless of the motors' working strokes", () => {
+  it("passes the virtual stroke, PLC id and live disabled axes independently of the motor stroke", () => {
     const turntable = {
       ...singlePointFixture(),
       id: 7,
@@ -80,7 +80,7 @@ describe("buildAlgorithmModels", () => {
     const motor = (id: number, workingStroke: number): MotorConfig => ({
       id,
       productModel: "M",
-      plcId: 1,
+      plcId: 3,
       busNo: 0,
       axisType: 1,
       nodeAddress: null,
@@ -94,14 +94,15 @@ describe("buildAlgorithmModels", () => {
         resolved: resolveActionSequence(sequence),
         objects: [turntable],
         motors,
-        telemetryByObjectId: new Map(),
+        telemetryByObjectId: new Map([[7, { h: 10, p: 2, y: 4 }]]),
       }).models;
     expect(modelsWith([motor(1, 253)])[0]).toMatchObject({
       model_type: 4,
       motor_num: 1,
       workingStroke: 360,
-      min_position_HPY: [0, -214748364.7, -214748364.7],
-      max_position_HPY: [720, 214748364.7, 214748364.7],
+      plc_id: "3",
+      min_position_HPY: [0, 2, 4],
+      max_position_HPY: [720, 2, 4],
     });
     expect(modelsWith([])[0]!.workingStroke).toBe(360);
     expect(modelsWith([motor(1, 253), motor(2, 720)])[0]!.workingStroke).toBe(360);
@@ -144,23 +145,27 @@ describe("buildAlgorithmModels", () => {
     });
   });
 
-  it("cuts one original segment per pose span and holds the last pose until the sequence ends", () => {
-    const { models } = build(fixtureSequence(true));
+  it("keeps each model's own period and holds the last pose once it has finished", () => {
+    const { models, runtime } = build(fixtureSequence(true));
     // 多点摆的最后一个位姿在 15 s，序列到 16 s 才结束
     const multi = models[2]!;
     expect(multi.segments.map((segment) => [segment.start_frame, segment.end_frame])).toEqual([
       [0, 7000],
       [7000, 15000],
-      [15000, 16000],
     ]);
     expect(stateAt(multi, 7000).positions[0]).toBeCloseTo(1800, 9);
     expect(stateAt(multi, 7000).positions[1]).toBeCloseTo(6, 9);
-    expect(stateAt(multi, 15500).positions).toEqual([2300, -8, 15].map((value) => expect.closeTo(value, 9)));
-    expect(stateAt(multi, 15500).velocities).toEqual([0, 0, 0]);
+    const result = calculateNearestEntry({
+      command: { trajectory_run: true, use_specified_time: true, specified_time_ms: 15500 },
+      settings: ALGORITHM_SETTINGS,
+      models: models.map((model) => withAlgorithmModelType(model, fixtureObjects())),
+      runtime: { models: runtime },
+    });
+    expect(result.devices[0]!.models[2]!.target_HPY).toEqual([2300, -8, 15].map((value) => expect.closeTo(value, 9)));
   });
 
   it("holds an object that finishes before the others instead of extending its last curve row", () => {
-    const { models } = build(
+    const { models, runtime } = build(
       sequenceOf([
         pose(1, 0, { v1: 0 }, true),
         pose(1, 4000, { v1: 400 }, true),
@@ -169,10 +174,13 @@ describe("buildAlgorithmModels", () => {
       ]),
     );
     const single = models[0]!;
-    expect(single.segments.map((segment) => segment.end_frame)).toEqual([4000, 8000]);
+    expect(single.segments.map((segment) => segment.end_frame)).toEqual([4000]);
     expect(stateAt(single, 4000).positions[0]).toBeCloseTo(400, 9);
-    expect(stateAt(single, 7999).positions[0]).toBeCloseTo(400, 9);
-    expect(stateAt(single, 7999).velocities[0]).toBe(0);
+    const result = calculateNearestEntry({
+      command: { trajectory_run: true, use_specified_time: true, specified_time_ms: 7999 },
+      settings: ALGORITHM_SETTINGS, models, runtime: { models: runtime },
+    });
+    expect(result.devices[0]!.models[0]!.target_HPY[0]).toBeCloseTo(400, 9);
   });
 
   it("keeps an axis the sequence never sets at the live position", () => {

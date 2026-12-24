@@ -2798,14 +2798,19 @@ describe("ExecArea continue / reverse back", () => {
     expect(readyArgs().startPlan).toMatchObject({ nearest: true, direction: 1, targetFrameMs: 0 });
   });
 
-  it("continues a non-forced action from the next keyframe after the runTime", async () => {
+  it("非强制继续跳过已结束的末帧，确认回到当前段起点后再启动", async () => {
     armCard();
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "force-continue" }));
+    // 2000ms 是正向终点，10 → 50 需要先移动到 1000ms 的折返点。
+    expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    expect(readySequenceMock).not.toHaveBeenCalled();
+    expect(goSequenceMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "开始运行，从 1.0 秒开始" }));
     await waitFor(() => {
       expect(goSequenceMock).toHaveBeenCalledTimes(1);
     });
-    expect(readyArgs().startPlan).toMatchObject({ nearest: true, direction: 1, targetFrameMs: 2000 });
+    expect(readyArgs().startPlan).toMatchObject({ nearest: true, direction: 1, targetFrameMs: 1000 });
   });
 
   it("reverse-backs a card that ended normally", async () => {

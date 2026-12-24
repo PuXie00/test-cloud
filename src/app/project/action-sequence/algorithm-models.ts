@@ -1,5 +1,6 @@
 import { CONTROL_TYPE_RULES } from "@/app/project/configuration-rules";
 import { decodeControlType } from "@/app/project/control-type-code";
+import { adjustDistancesForPlc } from "@/app/project/multi-level-hoist";
 import type {
   ControlledObjectConfig,
   DriveAxisBinding,
@@ -35,7 +36,7 @@ import { comb } from "./speed-interval";
 /**
  * 把工程里的一条动作序列整理成 python 算法共用的 models（算法参数.json 的格式）：
  * 曲线与下发 PLC 的分段相同（100ms 曲线变量），每个原动作段 = 两个相邻位姿之间，
- * 物体最后一个位姿之后保持到序列总时长。序列不控制、物体未启用的轴固定在实时位置。
+ * 每个物体保留自身首末帧，由就近算法按循环次数映射公共时钟。未受控轴固定在实时位置。
  */
 
 /** 三个算法共用的静态设置；系数时间单位与 PLC 曲线一致为 100ms */
@@ -86,9 +87,6 @@ const businessModelType = (object: ControlledObjectConfig): BusinessModelType =>
 /** 按实际吊点数；至少 1 个 */
 const motorCountOf = (_modelType: BusinessModelType, object: ControlledObjectConfig): number =>
   Math.max(1, object.driveAxes.length);
-
-/** 协议能表示的位置范围（int32 × 0.1）：无极旋转的 P/Y 没有行程，用它占位 */
-const PROTOCOL_POSITION_LIMIT = 214748364.7;
 
 /** 无极旋转的 H 用角度表示。周期固定为一圈，软行程取模型的旋转上下限。 */
 export const rotationGeometryOf = (
@@ -247,7 +245,7 @@ const isConstantAxis = (segments: readonly ActionSegment[], axis: number): boole
 /**
  * 业务模型类型换成三个 Python 算法（强制 / 非强制就近、调速范围）用的编号：
  * 多级升降 2 → 3（只核 H 轴电机速度），多点摆 8 → 7，多点倾斜 7 → 9（XY，betainit 固定 0），
- * 无极旋转 4 不变（buildAlgorithmModels 已带 workingStroke 与 H 软行程）。
+ * 无极旋转 4 不变。多级升降的分段点与主控配置使用相同的过滤规则，单位为 mm。
  */
 export const withAlgorithmModelType = (
   model: AlgorithmModel,
@@ -255,7 +253,17 @@ export const withAlgorithmModelType = (
 ): AlgorithmModel => {
   const object = objects.find((item) => item.id === model.model_id);
   if (object && decodeControlType(object.controlType) === "multiLevelHoist") {
-    return { ...model, model_type: 3 };
+    const h = object.motionParams.h;
+    const points = h && object.multiLevel
+      ? adjustDistancesForPlc(object.multiLevel.adjustDistances, { min: h.minAngle, max: h.maxAngle })
+      : [];
+    return {
+      ...model,
+      model_type: 3,
+      AdjustDistance: points,
+      nSections: points.length,
+      deceleration_ratio: object.multiLevel?.decelerationRatio ?? 50,
+    };
   }
   if (model.model_type === 8) return { ...model, model_type: 7 };
   if (model.model_type === 7) return { ...model, model_type: 9, betainit: 0 };
@@ -289,7 +297,10 @@ export const controlledAxesOf = (
  * 没有启用轴、或序列一个轴都不控制的物体不参与（它不动，也不需要准备）。
  * 实时状态没有速度反馈，按已停稳处理：只有停下来的推子才能准备。
  */
-export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmModelSet => {
+export const buildAlgorithmModels = (
+  source: AlgorithmModelSource,
+  purpose: "entry" | "speedRange" = "entry",
+): AlgorithmModelSet => {
   const { resolved, objects, motors, telemetryByObjectId } = source;
   const models: AlgorithmModel[] = [];
   const runtime: RuntimeModelState[] = [];
@@ -319,10 +330,11 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
     // 原动作段（关键帧）按整毫秒划分，与 PLC 曲线的 uint32 起始时间一致；
     // 行进波浪等预设的位姿时间可能带小数，曲线本身仍按精确时间分段
     let startMs = Math.floor(first.atMs);
-    let endMs = Math.ceil(resolved.totalMs);
+    let endMs = Math.ceil(poses[poses.length - 1]!.atMs);
     if (!(endMs > startMs)) {
-      // 唯一的位姿就在序列末尾：从整条序列的第一帧起保持；整条序列只有这一刻时向后补 1ms
-      startMs = Math.min(Math.floor(sequenceStartMs), endMs);
+      // 单个位姿没有周期，按静止轴处理。只有一个时刻时补 1ms 以便计算。
+      if (poses.length === 1 && resolved.totalMs > startMs) endMs = Math.ceil(resolved.totalMs);
+      else startMs = Math.min(Math.floor(sequenceStartMs), endMs);
       if (!(endMs > startMs)) endMs = startMs + 1;
     }
     const keyframes = [
@@ -384,8 +396,18 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
     const column = (rows: Array<[number, number, number]>, field: number): Hpy =>
       rows.map((row) => row[field]!) as Hpy;
     const modelType = businessModelType(object);
+    const plcId = String(motors.find((motor) => motor.controlledObjectId === objectId)?.plcId ?? 1);
+    const stroke = (bound: "minAngle" | "maxAngle"): Hpy =>
+      AXES.map((axis, index) => {
+        if (!object.enabledVirtualAxes.includes(axis)) return current[index]!;
+        const value = paramsFor(object, axis)?.[bound];
+        if (value === undefined || !Number.isFinite(value)) {
+          throw new Error(`模型${objectId}的${AXIS_NAME[axis]}轴缺少有效行程`);
+        }
+        return value;
+      }) as Hpy;
     const model: AlgorithmModel = {
-      plc_id: "1",
+      plc_id: plcId,
       model_id: objectId,
       device_id: objectId,
       model_type: modelType,
@@ -400,6 +422,11 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
       default_velocity_HPY: column(defaults, 0),
       default_acceleration_HPY: column(defaults, 1),
       default_deceleration_HPY: column(defaults, 2),
+      // 接入要求各轴的实际行程。调速只用转台行程，旧工程的静止轴可没有运动参数。
+      ...((purpose === "entry" || modelType === 4) && {
+        min_position_HPY: stroke("minAngle"),
+        max_position_HPY: stroke("maxAngle"),
+      }),
       segments,
     };
     const [base1, base2] = baseHeights(object);
@@ -429,15 +456,12 @@ export const buildAlgorithmModels = (source: AlgorithmModelSource): AlgorithmMod
       });
       model.betainit = object.initialTiltDirection ?? 0;
     } else if (modelType === 4) {
-      const { period, min, max } = rotationGeometryOf(object)!;
-      model.workingStroke = period;
-      model.min_position_HPY = [min, -PROTOCOL_POSITION_LIMIT, -PROTOCOL_POSITION_LIMIT];
-      model.max_position_HPY = [max, PROTOCOL_POSITION_LIMIT, PROTOCOL_POSITION_LIMIT];
+      model.workingStroke = FULL_TURN_DEGREES;
     }
     models.push(model);
     runtime.push({
       model_id: objectId,
-      plc_id: "1",
+      plc_id: plcId,
       device_id: objectId,
       position_HPY: current,
       velocity_HPY: [0, 0, 0],

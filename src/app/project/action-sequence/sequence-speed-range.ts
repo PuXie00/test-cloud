@@ -20,15 +20,18 @@ export const evaluateSequenceSpeedRange = (input: {
   telemetryByObjectId: ReadonlyMap<number, HpyPose>;
   forced: boolean;
 }): SequenceSpeedRange => {
-  const { models } = buildAlgorithmModels(input);
+  const { models } = buildAlgorithmModels(input, "speedRange");
   if (models.length === 0) return { maxFactor: null, maxPercent: null, category: "没有运动成员" };
   const result = calculateRangeResult({
     command: { trajectory_run: input.forced },
     settings: ALGORITHM_SETTINGS,
     models: models.map((model) => withAlgorithmModelType(model, input.objects)),
   });
-  if (result.max_factor === null) {
+  if (result.unlimited && result.max_factor === null) {
     return { maxFactor: null, maxPercent: null, category: result.action_category };
+  }
+  if (result.max_factor === null || !Number.isFinite(result.max_factor) || result.max_factor <= 0) {
+    throw new Error("调速范围未返回有效的最大倍率");
   }
   return {
     maxFactor: result.max_factor,

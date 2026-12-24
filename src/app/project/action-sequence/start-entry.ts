@@ -57,13 +57,15 @@ export type StartEntryOutcome =
 /** 算法报错转成操作者看得懂的话；原文留作详细原因 */
 export const describeEntryError = (message: string): string => {
   if (/计算超时/.test(message)) return "计算超时，可改选从头开始或指定位置";
-  if (/原帧表.*(超过最大能力|超出协议上限|超出行程)/.test(message)) return "动作里有超出设备能力或行程的运动，在它之前接不上";
+  if (/原帧表.*(超过最大能力|超出协议|超出行程)/.test(message)) return "动作里有超出设备能力或行程的运动，在它之前接不上";
   if (/最多比参考帧靠后/.test(message)) return "停下处附近接不上，可改选从头开始或指定位置";
-  if (/均无可执行接入方案|运行方向上没有可接入的帧/.test(message)) return "沿运行方向找不到能接入的位置";
+  if (/均无可执行接入方案|运行方向上没有可接入的帧|未找到可用的公共接入帧/.test(message)) return "沿运行方向找不到能接入的位置";
   if (/没有可执行的共同关键帧|没有候选关键帧/.test(message)) return "沿运行方向没有能接入的关键帧";
   if (/当前位置(已)?超出.*行程/.test(message)) return "有设备当前位置超出行程";
-  if (/超出虚轴行程|接入位置超出行程/.test(message)) return "接入点超出设备行程";
-  if (/还在运动/.test(message)) return "有设备还在运动，停稳后再准备";
+  if (/超出虚轴行程|接入位置超出行程|目标超出软行程/.test(message)) return "接入点超出设备行程";
+  if (/还在运动|尚未停稳/.test(message)) return "有设备还在运动，停稳后再准备";
+  if (/缺少实时反馈/.test(message)) return "有设备缺少实时位置，无法准备";
+  if (/默认(速度|加减速度)无效或超限/.test(message)) return "请检查设备的默认速度和加减速度";
   if (/^指定帧无法接入/.test(message)) return "这个位置接不上，可换一个位置或改选从头开始";
   if (/^起点无法接入/.test(message)) return "无法从起点开始，可改选就近或指定位置";
   if (/速度必须大于0|速度为0|速度不能为0/.test(message)) return "有设备的速度参数为 0，无法计算移动";

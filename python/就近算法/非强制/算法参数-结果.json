@@ -1,0 +1,395 @@
+{
+  "selected_curve_time_ms": 2250,
+  "clock_start_ms": 1750,
+  "entry_lead_ms": 500,
+  "entry_moves": [
+    {
+      "plc_id": "1",
+      "model_id": 100,
+      "device_id": 100,
+      "axis": "H",
+      "axisIndex": 0,
+      "role": "run_up",
+      "pos": 400.0,
+      "vel": 100.0,
+      "accVel": 200.0,
+      "decVel": 50.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 100,
+      "device_id": 100,
+      "axis": "P",
+      "axisIndex": 1,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 100,
+      "device_id": 100,
+      "axis": "Y",
+      "axisIndex": 2,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 200,
+      "device_id": 200,
+      "axis": "H",
+      "axisIndex": 0,
+      "role": "run_up",
+      "pos": 800.0,
+      "vel": 200.0,
+      "accVel": 400.0,
+      "decVel": 100.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 200,
+      "device_id": 200,
+      "axis": "P",
+      "axisIndex": 1,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 200,
+      "device_id": 200,
+      "axis": "Y",
+      "axisIndex": 2,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 300,
+      "device_id": 300,
+      "axis": "H",
+      "axisIndex": 0,
+      "role": "run_up",
+      "pos": 400.0,
+      "vel": 100.0,
+      "accVel": 200.0,
+      "decVel": 50.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 300,
+      "device_id": 300,
+      "axis": "P",
+      "axisIndex": 1,
+      "role": "run_up",
+      "pos": 16.0,
+      "vel": 4.0,
+      "accVel": 8.0,
+      "decVel": 2.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 300,
+      "device_id": 300,
+      "axis": "Y",
+      "axisIndex": 2,
+      "role": "run_up",
+      "pos": 8.0,
+      "vel": 2.0,
+      "accVel": 4.0,
+      "decVel": 1.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 400,
+      "device_id": 400,
+      "axis": "H",
+      "axisIndex": 0,
+      "role": "run_up",
+      "pos": 400.0,
+      "vel": 100.0,
+      "accVel": 200.0,
+      "decVel": 50.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 400,
+      "device_id": 400,
+      "axis": "P",
+      "axisIndex": 1,
+      "role": "run_up",
+      "pos": 14.5,
+      "vel": 3.0,
+      "accVel": 6.0,
+      "decVel": 2.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 400,
+      "device_id": 400,
+      "axis": "Y",
+      "axisIndex": 2,
+      "role": "run_up",
+      "pos": 8.0,
+      "vel": 2.0,
+      "accVel": 4.0,
+      "decVel": 1.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 500,
+      "device_id": 500,
+      "axis": "H",
+      "axisIndex": 0,
+      "role": "run_up",
+      "pos": 356.0,
+      "vel": 2.0,
+      "accVel": 4.0,
+      "decVel": 1.0,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 500,
+      "device_id": 500,
+      "axis": "P",
+      "axisIndex": 1,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    },
+    {
+      "plc_id": "1",
+      "model_id": 500,
+      "device_id": 500,
+      "axis": "Y",
+      "axisIndex": 2,
+      "role": "reposition",
+      "pos": 0.0,
+      "vel": 0.1,
+      "accVel": 0.1,
+      "decVel": 0.1,
+      "sendTime": 1750,
+      "beforeJoinMs": 500
+    }
+  ],
+  "resume_moves": [],
+  "devices": [
+    {
+      "plc_id": "1",
+      "model_id": 100,
+      "device_id": 100,
+      "current_HPY": [
+        200,
+        0,
+        0
+      ],
+      "join_HPY": [
+        225.0,
+        0,
+        0
+      ],
+      "join_velocity_HPY": [
+        100.0,
+        0.0,
+        0.0
+      ],
+      "axes": [
+        {
+          "axis": "H",
+          "kind": "run_up"
+        },
+        {
+          "axis": "P",
+          "kind": "in_place"
+        },
+        {
+          "axis": "Y",
+          "kind": "in_place"
+        }
+      ]
+    },
+    {
+      "plc_id": "1",
+      "model_id": 200,
+      "device_id": 200,
+      "current_HPY": [
+        400,
+        0,
+        0
+      ],
+      "join_HPY": [
+        450.0,
+        0,
+        0
+      ],
+      "join_velocity_HPY": [
+        200.0,
+        0.0,
+        0.0
+      ],
+      "axes": [
+        {
+          "axis": "H",
+          "kind": "run_up"
+        },
+        {
+          "axis": "P",
+          "kind": "in_place"
+        },
+        {
+          "axis": "Y",
+          "kind": "in_place"
+        }
+      ]
+    },
+    {
+      "plc_id": "1",
+      "model_id": 500,
+      "device_id": 500,
+      "current_HPY": [
+        352,
+        0,
+        0
+      ],
+      "join_HPY": [
+        352.5,
+        0,
+        0
+      ],
+      "join_velocity_HPY": [
+        2.0,
+        0.0,
+        0.0
+      ],
+      "axes": [
+        {
+          "axis": "H",
+          "kind": "run_up"
+        },
+        {
+          "axis": "P",
+          "kind": "in_place"
+        },
+        {
+          "axis": "Y",
+          "kind": "in_place"
+        }
+      ]
+    },
+    {
+      "plc_id": "1",
+      "model_id": 300,
+      "device_id": 300,
+      "current_HPY": [
+        200,
+        8.0,
+        4.0
+      ],
+      "join_HPY": [
+        225.0,
+        9.0,
+        4.5
+      ],
+      "join_velocity_HPY": [
+        100.0,
+        4.0,
+        2.0
+      ],
+      "axes": [
+        {
+          "axis": "H",
+          "kind": "run_up"
+        },
+        {
+          "axis": "P",
+          "kind": "run_up"
+        },
+        {
+          "axis": "Y",
+          "kind": "run_up"
+        }
+      ]
+    },
+    {
+      "plc_id": "1",
+      "model_id": 400,
+      "device_id": 400,
+      "current_HPY": [
+        200,
+        7.75,
+        4.0
+      ],
+      "join_HPY": [
+        225.0,
+        8.5,
+        4.5
+      ],
+      "join_velocity_HPY": [
+        100.0,
+        3.0,
+        2.0
+      ],
+      "axes": [
+        {
+          "axis": "H",
+          "kind": "run_up"
+        },
+        {
+          "axis": "P",
+          "kind": "run_up"
+        },
+        {
+          "axis": "Y",
+          "kind": "run_up"
+        }
+      ]
+    }
+  ],
+  "status": "planned",
+  "message": "接入方案已生成",
+  "reverse": false,
+  "trajectory_run": false,
+  "frame_selection_mode": "current_segment_first"
+}

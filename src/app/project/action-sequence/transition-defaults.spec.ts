@@ -100,6 +100,28 @@ describe("起始位姿默认过渡", () => {
     expect(planNearestStart({ ...input, transitionDefaultsByObject: { 1: rates } })).toEqual(planNearestStart(input));
   });
 
+  it("强制就近按本次序列过渡速度选帧，重置后恢复搭建速度", () => {
+    const sequence = sequenceFor(true);
+    sequence.blocks.push(
+      { kind: "pose", id: "b1", objectId: 2, atMs: 0, pose: { v1: 1000 } },
+      { kind: "pose", id: "b2", objectId: 2, atMs: 4000, pose: { v1: 1500 } },
+    );
+    const input = {
+      objects: [singlePointFixture(), { ...singlePointFixture(), id: 2 }],
+      motors: [], nearest: true, reverse: false,
+      telemetryByObjectId: new Map([[1, { h: 1000, p: 0, y: 0 }], [2, { h: 1500, p: 0, y: 0 }]]),
+    };
+    const configured = withTransitionDefaults(sequence, 1, { speed: 30, acceleration: 20 });
+    // 两台同速时选中点。第一台用 30，第二台用 50 时，在 187.5 / 30 = 312.5 / 50 处相交。
+    expect(evaluateStartGate({ ...input, sequence })).toMatchObject({ plan: { targetFrameMs: 2000 } });
+    const gate = evaluateStartGate({ ...input, sequence: configured });
+    if (gate.status !== "transition") throw new Error(JSON.stringify(gate));
+    expect(gate.plan.targetFrameMs).toBe(1600);
+    expect(toActionPrepareDevices(gate.plan, [1, 2]).map((row) => row.velocityH)).toEqual([30, 50]);
+    expect(evaluateStartGate({ ...input, sequence: withTransitionDefaults(configured, 1, undefined) }))
+      .toEqual(evaluateStartGate({ ...input, sequence }));
+  });
+
   it("非强制同时准备时，未配置的物体仍可按原能力接入", () => {
     const sequence = sequenceFor(false);
     sequence.blocks.push(

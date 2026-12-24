@@ -4,10 +4,13 @@ import type {
   MotorConfig,
   VirtualAxisId,
 } from "../project-document-types";
-import { motionAxisIdForVirtualAxis } from "../virtual-axis-mapping";
 import { ALGORITHM_SETTINGS, buildAlgorithmModels, withAlgorithmModelType } from "./algorithm-models";
-import { pythonMod, type AlgorithmModel, type Hpy, type RuntimeModelState } from "./algorithm-params";
-import { calculateNearestEntry, type NearestEntryResult } from "./nearest-entry";
+import {
+  AXIS_NAMES, pythonMod, type AlgorithmModel, type Hpy, type NearestParameters, type RuntimeModelState,
+} from "./algorithm-params";
+import { axisDelta, axisPeriods } from "./entry-model";
+import { axisMoveCommands } from "./move-commands";
+import { calculateNearestEntry, forcedAxisSeconds, type NearestEntryResult } from "./nearest-entry";
 import { pointToPointPositionAt, type AxisVad, type HpyPose } from "./nearest-start-motion";
 import {
   calculateNonforcedEntry,
@@ -16,18 +19,15 @@ import {
   type NonforcedEntryResult,
   type NonforcedPlannedResult,
 } from "./nonforced-entry";
-import type { ResolvedActionSequence } from "./resolve-sequence";
+import { MAX_MOVE_RATE, quantize, stagesOf, type Stages } from "./nonforced-move";
+import { objectAxisMotions, type ResolvedActionSequence } from "./resolve-sequence";
 import { canSetTransitionDefaults, transitionLimits } from "./transition-defaults";
 import type { ActionSequenceConfig, ModelPose } from "./types";
 
 /**
  * 启动接入：选出接入帧，并算出各成员的准备 Move 与共同准备时间。
- * - 强制：python/强制就近算法 的停稳同步准备（nearest-entry），准备参数按 modelForStart 取值。
- *   传入前改成算法类型：2 单点、3 多级升降、4 无极旋转、
- *   7 多点摆、9 XY 多点。
- * - 非强制：python/非强制就近接入.py（nonforced-entry，五模型实轴核对）。每台设备 H/P/Y 各一条准备 Move，
- *   GO 时一起下发，接入帧时位置和速度都接上帧表。模型类型与强制相同。
- * 无极旋转的 H 目标按周期取模，PLC 走最短路；预览的过渡段也按最短路转（目标换成离当前最近的像）。
+ * 强制各轴独立到位等待，非强制同时下发一次 Move、按整数毫秒接回原表。
+ * 转台 H、多点摆 Y 的预览和选帧使用同一虚轴行程周期。
  */
 
 export type { AxisVad } from "./nearest-start-motion";
@@ -45,14 +45,12 @@ export type NearestStartInput = {
   /** PLC 循环配置：0 一直循环，1 播一次 */
   loopCount: number;
   /**
-   * 参考帧（ms，算法的 stopped_time_ms），只在开启就近时生效：正向只在 [参考帧, 末帧]、
-   * 反向只在 [首帧, 参考帧] 里找位置最近的接入帧，结果不一定是参考帧本身。
+   * 参考帧（ms，算法的 stopped_time_ms），先在停下时的公共动作段内选帧，无解再沿运行方向找。
    * 任务卡的继续 / 反向回传入停下时的 runTime。
    */
   referenceFrameMs?: number;
   /**
-   * 指定接入帧（ms，算法的 use_specified_time），优先于就近和参考帧：强制正好从这一帧接入；
-   * 非强制只把它当搜索起点，沿运行方向取位置最近的原关键帧，实际接入帧看结果的 targetFrameMs。
+   * 指定接入帧（ms，算法的 use_specified_time）优先于就近和参考帧，接不上时禁止换帧。
    */
   specifiedFrameMs?: number;
 };
@@ -67,8 +65,10 @@ export type NearestStartAxisMove = AxisVad & {
   joinVelocity?: number;
   /** 非强制：GO 时下发的准备 Move，原样给 C++；pos 是停车目标，不是接入点；设备没有的轴速度为 0（不下发） */
   entryMove?: EntryMove;
-  /** 无极旋转的 H：周期（workingStroke）。entryMove.pos 是取模后的线上目标，预览按最短路回放 */
+  /** 线上停车目标已取模，预览从原始读数按最短路回放。 */
   period?: number;
+  /** 多级升降过点配置，仅用于准备预览。 */
+  stages?: Stages;
 };
 
 export type NearestStartMemberPlan = {
@@ -101,69 +101,50 @@ const AXES: readonly VirtualAxisId[] = ["v1", "v2", "v3"];
 
 const poseOf = (values: Hpy): ModelPose => ({ v1: values[0], v2: values[1], v3: values[2] });
 
-/** 无极旋转的 H 周期（workingStroke），按物体 id */
-const rotationPeriodsOf = (models: readonly AlgorithmModel[]): Map<number, number> =>
-  new Map(
-    models.flatMap((model) =>
-      model.model_type === 4 && model.workingStroke !== undefined ? [[model.model_id, model.workingStroke]] : [],
-    ),
-  );
-
 /** 实时位置（按物体 id）：无极旋转的预览从实时读数出发，不用算法归一后的姿态 */
 const livePositionsOf = (runtime: readonly RuntimeModelState[]): Map<number, Hpy> =>
   new Map(runtime.map((state) => [state.model_id, state.position_HPY]));
 
 /** 周期上离 from 最近的像（算法的 _rotation_delta：正好半周期时取正向） */
-export const nearestImage = (from: number, value: number, period: number): number => {
-  let delta = pythonMod(value - from, period);
-  if (delta > period / 2) delta -= period;
-  return from + delta;
-};
+export const nearestImage = (from: number, value: number, period: number): number =>
+  from + axisDelta(value - from, period);
 
 export const toNearestStartPlan = (
   result: NearestEntryResult,
   options: {
     forced: boolean;
     nearest: boolean;
-    rotationPeriods?: ReadonlyMap<number, number>;
+    rotationPeriods?: ReadonlyMap<number, Hpy>;
     livePositions?: ReadonlyMap<number, Hpy>;
   },
 ): NearestStartPlan => {
   const transitionSec = result.prepare_time_ms / 1000;
   const members = result.devices.flatMap((group) =>
     group.models.map((model): NearestStartMemberPlan => {
-      const from = poseOf(model.current_HPY);
+      const from = poseOf(options.livePositions?.get(model.model_id) ?? model.current_HPY);
       const target = poseOf(model.target_HPY);
-      // 无极旋转：算法把当前和目标按纯姿态归一（725° 记作 5°）。预览从实时读数出发，
-      // 目标按算法的最短路换成离它最近的像，才不会跳变或绕远
-      const period = options.rotationPeriods?.get(model.model_id);
-      if (period !== undefined) {
-        from.v1 = options.livePositions?.get(model.model_id)?.[0] ?? from.v1;
-        target.v1 = nearestImage(from.v1, target.v1, period);
-      }
-      const axes = AXES.flatMap((axis, index): NearestStartAxisMove[] =>
-        model.execute_HPY[index]
-          ? [
-              {
-                axis,
-                from: from[axis],
-                to: target[axis],
-                velocity: model.velocity_HPY[index]!,
-                acceleration: model.acceleration_HPY[index]!,
-                deceleration: model.deceleration_HPY[index]!,
-                durationSec: transitionSec,
-              },
-            ]
-          : [],
-      );
-      const moving = axes.length > 0;
+      const periods = options.rotationPeriods?.get(model.model_id);
+      const axes = AXES.flatMap((axis, index): NearestStartAxisMove[] => {
+        const period = periods?.[index];
+        if (period) target[axis] = nearestImage(from[axis], target[axis], period);
+        if (!model.execute_HPY[index]) return [];
+        const velocity = model.velocity_HPY[index]!;
+        const acceleration = model.acceleration_HPY[index]!;
+        return [{
+          axis, from: from[axis], to: target[axis], velocity, acceleration,
+          deceleration: model.deceleration_HPY[index]!,
+          durationSec: forcedAxisSeconds(Math.abs(target[axis] - from[axis]), velocity, acceleration),
+          ...(period ? { period } : {}),
+        }];
+      });
+      const arrivalSec = Math.max(0, ...axes.map((axis) => axis.durationSec));
       return {
         objectId: model.model_id,
         from,
         target,
         axes,
-        arrivalSec: moving ? transitionSec : 0,
-        waitSec: moving ? 0 : transitionSec,
+        arrivalSec,
+        waitSec: Math.max(0, transitionSec - arrivalSec),
       };
     }),
   );
@@ -224,47 +205,12 @@ export const entryFramesOf = (
   };
 };
 
-/** 协议能表示的位置范围（int32 × 0.1）：没有行程参数的轴用它 */
-const PROTOCOL_POSITION_LIMIT = 214748364.7;
-
-/**
- * 非强制传给算法的行程：启用轴取物体运动参数的最小 / 最大位置，其它轴取协议范围。
- * 当前位置略超行程（编码器噪声、手动越位）时把这一侧放宽到当前位置，不因此拒绝准备；
- * 准备 Move 的目标和接入后的整段动作仍按行程检查。
- */
-const withStroke = (
-  model: AlgorithmModel,
-  objects: readonly ControlledObjectConfig[],
-  current: Hpy,
-): AlgorithmModel => {
-  const object = objects.find((item) => item.id === model.model_id);
-  const lower: Hpy = [-PROTOCOL_POSITION_LIMIT, -PROTOCOL_POSITION_LIMIT, -PROTOCOL_POSITION_LIMIT];
-  const upper: Hpy = [PROTOCOL_POSITION_LIMIT, PROTOCOL_POSITION_LIMIT, PROTOCOL_POSITION_LIMIT];
-  AXES.forEach((axis, index) => {
-    if (model.model_type === 4 && index === 0 && model.min_position_HPY && model.max_position_HPY) {
-      // 无极旋转 H 是纯姿态：沿用模型的软行程，算法自己按周期把实时读数（如 725°）归一；
-      // 拿原始读数放宽行程会把部分行程误当成整圈
-      lower[0] = model.min_position_HPY[0];
-      upper[0] = model.max_position_HPY[0];
-      return;
-    }
-    const params = object?.enabledVirtualAxes.includes(axis)
-      ? object.motionParams[motionAxisIdForVirtualAxis(axis)]
-      : undefined;
-    if (params && Number.isFinite(params.minAngle) && Number.isFinite(params.maxAngle)) {
-      lower[index] = params.minAngle;
-      upper[index] = params.maxAngle;
-    }
-    lower[index] = Math.min(lower[index]!, current[index]!);
-    upper[index] = Math.max(upper[index]!, current[index]!);
-  });
-  return { ...model, min_position_HPY: lower, max_position_HPY: upper };
-};
-
-/** 算法没给出方案时的报错：说明之外附上逐轴原因（指定帧、回起点的说明里已带原因） */
+/** 无解时保留具体的启动方式，供准备弹窗提示操作员。 */
 const nonforcedFailure = (result: NonforcedEntryResult): Error => {
-  const reasons = "reasons" in result ? result.reasons.filter((reason) => !result.message.includes(reason)) : [];
-  return new Error(reasons.length > 0 ? `${result.message}：${reasons.join("；")}` : result.message);
+  if (result.status !== "infeasible") return new Error(result.message);
+  const prefix = result.frame_selection_mode === "specified_frame" ? "指定帧无法接入"
+    : result.frame_selection_mode === "action_boundary" ? "起点无法接入" : "沿运行方向及起点均无可执行接入方案";
+  return new Error(`${prefix}：${result.message}`);
 };
 
 const toNonforcedStartPlan = (
@@ -273,31 +219,30 @@ const toNonforcedStartPlan = (
     nearest: boolean;
     loopCount: number;
     objects: readonly ControlledObjectConfig[];
-    rotationPeriods: ReadonlyMap<number, number>;
-    livePositions?: ReadonlyMap<number, Hpy>;
+    models: AlgorithmModel[];
   },
 ): NearestStartPlan => {
   const transitionSec = result.entry_lead_ms / 1000;
+  const moves = new Map(result.entry_moves.map((move) => [`${move.model_id}:${move.axisIndex}`, move]));
   const members = result.devices.map((row): NearestStartMemberPlan => {
-    const from = poseOf(row.current_HPY as Hpy);
-    const rotationPeriod = options.rotationPeriods.get(row.model_id);
-    // 无极旋转：算法的 current_HPY 已按纯姿态归一，预览从实时读数出发
-    if (rotationPeriod !== undefined) from.v1 = options.livePositions?.get(row.model_id)?.[0] ?? from.v1;
+    const from = poseOf(row.current_HPY);
+    const model = options.models.find((m) => m.model_id === row.model_id)!;
+    const periods = axisPeriods(model, false);
+    const stages = stagesOf(model);
     const target = { ...from };
     const object = options.objects.find((item) => item.id === row.model_id);
     const axes = AXES.flatMap((axis, index): NearestStartAxisMove[] => {
-      const move = result.entry_moves.find((item) => item.model_id === row.model_id && item.axisIndex === index);
-      if (!move) return [];
-      // 无极旋转：接入位置已取模，换成准备 Move 最短路上离当前最近的像
-      const period = index === 0 ? rotationPeriod : undefined;
-      const join = row.join_HPY[index];
-      const to = join === null || join === undefined ? from[axis] : period !== undefined ? nearestImage(from[axis], join, period) : join;
+      const move = moves.get(`${row.model_id}:${index}`);
+      if (!move) throw new Error(`模型${row.model_id}的${axis}缺少准备 Move`);
+      const period = periods[index];
+      const join = row.join_HPY[index]!;
+      const to = period ? nearestImage(from[axis], join, period) : join;
       target[axis] = to;
       // 设备没有的轴：pos 填实时值，速度、加减速度填 0，C++ 不下发（算法内部为了核对给的是 0.1）
-      const exists = object === undefined || object.enabledVirtualAxes.includes(axis);
+      const exists = object?.enabledVirtualAxes.includes(axis);
       const entryMove = exists
         ? { pos: move.pos, vel: move.vel, accVel: move.accVel, decVel: move.decVel }
-        : { pos: move.pos, vel: 0, accVel: 0, decVel: 0 };
+        : { pos: from[axis], vel: 0, accVel: 0, decVel: 0 };
       return [
         {
           axis,
@@ -309,7 +254,8 @@ const toNonforcedStartPlan = (
           durationSec: transitionSec,
           joinVelocity: row.join_velocity_HPY[index] ?? 0,
           entryMove,
-          ...(period !== undefined ? { period } : {}),
+          ...(period ? { period } : {}),
+          ...(stages && index === 0 ? { stages } : {}),
         },
       ];
     });
@@ -330,7 +276,7 @@ const toNonforcedStartPlan = (
     startMode: options.nearest ? "nearest" : "boundary",
     targetFrameMs: result.selected_curve_time_ms,
     transitionSec,
-    prepareTimeMs: Math.ceil(result.entry_lead_ms),
+    prepareTimeMs: result.entry_lead_ms,
     loopCount: options.loopCount,
     motorLimitScale: null,
     members,
@@ -338,15 +284,18 @@ const toNonforcedStartPlan = (
 };
 
 /**
- * 只构造本次准备的参数副本。强制准备用 max_* 作为规划参数，非强制准备读 default_*，
- * 仍以 max_* 核对原帧表。未配置的模型沿用原来的准备参数（强制默认速度，其余最大值）。
+ * 只修改本次准备的副本。强制选帧沿用原先的 max_velocity_HPY 口径，序列过渡优先，
+ * 未配置时按搭建默认速度。非强制带速接入用最大能力，回起点用默认参数。
  */
-const modelForStart = (model: AlgorithmModel, input: NearestStartInput): AlgorithmModel => {
-  const configured = input.transitionDefaultsByObject?.[model.model_id];
-  const object = configured && input.objects.find((item) => item.id === model.model_id);
-  if (!configured || !object || !canSetTransitionDefaults(input.resolved, object)) {
-    if (input.forced) return { ...model, max_velocity_HPY: model.default_velocity_HPY };
-    if (!input.transitionDefaultsByObject) return model;
+const modelForStart = (
+  model: AlgorithmModel,
+  forced: boolean,
+  defaults: NearestStartInput["transitionDefaultsByObject"],
+): AlgorithmModel => {
+  const configured = defaults?.[model.model_id];
+  if (!configured) {
+    if (forced) return { ...model, max_velocity_HPY: model.default_velocity_HPY };
+    if (!defaults) return model;
     return {
       ...model,
       default_velocity_HPY: model.max_velocity_HPY,
@@ -359,7 +308,7 @@ const modelForStart = (model: AlgorithmModel, input: NearestStartInput): Algorit
   const speed = Math.min(configured.speed, limits.speed);
   const acceleration = Math.min(configured.acceleration, limits.acceleration);
   const withH = (values: Hpy, h: number): Hpy => [h, values[1], values[2]];
-  const velocity = withH(input.forced ? model.default_velocity_HPY : model.max_velocity_HPY, speed);
+  const velocity = withH(forced ? model.default_velocity_HPY : model.max_velocity_HPY, speed);
   const accel = withH(model.max_acceleration_HPY, acceleration);
   const decel = withH(model.max_deceleration_HPY, acceleration);
   return {
@@ -367,48 +316,62 @@ const modelForStart = (model: AlgorithmModel, input: NearestStartInput): Algorit
     default_velocity_HPY: velocity,
     default_acceleration_HPY: accel,
     default_deceleration_HPY: decel,
-    ...(input.forced && {
-      max_velocity_HPY: velocity,
-      max_acceleration_HPY: accel,
-      max_deceleration_HPY: decel,
-    }),
+    max_velocity_HPY: velocity,
+    max_acceleration_HPY: accel,
+    max_deceleration_HPY: decel,
   };
 };
 
-const planNonforcedStart = (
-  input: NearestStartInput,
-  models: AlgorithmModel[],
-  runtime: RuntimeModelState[],
-): NearestStartPlan => {
-  const specified = input.specifiedFrameMs;
-  const result = calculateNonforcedEntry({
-    command: {
-      trajectory_run: false,
-      reverse: input.reverse,
-      nearest_start: input.nearest || specified !== undefined,
-      use_specified_time: specified !== undefined,
-      ...(specified !== undefined ? { specified_time_ms: referenceFrameIn(models, specified) } : {}),
-      stopped_time_ms:
-        input.referenceFrameMs === undefined ? null : referenceFrameIn(models, input.referenceFrameMs),
-      loop_count: input.loopCount,
-    },
-    settings: input.transitionDefaultsByObject
-      ? { ...ALGORITHM_SETTINGS, entry_acceleration_source: "default" }
-      : ALGORITHM_SETTINGS,
-    models: models.map((model) =>
-      withAlgorithmModelType(
-        withStroke(model, input.objects, runtime.find((state) => state.model_id === model.model_id)!.position_HPY),
-        input.objects,
-      ),
-    ),
-    runtime: { models: runtime },
-  });
-  if (result.status !== "planned") throw nonforcedFailure(result);
-  return toNonforcedStartPlan(result, {
-    ...input,
-    rotationPeriods: rotationPeriodsOf(models),
-    livePositions: livePositionsOf(runtime),
-  });
+// 过渡配置只在物体仍然只控制 H 时有效，失效配置也不应改变同组其它物体的准备参数。
+const activeDefaults = (input: NearestStartInput): NearestStartInput["transitionDefaultsByObject"] => {
+  if (!input.transitionDefaultsByObject) return undefined;
+  const defaults: NonNullable<NearestStartInput["transitionDefaultsByObject"]> = {};
+  for (const object of input.objects) {
+    const configured = input.transitionDefaultsByObject[object.id];
+    if (configured && canSetTransitionDefaults(input.resolved, object)) defaults[object.id] = configured;
+  }
+  return Object.keys(defaults).length ? defaults : undefined;
+};
+
+/** Python 只规划准备 Move。接回原表后仍按实际下发方向和设备能力校验后续指令。 */
+const checkRemainingMoves = (
+  input: NearestStartInput, models: AlgorithmModel[], result: NonforcedPlannedResult,
+) => {
+  const label = result.frame_selection_mode === "specified_frame" ? "指定帧"
+    : result.frame_selection_mode === "action_boundary" ? "起点" : "就近帧";
+  for (const model of models) {
+    const segments = input.resolved.segments.filter((s) => s.objectId === model.model_id);
+    for (const [i, axis] of AXES.entries()) {
+      if (!model.follow_axes?.includes(AXIS_NAMES[i]!)) continue;
+      const motions = objectAxisMotions(segments, axis);
+      for (const move of axisMoveCommands(motions, { reverse: input.reverse })) {
+        const before = input.reverse ? move.atMs > result.selected_curve_time_ms : move.atMs < result.selected_curve_time_ms;
+        if (input.loopCount === 1 && before) continue;
+        const message = `${label}无法接入：模型${model.model_id} ${AXIS_NAMES[i]}原帧表${move.atMs}ms处Move的`;
+        const target = quantize(move.target);
+        if (!(target >= -214748364.8 && target <= 214748364.7)) throw new Error(`${message}目标${target}超出协议范围`);
+        const lower = model.min_position_HPY![i]!;
+        const upper = model.max_position_HPY![i]!;
+        // 原曲线允许用连续角度跨零。按转台允许的姿态弧检查，保留帧表中的连续目标。
+        const position = model.model_type === 4 && i === 0 && model.workingStroke
+          ? lower + pythonMod(target - lower, model.workingStroke)
+          : target;
+        if (position < lower - 1e-8 || position > upper + 1e-8) {
+          throw new Error(`${message}目标${target}超出行程`);
+        }
+        const fields = [
+          ["vel", move.velocity, model.max_velocity_HPY[i]!],
+          ["accVel", move.acceleration, model.max_acceleration_HPY[i]!],
+          ["decVel", move.deceleration, model.max_deceleration_HPY[i]!],
+        ] as const;
+        for (const [key, value, maximum] of fields) {
+          const rate = quantize(value);
+          if (!(rate >= 0 && rate <= MAX_MOVE_RATE)) throw new Error(`${message}${key}=${rate}超出协议范围`);
+          if (rate > maximum + 1e-8) throw new Error(`${message}${key}=${rate}超过最大能力${maximum}`);
+        }
+      }
+    }
+  }
 };
 
 export const planNearestStart = (input: NearestStartInput): NearestStartPlan => {
@@ -428,39 +391,42 @@ export const planNearestStart = (input: NearestStartInput): NearestStartPlan => 
       members: [],
     };
   }
-  const startModels = models.map((model) => modelForStart(model, input));
+  const defaults = activeDefaults(input);
+  const startModels = models.map((model) => withAlgorithmModelType(modelForStart(model, input.forced, defaults), input.objects));
+  const specified = input.specifiedFrameMs;
+  const parameters: NearestParameters = {
+    command: {
+      trajectory_run: input.forced,
+      reverse: input.reverse,
+      nearest_start: input.nearest || specified !== undefined,
+      use_specified_time: specified !== undefined,
+      ...(specified !== undefined ? { specified_time_ms: referenceFrameIn(models, specified) } : {}),
+      stopped_time_ms: input.referenceFrameMs === undefined ? null : referenceFrameIn(models, input.referenceFrameMs),
+      loop_count: input.loopCount,
+    },
+    settings: ALGORITHM_SETTINGS,
+    models: startModels,
+    runtime: { models: runtime },
+  };
   let plan: NearestStartPlan;
-  if (!input.forced) {
-    plan = planNonforcedStart(input, startModels, runtime);
-  } else {
-    const specified = input.specifiedFrameMs;
-    const result = calculateNearestEntry({
-      command: {
-        trajectory_run: true,
-        reverse: input.reverse,
-        nearest_start: input.nearest || specified !== undefined,
-        use_specified_time: specified !== undefined,
-        ...(specified !== undefined ? { specified_time_ms: referenceFrameIn(models, specified) } : {}),
-        stopped_time_ms:
-          input.referenceFrameMs === undefined ? null : referenceFrameIn(models, input.referenceFrameMs),
-        loop_count: input.loopCount,
-      },
-      settings: ALGORITHM_SETTINGS,
-      models: startModels.map((model) => withAlgorithmModelType(model, input.objects)),
-      runtime: { models: runtime },
-    });
-    plan = toNearestStartPlan(result, {
+  if (input.forced) {
+    plan = toNearestStartPlan(calculateNearestEntry(parameters), {
       ...input,
-      rotationPeriods: rotationPeriodsOf(models),
+      rotationPeriods: new Map(startModels.map((model) => [model.model_id, axisPeriods(model, true)])),
       livePositions: livePositionsOf(runtime),
     });
+  } else {
+    const result = calculateNonforcedEntry(parameters);
+    if (result.status !== "planned") throw nonforcedFailure(result);
+    checkRemainingMoves(input, models, result);
+    plan = toNonforcedStartPlan(result, { ...input, models: startModels });
   }
   // 整条序列只有一刻时模型向后补了 1ms，接入帧不超过序列总时长
   return { ...plan, targetFrameMs: Math.min(plan.targetFrameMs, Math.max(0, input.resolved.totalMs)) };
 };
 
 /**
- * 准备开始后 elapsedMs 时各成员的位姿。强制：所有移动轴同时停到目标；
+ * 准备开始后 elapsedMs 时各成员的位姿。强制：早到的轴保持在目标；
  * 非强制：按实际下发的准备 Move 回放，到接入帧时正好接上曲线（可能还在运动）。
  */
 export const nearestStartPosesAt = (
@@ -473,7 +439,7 @@ export const nearestStartPosesAt = (
     const pose = { ...member.from };
     for (const move of member.axes) {
       pose[move.axis] = move.entryMove
-        ? entryMovePositionAt(move.from, move.entryMove, tSec, move.period)
+        ? entryMovePositionAt(move.from, move.entryMove, tSec, move.period, move.stages)
         : pointToPointPositionAt(move.from, move.to, move, tSec);
     }
     poses.set(member.objectId, pose);

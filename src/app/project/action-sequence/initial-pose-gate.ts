@@ -90,7 +90,7 @@ export const planIsAtStart = (plan: NearestStartPlan): boolean =>
 export type StartGateOptions = {
   nearest: boolean;
   reverse: boolean;
-  /** 开启就近时从这一帧起按方向找位置最近的接入帧（任务卡继续 / 反向回传入停下时的 runTime） */
+  /** 就近先在参考帧所在的公共段找可接入帧（任务卡继续 / 反向回传入停下时的 runTime） */
   referenceFrameMs?: number;
   /** 操作者指定的接入帧，优先于就近和参考帧；强制、非强制都正好从这一帧接入（接不上就报错） */
   specifiedFrameMs?: number;
@@ -132,7 +132,7 @@ export const sequenceLoopCount = (sequence: ActionSequenceConfig): 0 | 1 =>
 /**
  * 不论在不在起点都跑就近算法：它给出接入帧、准备 V/A 与共同准备时间。
  * 先按回起点算，所有准备 Move 都在容差内就是已在起点；不在起点且开了就近，再按就近算
- * （就近会在整条动作里挑准备最快的帧，曲线中途回到起点位姿时可能选中中途）。
+ * （没有参考帧时就近会搜索整条动作，曲线中途回到起点位姿时可能选中中途）。
  * 在容差内的计划标为 at-start，仍保留算法的准备 Move 供下发。
  * 给了参考帧时直接从参考帧就近：曲线中途回到起点位姿时，先按回起点算会被当成从头开始。
  */
