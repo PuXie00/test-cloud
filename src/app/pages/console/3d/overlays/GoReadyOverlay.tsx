@@ -81,6 +81,9 @@ export const GoReadyOverlay = () => {
 
   const pending = pendingGoEntries(state.entries);
   const blockReason = goBlock();
+  const needsReprepare = blockReason === GO_REPREPARE_NOTICE;
+  // 没连主控时 GO 是灰的，不另写提示
+  const notice = needsReprepare ? blockReason : plan.error;
   const pendingCount = pending.length;
   const canGoAll = pendingCount > 0;
   const nameOf = (objectId: string) =>
@@ -118,7 +121,7 @@ export const GoReadyOverlay = () => {
               ) : null}
             </span>
           ) : null}
-          {blockReason === GO_REPREPARE_NOTICE ? (
+          {needsReprepare ? (
             <button
               type="button"
               onClick={() => reprepare()}
@@ -177,7 +180,7 @@ export const GoReadyOverlay = () => {
             ) : null}
           </div>
         ) : null}
-        {canGoAll && (blockReason ?? plan.error) ? <p className="text-body-sm text-warning">{blockReason ?? plan.error}</p> : null}
+        {canGoAll && notice ? <p className="text-body-sm text-warning">{notice}</p> : null}
         <MoveRunStatus />
       </div>
     </div>

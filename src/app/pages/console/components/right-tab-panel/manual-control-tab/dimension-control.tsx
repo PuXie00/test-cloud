@@ -6,7 +6,7 @@ import { TabBar } from "@/app/components/ics/tab-bar";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
-import { GO_OFFLINE_NOTICE, GO_REPREPARE_NOTICE, goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
+import { GO_REPREPARE_NOTICE, goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
 import { useGoReady } from "../../../hooks/go-ready-provider";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
@@ -130,7 +130,8 @@ export const DimensionControl = ({
   const blockReason = goBlock(selectedObjectIds);
   const needsReprepare = blockReason === GO_REPREPARE_NOTICE;
   const offline = snapshots.some(isOfflineSnapshot);
-  const goNotice = offline ? GO_OFFLINE_NOTICE : canGoSelected ? blockReason : null;
+  // 没连主控时 GO 是灰的，不另写提示
+  const goNotice = !offline && canGoSelected && needsReprepare ? blockReason : null;
   const hasResult = runs.some((run) => run.phase !== "moving" && selectedObjectIds.includes(run.objectId));
   const canCancelSelected = selectedEntries.length > 0 || hasResult || onClear !== undefined;
 

@@ -114,14 +114,15 @@ describe("GO 条的离线和运行状态", () => {
     axes: [{ axis: "v1", to: 400, travel: 400, vad: { velocity: 100, acceleration: 50, deceleration: 50 } }],
   };
 
-  it("未连接时不能 GO 并写明原因，连上后先重新准备", () => {
+  it("未连接时 GO 不可用，不另写提示；连上后先重新准备并写明原因", () => {
     state.goBlock = "未连接主控，不能 GO";
     const view = render(<GoReadyOverlay />);
     expect((screen.getByRole("button", { name: "全部物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("未连接主控，不能 GO")).not.toBeNull();
+    expect(screen.queryByText(/未连接主控/)).toBeNull();
     state.goBlock = "影子是离线时设的，重新准备后才能 GO";
     view.rerender(<GoReadyOverlay />);
     expect(screen.queryByRole("button", { name: "全部物体 GO" })).toBeNull();
+    expect(screen.getByText("影子是离线时设的，重新准备后才能 GO")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重新准备" }));
     expect(state.reprepare).toHaveBeenCalledOnce();
     expect(state.go).not.toHaveBeenCalled();

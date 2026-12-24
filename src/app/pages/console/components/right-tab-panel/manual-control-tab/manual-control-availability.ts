@@ -47,7 +47,7 @@ export type ManualControlTarget = {
 };
 
 export type ManualControlAvailability = {
-  /** 有物体状态不满足时的提示，如「升降灯架-01 离线，只能调影子、存位姿」；未选物体时为 NO_SELECTION_NOTICE */
+  /** 有物体状态不满足时的原因，如「升降灯架-01 离线，只能调影子、存位姿」（离线的只给按键板用，屏幕上不写）；未选物体时为 NO_SELECTION_NOTICE */
   notice: string | null;
   allowed: (operation: ManualOperation) => boolean;
 };

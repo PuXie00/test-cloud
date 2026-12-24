@@ -230,7 +230,7 @@ describe("ManualControlPanel 离线编程", () => {
   it("只留影子和保存位姿：设备操作、点动按钮和 GO 不可用，摇杆旋钮仍接影子", () => {
     goOffline();
     renderPanel();
-    expect(screen.getByText("2 个物体离线，只能调影子、存位姿")).not.toBeNull();
+    expect(screen.queryByText(/只能调影子/)).toBeNull();
     for (const label of MAIN_ACTIONS) {
       expect((screen.getByRole("button", { name: label }) as HTMLButtonElement).disabled).toBe(true);
     }
@@ -246,7 +246,7 @@ describe("ManualControlPanel 离线编程", () => {
     const view = render(<ManualControlPanel onSaveCurrentPose={onSave} />);
     const button = () => screen.getByRole("button", { name: "保存影子位姿" }) as HTMLButtonElement;
     expect(button().disabled).toBe(true);
-    expect(screen.getByText("离线时保存影子，先调出影子")).not.toBeNull();
+    expect(screen.queryByText(/先调出影子/)).toBeNull();
 
     hookState.entries = [{ objectId: "2", target: { v1: 80, v2: 5.5, v3: 0 } }];
     view.rerender(<ManualControlPanel onSaveCurrentPose={onSave} />);
@@ -257,12 +257,12 @@ describe("ManualControlPanel 离线编程", () => {
     expect(request.poseForObject(2)).toEqual({ v1: 80, v2: 5.5, v3: 0 });
   });
 
-  it("动作页选着位姿时维度控制直接改位姿，离线取不到实际位置并写明原因", () => {
+  it("动作页选着位姿时维度控制直接改位姿，离线取不到实际位置，按钮不可用", () => {
     goOffline();
     hookState.entries = [{ objectId: "1", target: { v1: 80 } }];
     render(<ManualControlPanel onSaveCurrentPose={vi.fn()} onDimensionWrite={vi.fn()} saveLabel="取当前 → 更新位姿" />);
     expect((screen.getByRole("button", { name: "取当前 → 更新位姿" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("离线，没有实际位置可取")).not.toBeNull();
+    expect(screen.queryByText(/没有实际位置可取/)).toBeNull();
   });
 
   it("连着主控时照旧保存实际位置，不受影子影响", () => {
@@ -306,7 +306,7 @@ describe("ManualControlPanel 没显示时", () => {
     expect(screen.getByTestId("jog").dataset.reason).toBe("正在预览「开场」，退出预览后可操作");
   });
 
-  it("屏幕与记录键提示同一保存限制，离线没有影子时提示先调出影子", () => {
+  it("屏幕与记录键提示同一保存限制；离线的原因只给按键，屏幕上不写", () => {
     const { container, rerender } = render(view({ saveBlockedReason: "新建章节需要节目编排权限" }));
     expect(reasonOf(container, "Record")).toBe("新建章节需要节目编排权限");
     expect(screen.getByText("新建章节需要节目编排权限")).toBeTruthy();
@@ -315,6 +315,7 @@ describe("ManualControlPanel 没显示时", () => {
     rerender(view());
     expect(reasonOf(container, "Record")).toBe("离线时保存影子，先调出影子");
     expect(reasonOf(container, "Enable")).toBe("升降灯架-01 离线，只能调影子、存位姿");
+    expect(screen.queryByText(/只能调影子|先调出影子/)).toBeNull();
   });
 });
 

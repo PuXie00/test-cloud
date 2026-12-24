@@ -134,14 +134,15 @@ export const ManualControlPanel = ({
     if (!snapshot) return null;
     return offline ? poseFromShadow(snapshot, shadows.get(String(objectId))) : poseFromControlSnapshot(snapshot);
   };
-  const offlineHint = !offline ? null
+  // 离线看状态徽标和灰掉的按钮，屏幕上不写提示；原因只在按了按键板却用不了时弹出
+  const offlineReason = !offline ? null
     : onDimensionWrite ? "离线，没有实际位置可取" : hasShadow ? null : "离线时保存影子，先调出影子";
-  const saveHint = saveBlockedReason ?? offlineHint;
-  const canSave = availability.allowed("savePose") && !saveHint;
-  // 面板没显示时看不到上面这些提示，按键板用不了的原因要能单独说清
+  const saveRefusal = saveBlockedReason ?? offlineReason;
+  const canSave = availability.allowed("savePose") && !saveRefusal;
+  // 面板没显示时看不到屏幕上的状态，按键板用不了的原因要能单独说清
   const panelReason = previewing ? formatPreviewExit(previewName, panelMotion !== "workspace")
     : availability.notice ?? "所选物体没有状态数据，暂不能操作";
-  const saveReason = !availability.allowed("savePose") ? panelReason : saveHint ?? panelReason;
+  const saveReason = !availability.allowed("savePose") ? panelReason : saveRefusal ?? panelReason;
   const showMotion = panelMotion === "compact" && !background;
 
   // 存为造型：选中的物体；没选就存所有有位置数据的物体
@@ -226,7 +227,7 @@ export const ManualControlPanel = ({
         batchNames={snapshots.map((snapshot) => snapshot.descriptor.name)}
         status={statusLabels.join(" / ")}
         objectStatus={statusKeys.length === 1 ? (statusKeys[0] ?? "offline") : "offline"}
-        notice={primary || previewing ? availability.notice : null}
+        notice={previewing ? availability.notice : null}
         panelReason={panelReason}
         allowed={operation => availability.allowed(operation) &&
           (selectedIds.length === snapshots.length || !["couple", "enable", "reset"].includes(operation))}
@@ -273,7 +274,7 @@ export const ManualControlPanel = ({
           canSave={canSave}
           onSave={handleSaveCurrentPose}
           label={offline && !onDimensionWrite ? "保存影子位姿" : saveLabel}
-          hint={saveHint}
+          hint={saveBlockedReason}
           panelReason={saveReason}
           onSaveShape={onSaveShape ? handleSaveShape : undefined}
           canSaveShape={!previewing && shapeIds.length > 0 && (!offline || hasShadow)}

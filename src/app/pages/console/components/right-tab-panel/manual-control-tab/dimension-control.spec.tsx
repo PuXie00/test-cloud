@@ -462,7 +462,7 @@ describe("DimensionControl 离线编程", () => {
     hookState.goBlock = "未连接主控，不能 GO";
   };
 
-  it("从没连上过时从各轴 0 起调影子，GO 不可用并写明未连接", () => {
+  it("从没连上过时从各轴 0 起调影子，GO 不可用，不另写提示", () => {
     goOffline(null);
     renderControl();
     expect(numericOf("虚轴1").textContent).toContain("0.0");
@@ -470,7 +470,7 @@ describe("DimensionControl 离线编程", () => {
     const [entries] = hookState.arm.mock.calls[0] as [{ objectId: string; target: Record<string, number> }[]];
     expect(entries).toEqual([expect.objectContaining({ objectId: "2", target: { v1: 0, v2: 0.1, v3: 0 } })]);
     expect((screen.getByRole("button", { name: "选中物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("未连接主控，不能 GO")).not.toBeNull();
+    expect(screen.queryByText(/未连接主控/)).toBeNull();
   });
 
   it("断线后从最后的位置接着调，不把它当作当前位置显示", () => {
