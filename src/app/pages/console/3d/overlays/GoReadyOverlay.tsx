@@ -3,7 +3,7 @@ import { NumericInput } from "@/app/components/ics/numeric-input";
 import { resolveLivePoseSelection } from "../../components/action-builder/live-pose-edit";
 import { useActionBuilder } from "../../components/action-builder/use-action-builder";
 import type { GoTiming } from "../../hooks/go-motion";
-import { GO_REPREPARE_NOTICE, goTargetSummary, pendingGoEntries } from "../../hooks/go-ready";
+import { goTargetSummary, pendingGoEntries } from "../../hooks/go-ready";
 import { useGoReady } from "../../hooks/go-ready-provider";
 import { useConsoleNav } from "../../hooks/use-console-nav";
 import { useProjectStore } from "../../hooks/use-project-store";
@@ -26,7 +26,7 @@ const segmentClass = (pressed: boolean) =>
  * GO、回原走起来后换成进度，走完显示结果；没到位的结果留着，清除或再次设目标时收起。
  */
 export const GoReadyOverlay = () => {
-  const { state, go, cancel, clear, timing, setTiming, plan, goBlock, reprepare, runs, dismissRuns } = useGoReady();
+  const { state, go, cancel, clear, timing, setTiming, plan, goBlock, runs, dismissRuns } = useGoReady();
   const { activeNav } = useConsoleNav();
   const { objects } = useProjectStore();
   const { sequence, selection, liveMode, handleSelectionChange } = useActionBuilder();
@@ -80,10 +80,8 @@ export const GoReadyOverlay = () => {
   }
 
   const pending = pendingGoEntries(state.entries);
-  const blockReason = goBlock();
-  const needsReprepare = blockReason === GO_REPREPARE_NOTICE;
   // 没连主控时 GO 是灰的，不另写提示
-  const notice = needsReprepare ? blockReason : plan.error;
+  const blockReason = goBlock();
   const pendingCount = pending.length;
   const canGoAll = pendingCount > 0;
   const nameOf = (objectId: string) =>
@@ -121,25 +119,15 @@ export const GoReadyOverlay = () => {
               ) : null}
             </span>
           ) : null}
-          {needsReprepare ? (
-            <button
-              type="button"
-              onClick={() => reprepare()}
-              className="h-7 shrink-0 rounded-sm border border-warning px-3 text-body-sm font-semibold text-warning hover:bg-warning-surface [@media(pointer:coarse)]:h-10"
-            >
-              重新准备
-            </button>
-          ) : (
-            <button
-              type="button"
-              aria-label="全部物体 GO"
-              disabled={!canGoAll || plan.error !== undefined || blockReason !== null}
-              onClick={handleGoAll}
-              className="h-7 rounded-sm bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-10"
-            >
-              GO
-            </button>
-          )}
+          <button
+            type="button"
+            aria-label="全部物体 GO"
+            disabled={!canGoAll || plan.error !== undefined || blockReason !== null}
+            onClick={handleGoAll}
+            className="h-7 rounded-sm bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-10"
+          >
+            GO
+          </button>
           <button
             type="button"
             aria-label="取消全部 GO"
@@ -180,7 +168,7 @@ export const GoReadyOverlay = () => {
             ) : null}
           </div>
         ) : null}
-        {canGoAll && notice ? <p className="text-body-sm text-warning">{notice}</p> : null}
+        {canGoAll && plan.error ? <p className="text-body-sm text-warning">{plan.error}</p> : null}
         <MoveRunStatus />
       </div>
     </div>

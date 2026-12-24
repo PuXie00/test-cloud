@@ -32,6 +32,7 @@ import {
   pendingGoEntries,
   positionsToAxisValues,
   releaseGoEntries,
+  withActualPosition,
   type GoBindings,
   type GoReadyEntry,
   type GoReadyState,
@@ -51,9 +52,6 @@ import { usePhysicalPlcSession } from "./plc-runtime-provider";
 const IDLE_STATE: GoReadyState = { phase: "idle", mode: "abs", entries: [] };
 
 const NO_BINDINGS: GoBindings = new Map();
-
-/** 「重新准备」按下后，原位换成 GO。这么久以内再点是连点，不当成确认 GO */
-const REPREPARE_GUARD_MS = 800;
 
 const stateFromEntries = (current: GoReadyState, entries: GoReadyEntry[]): GoReadyState => {
   const phase = goPhaseFromEntries(entries);
@@ -77,12 +75,10 @@ type GoReadyContextValue = {
   /** 走法：各自默认速度 / 同时到达 / 指定时长，本次运行期间记住 */
   timing: GoTiming;
   setTiming: (timing: GoTiming) => void;
-  /** 还没下发的目标按现在的走法怎么走、要多久（按设目标时的位置算，不随遥测变） */
+  /** 还没下发的目标按现在的走法怎么走、要多久（按设目标时的位置算，不随遥测变；离线设的按实际位置算） */
   plan: GoPlan;
   /** 这些目标（不传就是全部）现在不能 GO 的原因；null 表示可以 */
   goBlock: (objectIds?: readonly string[]) => string | null;
-  /** 连上后把离线时设的影子按实际位置重新准备，之后才能 GO */
-  reprepare: (objectIds?: readonly string[]) => void;
   /** 回原：各轴按默认速度回到 0 */
   home: (objectIds: readonly string[]) => Promise<void>;
   /** 本台下发的 GO、回原走到哪了，以及结果 */
@@ -125,13 +121,12 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   }, [setup]);
   const infoOf = useCallback((objectId: string) => infoById.get(objectId) ?? null, [infoById]);
   const plan = useMemo(
-    () => planGo(pendingGoEntries(state.entries), infoOf, timing),
-    [state.entries, infoOf, timing],
+    () => planGo(pendingGoEntries(state.entries).map((entry) => withActualPosition(entry, getById)), infoOf, timing),
+    [state.entries, getById, infoOf, timing],
   );
   // GO 时按最新位置再算一次
   const latestRef = useRef({ infoOf, timing, getById });
   latestRef.current = { infoOf, timing, getById };
-  const repreparedAt = useRef(Number.NEGATIVE_INFINITY);
   const { runs, begin, withdraw, dismiss: dismissRuns, clearForJog, isYielding } = useMoveRuns(snapshots, getById);
 
   const clear = useCallback(() => {
@@ -143,7 +138,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   const physicalSession = usePhysicalPlcSession();
   const sessionRef = useRef(physicalSession);
   useLayoutEffect(() => {
-    // 联机时设的目标不带进新会话。离线影子留着，但要重新准备才能 GO
+    // 联机时设的目标不带进新会话。离线影子留着，连上后可以直接 GO
     if (panel.isHardwareEnabled() && sessionRef.current !== physicalSession) {
       bindingsRef.current = NO_BINDINGS;
       setState((current) => stateFromEntries(current, current.entries.filter((entry) => entry.offline)));
@@ -151,7 +146,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     sessionRef.current = physicalSession;
   }, [physicalSession]);
 
-  // 设好目标后断了线，或离线时绑到位姿上：记下来，连上后不能直接 GO（维度控制设的在 arm 里记）
+  // 设好目标后断了线，或离线时绑到位姿上：记下来，连上后 GO 从实际位置出发（维度控制设的在 arm 里记）
   useEffect(() => {
     const needsMark = (entry: GoReadyEntry) =>
       !entry.dispatched && !entry.offline && isOfflineSnapshot(getById(Number(entry.objectId)));
@@ -196,7 +191,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
           dispatched: false,
           // 维度控制改过的就是手动目标（改的是位姿时由位姿重新绑上，不走这里）
           source: entry.source ?? { kind: "manual" },
-          // 离线设过的轴还在目标里，联机后只改一根轴不算重新准备
+          // 离线记下的位置还在 current 里，联机后只改一根轴也要继续换成实际位置
           ...((prev?.offline && !prev.dispatched) || isOfflineSnapshot(lookup(Number(entry.objectId)))
             ? { offline: true } : {}),
         });
@@ -208,21 +203,6 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   const goBlock = useCallback((objectIds?: readonly string[]) => goBlockReason(
     pendingGoEntries(objectIds ? goEntriesForObjectIds(state.entries, objectIds) : state.entries), getById,
   ), [state.entries, getById]);
-
-  const reprepare = useCallback((objectIds?: readonly string[]) => {
-    repreparedAt.current = Date.now();
-    const { getById: lookup } = latestRef.current;
-    setState((current) => ({
-      ...current,
-      entries: current.entries.map((entry) => {
-        if (!entry.offline || (objectIds && !objectIds.includes(entry.objectId))) return entry;
-        const snapshot = lookup(Number(entry.objectId));
-        if (!snapshot || isOfflineSnapshot(snapshot)) return entry;
-        // 用时从实际位置重新算，目标不变
-        return { ...entry, offline: undefined, current: positionsToAxisValues(snapshot.positions) };
-      }),
-    }));
-  }, []);
 
   const cancel = useCallback((objectIds?: readonly string[]) => {
     dismissRuns(objectIds);
@@ -241,8 +221,6 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   const go = useCallback(async (objectIds?: readonly string[]) => {
     if (panel.isHardwareEnabled() && (executionGeneration() === null || !sessionRef.current)) return;
     if (objectIds && objectIds.length === 0) return;
-    const sinceReprepare = Date.now() - repreparedAt.current;
-    if (sinceReprepare >= 0 && sinceReprepare < REPREPARE_GUARD_MS) return;
     const api = window.csocketApi;
     const pool = objectIds
       ? goEntriesForObjectIds(stateRef.current.entries, objectIds)
@@ -259,7 +237,8 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       return;
     }
     if (entries.length === 0) return;
-    const live = entries.map((entry) => ({
+    const targets = entries.map((entry) => withActualPosition(entry, latest.getById));
+    const live = targets.map((entry) => ({
       ...entry,
       current: {
         ...entry.current,
@@ -279,7 +258,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     }));
     begin(started);
     const result = await api.moveTargetModel(
-      entries.map((entry) => buildMoveTargetItem(entry, planById.get(entry.objectId))),
+      targets.map((entry) => buildMoveTargetItem(entry, planById.get(entry.objectId))),
     );
     if (isCppAckFailed(result) || (panel.isHardwareEnabled() && !isCppAckOk(result))) {
       withdraw(started);
@@ -405,14 +384,13 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       setTiming,
       plan,
       goBlock,
-      reprepare,
       home,
       runs,
       dismissRuns,
       clearForJog,
       isYielding,
     }),
-    [state, arm, go, cancel, clear, bind, setTargets, timing, plan, goBlock, reprepare, home, runs, dismissRuns,
+    [state, arm, go, cancel, clear, bind, setTargets, timing, plan, goBlock, home, runs, dismissRuns,
       clearForJog, isYielding],
   );
 

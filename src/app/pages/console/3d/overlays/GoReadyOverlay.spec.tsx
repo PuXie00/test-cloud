@@ -13,7 +13,6 @@ const { state } = vi.hoisted(() => ({
     cancel: vi.fn(),
     setTiming: vi.fn(),
     dismissRuns: vi.fn(),
-    reprepare: vi.fn(),
     goBlock: null as string | null,
     runs: [] as MoveRun[],
     armed: true,
@@ -31,7 +30,6 @@ vi.mock("../../hooks/go-ready-provider", () => ({
       ],
     } : { phase: "idle", mode: "abs", entries: [] },
     goBlock: () => state.goBlock,
-    reprepare: state.reprepare,
     runs: state.runs,
     dismissRuns: state.dismissRuns,
     go: state.go,
@@ -68,7 +66,7 @@ beforeEach(() => {
   state.goBlock = null;
   state.runs = [];
   state.armed = true;
-  for (const fn of [state.go, state.cancel, state.setTiming, state.dismissRuns, state.reprepare]) fn.mockClear();
+  for (const fn of [state.go, state.cancel, state.setTiming, state.dismissRuns]) fn.mockClear();
 });
 afterEach(cleanup);
 
@@ -114,18 +112,15 @@ describe("GO 条的离线和运行状态", () => {
     axes: [{ axis: "v1", to: 400, travel: 400, vad: { velocity: 100, acceleration: 50, deceleration: 50 } }],
   };
 
-  it("未连接时 GO 不可用，不另写提示；连上后先重新准备并写明原因", () => {
+  it("未连接时 GO 不可用，不另写提示；连上后可以直接 GO", () => {
     state.goBlock = "未连接主控，不能 GO";
     const view = render(<GoReadyOverlay />);
     expect((screen.getByRole("button", { name: "全部物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText(/未连接主控/)).toBeNull();
-    state.goBlock = "影子是离线时设的，重新准备后才能 GO";
+    state.goBlock = null;
     view.rerender(<GoReadyOverlay />);
-    expect(screen.queryByRole("button", { name: "全部物体 GO" })).toBeNull();
-    expect(screen.getByText("影子是离线时设的，重新准备后才能 GO")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "重新准备" }));
-    expect(state.reprepare).toHaveBeenCalledOnce();
-    expect(state.go).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "全部物体 GO" }));
+    expect(state.go).toHaveBeenCalledOnce();
   });
 
   it("走起来后换成进度，没到位的结果留到手动收起", () => {

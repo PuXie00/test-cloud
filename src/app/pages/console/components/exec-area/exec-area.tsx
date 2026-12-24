@@ -24,6 +24,7 @@ import { sequenceTotalMs } from "../../hooks/action-card-seed";
 import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
 import { useSignalExecutor } from "../../hooks/external-signals";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
+import { isOfflineSnapshot } from "../../hooks/go-ready";
 import { useChannelTransition } from "../../hooks/use-channel-transition";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
@@ -123,7 +124,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const { program, currentChapterId, selectChannelEntry } = useProgram();
   const { currentProject } = useProject();
   const { coupledObjectIds } = useBuildDebug();
-  const { snapshots } = useControlledObjects();
+  const { snapshots, getById } = useControlledObjects();
   const { stopPreview } = useSequencePreview();
   const physicalSession = usePhysicalPlcSession();
   const transition = useChannelTransition({ physicalSession });
@@ -133,8 +134,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const [transferPending, setTransferPending] = useState(false);
   const holdKey = "channel-transition-" + useId();
   const manualGo = useOptionalGoReady()?.state;
-  // 离线影子要重新准备才能 GO，没有占用设备，不挡节目
-  const manualTargets = manualGo?.entries.filter((entry) => !entry.offline);
+  // 离线影子在连上之前不能 GO，没有占用设备，不挡节目
+  const manualTargets = manualGo?.entries.filter((entry) =>
+    !entry.offline || !isOfflineSnapshot(getById(Number(entry.objectId))));
   const { snapshot: ha } = useHaProjectSync();
   const peerBusy = useMemo(() => new Set(
     buildBusyEntries(ha.peerHolders, currentProject?.document?.setup ?? null).map((entry) => entry.id),

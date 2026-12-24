@@ -6,7 +6,7 @@ import { TabBar } from "@/app/components/ics/tab-bar";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
-import { GO_REPREPARE_NOTICE, goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
+import { goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
 import { useGoReady } from "../../../hooks/go-ready-provider";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
@@ -67,7 +67,7 @@ export const DimensionControl = ({
   const { selectedId, multiSelectedIds } = useSelection();
   const { getById } = useControlledObjects();
   const { objects } = useProjectStore();
-  const { state, arm, go, cancel, goBlock, reprepare, runs } = useGoReady();
+  const { state, arm, go, cancel, goBlock, runs } = useGoReady();
 
   const [mode, setMode] = useState<AxisEditMode>("abs");
   const [drafts, setDrafts] = useState<AxisDrafts>({});
@@ -127,11 +127,9 @@ export const DimensionControl = ({
 
   const selectedEntries = goEntriesForObjectIds(state.entries, selectedObjectIds);
   const canGoSelected = pendingGoEntries(selectedEntries).length > 0;
-  const blockReason = goBlock(selectedObjectIds);
-  const needsReprepare = blockReason === GO_REPREPARE_NOTICE;
-  const offline = snapshots.some(isOfflineSnapshot);
   // 没连主控时 GO 是灰的，不另写提示
-  const goNotice = !offline && canGoSelected && needsReprepare ? blockReason : null;
+  const blockReason = goBlock(selectedObjectIds);
+  const offline = snapshots.some(isOfflineSnapshot);
   const hasResult = runs.some((run) => run.phase !== "moving" && selectedObjectIds.includes(run.objectId));
   const canCancelSelected = selectedEntries.length > 0 || hasResult || onClear !== undefined;
 
@@ -233,29 +231,17 @@ export const DimensionControl = ({
               >
                 清除
               </button>
-              {needsReprepare ? (
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => reprepare(selectedObjectIds)}
-                  className="h-10 flex-1 rounded-sm border border-warning font-semibold text-warning hover:bg-warning-surface disabled:pointer-events-none disabled:opacity-40"
-                >
-                  重新准备
-                </button>
-              ) : (
-                <button
-                  data-guide="console-controlled-object-move-confirm"
-                  type="button"
-                  aria-label="选中物体 GO"
-                  disabled={disabled || goDisabled || !canGoSelected || blockReason !== null}
-                  onClick={handleGo}
-                  className="h-10 flex-1 rounded-sm bg-primary font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
-                >
-                  GO
-                </button>
-              )}
+              <button
+                data-guide="console-controlled-object-move-confirm"
+                type="button"
+                aria-label="选中物体 GO"
+                disabled={disabled || goDisabled || !canGoSelected || blockReason !== null}
+                onClick={handleGo}
+                className="h-10 flex-1 rounded-sm bg-primary font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40"
+              >
+                GO
+              </button>
             </div>
-            {goNotice && !disabled ? <p className="text-body-sm text-warning">{goNotice}</p> : null}
           </div>
         </div>
       </div>
