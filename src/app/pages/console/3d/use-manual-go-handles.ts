@@ -8,6 +8,7 @@ import {
   type PoseHandleUpdate,
 } from "@/app/viz3d/pose-handles/pose-handle-types";
 import { getVirtualAxisMeta } from "../components/action-builder/virtual-axis-display";
+import { isUncoupledSnapshot } from "../components/monitor-grid/monitor-status";
 import {
   buildDimensionParticipants,
   type DimensionParticipant,
@@ -54,7 +55,7 @@ export const useManualGoHandles = (
   }, [enabled, poseObjectIds, selectedId, multiSelectedIds, getById, objects]);
   const available = enabled && resolveManualControlAvailability(
     participants.map(({ snapshot }) => snapshot.descriptor),
-  ).allowed("dimension");
+  ).allowed("dimension") && !participants.some(({ snapshot }) => isUncoupledSnapshot(snapshot));
   const armed = useMemo(() => new Map(state.entries.map((entry) => [entry.objectId, entry])), [state.entries]);
 
   const targets = useMemo((): PoseHandleTarget[] => {

@@ -120,6 +120,16 @@ describe("curve view", () => {
     expect(screen.queryAllByTestId("curve-junction")).toHaveLength(0);
   });
 
+  it("曲线用物体颜色，左侧列表同色对得上；没配颜色的仍是主色", () => {
+    const [first, second] = objects;
+    renderCurves({ objects: [{ ...first!, color: "#d0bd03" }, { ...second!, color: "#869398" }] });
+    const strokes = [...document.querySelectorAll<SVGPathElement>("[data-testid='curve'] > path")].map((path) => path.style.stroke);
+    expect(strokes).toEqual(["rgb(208, 189, 3)", "var(--primary)"]);
+    const bars = ["升降台 7", "吊杆 8"].map((name) =>
+      (screen.getByText(name).previousElementSibling as HTMLElement).style.backgroundColor);
+    expect(bars).toEqual(["rgb(208, 189, 3)", "rgb(134, 147, 152)"]);
+  });
+
   it("shows the speed curves instead when switched to speed", () => {
     const { onSelectionChange, onPoseAxisDrag } = renderCurves({ curveGraph: "velocity", cursorMs: 2000 });
     expect(screen.getByTestId("timeline-curve-plot").getAttribute("data-graph")).toBe("velocity");
@@ -470,12 +480,16 @@ describe("curve underlay on the tracks", () => {
   const underlay = () => screen.queryByTestId("track-curve-underlay");
 
   it("draws the one selected object's curve behind the tracks", () => {
-    renderCurves({ viewMode: "tracks", curveUnderlay: true, selectedObjectIds: [8] });
+    renderCurves({
+      viewMode: "tracks", curveUnderlay: true, selectedObjectIds: [8],
+      objects: objects.map((object) => ({ ...object, color: "#2286ee" })),
+    });
     expect(screen.getByTestId("timeline-tracks")).not.toBeNull();
     expect(underlay()?.getAttribute("data-object-id")).toBe("8");
     expect(underlay()?.getAttribute("data-graph")).toBe("position");
     expect(underlay()?.className).toContain("pointer-events-none");
     expect(screen.getByTestId("track-curve-underlay-line").getAttribute("d")).toMatch(/^M/);
+    expect(screen.getByTestId("track-curve-underlay-line").style.stroke).toBe("rgb(34, 134, 238)");
     // 只铺曲线，不写文字
     expect(underlay()?.textContent).toBe("");
   });

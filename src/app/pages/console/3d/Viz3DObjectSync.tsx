@@ -4,6 +4,8 @@ import { useBuildDebugOptional } from "@/app/pages/console/components/build-debu
 import { getMotorIdForAxis } from "../hooks/binding-utils";
 import { getMotorDisplayIndex } from "@/app/pages/console/hooks/motor-mid";
 import { hoistAxesEqual } from "@/app/viz3d/hoist-axis-config";
+import { positionsToAxisValues } from "../hooks/go-ready";
+import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
 import { sceneKinematicsEqual } from "./scene-kinematics";
 import { useConsoleNav } from "../hooks/use-console-nav";
@@ -11,6 +13,8 @@ import { useSelection } from "../hooks/use-selection";
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { useViz3DContext } from "./Viz3DProvider";
 import { sceneConfigForObject } from "./scene-object-config";
+import { useSceneCoupling } from "./use-scene-coupling";
+import { useViz3DReadyVersion } from "./use-viz3d-ready-version";
 
 const sceneConfigsEqual = (a: SceneObjectConfig, b: SceneObjectConfig): boolean =>
   a.id === b.id &&
@@ -35,7 +39,8 @@ const sceneConfigsEqual = (a: SceneObjectConfig, b: SceneObjectConfig): boolean 
   (a.tintModel ?? false) === (b.tintModel ?? false) &&
   a.model?.id === b.model?.id &&
   a.showHoistPoints === b.showHoistPoints &&
-  a.selectedMotorId === b.selectedMotorId &&
+  a.showHoistLabels === b.showHoistLabels &&
+  a.uncoupled === b.uncoupled &&
   (a.selectedMotorIds?.join(",") ?? "") === (b.selectedMotorIds?.join(",") ?? "") &&
   hoistAxesEqual(a.hoistAxes, b.hoistAxes) &&
   sceneKinematicsEqual(a.kinematics, b.kinematics) &&
@@ -47,6 +52,9 @@ export const Viz3DObjectSync = () => {
   const { activeNav } = useConsoleNav();
   const { treeFocus, multiSelectedMotorIds, multiSelectedIds } = useSelection();
   const { isTriple } = useConsoleDisplays();
+  const { snapshots } = useControlledObjects();
+  const { uncoupledIds, coupledIds } = useSceneCoupling();
+  const engineReadyVersion = useViz3DReadyVersion(engine);
   const buildDebug = useBuildDebugOptional();
   const prevConfigsRef = useRef<Map<string, SceneObjectConfig>>(new Map());
 
@@ -69,21 +77,33 @@ export const Viz3DObjectSync = () => {
         : undefined;
 
   const syncObjects = useCallback(() => {
+    const selectedAxisMotors = new Set(selectedMotorIds?.map(String));
     const configs: SceneObjectConfig[] = objects.map((object) => {
       const config = sceneConfigForObject(object);
+      const hoistAxes = config.hoistAxes?.map((axis) => {
+        const motorId = getMotorIdForAxis(object.id, axis.key, motors);
+        return {
+          ...axis,
+          motorId: motorId == null ? null : String(motorId),
+          motorDisplayIndex: motorId == null ? null : getMotorDisplayIndex(motors, motorId),
+        };
+      });
+      // 只记自己的电机：别的物体选中电机时配置不变，不会被打回安装位
+      const ownSelected = (hoistAxes ?? []).flatMap(({ motorId }) =>
+        motorId !== null && selectedAxisMotors.has(motorId) ? [motorId] : []);
+      const uncoupled = uncoupledIds.has(object.id);
+      // 三屏里查看已耦合物体的某台电机时露出它的吊点，否则在 3D 里找不到这台
+      const pointsShown = showHoistPoints
+        ? !coupledIds.has(object.id) || (inspectBuild && ownSelected.length > 0)
+        : uncoupled;
       return {
         ...config,
-        hoistAxes: config.hoistAxes?.map((axis) => {
-          const motorId = getMotorIdForAxis(object.id, axis.key, motors);
-          return {
-            ...axis,
-            motorId: motorId == null ? null : String(motorId),
-            motorDisplayIndex: motorId == null ? null : getMotorDisplayIndex(motors, motorId),
-          };
-        }),
-        selectedMotorId: selectedMotorId == null ? null : String(selectedMotorId),
-        selectedMotorIds: selectedMotorIds?.map(String),
-        showHoistPoints,
+        hoistAxes,
+        selectedMotorIds: pointsShown ? ownSelected : [],
+        showHoistPoints: pointsShown,
+        // 控制页、动作页只画吊环，编号留给搭建页
+        showHoistLabels: showHoistPoints,
+        uncoupled,
       };
     });
 
@@ -106,7 +126,7 @@ export const Viz3DObjectSync = () => {
     }
 
     prevConfigsRef.current = new Map(configs.map((config) => [config.id, config]));
-  }, [engine, objects, motors, selectedMotorId, selectedMotorIds, showHoistPoints]);
+  }, [engine, objects, motors, selectedMotorIds, showHoistPoints, inspectBuild, uncoupledIds, coupledIds]);
 
   useEffect(() => {
     const handleReady = () => {
@@ -133,6 +153,15 @@ export const Viz3DObjectSync = () => {
       engine.events.off("modelLoaded", handleModelLoaded);
     };
   }, [engine, syncObjects]);
+
+  // 调试标签里已耦合的按整机跟着实际姿态。更新配置（比如选中它的电机）会把物体打回安装位，所以每次同步后都接着摆
+  useEffect(() => {
+    for (const { descriptor, positions } of snapshots) {
+      if (coupledIds.has(descriptor.id) && positions) {
+        engine.applyVirtualAxisPose(String(descriptor.id), positionsToAxisValues(positions));
+      }
+    }
+  }, [engine, engineReadyVersion, syncObjects, snapshots, coupledIds]);
 
   return null;
 };

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeySnapshots } from "@shared/panel/mapping";
 import type { PanelInput, PanelStatus } from "@shared/panel/types";
 import { panel } from "@/app/panel/panel-events";
@@ -56,6 +56,8 @@ const { selectMock, toggleMultiMock, replaceSelectionMock, mockSnapshots, mockMo
     };
   });
 const selectedIds = vi.hoisted(() => [] as number[]);
+/** 电机绑在哪个物体上；没写的没绑定 */
+const motorOwners = vi.hoisted(() => new Map<number, number>());
 const selection = vi.hoisted(() => ({
   motorIds: [] as number[],
   replaceMotors: vi.fn(),
@@ -78,9 +80,13 @@ vi.mock("../../hooks/use-controlled-objects", () => ({
 
 vi.mock("../../hooks/use-project-store", () => ({
   useProjectStore: () => ({
-    objects: mockSnapshots.map(({ descriptor }) => ({ id: descriptor.id, name: descriptor.name, axes: [{ key: "X" }] })),
+    objects: mockSnapshots.map(({ descriptor }) => ({
+      id: descriptor.id, name: descriptor.name, controlType: "dualTiltFourPointSwing", modelRunDirection: 1, color: "#2286ee",
+      motionParams: { h: { minAngle: 0, maxAngle: 100 } }, axes: [{ key: "X" }],
+    })),
     motors: mockMotorSnapshots.map(m => ({
-      id: m.id, plcId: 5, busNo: 0, productModel: m.productModel, controlledObjectId: m.id === 7 ? 1 : null, axisKey: "X", params: {},
+      id: m.id, plcId: 5, busNo: 0, productModel: m.productModel, params: {}, axisKey: "X",
+      controlledObjectId: motorOwners.get(m.id) ?? null,
     })),
   }),
 }));
@@ -114,8 +120,10 @@ const switchEntity = (name: "物体" | "电机") =>
   fireEvent.click(entityTabs().getByRole("button", { name: new RegExp(`^${name}`) }));
 
 describe("MonitorGrid", () => {
+  beforeEach(() => motorOwners.set(7, 1));
   afterEach(() => {
     cleanup();
+    motorOwners.clear();
     selectMock.mockClear();
     toggleMultiMock.mockClear();
     replaceSelectionMock.mockClear();
@@ -294,6 +302,107 @@ describe("MonitorGrid", () => {
     selectedIds.length = 0;
     rerender(<MonitorGrid className="next" />);
     expect(screen.queryByText("灯架 B")).toBeNull();
+  });
+
+  describe("未耦合的物体", () => {
+    const UNCOUPLED = 2;
+    const IDLE = 16;
+    /** 1 运动中，2 未耦合（电机 21、22、23），3 静止 */
+    const setup = () => {
+      const base = mockSnapshots[0]!;
+      const of = (id: number, name: string, modelStatus: number): ControlledObjectSnapshot =>
+        ({ ...base, descriptor: { ...base.descriptor, id, name, status: "ready" }, positions: { h: 50, p: 3, y: 4 }, modelStatus });
+      mockSnapshots.push(of(2, "灯架 B", UNCOUPLED), of(3, "灯架 C", IDLE));
+      for (const [id, actualPosition] of [[21, 20], [22, 60], [23, 35]] as const) {
+        mockMotorSnapshots.push({ ...mockMotorSnapshots[0]!, id, displayName: `电机-${id}`, actualPosition, actualLoadRate: 10 });
+        motorOwners.set(id, 2);
+      }
+    };
+    const cardOf = (name: string) => screen.getByText(name).closest<HTMLElement>("[aria-pressed]")!;
+    const gaugeOf = (name: string) => cardOf(name).querySelector<HTMLElement>("[data-coupling]")!;
+    const motorIds = () => screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[1]!.textContent);
+    const statusFilter = () => screen.getByLabelText<HTMLSelectElement>("状态筛选");
+
+    it("卡片换成高低差和每台电机的高度，不写虚轴数值", () => {
+      setup();
+      render(<MonitorGrid />);
+      expect(cardOf("灯架 C").textContent).toContain("50.0 mm3.0° / 4.0°");
+      expect(gaugeOf("灯架 C").dataset.coupling).toBe("whole");
+      expect((gaugeOf("灯架 C").firstElementChild as HTMLElement).style.height).toBe("max(2px, 50%)");
+
+      expect(cardOf("灯架 B").textContent).toBe("灯架 B未耦合高低差 40 mm3 台电机");
+      const marks = [...gaugeOf("灯架 B").children] as HTMLElement[];
+      // 运行方向 1 是放绳长度，数值小的在高处
+      expect(marks.map(mark => mark.style.bottom)).toEqual([
+        "calc(80% - 1.6px)", "calc(40% - 0.8px)", "calc(65% - 1.3px)",
+      ]);
+    });
+
+    it("表格里不写虚轴数值，也不参与排序", () => {
+      setup();
+      render(<MonitorGrid />);
+      fireEvent.click(screen.getByRole("button", { name: "表格" }));
+      expect(within(screen.getByText("灯架 B").closest("tr")!).getAllByRole("cell").slice(2).map(cell => cell.textContent))
+        .toEqual(["—", "—", "—"]);
+      fireEvent.click(within(screen.getByRole("columnheader", { name: "H" })).getByRole("button"));
+      const names = screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell")[0]!.textContent);
+      expect(names).toEqual(["测试物体", "灯架 C", "灯架 B"]);
+    });
+
+    it("能单独筛出来，「静止」里不再混着未耦合的", () => {
+      setup();
+      render(<MonitorGrid />);
+      const shown = () => ["测试物体", "灯架 B", "灯架 C"].filter(name => screen.queryByText(name));
+      fireEvent.change(statusFilter(), { target: { value: "uncoupled" } });
+      expect(shown()).toEqual(["灯架 B"]);
+      fireEvent.change(statusFilter(), { target: { value: "ready" } });
+      expect(statusFilter().selectedOptions[0]!.textContent).toBe("静止");
+      expect(shown()).toEqual(["灯架 C"]);
+    });
+
+    it("从卡片进去只列它的电机、按位置排好，点其中一台其余的还在，回到物体再看电机是原来的样子", () => {
+      setup();
+      const view = render(<MonitorGrid />);
+      switchEntity("电机");
+      fireEvent.change(statusFilter(), { target: { value: "loadHigh" } });
+      switchEntity("物体");
+
+      fireEvent.click(screen.getByRole("button", { name: "查看 灯架 B 的 3 台电机" }));
+      expect(selectMock).toHaveBeenCalledTimes(1);
+      expect(selectMock).toHaveBeenCalledWith(2);
+      expect(statusFilter().selectedOptions[0]!.textContent).toBe("灯架 B");
+      expect(motorIds()).toEqual(["吊1 #22", "吊1 #23", "吊1 #21"]);
+
+      fireEvent.click(screen.getByText("#23"));
+      selection.motorIds.push(23);
+      view.rerender(<MonitorGrid className="next" />);
+      expect(motorIds()).toHaveLength(3);
+
+      switchEntity("物体");
+      switchEntity("电机");
+      expect(statusFilter().value).toBe("loadHigh");
+      expect(screen.getByText("无符合条件的电机")).toBeTruthy();
+    });
+
+    it("在里面改了筛选就不再限定这个物体", () => {
+      setup();
+      render(<MonitorGrid />);
+      fireEvent.click(screen.getByRole("button", { name: "查看 灯架 B 的 3 台电机" }));
+      fireEvent.change(statusFilter(), { target: { value: "all" } });
+      expect(motorIds()).toHaveLength(4);
+      expect(screen.queryByRole("option", { name: "灯架 B" })).toBeNull();
+    });
+
+    it("焦点在「查看电机」上按回车不会被卡片抢去", () => {
+      setup();
+      render(<MonitorGrid />);
+      const button = screen.getByRole("button", { name: "查看 灯架 B 的 3 台电机" });
+      // 返回 false 表示默认动作被拦下，按钮就收不到点击
+      expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+      expect(selectMock).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(cardOf("灯架 B"), { key: "Enter" })).toBe(false);
+      expect(selectMock).toHaveBeenCalledWith(2);
+    });
   });
 
   it("电机表能按物体名搜索、只看负载偏高的，偏高台数只在电机视图的页签上显示", () => {

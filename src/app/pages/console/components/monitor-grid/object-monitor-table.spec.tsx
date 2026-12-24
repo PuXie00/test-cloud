@@ -29,13 +29,15 @@ const snapshot = (
 afterEach(() => cleanup());
 
 describe("物体监控表格", () => {
-  it("H 列用物体自己的单位：旋转类显示角度，不被当成长度换算", () => {
+  it("名称前是物体颜色的色块，未耦合的断开；H 列用物体自己的单位，旋转类不被当成长度换算", () => {
     render(
       <ObjectMonitorTable
         snapshots={[
           snapshot(1, "转台", [{ key: "rotation", label: "旋转", unit: "°" }], { h: 90 }),
           snapshot(2, "灯架", [{ key: "height", label: "升降", unit: "mm" }], { h: 1500, p: 5 }),
         ]}
+        objectById={new Map([[1, { color: "#2286ee" }], [2, { color: "#d0bd03" }]])}
+        uncoupledIds={new Set([2])}
         selectedIds={[]}
         onSelect={vi.fn()}
         sort={null}
@@ -44,6 +46,9 @@ describe("物体监控表格", () => {
     );
 
     const rowOf = (name: string) => screen.getByText(name).closest("tr")!.textContent;
+    const markOf = (name: string) => screen.getByText(name).querySelector<HTMLElement>("[data-coupling]")!;
+    expect(["转台", "灯架"].map(name => markOf(name).dataset.coupling)).toEqual(["whole", "split"]);
+    expect((markOf("转台").firstElementChild as HTMLElement).style.backgroundColor).toBe("rgb(34, 134, 238)");
     expect(rowOf("转台")).toContain("90.0 °");
     expect(rowOf("转台")).not.toContain(" m");
     expect(rowOf("灯架")).toContain("1.5000 m");

@@ -164,6 +164,19 @@ describe("3D manual GO axis handles", () => {
     expect(setHandles).toHaveBeenLastCalledWith([]);
   });
 
+  it("选中的有未耦合的就不出手柄，耦合后再出来", () => {
+    state.multiSelectedIds = [1, 2];
+    const view = render(scene());
+    setTarget(150);
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+    state.snapshots = [snapshot(1), { ...snapshot(2), modelStatus: 2 }];
+    view.rerender(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([]);
+    state.snapshots = [snapshot(1), { ...snapshot(2), modelStatus: 16 }];
+    view.rerender(scene());
+    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+  });
+
   it("restores the earlier target when a drag is cancelled", () => {
     render(scene());
     act(() => go.arm([{ objectId: "1", current: { v1: 100 }, target: { v1: 130 } }], "abs"));

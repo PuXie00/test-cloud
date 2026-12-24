@@ -113,6 +113,56 @@ describe("sequence track", () => {
     expect(selected.className.split(/\s+/)).not.toContain("bg-secondary/15");
   });
 
+  it("用物体颜色画区间，停着不动的画淡；选中、有问题时仍是原来的颜色", () => {
+    const held: ActionSequenceConfig = {
+      ...sequence,
+      blocks: [
+        ...sequence.blocks,
+        { id: "held", kind: "pose", objectId: 7, atMs: 6000, pose: { v1: 2000, v2: 0, v3: 0 } },
+      ],
+    };
+    const base = createTimelineProps(held);
+    const props = { ...base, objects: base.objects.map((object) => ({ ...object, color: "#2286ee" })) };
+    const { rerender } = render(<TimelineEditor {...props} />);
+    const bands = () => screen.getAllByRole("button", { name: /运动区间.*7/ }).map((band) => band.style.backgroundColor);
+    const [moving, holding] = bands();
+    expect(moving).toContain("rgb(34, 134, 238) 62%");
+    expect(holding).toContain("rgb(34, 134, 238) 18%");
+    const name = screen.getByText("模型 7").previousElementSibling as HTMLElement;
+    expect(name.style.backgroundColor).toBe("rgb(34, 134, 238)");
+
+    rerender(
+      <TimelineEditor
+        {...props}
+        selection={{ kind: "multi-block", blockIds: ["first", "later"], focus: "segments" }}
+        invalidTargets={{
+          segmentKeys: new Set(["later->held"]), blockIds: new Set(), segmentMessage: new Map(), blockMessage: new Map(),
+        }}
+      />,
+    );
+    expect(bands()).toEqual(["", ""]);
+  });
+
+  it("两端位姿一样但带着速度经过的不算停着", () => {
+    const props = createTimelineProps(sequence);
+    const [segment] = props.resolved.segments;
+    const pose = { v1: 1000, v2: 0, v3: 0 };
+    const axis = (startSpeed: number) => ({ ...segment!.axes!.v1, from: 1000, to: 1000, startSpeed, endSpeed: 0 });
+    const band = (startSpeed: number) => {
+      const resolved = {
+        ...props.resolved,
+        segments: [{ ...segment!, fromPose: pose, toPose: pose, axes: { v1: axis(startSpeed), v2: axis(0), v3: axis(0) } }],
+      };
+      const objects = props.objects.map((object) => ({ ...object, color: "#2286ee" }));
+      const view = render(<TimelineEditor {...props} resolved={resolved} objects={objects} />);
+      const { backgroundColor } = screen.getByRole("button", { name: /运动区间.*7/ }).style;
+      view.unmount();
+      return backgroundColor;
+    };
+    expect(band(0)).toContain("18%");
+    expect(band(120)).toContain("62%");
+  });
+
   it("paints an invalid motion segment with warning fill, not destructive", () => {
     render(
       <TimelineEditor
@@ -129,6 +179,8 @@ describe("sequence track", () => {
     expect(band.getAttribute("data-invalid")).toBe("true");
     expect(band.className.split(/\s+/)).toContain("bg-warning/75");
     expect(band.className).not.toMatch(/destructive/);
+    // 物体颜色可能就是橙色，还要有斜纹
+    expect(band.style.backgroundImage).toContain("repeating-linear-gradient");
   });
 
   it("keeps the warning fill on a selected invalid segment and shows selection on its end poses", () => {

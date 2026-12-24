@@ -23,15 +23,18 @@ const motor = (id: number, controlledObjectId: number | null) => ({
 
 const store = {
   motors: [motor(11, 5), motor(12, 6)],
-  objects: [{ id: 5, name: "吊杆一" }, { id: 6, name: "吊杆二" }],
+  objects: [{ id: 5, name: "吊杆一", color: "#2286ee" }, { id: 6, name: "吊杆二", color: "#d0bd03" }],
   plcs: [{ id: 1 }],
   getObjectMotors: (objectId: number) => store.motors.filter((m) => m.controlledObjectId === objectId),
-  getPlcUnassignedMotors: () => [],
+  getPlcUnassignedMotors: (): ReturnType<typeof motor>[] => [],
 };
 
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({
   useProjectStore: () => store,
 }));
+
+const uncoupled = vi.hoisted(() => ({ ids: new Set<number>() }));
+vi.mock("@/app/pages/console/hooks/uncoupled-objects", () => ({ useUncoupledObjectIds: () => uncoupled.ids }));
 
 vi.mock("@/app/pages/console/hooks/motor-mid", () => ({
   formatMotorDisplayName: (_motors: unknown, m: { id: number } | number) =>
@@ -128,6 +131,24 @@ describe("三屏调试列表", () => {
     expect(screen.queryByText("吊杆一")).toBeNull();
     expect(screen.getByText("吊杆二")).toBeTruthy();
     expect(screen.getByText("实轴").parentElement).toBe(header);
+  });
+
+  it("每行左边是物体颜色：已耦合的连成一条，未耦合的每行一截，没绑定的没有", () => {
+    const motors = [...store.motors];
+    store.motors.push(motor(13, 5), motor(14, 6), motor(15, null));
+    store.getPlcUnassignedMotors = () => store.motors.filter((m) => m.controlledObjectId === null);
+    uncoupled.ids = new Set([6]);
+    try {
+      renderList();
+      const markOf = (id: number) =>
+        screen.getByRole("button", { name: new RegExp(`^M${id}`) }).closest("li")!.querySelector<HTMLElement>("[data-coupling]");
+      expect([11, 13, 12, 14, 15].map((id) => markOf(id)?.dataset.coupling)).toEqual(["whole", "whole", "split", "split", undefined]);
+      expect([11, 12].map((id) => markOf(id)!.style.backgroundColor)).toEqual(["rgb(34, 134, 238)", "rgb(208, 189, 3)"]);
+    } finally {
+      store.motors.splice(0, store.motors.length, ...motors);
+      store.getPlcUnassignedMotors = () => [];
+      uncoupled.ids = new Set();
+    }
   });
 
   it("行和分组标题只查看属性，勾选与选择范围只操作调试目标", () => {

@@ -95,10 +95,13 @@ export type SceneObjectConfig = {
   status?: SceneObjectStatus;
   model?: ModelSource;
   hoistAxes?: HoistAxisConfig[];
-  selectedMotorId?: string | null;
-  /** 多选高亮（含主选）；未提供时回退 selectedMotorId */
+  /** 高亮的电机（含主选） */
   selectedMotorIds?: string[];
   showHoistPoints?: boolean;
+  /** 吊点上方的编号标签；缺省显示，false 时只画吊环 */
+  showHoistLabels?: boolean;
+  /** 电机还分着：机身画成玻璃，棱线和吊环用物体颜色 */
+  uncoupled?: boolean;
   /** 虚轴 → 3D 姿态的 PLC 运动学参数；缺省表示无虚轴，走遥测 deviceType 映射 */
   kinematics?: VirtualAxisKinematics;
   /**

@@ -101,7 +101,7 @@ export const resolvePresetGeometry = (
   }
 };
 
-type Point2D = { x: number; z: number };
+export type Point2D = { x: number; z: number };
 
 type ExtrudeOptions = {
   /** 外轮廓（XZ），围绕原点的凸多边形 */
@@ -244,13 +244,13 @@ export const buildExtrudedVertexData = ({
   return data;
 };
 
-const circleLoop = (radius: number, segments: number): Point2D[] =>
+export const circleLoop = (radius: number, segments: number): Point2D[] =>
   Array.from({ length: segments }, (_, index) => {
     const angle = (index / segments) * Math.PI * 2;
     return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius };
   });
 
-const rectangleLoop = (width: number, depth: number): Point2D[] => [
+export const rectangleLoop = (width: number, depth: number): Point2D[] => [
   { x: -width / 2, z: -depth / 2 },
   { x: width / 2, z: -depth / 2 },
   { x: width / 2, z: depth / 2 },
@@ -258,7 +258,7 @@ const rectangleLoop = (width: number, depth: number): Point2D[] => [
 ];
 
 /** 正多边形，第一个顶点在 +Z：边数为 6 时对边朝 ±X */
-const regularPolygonLoop = (acrossFlats: number, sides: number): Point2D[] => {
+export const regularPolygonLoop = (acrossFlats: number, sides: number): Point2D[] => {
   const radius = acrossFlats / 2 / Math.cos(Math.PI / sides);
   return Array.from({ length: sides }, (_, index) => {
     const angle = Math.PI / 2 + (index / sides) * Math.PI * 2;

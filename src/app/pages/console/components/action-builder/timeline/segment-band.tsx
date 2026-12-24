@@ -7,6 +7,14 @@ import { viewPxFromMs } from "./timeline-view-extent";
 import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, useDragClickGuard } from "./suppress-click";
 import { useTimelineEdgeScroll } from "./timeline-edge-scroll";
 
+/** 运动的区间用多浓的物体颜色，停着的多淡 */
+const MOVING_PERCENT = 62;
+const HOLDING_PERCENT = 18;
+
+/** 有问题的区间在告警色上加斜纹：物体颜色可能就是橙色，不能只靠颜色认 */
+const INVALID_STRIPES =
+  "repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--background) 45%, transparent) 4px 8px)";
+
 export type SegmentBandProps = {
   objectId: number;
   fromRef: string;
@@ -14,6 +22,10 @@ export type SegmentBandProps = {
   startMs: number;
   endMs: number;
   selected: boolean;
+  /** 物体颜色；选中、有问题时让位给那两种颜色 */
+  color?: string;
+  /** 这一段停着不动，画淡 */
+  holding?: boolean;
   invalid?: boolean;
   invalidMessage?: string;
   viewStartMs: number;
@@ -32,6 +44,8 @@ export const SegmentBand = ({
   startMs,
   endMs,
   selected,
+  color,
+  holding = false,
   invalid = false,
   invalidMessage,
   viewStartMs,
@@ -117,6 +131,11 @@ export const SegmentBand = ({
       style={{
         left: viewPxFromMs(startMs, viewStartMs, pxPerSecond),
         width: Math.max(msToPx(durationMs, pxPerSecond), 1),
+        ...(invalid
+          ? { backgroundImage: INVALID_STRIPES }
+          : color && !selected
+            ? { backgroundColor: `color-mix(in srgb, ${color} ${holding ? HOLDING_PERCENT : MOVING_PERCENT}%, transparent)` }
+            : {}),
       }}
     >
       {dragging && (

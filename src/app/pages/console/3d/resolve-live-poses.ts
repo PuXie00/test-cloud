@@ -1,6 +1,6 @@
 import type { ModelPose } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import type { MonitorPositions } from "../components/monitor-grid/monitor-data";
+import type { ControlledObjectSnapshot, MonitorPositions } from "../components/monitor-grid/monitor-data";
 
 export type LivePoseSource = {
   id: number;
@@ -18,6 +18,16 @@ const poseFromTelemetry = (positions: MonitorPositions): ModelPose => ({
   v2: positions.p ?? 0,
   v3: positions.y ?? 0,
 });
+
+/** 离线时接着断开前最后的位置；未耦合时虚轴数值不代表机身在哪，按安装位显示 */
+export const livePoseSources = (
+  snapshots: readonly Pick<ControlledObjectSnapshot, "descriptor" | "positions" | "lastPositions">[],
+  uncoupledIds: ReadonlySet<number>,
+): LivePoseSource[] =>
+  snapshots.map(({ descriptor: { id }, positions, lastPositions }) => ({
+    id,
+    positions: uncoupledIds.has(id) ? null : positions ?? lastPositions ?? null,
+  }));
 
 export const resolveLivePoses = (
   sources: readonly LivePoseSource[],

@@ -53,6 +53,8 @@ export class HoistPointLabel implements Disposable {
   private readonly material: StandardMaterial;
   private text = "1";
   private style: LabelStyle = { bound: false, selected: false };
+  private hasText = false;
+  private visible = true;
   private baseWidth = 1;
   private baseHeight = 1;
   /** 多格视口每格一台相机：每格渲染前按那台相机定大小 */
@@ -84,8 +86,14 @@ export class HoistPointLabel implements Disposable {
     this.syncSize(scene.activeCamera);
   }
 
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.plane.setEnabled(visible && this.hasText);
+  }
+
   setText(text: string): void {
-    this.plane.setEnabled(true);
+    this.hasText = true;
+    this.plane.setEnabled(this.visible);
     if (this.text === text) return;
     this.text = text;
     this.redraw();

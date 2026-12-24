@@ -18,6 +18,8 @@ type MonitorGridToolbarProps = {
   statusFilter: string;
   onStatusFilterChange: (value: string) => void;
   showFilters?: boolean;
+  /** 从卡片进来只看某个物体的电机时，它的名称；筛选里多出这一项并选中 */
+  motorsOfName?: string;
   /** 负载偏高的电机台数，只在电机视图的页签上显示 */
   loadHighCount: number;
 };
@@ -28,14 +30,21 @@ export const SELECTED_ONLY = "selected";
 /** 电机筛选里的「负载偏高」：只看负载率标黄的 */
 export const LOAD_HIGH_ONLY = "loadHigh";
 
-/** 物体监控的筛选：状态，或只看选中的 */
-export type ObjectFilter = ControlledObjectStatus | "all" | typeof SELECTED_ONLY;
+/** 物体筛选里的「未耦合」：电机还分着、不能整体动的 */
+export const UNCOUPLED_ONLY = "uncoupled";
+
+/** 电机筛选里的某个物体：只看它的电机 */
+const MOTORS_OF_OBJECT = "object";
+
+/** 物体监控的筛选：状态，或只看选中的、未耦合的 */
+export type ObjectFilter = ControlledObjectStatus | "all" | typeof SELECTED_ONLY | typeof UNCOUPLED_ONLY;
 
 const OBJECT_STATUS_OPTIONS: { value: ObjectFilter; label: string }[] = [
   { value: "all", label: "全部状态" },
   { value: SELECTED_ONLY, label: "仅选中" },
+  { value: UNCOUPLED_ONLY, label: "未耦合" },
   { value: "running", label: "运行中" },
-  { value: "ready", label: "就绪" },
+  { value: "ready", label: "静止" },
   { value: "warning", label: "警告" },
   { value: "alarm", label: "报警" },
   { value: "disabled", label: "未使能" },
@@ -56,7 +65,7 @@ const MOTOR_STATUS_OPTIONS: { value: string; label: string }[] = [
 type SegmentOption<T extends string> = { value: T; label: string; icon?: ReactNode; badge?: ReactNode };
 
 const FILTER_SELECT_CLASS =
-  "h-7 rounded-sm border border-border bg-input-background px-2 text-body-sm text-foreground";
+  "h-7 max-w-40 rounded-sm border border-border bg-input-background px-2 text-body-sm text-foreground";
 
 const OBJECT_LAYOUT_OPTIONS: SegmentOption<ObjectLayout>[] = [
   { value: "card", label: "卡片", icon: <LayoutGrid className="size-4" aria-hidden /> },
@@ -128,6 +137,7 @@ export const MonitorGridToolbar = ({
   statusFilter,
   onStatusFilterChange,
   showFilters = true,
+  motorsOfName,
   loadHighCount,
 }: MonitorGridToolbarProps) => {
   const statusOptions = entity === "object" ? OBJECT_STATUS_OPTIONS : MOTOR_STATUS_OPTIONS;
@@ -155,11 +165,12 @@ export const MonitorGridToolbar = ({
       {showFilters ? (
         <>
           <select
-            value={statusFilter}
+            value={motorsOfName === undefined ? statusFilter : MOTORS_OF_OBJECT}
             onChange={(event) => onStatusFilterChange(event.target.value)}
             className={FILTER_SELECT_CLASS}
             aria-label="状态筛选"
           >
+            {motorsOfName !== undefined && <option value={MOTORS_OF_OBJECT}>{motorsOfName}</option>}
             {statusOptions.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}

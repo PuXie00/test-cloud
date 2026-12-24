@@ -2,13 +2,27 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/app/components/ui/popover";
+import { cn } from "@/app/components/ui/utils";
+import { decodeControlType } from "@/app/project/control-type-code";
 import { useProject } from "@/app/project/use-project";
-import type { SceneGroupConfig } from "@/app/project/project-document-types";
+import type { ControlledObjectConfig, SceneGroupConfig } from "@/app/project/project-document-types";
+import { objectColorInk } from "../../hooks/object-color";
 import { useSelection } from "../../hooks/use-selection";
 import { useViz3DContext } from "../Viz3DProvider";
 import { resolveMonitorObjectIds, sameIdList } from "../viz3d-selection-sync";
 
 type QuickGroupProps = { canEdit: boolean };
+
+/** 配了同一种颜色的物体算一组，按工程里的顺序；占位物体不能动，不算 */
+const groupByColor = (objects: readonly Pick<ControlledObjectConfig, "id" | "color" | "controlType">[]) => {
+  const byColor = new Map<string, number[]>();
+  for (const { id, color, controlType } of objects) {
+    if (decodeControlType(controlType) === "staticProp") continue;
+    const key = color.toLowerCase();
+    byColor.set(key, [...(byColor.get(key) ?? []), id]);
+  }
+  return [...byColor].map(([color, objectIds]) => ({ color, objectIds }));
+};
 
 const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean }) => {
   const { currentProject, runTrackedDocumentUpdate } = useProject();
@@ -23,6 +37,15 @@ const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean })
   const groups = setup.scene?.groups ?? [];
   const knownIds = new Set(setup.controlledObjects.map((object) => object.id));
   const selected = resolveMonitorObjectIds(selectedId, multiSelectedIds).filter(id => knownIds.has(id));
+  const colorGroups = groupByColor(setup.controlledObjects);
+  const isSelected = (objectIds: readonly number[]) => selected.length > 0 && sameIdList(selected, objectIds);
+  const selectObjects = (objectIds: number[]) => {
+    engine.clearMotorSelection();
+    setTreeFocus(null);
+    replaceSelection(objectIds);
+    setError("");
+    if (!inline) setOpen(false);
+  };
   const reportError = (message: string) => {
     if (inline) setError(message);
     else toast.error(message);
@@ -42,6 +65,24 @@ const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean })
 
   const content = (
     <>
+      {/* 都是一种颜色时没得挑，不占地方 */}
+      {colorGroups.length > 1 && (
+        <div role="group" aria-label="按颜色选" className="flex flex-wrap gap-2">
+          {colorGroups.map(({ color, objectIds }) => (
+            <button key={color} type="button" aria-label={`选中同色的 ${objectIds.length} 个物体`}
+              aria-pressed={isSelected(objectIds)}
+              className={cn(
+                "size-8 rounded font-mono text-body-sm font-semibold tabular-nums hover:brightness-110 focus-visible:outline-none",
+                "ring-offset-2 ring-offset-card focus-visible:ring-2 focus-visible:ring-ring aria-pressed:ring-2 aria-pressed:ring-primary",
+                objectColorInk(color),
+              )}
+              style={{ backgroundColor: color }}
+              onClick={() => selectObjects(objectIds)}>
+              {objectIds.length}
+            </button>
+          ))}
+        </div>
+      )}
       {canEdit && (
         <form className="flex gap-1" onSubmit={event => {
           event.preventDefault();
@@ -69,15 +110,9 @@ const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean })
         {groups.map(group => (
           <div key={group.id} className="flex items-center">
             <button type="button" disabled={!group.objectIds.length} title={group.name}
-              aria-pressed={selected.length > 0 && sameIdList(selected, group.objectIds)}
+              aria-pressed={isSelected(group.objectIds)}
               className="min-w-0 flex-1 truncate rounded px-2 py-1 text-left text-body-sm hover:bg-accent aria-pressed:bg-accent aria-pressed:text-primary disabled:opacity-40"
-              onClick={() => {
-                engine.clearMotorSelection();
-                setTreeFocus(null);
-                replaceSelection(group.objectIds);
-                setError("");
-                if (!inline) setOpen(false);
-              }}>
+              onClick={() => selectObjects(group.objectIds)}>
               {group.name}（{group.objectIds.length}）
             </button>
             {canEdit && <button type="button" aria-label={`删除分组 ${group.name}`}

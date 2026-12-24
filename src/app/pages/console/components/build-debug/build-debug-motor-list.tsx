@@ -11,7 +11,9 @@ import {
 } from "@/app/pages/console/hooks/motor-config";
 import { idsInRange, resolveSelectionMode } from "@/app/pages/console/hooks/selection-range";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { useUncoupledObjectIds } from "@/app/pages/console/hooks/uncoupled-objects";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { MotorRowMark } from "../object-color-marks";
 import { BuildDebugBar } from "./build-debug-bar";
 import { debugPositionDisplayUnit, debugSpeedDisplayUnit } from "./build-debug-display";
 import { evaluateMotorAlarms, telemetryStateValue, type MotorAlarmFlags } from "./build-debug-logic";
@@ -94,6 +96,8 @@ type MotorListGroup = {
   focus: NonNullable<ProjectSelection>;
   /** 受控物体 id；未绑定组为 null */
   objectId: number | null;
+  /** 物体颜色；未绑定组为 null */
+  color: string | null;
   rows: MotorListRow[];
 };
 
@@ -118,6 +122,7 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
     setObjectDecoupled,
     setAllObjectsDecoupled,
   } = useBuildDebug();
+  const uncoupledIds = useUncoupledObjectIds();
 
   // 进入调试 tab 即启用；离开 tab 自动关闭
   useEffect(() => {
@@ -178,6 +183,7 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
           title,
           focus: { kind: "master" as const, id: plc.id },
           objectId: null,
+          color: null,
           rows: buildRows(getPlcUnassignedMotors(plc.id), emptyImbalance, title),
         };
       })
@@ -189,6 +195,7 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
         title: object.name,
         focus: { kind: "controlled-object" as const, id: object.id },
         objectId: object.id,
+        color: object.color,
         rows: buildRows(
           getObjectMotors(object.id),
           imbalancedInObject(object.id),
@@ -335,7 +342,7 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
           <p className="px-3 py-6 text-center text-body-sm text-muted-foreground">无匹配电机</p>
         )}
 
-        {groups.map(({ id, title, focus, objectId, rows }) => {
+        {groups.map(({ id, title, focus, objectId, color, rows }) => {
           const decoupled = objectId ? isObjectDecoupled(objectId) : true;
           const groupSelectable = rows.some((row) => row.selectable);
 
@@ -378,7 +385,7 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
               </div>
 
               <ul className="space-y-px p-1">
-                {rows.map((row) => {
+                {rows.map((row, index) => {
                   const selected = selectedMotorIds.has(row.motor.id);
                   const primary = primaryMotorId === row.motor.id;
                   const inspected = inspection?.focus?.kind === "motor" && inspection.focus.id === row.motor.id;
@@ -400,7 +407,17 @@ export const BuildDebugMotorList = ({ inspection }: { inspection?: BuildDebugIns
                     );
                   });
                   return (
-                    <li key={row.motor.id}>
+                    <li key={row.motor.id} className="relative">
+                      {/* 画在列表左边的留白里，各列仍和三屏表头对齐 */}
+                      {objectId !== null && color && (
+                        <MotorRowMark
+                          color={color}
+                          uncoupled={uncoupledIds.has(objectId)}
+                          first={index === 0}
+                          last={index === rows.length - 1}
+                          className="-left-1 w-[3px]"
+                        />
+                      )}
                       <div
                         role="button"
                         tabIndex={inspection || selectable ? 0 : -1}

@@ -1,6 +1,8 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { ObjectColorTag } from "../object-color-marks";
+import type { ControlledObject } from "../right-sidebar/config-wizard/config-wizard-types";
 import type { ControlledObjectSnapshot, ControlledObjectStatus } from "./monitor-data";
 import { formatMonitorDimension } from "./monitor-display";
 import { SortableMonitorHeader, sortMonitorRows, type MonitorSort } from "./monitor-table-sort";
@@ -42,6 +44,8 @@ const formatAxisCell = (
 
 type ObjectMonitorTableProps = {
   snapshots: ControlledObjectSnapshot[];
+  objectById: ReadonlyMap<number, Pick<ControlledObject, "color">>;
+  uncoupledIds: ReadonlySet<number>;
   selectedIds: number[];
   onSelect: (id: number, event: MouseEvent | KeyboardEvent) => void;
   sort: MonitorSort;
@@ -50,6 +54,8 @@ type ObjectMonitorTableProps = {
 
 export const ObjectMonitorTable = ({
   snapshots,
+  objectById,
+  uncoupledIds,
   selectedIds,
   onSelect,
   sort,
@@ -71,6 +77,7 @@ export const ObjectMonitorTable = ({
         {snapshots.map((snapshot, index) => {
           const { descriptor, positions } = snapshot;
           const isSelected = selectedIds.includes(descriptor.id);
+          const color = objectById.get(descriptor.id)?.color;
           return (
             <tr
               key={descriptor.id}
@@ -90,7 +97,12 @@ export const ObjectMonitorTable = ({
                 isSelected && "border-l-2 border-primary bg-accent",
               )}
             >
-              <td className="px-3 py-2 font-medium text-foreground">{descriptor.name}</td>
+              <td className="px-3 py-1.5 font-medium text-foreground">
+                <span className="flex items-center gap-2">
+                  {color && <ObjectColorTag color={color} uncoupled={uncoupledIds.has(descriptor.id)} />}
+                  {descriptor.name}
+                </span>
+              </td>
               <td className="px-3 py-2">
                 <ObjectStatusBadge
                   status={descriptor.status}

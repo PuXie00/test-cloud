@@ -5,6 +5,7 @@ import type {
   ControlledObjectSnapshot,
   MonitorPositions,
 } from "../components/monitor-grid/monitor-data";
+import { isUncoupledSnapshot } from "../components/monitor-grid/monitor-status";
 
 export type GoPhase = "idle" | "armed" | "moving";
 
@@ -60,9 +61,16 @@ export const isOfflineSnapshot = (snapshot: Pick<ControlledObjectSnapshot, "live
 /** 这些还没下发的目标现在为什么不能 GO；null 表示可以。有一台不满足就整组不发，避免只动一部分 */
 export const goBlockReason = (
   pending: readonly GoReadyEntry[],
-  getById: (id: number) => Pick<ControlledObjectSnapshot, "live" | "positions"> | undefined,
+  getById: (id: number) =>
+    Pick<ControlledObjectSnapshot, "descriptor" | "live" | "modelStatus" | "positions"> | undefined,
 ): string | null => {
-  if (pending.some((entry) => isOfflineSnapshot(getById(Number(entry.objectId))))) return GO_OFFLINE_NOTICE;
+  const snapshots = pending.flatMap((entry) => getById(Number(entry.objectId)) ?? []);
+  if (snapshots.some(isOfflineSnapshot)) return GO_OFFLINE_NOTICE;
+  const [first, ...others] = snapshots.filter(isUncoupledSnapshot);
+  if (first) {
+    const { name } = first.descriptor;
+    return `${others.length ? `${name} 等 ${others.length + 1} 台` : `${name} `}未耦合，不能 GO`;
+  }
   // 没设目标的轴按实际位置下发（不动）；离线影子没有实际位置时会变成 0，不能发
   return pending.some((entry) => entry.offline && !getById(Number(entry.objectId))?.positions)
     ? GO_NO_POSITION_NOTICE : null;

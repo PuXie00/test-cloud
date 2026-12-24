@@ -5,7 +5,11 @@ import type { MotorMonitorSnapshot } from "./monitor-data";
 /** 电机监控表的一行：实时读数，加上这台电机吊在哪个物体的哪个点 */
 export type MotorMonitorRow = MotorMonitorSnapshot & {
   /** 没绑定物体为 null */
+  objectId: number | null;
   objectName: string | null;
+  objectColor: string | null;
+  /** 所属物体未耦合，这台可以单独动 */
+  uncoupled: boolean;
   /** 吊1、吊2…；没绑定物体为 null */
   hoistLabel: string | null;
   loadHigh: boolean;
@@ -22,8 +26,9 @@ export const isMotorLoadHigh = (loadRate: number | null, loadLimit: Motor["param
 /** 按物体、吊点的顺序排，同一物体的电机挨着；没绑定物体的按工程顺序排在最后 */
 export const buildMotorMonitorRows = (
   snapshots: readonly MotorMonitorSnapshot[],
-  objects: readonly Pick<ControlledObject, "id" | "name" | "axes">[],
+  objects: readonly Pick<ControlledObject, "id" | "name" | "axes" | "color">[],
   motors: readonly Pick<Motor, "id" | "controlledObjectId" | "axisKey" | "params">[],
+  uncoupledIds: ReadonlySet<number>,
 ): MotorMonitorRow[] => {
   const motorById = new Map(motors.map((motor) => [motor.id, motor]));
   const objectIndexById = new Map<number | null, number>(objects.map((object, index) => [object.id, index]));
@@ -36,7 +41,10 @@ export const buildMotorMonitorRows = (
       const axisIndex = object?.axes.findIndex((axis) => axis.key === motor?.axisKey) ?? -1;
       const row: MotorMonitorRow = {
         ...snapshot,
+        objectId: object?.id ?? null,
         objectName: object?.name ?? null,
+        objectColor: object?.color ?? null,
+        uncoupled: object !== undefined && uncoupledIds.has(object.id),
         hoistLabel: axisIndex < 0 ? null : formatAxisLabel(axisIndex),
         loadHigh: isMotorLoadHigh(snapshot.actualLoadRate, motor?.params.loadHigh),
       };
@@ -44,6 +52,24 @@ export const buildMotorMonitorRows = (
     })
     .sort((a, b) => a.objectIndex - b.objectIndex || a.axisIndex - b.axisIndex)
     .map((item) => item.row);
+};
+
+/** 未耦合物体的电机：台数，以及有读数的几台现在各在哪 */
+export type UncoupledMotors = { count: number; positions: number[] };
+
+export const groupUncoupledMotors = (
+  rows: readonly MotorMonitorRow[],
+  uncoupledIds: ReadonlySet<number>,
+): ReadonlyMap<number, UncoupledMotors> => {
+  const byObject = new Map<number, UncoupledMotors>();
+  for (const id of uncoupledIds) byObject.set(id, { count: 0, positions: [] });
+  for (const { objectId, actualPosition } of rows) {
+    const motors = objectId === null ? undefined : byObject.get(objectId);
+    if (!motors) continue;
+    motors.count += 1;
+    if (actualPosition !== null) motors.positions.push(actualPosition);
+  }
+  return byObject;
 };
 
 /** 搜索范围和表里「物体」「电机」「名称」三列看到的一致 */

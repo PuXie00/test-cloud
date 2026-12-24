@@ -4,6 +4,7 @@ import {
   MANUAL_OPERATIONS,
   NO_SELECTION_NOTICE,
   resolveManualControlAvailability,
+  withoutWholeModelOperations,
 } from "./manual-control-availability";
 
 describe("resolveManualControlAvailability", () => {
@@ -68,5 +69,26 @@ describe("resolveManualControlAvailability", () => {
     const availability = resolveManualControlAvailability([{ name: "A", status: "ready" }], null);
     expect(availability.notice).toBeNull();
     expect(MANUAL_OPERATIONS.every((operation) => availability.allowed(operation))).toBe(true);
+  });
+});
+
+describe("withoutWholeModelOperations", () => {
+  const allowedIn = (status: "ready" | "offline", editingPose: boolean) => {
+    const availability = resolveManualControlAvailability([{ name: "A", status }]);
+    const limited = withoutWholeModelOperations(availability, editingPose);
+    expect(limited.notice).toBe(availability.notice);
+    return MANUAL_OPERATIONS.filter((operation) => limited.allowed(operation));
+  };
+
+  it("电机还分着时不能整体动，耦合、使能、复位、停止、存位姿照常", () => {
+    expect(allowedIn("ready", false)).toEqual(["couple", "enable", "reset", "stop", "savePose"]);
+  });
+
+  it("改的是编排里的位姿时，维度控制照常可用", () => {
+    expect(allowedIn("ready", true)).toEqual(["couple", "enable", "reset", "stop", "dimension", "savePose"]);
+  });
+
+  it("原来就不可用的不会放开", () => {
+    expect(allowedIn("offline", true)).toEqual(["dimension", "savePose"]);
   });
 });

@@ -44,8 +44,14 @@ import { applyVisibility, DIMMED_VISIBILITY } from "./scene-object-dim";
 import { applyRuntimePivot, resetRuntimePivot } from "./runtime-pivot";
 import { resolveHoistTravel } from "../telemetry/hoist-travel";
 import { ModelTint } from "./model-tint";
+import { boxOutlinePaths, presetOutlinePaths } from "./preset-outline";
+import { UncoupledGlass, type UncoupledGlassShape } from "./UncoupledGlass";
 
 export type ModelTemplateProvider = (id: string) => TransformNode | undefined;
+
+/** 未耦合时机身淡成玻璃，靠棱线看形状；导入模型的细节都在机身上，淡得少一些 */
+const UNCOUPLED_VISIBILITY = 0.2;
+const UNCOUPLED_MODEL_VISIBILITY = 0.3;
 
 export class SceneObject implements Disposable {
   readonly id: string;
@@ -64,6 +70,7 @@ export class SceneObject implements Disposable {
   private fallbackBodyMesh: Mesh | null = null;
   private visualRevision = 0;
   private dimmed = false;
+  private readonly glass: UncoupledGlass;
 
   constructor(
     config: SceneObjectConfig,
@@ -79,6 +86,7 @@ export class SceneObject implements Disposable {
 
     this.runtimePivot = new TransformNode(`viz3d-object-${config.id}-pivot`, scene);
     this.runtimePivot.parent = this.root;
+    this.glass = new UncoupledGlass(scene, this.runtimePivot);
 
     this.visual = new TransformNode(`viz3d-object-${config.id}-visual`, scene);
     this.rebuildVisual(config);
@@ -192,6 +200,7 @@ export class SceneObject implements Disposable {
     this.config = config;
     this.refreshColor();
     this.syncHoistPoints(config);
+    this.applyAppearance();
   }
 
   applyRuntimeTransform(transform: RuntimeTransform): void {
@@ -265,20 +274,53 @@ export class SceneObject implements Disposable {
   setDimmed(dimmed: boolean): void {
     if (this.dimmed === dimmed) return;
     this.dimmed = dimmed;
-    this.applyDimState();
+    this.applyAppearance();
   }
 
-  /** 把当前 dimmed 状态写到 visual 与全部吊点；visual / 吊点重建后必须重放 */
-  private applyDimState(): void {
+  /** 把变淡、未耦合写到 visual 与全部吊点；visual / 吊点重建后必须重放 */
+  private applyAppearance(): void {
     const visibility = this.dimmed ? DIMMED_VISIBILITY : 1;
-    applyVisibility(this.visual, visibility);
+    const glassVisibility = this.usesModelVisual ? UNCOUPLED_MODEL_VISIBILITY : UNCOUPLED_VISIBILITY;
+    applyVisibility(this.visual, this.config.uncoupled ? glassVisibility : visibility);
     for (const hoist of this.hoistPoints.values()) {
       applyVisibility(hoist.root, visibility);
     }
+    this.syncGlass();
+  }
+
+  private syncGlass(): void {
+    if (!this.config.uncoupled) {
+      this.glass.hide();
+      return;
+    }
+    const color = hexStringToColor3(this.previewColorHex ?? this.config.color);
+    // 棱线不吃 visibility，变淡时直接压暗
+    this.glass.show(this.glassShape(), this.dimmed ? color.scale(DIMMED_VISIBILITY) : color);
+  }
+
+  private glassShape(): UncoupledGlassShape {
+    const { shape, dimensions, holeDimensions } = this.config;
+    if (!this.usesModelVisual) {
+      return {
+        key: [shape, dimensions.w, dimensions.h, dimensions.d, holeDimensions?.w, holeDimensions?.d].join("/"),
+        outline: () => presetOutlinePaths(shape, dimensions, holeDimensions),
+        shell: null,
+      };
+    }
+    // 导入模型不逐边描：桁架这类镂空模型描完比实心的还亮，看着像已经耦合
+    const native = getTemplateNativeSizeM(this.visual);
+    const scale = this.visual.scaling.x;
+    const size = native ? { w: native.w * scale, h: native.h * scale, d: native.d * scale } : dimensions;
+    return {
+      key: ["model", size.w, size.h, size.d].join("/"),
+      outline: () => boxOutlinePaths(size),
+      shell: size,
+    };
   }
 
   dispose(): void {
     this.clearHoistPoints();
+    this.glass.dispose();
     this.fallbackBodyMesh?.dispose(false, true);
     this.fallbackBodyMesh = null;
     this.detachVisual();
@@ -307,7 +349,7 @@ export class SceneObject implements Disposable {
     } else {
       this.mountPresetVisual(config);
     }
-    this.applyDimState();
+    this.applyAppearance();
   }
 
   private attachFrontMarker(body: Mesh): void {
@@ -403,6 +445,7 @@ export class SceneObject implements Disposable {
   private refreshColor(): void {
     // 运行状态由驱动单元标签的颜色表达（见 DriveUnitLabels.setStatus），不改物体颜色
     const hex = this.previewColorHex ?? this.config.color;
+    if (this.config.uncoupled) this.syncGlass();
     if (this.presetMaterial) {
       // 工程色值为 sRGB，PBR 的反照率使用线性颜色。
       hexStringToColor3(hex).toLinearSpaceToRef(this.presetMaterial.albedoColor, this.scene.getEngine().useExactSrgbConversions);
@@ -448,13 +491,10 @@ export class SceneObject implements Disposable {
       visual.setLabelSource(axis.index, axis.motorDisplayIndex ?? null);
       visual.setLabelMode(this.getHoistLabelMode());
       visual.setBindingIdentity(config.id, axis.key, axis.motorId);
-      const selectedIds = config.selectedMotorIds;
-      const selected =
-        Boolean(axis.motorId) &&
-        (selectedIds
-          ? selectedIds.includes(axis.motorId!)
-          : axis.motorId === config.selectedMotorId);
+      const selected = Boolean(axis.motorId) && (config.selectedMotorIds?.includes(axis.motorId!) ?? false);
       visual.setBound(Boolean(axis.motorId), selected);
+      visual.setObjectColor(config.uncoupled ? config.color : null);
+      visual.setLabelVisible(config.showHoistLabels !== false);
     }
 
     for (const [key, visual] of this.hoistPoints) {
@@ -463,7 +503,7 @@ export class SceneObject implements Disposable {
         this.hoistPoints.delete(key);
       }
     }
-    this.applyDimState();
+    this.applyAppearance();
   }
 
   /** 搭建调试：按电机位置显示吊点粗线 / 表盘；表中没有的吊点隐藏 */

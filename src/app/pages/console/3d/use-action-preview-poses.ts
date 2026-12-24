@@ -6,13 +6,15 @@ import { collisionPreviewPoses } from "../components/action-builder/collision-pr
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
-import { mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "./resolve-live-poses";
+import { livePoseSources, mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "./resolve-live-poses";
 import { resolvePreviewPoses } from "./resolve-preview-poses";
+import { useSceneCoupling } from "./use-scene-coupling";
 
 export const useActionPreviewFrame = () => {
   const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision, posePreview } = useActionBuilder();
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
+  const { uncoupledIds } = useSceneCoupling();
   // 「当前位置」开着（不管在哪个页签）
   const showLivePose = liveMode;
 
@@ -32,15 +34,8 @@ export const useActionPreviewFrame = () => {
   );
 
   const livePoses = useMemo(
-    () =>
-      resolveLivePoses(
-        snapshots.map((snapshot) => ({
-          id: snapshot.descriptor.id,
-          positions: snapshot.positions ?? snapshot.lastPositions ?? null,
-        })),
-        virtualAxisObjectIds,
-      ),
-    [snapshots, virtualAxisObjectIds],
+    () => resolveLivePoses(livePoseSources(snapshots, uncoupledIds), virtualAxisObjectIds),
+    [snapshots, uncoupledIds, virtualAxisObjectIds],
   );
 
   const uncontrolledByObject = useMemo(() => {

@@ -70,13 +70,14 @@ vi.mock("./jog-control", () => ({
   ),
 }));
 vi.mock("./dimension-control", () => ({
-  DimensionControl: ({ disabled, goDisabled, objectIds }: {
-    disabled?: boolean; goDisabled?: boolean; objectIds?: readonly number[];
+  DimensionControl: ({ disabled, goDisabled, clearDisabled, objectIds }: {
+    disabled?: boolean; goDisabled?: boolean; clearDisabled?: boolean; objectIds?: readonly number[];
   }) => (
     <div
       data-testid="dimension"
       data-disabled={String(Boolean(disabled))}
       data-go-disabled={String(Boolean(goDisabled))}
+      data-clear-disabled={String(Boolean(clearDisabled))}
       data-objects={(objectIds ?? []).join(",")}
     />
   ),
@@ -273,6 +274,43 @@ describe("ManualControlPanel 离线编程", () => {
     render(<ManualControlPanel onSaveCurrentPose={onSave} />);
     fireEvent.click(screen.getByRole("button", { name: "保存当前位姿" }));
     expect(onSave.mock.calls[0]![0].poseForObject(1)).toEqual({ v1: 120, v2: 0, v3: 0 });
+  });
+});
+
+describe("ManualControlPanel 未耦合", () => {
+  const live = (id: number, name: string, modelStatus: number) => ({ ...snapshot(id, name), live: true, modelStatus });
+  const enabledActions = () => MAIN_ACTIONS.filter((label) => !screen.getByRole<HTMLButtonElement>("button", { name: label }).disabled);
+
+  beforeEach(() => {
+    hookState.selectedIds = [1, 2];
+    hookState.snapshots = new Map([[1, live(1, "升降灯架-01", 16)], [2, live(2, "升降灯架-02", 2)]]);
+  });
+
+  it("选中的有一台未耦合，点动、维度控制和回原就变灰；已设的目标仍能清除，按键板照旧接着", () => {
+    const { rerender } = renderPanel();
+    expect(enabledActions()).toEqual(["耦合", "使能", "复位", "停止"]);
+    const jog = screen.getByTestId("jog").dataset;
+    expect([jog.disabled, jog.panelDisabled]).toEqual(["true", "false"]);
+    const dimension = () => {
+      const { disabled, goDisabled, clearDisabled } = screen.getByTestId("dimension").dataset;
+      return [disabled, goDisabled, clearDisabled];
+    };
+    expect(dimension()).toEqual(["true", "true", "false"]);
+    // 状态徽标已经写了未耦合，不再另写提示
+    expect(screen.queryByText(/先耦合/)).toBeNull();
+
+    hookState.snapshots.set(2, live(2, "升降灯架-02", 16));
+    rerender(<ManualControlPanel onSaveCurrentPose={vi.fn()} />);
+    expect(enabledActions()).toEqual(MAIN_ACTIONS);
+    expect(screen.getByTestId("jog").dataset.disabled).toBe("false");
+    expect(dimension()).toEqual(["false", "false", "false"]);
+  });
+
+  it("动作页选着位姿时，维度控制改的是位姿，照常可用；点动和 GO 仍不行", () => {
+    render(<ManualControlPanel onDimensionWrite={vi.fn()} />);
+    const { disabled, goDisabled } = screen.getByTestId("dimension").dataset;
+    expect([disabled, goDisabled]).toEqual(["false", "true"]);
+    expect(screen.getByTestId("jog").dataset.disabled).toBe("true");
   });
 });
 

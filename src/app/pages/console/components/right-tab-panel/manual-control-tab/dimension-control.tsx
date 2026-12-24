@@ -29,6 +29,8 @@ type DimensionControlProps = {
   disabled?: boolean;
   /** 只禁用 GO，仍可调影子（离线） */
   goDisabled?: boolean;
+  /** 禁用「清除」；不传时跟随 disabled。未耦合时改不了目标，但先前设的仍能清掉 */
+  clearDisabled?: boolean;
   /** 操作这些物体；不传时跟随全局选择 */
   objectIds?: readonly number[];
   /** 「清除」时另外要做的事（动作页：取消选中的位姿）；给了时没有 GO 目标也能点 */
@@ -57,6 +59,7 @@ const targetSignature = (target: VirtualAxisValues | undefined): string =>
 export const DimensionControl = ({
   disabled = false,
   goDisabled = false,
+  clearDisabled = disabled,
   objectIds,
   onClear,
   onWrite,
@@ -225,7 +228,7 @@ export const DimensionControl = ({
                 type="button"
                 aria-label="取消选中物体 GO"
                 // 设备离线等不能操作时，动作页仍可以用它清掉选中的位姿
-                disabled={(disabled && onClear === undefined) || !canCancelSelected}
+                disabled={(clearDisabled && onClear === undefined) || !canCancelSelected}
                 onClick={handleCancel}
                 className="h-10 flex-1 rounded-sm border border-primary font-semibold text-primary hover:bg-primary/10 disabled:pointer-events-none disabled:opacity-40"
               >

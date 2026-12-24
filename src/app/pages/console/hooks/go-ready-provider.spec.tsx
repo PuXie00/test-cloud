@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import type { GoBinding } from "./go-ready";
 import { GoReadyProvider, useGoReady } from "./go-ready-provider";
+import { toast } from "sonner";
 import { panel } from "@/app/panel/panel-events";
 import { beginAllStop } from "./all-stop-generation";
 
@@ -23,9 +24,10 @@ const snapshotOf = (id: number, h: number): ControlledObjectSnapshot =>
     modelStatus: null,
   }) as ControlledObjectSnapshot;
 
-/** C++ modelStatus：16 静止 / 17 运动 */
+/** C++ modelStatus：16 静止 / 17 运动 / 2 未耦合 */
 const IDLE = 16;
 const RUNNING = 17;
+const UNCOUPLED = 2;
 
 const frameOf = (id: number, h: number, modelStatus: number): ControlledObjectSnapshot =>
   ({
@@ -357,6 +359,27 @@ describe("离线时设的影子", () => {
       physical.session = Symbol("PLC");
       mode.mockRestore();
     }
+  });
+
+  it("有一台未耦合就整组不发并说明是哪台，耦合后直接 GO", async () => {
+    const warn = vi.mocked(toast.warning).mockClear();
+    live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 0, UNCOUPLED)];
+    const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm([...targetAt(300), { objectId: "2", target: { v1: 50 }, current: { v1: 0 } }], "abs"));
+    expect(result.current.goBlock()).toBe("obj2 未耦合，不能 GO");
+    expect(result.current.goBlock(["1"])).toBeNull();
+    await act(async () => { await result.current.go(); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("obj2 未耦合，不能 GO");
+
+    live.snapshots = [frameOf(1, 100, UNCOUPLED), frameOf(2, 0, UNCOUPLED)];
+    rerender();
+    expect(result.current.goBlock()).toBe("obj1 等 2 台未耦合，不能 GO");
+
+    live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 0, IDLE)];
+    rerender();
+    await act(async () => { await result.current.go(); });
+    expect(moveTargetModel).toHaveBeenCalledOnce();
   });
 
   it("离线时不能回原", async () => {

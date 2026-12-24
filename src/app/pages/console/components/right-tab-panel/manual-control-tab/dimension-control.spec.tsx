@@ -81,6 +81,22 @@ const controlElement = (disabled = false) => (
 
 const renderControl = (disabled = false) => render(controlElement(disabled));
 
+it("改不了目标时（未耦合）也能单独留着「清除」，把先前设的清掉", () => {
+  selectLiftAndSwing();
+  hookState.goState = { phase: "armed", mode: "abs", entries: [{ objectId: "1", target: { v1: 300 }, current: { v1: 100 } }] };
+  const clear = () => screen.getByRole<HTMLButtonElement>("button", { name: "取消选中物体 GO" });
+  const view = render(
+    <DisplayLengthUnitProvider initialUnit="mm"><DimensionControl disabled goDisabled /></DisplayLengthUnitProvider>,
+  );
+  expect(clear().disabled).toBe(true);
+  view.rerender(
+    <DisplayLengthUnitProvider initialUnit="mm"><DimensionControl disabled goDisabled clearDisabled={false} /></DisplayLengthUnitProvider>,
+  );
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "选中物体 GO" }).disabled).toBe(true);
+  fireEvent.click(clear());
+  expect(hookState.cancel).toHaveBeenCalledWith(["1", "2"]);
+});
+
 const numericOf = (ariaLabel: string) => {
   const numeric = screen.getByLabelText(ariaLabel).closest("[data-history-interaction='numeric']");
   expect(numeric).not.toBeNull();

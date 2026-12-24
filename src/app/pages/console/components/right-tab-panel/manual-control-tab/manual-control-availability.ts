@@ -25,6 +25,11 @@ const BLOCKED_OPERATIONS_BY_STATUS: Partial<
   offline: MANUAL_OPERATIONS.filter((operation) => operation !== "dimension" && operation !== "savePose"),
 };
 
+/** 要整个模型一起动的操作，电机还分着时做不了 */
+const WHOLE_MODEL_OPERATIONS: ReadonlySet<ManualOperation> = new Set([
+  "home", "jog", "jogSettings", "dimension", "go",
+]);
+
 export const NO_SELECTION_NOTICE = "请先选择受控物体";
 
 /** 正在预览动作序列：预览接管 3D 里的物体，手动操作一律不可用 */
@@ -51,6 +56,17 @@ export type ManualControlAvailability = {
   notice: string | null;
   allowed: (operation: ManualOperation) => boolean;
 };
+
+/** 有未耦合的物体：整体动作不可用。editingPose 时维度控制改的是工程里的位姿，照常可用 */
+export const withoutWholeModelOperations = (
+  availability: ManualControlAvailability,
+  editingPose: boolean,
+): ManualControlAvailability => ({
+  ...availability,
+  allowed: (operation) =>
+    availability.allowed(operation) &&
+    (!WHOLE_MODEL_OPERATIONS.has(operation) || (editingPose && operation === "dimension")),
+});
 
 const formatStatusReason = (status: ControlledObjectStatus, names: readonly string[]): string => {
   const label = OBJECT_STATUS_LABEL[status];

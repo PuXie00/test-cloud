@@ -19,7 +19,7 @@ const motor = (id: number, fields: Partial<MotorMonitorRow> = {}): MotorMonitorR
   id, displayName: String(id), productModel: "scale", live: true, status: "ready", axisStatus: 2,
   actualPosition: null, actualSpeed: null, actualLoadRate: null, actualTemperature: null,
   actualTorque: null, actualWeight: null, driveAlarmCode: null, extras: {},
-  objectName: null, hoistLabel: null, loadHigh: false, ...fields,
+  objectId: null, objectName: null, objectColor: null, uncoupled: false, hoistLabel: null, loadHigh: false, ...fields,
 });
 const cells = () => screen.getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell"));
 const ids = () => cells().map(row => Number(row[1]!.textContent!.replace(/^.*#/, "")));
@@ -40,6 +40,19 @@ describe("motor monitor table columns", () => {
       .toEqual([["多点摆1", "吊1 #11", "6.1%"], ["多点摆1", "吊3 #13", "82.6%"], ["—", "#30", "—"]]);
     expect(cells().map(row => row.map(cell => cell.className.includes("warning")).indexOf(true))).toEqual([-1, 2, -1]);
     expect(screen.getAllByRole("row").some(row => row.className.includes("warning"))).toBe(false);
+  });
+
+  it("行首色条：已耦合的上下行连成一条，未耦合的每行一截，没绑定物体的没有", () => {
+    const of = (id: number, objectId: number, uncoupled: boolean) =>
+      motor(id, { objectId, objectName: `物体${objectId}`, objectColor: "#2286ee", uncoupled });
+    const motors = [of(1, 100, false), of(2, 100, false), of(3, 100, false), of(4, 101, false), of(5, 102, true), of(6, 102, true), motor(7)];
+    render(<MotorMonitorTable {...selection} motors={motors} sort={null} onSort={() => {}} />);
+    const marks = cells().map(row => row[0]!.querySelector<HTMLElement>("[data-coupling]"));
+    expect(marks.map(mark => mark?.dataset.coupling)).toEqual(["whole", "whole", "whole", "whole", "split", "split", undefined]);
+    // 两端收口的地方就是物体的边界
+    const ends = marks.slice(0, 4).map(mark => [mark!.className.includes("top-0.5"), mark!.className.includes("bottom-0.5")]);
+    expect(ends).toEqual([[true, false], [false, false], [false, true], [true, true]]);
+    expect(marks[0]!.style.backgroundColor).toBe("rgb(34, 134, 238)");
   });
 
   it("按物体排序时正序倒序都保持同一物体相邻、吊点顺序不变，没绑定的排最后", () => {

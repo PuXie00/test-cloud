@@ -36,8 +36,8 @@ const snapshots = [
   { descriptor: { id: 8 }, positions: { h: 420, p: 7, y: 0 } },
 ];
 const objects = [
-  { id: 7, controlType: "dualTiltFourPointSwing" },
-  { id: 8, controlType: "dualTiltFourPointSwing" },
+  { id: 7, controlType: "dualTiltFourPointSwing", axes: [{ key: "a" }] },
+  { id: 8, controlType: "dualTiltFourPointSwing", axes: [{ key: "a" }] },
 ];
 
 vi.mock("./Viz3DProvider", () => ({ useViz3DContext: () => engine }));

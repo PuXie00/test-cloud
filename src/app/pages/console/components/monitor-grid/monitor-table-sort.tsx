@@ -22,7 +22,7 @@ const nextMonitorSort = (current: MonitorSort, key: string): MonitorSort => {
 export function useMonitorSort() {
   const [sort, setSort] = useState<MonitorSort>(null);
   const onSort = useCallback((key: string) => setSort(current => nextMonitorSort(current, key)), []);
-  return [sort, onSort] as const;
+  return [sort, onSort, setSort] as const;
 }
 
 export function sortMonitorRows<T>(

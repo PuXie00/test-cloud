@@ -25,9 +25,13 @@ import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { QuickActions } from "./quick-actions";
 import { poseFromControlSnapshot, poseFromShadow } from "./pose-from-control-snapshot";
 import { unionDimensions } from "./shared-dimensions";
-import { formatPreviewExit, resolveManualControlAvailability } from "./manual-control-availability";
+import {
+  formatPreviewExit,
+  resolveManualControlAvailability,
+  withoutWholeModelOperations,
+} from "./manual-control-availability";
 import { resolveObjectStatusLabel } from "../../monitor-grid/object-status-badge";
-import { isCoupledModelStatus } from "../../monitor-grid/monitor-status";
+import { isCoupledModelStatus, isUncoupledSnapshot } from "../../monitor-grid/monitor-status";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -118,13 +122,17 @@ export const ManualControlPanel = ({
   });
   const couple = useCoupleFlow(selectedIds);
   // 未选物体、或任一所选物体状态不满足（如离线）时禁用对应操作
-  const availability = resolveManualControlAvailability(
+  const deviceAvailability = resolveManualControlAvailability(
     snapshots.map((snapshot) => ({
       name: snapshot.descriptor.name,
       status: snapshot.descriptor.status,
     })),
     previewing ? { name: previewName } : null,
   );
+  // 有未耦合的就不能整体动，屏幕上的点动、维度控制、GO、回原变灰；按键板仍接着，推了由它说明原因
+  const availability = snapshots.some(isUncoupledSnapshot)
+    ? withoutWholeModelOperations(deviceAvailability, onDimensionWrite !== undefined)
+    : deviceAvailability;
   // 离线编程：没有实际位置，保存的是影子。动作页选着位姿时维度控制已直接改位姿，不用再存
   const offline = snapshots.some(isOfflineSnapshot);
   const shadows = new Map(pendingGoEntries(goState.entries).map((entry) => [entry.objectId, entry.target]));
@@ -141,7 +149,7 @@ export const ManualControlPanel = ({
   const canSave = availability.allowed("savePose") && !saveRefusal;
   // 面板没显示时看不到屏幕上的状态，按键板用不了的原因要能单独说清
   const panelReason = previewing ? formatPreviewExit(previewName, panelMotion !== "workspace")
-    : availability.notice ?? "所选物体没有状态数据，暂不能操作";
+    : deviceAvailability.notice ?? "所选物体没有状态数据，暂不能操作";
   const saveReason = !availability.allowed("savePose") ? panelReason : saveRefusal ?? panelReason;
   const showMotion = panelMotion === "compact" && !background;
 
@@ -252,7 +260,7 @@ export const ManualControlPanel = ({
             dimensions={dimensions}
             editingPose={!!onDimensionWrite}
             disabled={background || panelMotion === "hidden" || !availability.allowed("jog")}
-            panelDisabled={panelMotion === "hidden" || !availability.allowed("dimension")}
+            panelDisabled={panelMotion === "hidden" || !deviceAvailability.allowed("dimension")}
             panelReason={panelReason}
             settingsDisabled={!availability.allowed("jogSettings")}
           />
@@ -260,6 +268,7 @@ export const ManualControlPanel = ({
             <DimensionControl
               objectIds={selectedIds}
               disabled={!availability.allowed("dimension")}
+              clearDisabled={!deviceAvailability.allowed("dimension")}
               goDisabled={!availability.allowed("go")}
               onClear={onClearTargets}
               onWrite={onDimensionWrite}

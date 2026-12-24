@@ -16,6 +16,7 @@ const noIssueText = () => "";
  */
 export const TrackCurveUnderlay = ({
   curve,
+  color,
   graph,
   canvasWidth,
   viewStartMs,
@@ -23,6 +24,7 @@ export const TrackCurveUnderlay = ({
   pxPerSecond,
 }: {
   curve: AxisCurve;
+  color: string;
   graph: CurveGraph;
   canvasWidth: number;
   viewStartMs: number;
@@ -79,8 +81,9 @@ export const TrackCurveUnderlay = ({
           d={paths.line}
           fill="none"
           strokeWidth={1.5}
+          strokeOpacity={0.45}
           vectorEffect="non-scaling-stroke"
-          className="stroke-primary/45"
+          style={{ stroke: color }}
         />
         {paths.issues.map((issue, index) => (
           <path

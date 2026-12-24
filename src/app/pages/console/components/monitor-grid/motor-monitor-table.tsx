@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { DisplayAttribute } from "@shared/config";
 import { cn } from "@/app/components/ui/utils";
 import { MotorStatusBadge } from "../build-debug/motor-status-badge";
+import { MotorRowMark } from "../object-color-marks";
 import { resolveSelectionMode, type SelectionMode } from "../../hooks/selection-range";
 import { motorRuntimeStatusFromLive, type MotorRuntimeStatus } from "./monitor-status";
 import {
@@ -123,8 +124,16 @@ export const MotorMonitorTable = ({ motors, sort, onSort, selectedIds, onSelect 
             {columns.map(column => {
               if (column.key === "object") {
                 return (
-                  <td key={column.key} className="px-3 py-2 text-foreground">
-                    <div className="flex items-center gap-2">
+                  <td key={column.key} className="relative px-3 py-2 text-foreground">
+                    {motor.objectColor && (
+                      <MotorRowMark
+                        color={motor.objectColor}
+                        uncoupled={motor.uncoupled}
+                        first={rows[index - 1]?.objectId !== motor.objectId}
+                        last={rows[index + 1]?.objectId !== motor.objectId}
+                      />
+                    )}
+                    <div className="flex items-center gap-2 pl-1">
                       <input
                         type="checkbox"
                         className="cursor-pointer accent-primary"

@@ -16,8 +16,8 @@ describe("ObjectColorField", () => {
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
     render(<ObjectColorField value="#869398" onChange={onChange} onPreview={onPreview} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "颜色 #4ade80" }));
-    expect(onChange.mock.calls).toEqual([["#4ade80"]]);
+    fireEvent.click(screen.getByRole("button", { name: "颜色 #2286ee" }));
+    expect(onChange.mock.calls).toEqual([["#2286ee"]]);
     fireEvent.click(screen.getByRole("button", { name: "自定义颜色" }));
     const hex = screen.getByRole("textbox", { name: "颜色十六进制值" });
     fireEvent.change(hex, { target: { value: "#ff0000" } });
@@ -28,13 +28,13 @@ describe("ObjectColorField", () => {
     expect(onPreview.mock.calls).toEqual([["#123456"]]);
 
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
-    expect(onChange.mock.calls).toEqual([["#4ade80"], ["#123456"]]);
+    expect(onChange.mock.calls).toEqual([["#2286ee"], ["#123456"]]);
     expect(onPreview.mock.calls).toEqual([["#123456"], [null]]);
   });
 
   it("自定义入口始终可见，自定义值展示在按钮上并用于再次编辑", () => {
-    const { rerender } = render(<ObjectColorField value="#4ADE80" onChange={() => {}} />);
-    expect(screen.getByRole("button", { name: "颜色 #4ade80" }).getAttribute("aria-pressed")).toBe(
+    const { rerender } = render(<ObjectColorField value="#2286EE" onChange={() => {}} />);
+    expect(screen.getByRole("button", { name: "颜色 #2286ee" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
 

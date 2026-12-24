@@ -14,6 +14,7 @@ import { PoseMarker } from "./pose-marker";
 import { PresetProjection } from "./preset-projection";
 import { SegmentBand } from "./segment-band";
 import { SequenceRefBar } from "./sequence-ref-bar";
+import { VIRTUAL_AXIS_IDS } from "./timeline-data";
 
 export type TimelineTrackPose = {
   id: string;
@@ -28,6 +29,7 @@ export type TimelineTrackPose = {
 export type TimelineTrackProps = {
   objectId: number;
   objectName: string;
+  objectColor?: string;
   poses: TimelineTrackPose[];
   commands: InstructionBlock[];
   staticPresets: StaticPresetBlock[];
@@ -75,9 +77,16 @@ const presetInitialPoseAtMs = (
   blockId: string,
 ): number | undefined => (initial?.sourceBlockId === blockId ? initial.atMs : undefined);
 
+/** 各轴两端一样、也没有带着速度经过，就是停着 */
+const isHolding = ({ fromPose, toPose, axes }: ResolvedMotionSegment): boolean =>
+  VIRTUAL_AXIS_IDS.every(
+    (axis) => fromPose[axis] === toPose[axis] && !axes?.[axis].startSpeed && !axes?.[axis].endSpeed,
+  );
+
 export const TimelineTrack = ({
   objectId,
   objectName,
+  objectColor,
   poses,
   commands,
   staticPresets,
@@ -119,6 +128,8 @@ export const TimelineTrack = ({
           startMs={segment.startMs}
           endMs={segment.endMs}
           selected={selectedSegmentKeys.has(segment.key)}
+          color={objectColor}
+          holding={isHolding(segment)}
           invalid={invalidTargets?.segmentKeys.has(segment.key) ?? false}
           invalidMessage={invalidTargets?.segmentMessage.get(segment.key)}
           viewStartMs={viewStartMs}

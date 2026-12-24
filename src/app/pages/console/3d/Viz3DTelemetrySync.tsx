@@ -4,7 +4,7 @@ import { isTransformToolMode } from "@/app/viz3d";
 import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
 import type { ControlledObjectStatus, ControlledObjectType } from "../components/monitor-grid/monitor-data";
 import { VIRTUAL_AXES } from "@/app/project/manual-jog";
-import { isOfflineSnapshot, shadowBaseValues } from "../hooks/go-ready";
+import { isOfflineSnapshot, positionsToAxisValues, shadowBaseValues } from "../hooks/go-ready";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { memberObjectIds } from "../hooks/sequence-preview";
@@ -12,6 +12,7 @@ import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useViz3DContext } from "./Viz3DProvider";
 import { selectSnapshotsForTelemetryApply } from "./telemetry-sync-select";
+import { useSceneCoupling } from "./use-scene-coupling";
 import { useViz3DReadyVersion } from "./use-viz3d-ready-version";
 
 const STATUS_MAP: Record<ControlledObjectStatus, SceneObjectStatus> = {
@@ -30,6 +31,9 @@ const DEVICE_TYPE_MAP: Record<ControlledObjectType, TelemetryDeviceType> = {
   "lift-pitch": "lift-pitch",
 };
 
+/** 未耦合时虚轴数值不代表机身在哪，机身停在安装位 */
+const INSTALL_VALUES = { v1: 0, v2: 0, v3: 0 } as const;
+
 export const Viz3DTelemetrySync = () => {
   const engine = useViz3DContext();
   const engineReadyVersion = useViz3DReadyVersion(engine);
@@ -37,6 +41,7 @@ export const Viz3DTelemetrySync = () => {
   const { snapshots } = useControlledObjects();
   const { activeNav } = useConsoleNav();
   const { sequenceId, resolved } = useSequencePreview();
+  const { uncoupledIds } = useSceneCoupling();
   const [mode, setMode] = useState<ToolMode>(() => engine.getMode());
   const [engineSelection, setEngineSelection] = useState<string[]>(() => engine.getSelection());
 
@@ -109,13 +114,9 @@ export const Viz3DTelemetrySync = () => {
       };
 
       if (activeNav === "control" && isVirtualAxis) {
-        if (!snapshot.positions) continue;
-        const { h, p, y } = snapshot.positions;
-        input.virtualAxisValues = {
-          ...(h !== undefined ? { v1: h } : {}),
-          ...(p !== undefined ? { v2: p } : {}),
-          ...(y !== undefined ? { v3: y } : {}),
-        };
+        const uncoupled = uncoupledIds.has(snapshot.descriptor.id);
+        if (!uncoupled && !snapshot.positions) continue;
+        input.virtualAxisValues = uncoupled ? INSTALL_VALUES : positionsToAxisValues(snapshot.positions);
       }
 
       inputs.push(input);
@@ -131,6 +132,7 @@ export const Viz3DTelemetrySync = () => {
     activeNav,
     virtualAxisObjectIds,
     previewSkipIds,
+    uncoupledIds,
   ]);
 
   return null;

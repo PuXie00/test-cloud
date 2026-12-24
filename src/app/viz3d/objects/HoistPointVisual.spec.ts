@@ -21,6 +21,7 @@ vi.mock("./HoistPointLabel", async () => {
       }
       setText() {}
       setAppearance() {}
+      setVisible() {}
       setSpriteSize() {}
       setOffsetY(y: number) {
         this.offsetY = y;
@@ -74,6 +75,15 @@ describe("HoistPointVisual", () => {
     visual.setBound(true, false);
     expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0x4cd6fb))).toBe(true);
     expect(colorOf("viz3d-hoist-stem")).toBe(colorOf("viz3d-hoist-eye"));
+  });
+
+  it("未耦合时绑了电机的吊环用物体颜色，没绑的仍是灰的，取消后换回来", () => {
+    visual.setObjectColor("#d0bd03");
+    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0xc4ccd0))).toBe(true);
+    visual.setBound(true, false);
+    expect(colorOf("viz3d-hoist-eye").toHexString().toLowerCase()).toBe("#d0bd03");
+    visual.setObjectColor(null);
+    expect(colorOf("viz3d-hoist-eye").equals(hexToColor3(0x4cd6fb))).toBe(true);
   });
 
   it("draws the live position in green, apart from the hoist's own color", () => {

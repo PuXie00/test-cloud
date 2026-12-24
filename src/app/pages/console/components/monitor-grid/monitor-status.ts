@@ -1,4 +1,4 @@
-import type { ControlledObjectStatus } from "./monitor-data";
+import type { ControlledObjectSnapshot, ControlledObjectStatus } from "./monitor-data";
 
 export type StatusEntry = { label: string; status: ControlledObjectStatus };
 
@@ -97,6 +97,11 @@ const DECOUPLED_MODEL_STATUS = new Set([0, 1, 2, 170, 255]);
 /** 有遥测码时，除未初始化 / 未耦合 / 超速解耦 / 禁用外都视为仍处于耦合。 */
 export const isCoupledModelStatus = (modelStatus: number | null | undefined): boolean =>
   modelStatus != null && !DECOUPLED_MODEL_STATUS.has(modelStatus);
+
+/** 电机还分着：在线，并且明确报了未耦合（含未初始化、超速解耦、禁用）。离线或没报状态码时不下结论。 */
+export const isUncoupledSnapshot = (
+  snapshot: Pick<ControlledObjectSnapshot, "live" | "modelStatus">,
+): boolean => snapshot.live && snapshot.modelStatus !== null && DECOUPLED_MODEL_STATUS.has(snapshot.modelStatus);
 
 /** 物体静止，允许从调试栏下发解耦 */
 export const IDLE_MODEL_STATUS = 16;

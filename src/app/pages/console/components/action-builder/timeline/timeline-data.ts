@@ -16,6 +16,8 @@ export const VIRTUAL_AXIS_META: Record<VirtualAxisId, { label: string; unit: str
 export type ControlledObject = {
   id: number;
   name: string;
+  /** 物体颜色 #rrggbb */
+  color?: string;
   currentPosition: number;
   unit: string;
   axisLabel: string;

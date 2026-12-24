@@ -5,7 +5,8 @@ import { sampleSequencePaths } from "../hooks/sequence-preview";
 import { previewPosesAtCursor, transitionPathSamples } from "../hooks/sequence-preview-timeline";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import type { SequencePreviewPath } from "@/app/viz3d/state/SequencePreviewController";
-import { resolveLivePoses } from "./resolve-live-poses";
+import { livePoseSources, resolveLivePoses } from "./resolve-live-poses";
+import { useSceneCoupling } from "./use-scene-coupling";
 import { useViz3DContext } from "./Viz3DProvider";
 
 export const Viz3DSequencePreviewSync = () => {
@@ -33,15 +34,15 @@ export const Viz3DSequencePreviewSync = () => {
   const previewedIdsRef = useRef<number[]>([]);
   const snapshotsRef = useRef(snapshots);
   snapshotsRef.current = snapshots;
+  const { uncoupledIds } = useSceneCoupling();
+  const uncoupledIdsRef = useRef(uncoupledIds);
+  uncoupledIdsRef.current = uncoupledIds;
 
   const restoreLivePoses = useCallback(
     (memberIds: readonly number[]) => {
       if (memberIds.length === 0) return;
       const live = resolveLivePoses(
-        snapshotsRef.current.map((snapshot) => ({
-          id: snapshot.descriptor.id,
-          positions: snapshot.positions ?? snapshot.lastPositions ?? null,
-        })),
+        livePoseSources(snapshotsRef.current, uncoupledIdsRef.current),
         new Set(memberIds),
       );
       for (const [objectId, pose] of live) {

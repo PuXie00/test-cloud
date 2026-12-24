@@ -21,7 +21,7 @@ const snapshotOf = (id: number, name: string): ControlledObjectSnapshot =>
 
 const { state } = vi.hoisted(() => ({
   state: {
-    objects: [] as { id: number; controlType: string }[],
+    objects: [] as { id: number; controlType: string; color: string; axes: [] }[],
     codes: [] as number[],
   },
 }));
@@ -56,8 +56,8 @@ afterEach(cleanup);
 describe("placeholder objects in the monitor", () => {
   it("are not listed", () => {
     state.objects = [
-      { id: 1, controlType: "singlePointMove" },
-      { id: 2, controlType: "staticProp" },
+      { id: 1, controlType: "singlePointMove", color: "#869398", axes: [] },
+      { id: 2, controlType: "staticProp", color: "#869398", axes: [] },
     ];
     state.codes = [2, 0];
     render(<MonitorGrid />);

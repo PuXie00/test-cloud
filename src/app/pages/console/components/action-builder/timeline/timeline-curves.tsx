@@ -30,6 +30,8 @@ import {
   type CurveKey,
   type CurveRange,
 } from "./curve-data";
+import { objectLineColor } from "../../../hooks/object-color";
+import { ObjectColorBar } from "../../object-color-marks";
 import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick } from "./suppress-click";
 import { formatTime, TIMELINE_PAD_LEFT, type ControlledObject } from "./timeline-data";
 import { MARQUEE_THRESHOLD_PX, PLAYHEAD_GRAB_HALF_PX, viewPxFromMs } from "./timeline-view-extent";
@@ -340,6 +342,7 @@ export const CurveObjectList = ({
                   aria-hidden
                 />
               ) : null}
+              <ObjectColorBar color={objectsById.get(row.objectId)?.color} className="h-3" />
               <span className="truncate">{row.objectName}</span>
             </span>
             {readout ? (
@@ -850,7 +853,7 @@ export const TimelineCurves = ({
             d={path.line}
             fill="none"
             strokeWidth={emphasized(path.objectId) ? 2.5 : 1.5}
-            className="stroke-primary"
+            style={{ stroke: objectLineColor(objectsById.get(path.objectId)?.color) }}
           />
           {path.issues.map((issue, index) => (
             <g key={index} data-testid="curve-issue" data-dashed={issue.dashed ? "true" : undefined}>

@@ -16,6 +16,8 @@ import { useViz3DContext } from "./Viz3DProvider";
 import { useViz3DReadyVersion } from "./use-viz3d-ready-version";
 import { formatDimensionAxisLabel, resolveVirtualAxisLabelValues } from "./virtual-axis-label-values";
 import { useManualGoDraftTargets } from "./manual-go-draft";
+import { useSceneCoupling } from "./use-scene-coupling";
+import { modelStatusLabel } from "../components/monitor-grid/monitor-status";
 
 export const Viz3DVirtualAxisLabelSync = () => {
   const engine = useViz3DContext();
@@ -33,6 +35,7 @@ export const Viz3DVirtualAxisLabelSync = () => {
   const display = useSessionDisplayLengthUnit();
   const poses = useActionPreviewPoses();
   const { sequenceId, cursorMs, resolved, timeline } = useSequencePreview();
+  const { uncoupledIds } = useSceneCoupling();
   const labelledIdsRef = useRef(new Set<string>());
 
   const controlPreviewPoses = useMemo(
@@ -85,20 +88,25 @@ export const Viz3DVirtualAxisLabelSync = () => {
       return;
     }
 
-    const positionsById = new Map(
-      snapshots.map((snapshot) => [snapshot.descriptor.id, snapshot.positions]),
-    );
+    const snapshotById = new Map(snapshots.map((snapshot) => [snapshot.descriptor.id, snapshot]));
     const next = new Map<string, string | null>();
     for (const object of objects) {
       const axes = ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE[object.controlType];
       if (axes.length === 0) continue;
       const id = String(object.id);
+      const snapshot = snapshotById.get(object.id);
+      // 未耦合时虚轴数值不成立，不标；超速解耦这类报警仍要在 3D 里看得到
+      if (uncoupledIds.has(object.id)) {
+        const alarm = snapshot?.descriptor.status === "alarm" && snapshot.modelStatus !== null;
+        next.set(id, alarm ? modelStatusLabel(snapshot.modelStatus!) : null);
+        continue;
+      }
       const previewPose = controlPreviewPoses?.get(object.id);
       const values: VirtualAxisValues = previewPose
         ? { v1: previewPose.v1, v2: previewPose.v2, v3: previewPose.v3 }
         : resolveVirtualAxisLabelValues({
             mode: "current",
-            positions: positionsById.get(object.id) ?? null,
+            positions: snapshot?.positions ?? null,
           });
       const target = sequenceId === null ? draftTargets.get(id) ?? goTargets.get(id) : undefined;
       const text = formatDimensionAxisLabel(object.controlType, display, values, target);
@@ -119,6 +127,7 @@ export const Viz3DVirtualAxisLabelSync = () => {
     sequenceId,
     draftTargets,
     goTargets,
+    uncoupledIds,
   ]);
 
   useEffect(() => {

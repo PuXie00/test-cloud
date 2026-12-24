@@ -14,6 +14,8 @@ import type {
   TimelineMarker,
 } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { objectLineColor } from "../../../hooks/object-color";
+import { ObjectColorBar } from "../../object-color-marks";
 import { sortedMarkers } from "../marker-ops";
 import { unsetAxesOf } from "@/app/project/action-sequence/keyframe-pose";
 import {
@@ -1319,14 +1321,15 @@ export const TimelineEditor = ({
                   aria-pressed={objectSelected}
                   onClick={(event) => onObjectClick?.(row.objectId, event, objectIdsInRowOrder)}
                   className={cn(
-                    "flex h-9 w-full shrink-0 items-center truncate border-l-2 px-3 text-left text-body-sm",
+                    "flex h-9 w-full shrink-0 items-center gap-2 border-l-2 px-3 text-left text-body-sm",
                     objectSelected
                       ? "border-l-primary bg-accent text-primary"
                       : "border-l-transparent bg-card text-foreground/80 hover:bg-muted/40",
                   )}
                   title={row.objectName}
                 >
-                  {row.objectName}
+                  <ObjectColorBar color={objectsById.get(row.objectId)?.color} />
+                  <span className="truncate">{row.objectName}</span>
                 </button>
               );
             })}
@@ -1513,6 +1516,7 @@ export const TimelineEditor = ({
                 {underlayCurve ? (
                   <TrackCurveUnderlay
                     curve={underlayCurve}
+                    color={objectLineColor(objectsById.get(underlayCurve.objectId)?.color)}
                     graph={curveGraph}
                     canvasWidth={canvasWidth}
                     viewStartMs={viewStartMs}
@@ -1532,6 +1536,7 @@ export const TimelineEditor = ({
                       key={row.objectId}
                       objectId={row.objectId}
                       objectName={row.objectName}
+                      objectColor={objectsById.get(row.objectId)?.color}
                       poses={row.poses}
                       commands={row.commands}
                       staticPresets={row.staticPresets}

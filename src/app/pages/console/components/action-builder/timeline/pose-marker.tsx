@@ -120,7 +120,8 @@ export const PoseMarker = ({
     >
       <span
         className={cn(
-          "size-2.5 shrink-0 -translate-x-1/2 rotate-45",
+          // 描一圈底色，压在哪种颜色的区间上都看得清
+          "size-2.5 shrink-0 -translate-x-1/2 rotate-45 ring-1 ring-background",
           partial
             ? cn(
                 "border-2 bg-background",

@@ -76,6 +76,7 @@ export const setupObjectToTimelineObject = (
   return {
     id: object.id,
     name: object.name,
+    color: object.color,
     currentPosition: 0,
     unit: primaryIsRotation ? "°" : "m",
     axisLabel: "升降/旋转",

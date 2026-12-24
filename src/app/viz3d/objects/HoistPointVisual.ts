@@ -8,7 +8,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import "@babylonjs/core/Rendering/outlineRenderer";
 import type { Disposable } from "../types";
 import type { HoistTravel } from "../telemetry/hoist-travel";
-import { hexToColor3, setNodeMetadata } from "../babylon/utils";
+import { hexStringToColor3, hexToColor3, setNodeMetadata } from "../babylon/utils";
 import { createMarkerMaterial, setMarkerMaterialColor } from "../materials/pbr-material";
 import {
   DEFAULT_HOIST_LABEL_MODE,
@@ -93,6 +93,7 @@ export class HoistPointVisual implements Disposable {
   private travel: HoistTravel | null = null;
   private scale = 0.18;
   private bound = false;
+  private objectColor: string | null = null;
   private axisIndex = 0;
   private motorDisplayIndex: number | null = null;
   private labelMode: HoistLabelMode = DEFAULT_HOIST_LABEL_MODE;
@@ -188,6 +189,17 @@ export class HoistPointVisual implements Disposable {
     this.bound = bound;
     this.applyBoundColors();
     this.hoistLabel.setAppearance(bound, selected);
+  }
+
+  /** 未耦合时已绑定的吊环用物体颜色，看得出这些电机是哪个物体的；null 恢复按绑定着色 */
+  setObjectColor(hex: string | null): void {
+    if (this.objectColor === hex) return;
+    this.objectColor = hex;
+    this.applyBoundColors();
+  }
+
+  setLabelVisible(visible: boolean): void {
+    this.hoistLabel.setVisible(visible);
   }
 
   /** 吊点始终带 object/axis，便于拖放绑定；有电机时再写 motorId */
@@ -350,9 +362,10 @@ export class HoistPointVisual implements Disposable {
   }
 
   private applyBoundColors(): void {
+    const boundColor = this.objectColor ? hexStringToColor3(this.objectColor) : hexToColor3(BOUND_COLOR);
     setMarkerMaterialColor(
       this.eyeMaterial,
-      this.bound ? BOUND_COLOR : UNBOUND_COLOR,
+      this.bound ? boundColor : hexToColor3(UNBOUND_COLOR),
       this.bound ? BOUND_GLOW : UNBOUND_GLOW,
     );
   }

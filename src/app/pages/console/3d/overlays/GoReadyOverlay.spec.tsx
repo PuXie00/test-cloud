@@ -106,6 +106,15 @@ describe("GO bar", () => {
   });
 });
 
+it("有物体未耦合时 GO 变灰，悬停说明是哪台，屏幕上不写", () => {
+  state.goBlock = "转台 未耦合，不能 GO";
+  render(<GoReadyOverlay />);
+  const go = screen.getByRole<HTMLButtonElement>("button", { name: "全部物体 GO" });
+  expect(go.disabled).toBe(true);
+  expect(go.parentElement!.title).toBe("转台 未耦合，不能 GO");
+  expect(screen.queryByText(/未耦合/)).toBeNull();
+});
+
 describe("GO 条的离线和运行状态", () => {
   const moving: MoveRun = {
     objectId: "1", kind: "go", startedAt: Date.now(), target: { v1: 400 }, rotation: null, plannedMs: 8000, phase: "moving",

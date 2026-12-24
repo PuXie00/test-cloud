@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatHpyLine, formatMonitorNullableNumber } from "./monitor-format";
+import { formatHpyLines, formatMonitorNullableNumber } from "./monitor-format";
 
-describe("formatHpyLine", () => {
+describe("formatHpyLines", () => {
   it("returns dashes when positions is null", () => {
-    expect(formatHpyLine(null, "mm")).toBe("— / — / —");
+    expect(formatHpyLines(null, "mm")).toEqual({ h: "—", angles: "— / —" });
   });
 
-  it("includes three formatted numbers when positions has values", () => {
-    const line = formatHpyLine({ h: 10, p: 20, y: 30 }, "mm");
-    expect(line).toContain("10");
-    expect(line).toContain("20");
-    expect(line).toContain("30");
+  it("puts H on its own line and P / Y on the other", () => {
+    expect(formatHpyLines({ h: 10, p: 20, y: -0.5 }, "mm")).toEqual({ h: "10.0 mm", angles: "20.0° / -0.5°" });
+    expect(formatHpyLines({ h: 1500 }, "m")).toEqual({ h: "1.5000 m", angles: "— / —" });
+    expect(formatHpyLines({ h: 90 }, "m", "°")).toEqual({ h: "90.0 °", angles: "— / —" });
   });
 });
 

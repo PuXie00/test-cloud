@@ -3,17 +3,18 @@ import type { DisplayLengthUnit } from "@/app/project/display-length-units";
 import type { MonitorPositions } from "./monitor-data";
 import { formatMonitorDimension } from "./monitor-display";
 
-/** Format object monitor H / P / Y line; null positions render as dashes. */
-export const formatHpyLine = (
+/** 监控卡片的虚轴读数：H 单独一行，P / Y 一行；没有读数显示「—」 */
+export const formatHpyLines = (
   positions: MonitorPositions | null,
   display: DisplayLengthUnit,
   hUnit: string = "mm",
-): string => {
-  if (!positions) return "— / — / —";
-  const h = positions.h === undefined ? "—" : formatMonitorDimension(positions.h, hUnit, display);
-  const p = positions.p === undefined ? "—" : formatMonitorDimension(positions.p, "°", display);
-  const y = positions.y === undefined ? "—" : formatMonitorDimension(positions.y, "°", display);
-  return `${h} / ${p} / ${y}`;
+): { h: string; angles: string } => {
+  const angle = (value: number | undefined): string =>
+    value === undefined ? "—" : formatMonitorDimension(value, "°", display).replace(" ", "");
+  return {
+    h: positions?.h === undefined ? "—" : formatMonitorDimension(positions.h, hUnit, display),
+    angles: `${angle(positions?.p)} / ${angle(positions?.y)}`,
+  };
 };
 
 /** Format motor table numeric cells; null renders as em dash, zero as plain "0". */

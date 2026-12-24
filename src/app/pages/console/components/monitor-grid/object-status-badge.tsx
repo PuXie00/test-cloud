@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { Unlink2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import type { ControlledObjectStatus } from "./monitor-data";
-import { MODEL_STATUS, type MotorRuntimeStatus } from "./monitor-status";
+import { isCoupledModelStatus, MODEL_STATUS, type MotorRuntimeStatus } from "./monitor-status";
 import {
   RUNTIME_BADGE_STYLES,
   RUNTIME_DOT_STYLES,
@@ -41,7 +42,7 @@ export const objectStatusBadgeClass = (status: ControlledObjectStatus): string =
   return kind === "warning" ? WARNING_BADGE_STYLE : RUNTIME_BADGE_STYLES[kind];
 };
 
-export const objectStatusDotClass = (status: ControlledObjectStatus): string => {
+const objectStatusDotClass = (status: ControlledObjectStatus): string => {
   const kind = OBJECT_TO_RUNTIME[status];
   return kind === "warning" ? WARNING_DOT_STYLE : RUNTIME_DOT_STYLES[kind];
 };
@@ -67,17 +68,25 @@ export const ObjectStatusBadge = ({
   modelStatus,
   className,
   children,
-}: ObjectStatusBadgeProps) => (
-  <span
-    className={cn(
-      "inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
-      objectStatusBadgeClass(status),
-      className,
-    )}
-  >
-    <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", objectStatusDotClass(status))} aria-hidden />
-    <span className="truncate">
-      {children ?? resolveObjectStatusLabel(status, modelStatus)}
+}: ObjectStatusBadgeProps) => {
+  // 未耦合也归在 ready 里，和「静止」同色就只剩文字能分：换成断开的链条和中性底色
+  const uncoupled = status === "ready" && modelStatus != null && !isCoupledModelStatus(modelStatus);
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
+        uncoupled ? "bg-accent text-foreground" : objectStatusBadgeClass(status),
+        className,
+      )}
+    >
+      {uncoupled ? (
+        <Unlink2 className="-my-px size-3 shrink-0" aria-hidden />
+      ) : (
+        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", objectStatusDotClass(status))} aria-hidden />
+      )}
+      <span className="truncate">
+        {children ?? resolveObjectStatusLabel(status, modelStatus)}
+      </span>
     </span>
-  </span>
-);
+  );
+};

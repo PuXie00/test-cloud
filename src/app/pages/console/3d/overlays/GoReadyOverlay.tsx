@@ -80,7 +80,7 @@ export const GoReadyOverlay = () => {
   }
 
   const pending = pendingGoEntries(state.entries);
-  // 没连主控时 GO 是灰的，不另写提示
+  // 没连主控、有物体未耦合时 GO 是灰的，不另写提示
   const blockReason = goBlock();
   const pendingCount = pending.length;
   const canGoAll = pendingCount > 0;
@@ -119,15 +119,18 @@ export const GoReadyOverlay = () => {
               ) : null}
             </span>
           ) : null}
-          <button
-            type="button"
-            aria-label="全部物体 GO"
-            disabled={!canGoAll || plan.error !== undefined || blockReason !== null}
-            onClick={handleGoAll}
-            className="h-7 rounded-sm bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-10"
-          >
-            GO
-          </button>
+          {/* 好几台一起准备时看不出是哪台拦着：悬停说明，屏幕上不写 */}
+          <span className="flex shrink-0" title={blockReason ?? undefined}>
+            <button
+              type="button"
+              aria-label="全部物体 GO"
+              disabled={!canGoAll || plan.error !== undefined || blockReason !== null}
+              onClick={handleGoAll}
+              className="h-7 rounded-sm bg-primary px-3 text-body-sm font-semibold text-primary-foreground disabled:pointer-events-none disabled:opacity-40 [@media(pointer:coarse)]:h-10"
+            >
+              GO
+            </button>
+          </span>
           <button
             type="button"
             aria-label="取消全部 GO"

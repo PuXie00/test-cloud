@@ -90,12 +90,11 @@ export const createMarkerMaterial = (
   const material = new StandardMaterial(name, scene);
   material.specularColor = new Color3(0.25, 0.25, 0.25);
   material.specularPower = 48;
-  setMarkerMaterialColor(material, hex, glow);
+  setMarkerMaterialColor(material, hexToColor3(hex), glow);
   return material;
 };
 
-export const setMarkerMaterialColor = (material: StandardMaterial, hex: number, glow: number): void => {
-  const color = hexToColor3(hex);
+export const setMarkerMaterialColor = (material: StandardMaterial, color: Color3, glow: number): void => {
   material.diffuseColor = color;
   material.emissiveColor = color.scale(glow);
   material.ambientColor = color.scale(0.2);
