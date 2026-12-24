@@ -13,7 +13,6 @@ const { hookState } = vi.hoisted(() => ({
     arm: vi.fn(),
     go: vi.fn(),
     cancel: vi.fn(),
-    reprepare: vi.fn(),
     goBlock: null as string | null,
     runs: [] as unknown[],
   },
@@ -39,7 +38,6 @@ vi.mock("../../../hooks/go-ready-provider", () => ({
     cancel: hookState.cancel,
     clear: vi.fn(),
     goBlock: () => hookState.goBlock,
-    reprepare: hookState.reprepare,
     runs: hookState.runs,
   }),
 }));
@@ -111,7 +109,6 @@ beforeEach(() => {
   hookState.goState = { phase: "idle", mode: "abs", entries: [] };
   hookState.goBlock = null;
   hookState.runs = [];
-  hookState.reprepare.mockClear();
   hookState.arm.mockClear();
   hookState.go.mockClear();
   hookState.cancel.mockClear();
@@ -462,7 +459,7 @@ describe("DimensionControl 离线编程", () => {
     hookState.goBlock = "未连接主控，不能 GO";
   };
 
-  it("从没连上过时从各轴 0 起调影子，GO 不可用并写明未连接", () => {
+  it("从没连上过时从各轴 0 起调影子，GO 不可用，不另写提示", () => {
     goOffline(null);
     renderControl();
     expect(numericOf("虚轴1").textContent).toContain("0.0");
@@ -470,7 +467,7 @@ describe("DimensionControl 离线编程", () => {
     const [entries] = hookState.arm.mock.calls[0] as [{ objectId: string; target: Record<string, number> }[]];
     expect(entries).toEqual([expect.objectContaining({ objectId: "2", target: { v1: 0, v2: 0.1, v3: 0 } })]);
     expect((screen.getByRole("button", { name: "选中物体 GO" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("未连接主控，不能 GO")).not.toBeNull();
+    expect(screen.queryByText(/未连接主控/)).toBeNull();
   });
 
   it("断线后从最后的位置接着调，不把它当作当前位置显示", () => {
@@ -485,20 +482,16 @@ describe("DimensionControl 离线编程", () => {
     expect((screen.getByRole("button", { name: "虚轴1 取当前" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("连上后离线影子先重新准备，这时没有 GO 按钮", () => {
+  it("连上后离线影子可以直接 GO", () => {
     selectLiftAndSwing();
     hookState.goState = {
       phase: "armed",
       mode: "abs",
       entries: [{ objectId: "2", target: { v1: 10, v2: 0, v3: 0 }, current: {}, offline: true }],
     };
-    hookState.goBlock = "影子是离线时设的，重新准备后才能 GO";
     renderControl();
-    expect(screen.queryByRole("button", { name: "选中物体 GO" })).toBeNull();
-    expect(screen.getByText("影子是离线时设的，重新准备后才能 GO")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "重新准备" }));
-    expect(hookState.reprepare).toHaveBeenCalledWith(["1", "2"]);
-    expect(hookState.go).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "选中物体 GO" }));
+    expect(hookState.go).toHaveBeenCalledWith(["1", "2"]);
   });
 });
 

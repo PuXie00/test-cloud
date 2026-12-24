@@ -290,54 +290,58 @@ const offlineOf = (id: number): ControlledObjectSnapshot =>
 describe("离线时设的影子", () => {
   const targetAt = (v1: number) => [{ objectId: "1", target: { v1 }, current: { v1: 0 } }];
 
-  it("离线能设影子但不能 GO；连上后不会自动运行，重新准备再确认才下发一次", async () => {
+  it("离线能设影子但不能 GO；连上后不会自动运行，按一次 GO 就下发", async () => {
     live.snapshots = [offlineOf(1)];
     const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
     act(() => result.current.arm(targetAt(300), "abs"));
     expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
     expect(result.current.goBlock()).toBe("未连接主控，不能 GO");
     await act(async () => { await result.current.go(); });
-    act(() => result.current.reprepare());
-    expect(result.current.goBlock()).toBe("未连接主控，不能 GO");
 
     live.snapshots = [frameOf(1, 120, IDLE)];
     rerender();
     waitQuietly(60_000);
-    expect(result.current.goBlock(["1"])).toBe("影子是离线时设的，重新准备后才能 GO");
-    await act(async () => { await result.current.go(); });
-    // 联机后只改一根轴，离线设过的其他轴还没核对，不算重新准备
-    act(() => result.current.arm(targetAt(320), "abs"));
-    await act(async () => { await result.current.go(["1"]); });
     expect(moveTargetModel).not.toHaveBeenCalled();
-
-    act(() => result.current.reprepare(["1"]));
-    expect(result.current.goBlock()).toBeNull();
-    expect(result.current.state.entries[0]).toMatchObject({ target: { v1: 320 }, current: { v1: 120 } });
-    // 「重新准备」原位换成 GO，连点的第二下不算确认
-    waitQuietly(300);
-    await act(async () => { await result.current.go(["1"]); });
-    expect(moveTargetModel).not.toHaveBeenCalled();
-    waitQuietly(600);
+    expect(result.current.goBlock(["1"])).toBeNull();
     await act(async () => { await result.current.go(["1"]); });
     expect(moveTargetModel).toHaveBeenCalledOnce();
-    expect(moveTargetModel).toHaveBeenCalledWith([expect.objectContaining({ hTargetPosition: 320 })]);
+    expect(moveTargetModel).toHaveBeenCalledWith([expect.objectContaining({ hTargetPosition: 300 })]);
+    expect(result.current.state.entries[0]).toMatchObject({ dispatched: true, offline: undefined });
   });
 
-  it("联机时设好后断了线，再连上也要重新准备", async () => {
+  it("离线影子没设目标的轴按连上后的实际位置下发，不回 0；还没有实际位置时不能 GO", async () => {
+    live.snapshots = [offlineOf(1)];
+    const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm([{ objectId: "1", target: { v1: 300 }, current: { v1: 0, v2: 5 } }], "abs"));
+    live.snapshots = [{ ...frameOf(1, 0, IDLE), positions: null } as ControlledObjectSnapshot];
+    rerender();
+    expect(result.current.goBlock()).toBe("还没收到实际位置，不能 GO");
+    await act(async () => { await result.current.go(); });
+    expect(moveTargetModel).not.toHaveBeenCalled();
+
+    live.snapshots = [{ ...frameOf(1, 120, IDLE), positions: { h: 120, p: 30, y: 45 } } as ControlledObjectSnapshot];
+    rerender();
+    await act(async () => { await result.current.go(); });
+    expect(moveTargetModel).toHaveBeenCalledWith([
+      expect.objectContaining({ hTargetPosition: 300, pTargetPosition: 30, yTargetPosition: 45 }),
+    ]);
+  });
+
+  it("联机时设好后断了线，再连上可以直接 GO", async () => {
     live.snapshots = [frameOf(1, 100, IDLE)];
     const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
     act(() => result.current.arm(targetAt(300), "abs"));
-    expect(result.current.goBlock()).toBeNull();
     live.snapshots = [offlineOf(1)];
     rerender();
+    expect(result.current.goBlock()).toBe("未连接主控，不能 GO");
     live.snapshots = [frameOf(1, 100, IDLE)];
     rerender();
-    expect(result.current.goBlock()).toBe("影子是离线时设的，重新准备后才能 GO");
+    expect(result.current.goBlock()).toBeNull();
     await act(async () => { await result.current.go(); });
-    expect(moveTargetModel).not.toHaveBeenCalled();
+    expect(moveTargetModel).toHaveBeenCalledOnce();
   });
 
-  it("硬件版换主控会话时，联机目标清掉，离线影子留下等重新准备", () => {
+  it("硬件版换主控会话时，联机目标清掉，离线影子留下，可以直接 GO", () => {
     const mode = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
     physical.session = null;
     live.snapshots = [offlineOf(1), frameOf(2, 0, IDLE)];
@@ -348,7 +352,7 @@ describe("离线时设的影子", () => {
       live.snapshots = [frameOf(1, 0, IDLE), frameOf(2, 0, IDLE)];
       rerender();
       expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
-      expect(result.current.goBlock()).toBe("影子是离线时设的，重新准备后才能 GO");
+      expect(result.current.goBlock()).toBeNull();
     } finally {
       physical.session = Symbol("PLC");
       mode.mockRestore();

@@ -437,7 +437,7 @@ describe('不能操作时说明原因', () => {
     show('manual')
     const button = () => screen.getByRole<HTMLButtonElement>('button', { name: '保存影子位姿' })
     expect(button().disabled).toBe(true)
-    expect(screen.getByText('离线时保存影子，先调出影子')).toBeTruthy()
+    expect(screen.queryByText('离线时保存影子，先调出影子')).toBeNull()
     await frame()
     for (let i = 0; i < 4; i++) await frame([60, 0, 0])
     const height = go.state.entries[0]!.target.v1

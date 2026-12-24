@@ -27,7 +27,7 @@ export type GoReadyEntry = {
   dispatchedAt?: number;
   /** 没写时当作手动目标 */
   source?: GoTargetSource;
-  /** 离线时设的目标。连上后要按实际位置重新准备，才能 GO */
+  /** 离线时设的目标：current 不可信，连上后一律换成实际位置（见 withActualPosition） */
   offline?: boolean;
 };
 
@@ -51,7 +51,7 @@ export const goTargetSummary = (entries: readonly GoReadyEntry[]): string => {
 };
 
 export const GO_OFFLINE_NOTICE = "未连接主控，不能 GO";
-export const GO_REPREPARE_NOTICE = "影子是离线时设的，重新准备后才能 GO";
+export const GO_NO_POSITION_NOTICE = "还没收到实际位置，不能 GO";
 
 /** 没有遥测：没连主控、主控没就绪，或这台物体没上报 */
 export const isOfflineSnapshot = (snapshot: Pick<ControlledObjectSnapshot, "live"> | undefined): boolean =>
@@ -60,10 +60,23 @@ export const isOfflineSnapshot = (snapshot: Pick<ControlledObjectSnapshot, "live
 /** 这些还没下发的目标现在为什么不能 GO；null 表示可以。有一台不满足就整组不发，避免只动一部分 */
 export const goBlockReason = (
   pending: readonly GoReadyEntry[],
-  getById: (id: number) => Pick<ControlledObjectSnapshot, "live"> | undefined,
+  getById: (id: number) => Pick<ControlledObjectSnapshot, "live" | "positions"> | undefined,
 ): string | null => {
   if (pending.some((entry) => isOfflineSnapshot(getById(Number(entry.objectId))))) return GO_OFFLINE_NOTICE;
-  return pending.some((entry) => entry.offline) ? GO_REPREPARE_NOTICE : null;
+  // 没设目标的轴按实际位置下发（不动）；离线影子没有实际位置时会变成 0，不能发
+  return pending.some((entry) => entry.offline && !getById(Number(entry.objectId))?.positions)
+    ? GO_NO_POSITION_NOTICE : null;
+};
+
+/** 离线时设的目标连上后从实际位置出发：没设目标的轴停在原处，用时也按实际位置算 */
+export const withActualPosition = (
+  entry: GoReadyEntry,
+  getById: (id: number) => Pick<ControlledObjectSnapshot, "live" | "positions"> | undefined,
+): GoReadyEntry => {
+  if (!entry.offline) return entry;
+  const snapshot = getById(Number(entry.objectId));
+  if (!snapshot?.positions || isOfflineSnapshot(snapshot)) return entry;
+  return { ...entry, current: positionsToAxisValues(snapshot.positions) };
 };
 
 /** 维度控制、去这里这些点名要去的目标（不是跟着位姿或游标绑上的） */
@@ -239,7 +252,7 @@ export const markGoDispatched = (
 ): GoReadyEntry[] => {
   const idSet = new Set(objectIds);
   return entries.map((entry) =>
-    idSet.has(entry.objectId) ? { ...entry, dispatched: true, dispatchedAt: now } : entry,
+    idSet.has(entry.objectId) ? { ...entry, dispatched: true, dispatchedAt: now, offline: undefined } : entry,
   );
 };
 
