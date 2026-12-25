@@ -16,7 +16,11 @@ const { selectMock, toggleMultiMock, replaceSelectionMock, mockSnapshots, mockMo
           name: "测试物体",
           type: "mover",
           status: "running",
-          dimensions: [],
+          dimensions: [
+            { key: "height", label: "升降", unit: "mm" },
+            { key: "pitch", label: "摆动 X", unit: "°" },
+            { key: "yaw", label: "摆动 Y", unit: "°" },
+          ],
         },
         values: { height: 10, pitch: 20, yaw: 30 },
         targets: { height: 10, pitch: 20, yaw: 30 },

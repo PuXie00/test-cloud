@@ -1,10 +1,11 @@
 import type { KeyboardEvent, MouseEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
+import { MOTION_AXIS_IDS } from "@/app/project/virtual-axis-mapping";
 import { ObjectColorTag } from "../object-color-marks";
 import type { ControlledObject } from "../right-sidebar/config-wizard/config-wizard-types";
 import type { ControlledObjectSnapshot, ControlledObjectStatus } from "./monitor-data";
-import { formatMonitorDimension } from "./monitor-display";
+import { axisReading, formatAxisReading, hUnitOf } from "./monitor-format";
 import { SortableMonitorHeader, sortMonitorRows, type MonitorSort } from "./monitor-table-sort";
 import { ObjectStatusBadge, resolveObjectStatusLabel } from "./object-status-badge";
 
@@ -19,28 +20,17 @@ const SORT_HINTS: Partial<Record<typeof COLUMNS[number][0], string>> = {
   h: "长度和角度分组排序",
 };
 
-const hUnit = (snapshot: ControlledObjectSnapshot) => snapshot.descriptor.dimensions[0]?.unit ?? "mm";
-
 const valueForSort = (row: ControlledObjectSnapshot, key: string) => {
   if (key === "name") return row.descriptor.name;
   if (key === "status") {
     const status = row.descriptor.status;
     return `${STATUS_ORDER[status]} ${resolveObjectStatusLabel(status, row.modelStatus)}`;
   }
-  if (key === "h" || key === "p" || key === "y") return row.positions?.[key];
+  if (key === "h" || key === "p" || key === "y") return axisReading(row, key);
 };
 
 export const sortMonitorObjects = (rows: ControlledObjectSnapshot[], sort: MonitorSort) =>
-  sortMonitorRows(rows, sort, valueForSort, sort?.key === "h" ? hUnit : undefined);
-
-const formatAxisCell = (
-  value: number | null | undefined,
-  unit: string,
-  displayUnit: ReturnType<typeof useSessionDisplayLengthUnit>,
-): string => {
-  if (value === null || value === undefined) return "—";
-  return formatMonitorDimension(value, unit, displayUnit);
-};
+  sortMonitorRows(rows, sort, valueForSort, sort?.key === "h" ? hUnitOf : undefined);
 
 type ObjectMonitorTableProps = {
   snapshots: ControlledObjectSnapshot[];
@@ -75,7 +65,7 @@ export const ObjectMonitorTable = ({
       </thead>
       <tbody>
         {snapshots.map((snapshot, index) => {
-          const { descriptor, positions } = snapshot;
+          const { descriptor } = snapshot;
           const isSelected = selectedIds.includes(descriptor.id);
           const color = objectById.get(descriptor.id)?.color;
           return (
@@ -109,15 +99,11 @@ export const ObjectMonitorTable = ({
                   modelStatus={snapshot.modelStatus}
                 />
               </td>
-              <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground">
-                {formatAxisCell(positions?.h, hUnit(snapshot), displayUnit)}
-              </td>
-              <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground">
-                {formatAxisCell(positions?.p, "°", displayUnit)}
-              </td>
-              <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground">
-                {formatAxisCell(positions?.y, "°", displayUnit)}
-              </td>
+              {MOTION_AXIS_IDS.map((axis) => (
+                <td key={axis} className="px-3 py-2 font-mono text-mono-sm tabular-nums text-muted-foreground">
+                  {formatAxisReading(snapshot, axis, displayUnit)}
+                </td>
+              ))}
             </tr>
           );
         })}

@@ -50,7 +50,7 @@ describe("物体监控卡片 · 未耦合", () => {
     expect(card.textContent).toBe("物体未耦合2 台电机");
     expect(card.querySelector<HTMLElement>("[data-coupling]")!.dataset.coupling).toBe("split");
     cleanup();
-    const coupled = show({ controlType: "continuousRotation", snapshot: snapshot("°", 16, { h: 90 }) });
+    const coupled = show({ controlType: "continuousRotation", snapshot: snapshot("°", 16, { h: 90, p: 0, y: 0 }) });
     expect(coupled.textContent).toBe("物体静止90.0 °— / —");
     expect(coupled.querySelector<HTMLElement>("[data-coupling]")!.dataset.coupling).toBe("whole");
   });
