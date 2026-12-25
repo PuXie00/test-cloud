@@ -13,7 +13,7 @@ import { ConsoleNavProvider } from "@/app/pages/console/hooks/use-console-nav";
 
 const { motors, objects, motorSnapshots, catalog } = vi.hoisted(() => {
   const motors = [7, 8, 9, 10, 99].map(id => ({
-    id, productModel: "SV", plcId: 1, busNo: 0, controlledObjectId: null, axisKey: null, params: {},
+    id, productModel: id === 8 ? "CUSTOM" : "SV", plcId: 1, busNo: 0, controlledObjectId: null, axisKey: null, params: {},
   }));
   return {
     motors,
@@ -23,7 +23,13 @@ const { motors, objects, motorSnapshots, catalog } = vi.hoisted(() => {
       axisStatus: 2, actualPosition: 0, actualSpeed: 0, actualLoadRate: null,
       actualTemperature: null, actualTorque: null, actualWeight: null, driveAlarmCode: null, extras: {},
     })),
-    catalog: { motors: [{ id: "SV", supportsAxisDiagnostics: true }] },
+    catalog: { motors: [
+      { id: "SV", supportsAxisDiagnostics: true, stateAttributes: [] },
+      { id: "CUSTOM", supportsAxisDiagnostics: true, stateAttributes: [
+        { id: "ioInputState", values: [[1, "原点开关"], [4, "备用输入"]] },
+        { id: "ioOutputState", values: [[1, "抱闸输出"], [4, "备用输出"]] },
+      ] },
+    ] },
   };
 });
 vi.mock("electron", () => ({ app: { isPackaged: false }, BrowserWindow: { getAllWindows: () => [] } }));
@@ -35,6 +41,7 @@ vi.mock("@/app/pages/console/hooks/use-controlled-objects", () => ({
 vi.mock("@/app/pages/console/hooks/use-project-store", () => ({ useProjectStore: () => ({ motors, objects }) }));
 vi.mock("@/app/pages/console/hooks/motor-config", () => ({
   getCachedCatalog: () => catalog, loadDeviceCatalog: async () => catalog, resolveMotorModelName: () => "SV",
+  getCachedMotorModelConfig: (id: string) => catalog.motors.find(motor => motor.id === id),
   getExtendedStateAttrs: () => [], preloadMotorModelConfigs: async () => {},
 }));
 vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({ useTelemetryListening: () => true }));
@@ -47,7 +54,7 @@ vi.mock("@/app/pages/console/hooks/use-program", () => ({ useProgram: () => ({ p
 
 afterEach(() => {
   cleanup();
-  delete window.csocketApi;
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -64,6 +71,7 @@ it("requests the four selected motors in one command, compares the reply and bas
   const send = vi.fn(async (request: { OptCmd: string; addr: string; params: { deviceId: number }[] }) => {
     const samples = request.params.map(({ deviceId }) => ({
       deviceId, motorPhaseCurrent: currents.get(deviceId), commandSpeed: deviceId * 2,
+      ioInputState: deviceId <= 8 ? 5 : 0, ioOutputState: deviceId <= 8 ? 5 : 0,
     }));
     return {
       ok: true,
@@ -76,12 +84,12 @@ it("requests the four selected motors in one command, compares the reply and bas
   } as unknown as CppSocketClient);
   service.wireClientEvents();
   service.configure({ projectId: "stage" });
-  window.csocketApi = {
+  vi.stubGlobal("csocketApi", {
     readAxisDiagnosticsPolling: service.readAxisDiagnosticsPolling.bind(service),
     setAxisDetailSelection: async (ids: number[]) =>
       service.setAxisDetailSelection(1, ids, frame => handler?.(frame)),
     onAxisDetailFrame: (cb: typeof handler) => { handler = cb; return () => { handler = undefined; }; },
-  } as Window["csocketApi"];
+  } as Window["csocketApi"]);
   render(
     <ConsoleNavProvider activeNav="control" navigate={vi.fn()}>
       <SelectionProvider><ControlLayoutProvider><ControlPanels /></ControlLayoutProvider></SelectionProvider>
@@ -116,6 +124,12 @@ it("requests the four selected motors in one command, compares the reply and bas
     expect(within(rowFor(id)).getByRole("cell", { name: current.toFixed(1) })).toBeDefined();
   }
   expect(within(modal.getByRole("table")).queryByText("#99")).toBeNull();
+  fireEvent.click(modal.getByRole("tab", { name: "I/O" }));
+  expect(within(rowFor(7)).getByRole("cell", { name: "上限位、极限开关" })).toBeDefined();
+  expect(within(rowFor(7)).getByRole("cell", { name: "DO1、DO3" })).toBeDefined();
+  expect(within(rowFor(8)).getByRole("cell", { name: "原点开关、备用输入" })).toBeDefined();
+  expect(within(rowFor(8)).getByRole("cell", { name: "抱闸输出、备用输出" })).toBeDefined();
+  expect(within(rowFor(9)).getAllByRole("cell", { name: "无" })).toHaveLength(2);
   fireEvent.click(modal.getByRole("tab", { name: "运动" }));
   for (const id of currents.keys()) {
     const row = within(rowFor(id));

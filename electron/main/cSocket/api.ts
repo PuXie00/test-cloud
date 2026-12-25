@@ -914,7 +914,11 @@ export class CsocketApiService {
     if(isNotTMaped.length > 0) {
       result.push(this.sendBuilt('Opera|syncAdjustSpeed', '', isNotTMaped, opts))
     }
-    return Promise.all(result)
+    console.log('actionSpeedScale result', result)
+    return Promise.all(result).then((acks) => {
+      console.log('actionSpeedScale acks', acks)
+      return acks
+    })
   }
 
   // 动作停止 Stop

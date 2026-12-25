@@ -1,5 +1,6 @@
 import "../babylon/side-effects";
-import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { _CommonDispose } from "@babylonjs/core/Engines/engine.common";
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { WebGPUEngine } from "@babylonjs/core/Engines/webgpuEngine";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -651,6 +652,12 @@ export class Viz3DEngine implements Disposable {
       ...this.viewportManager.getSavedView(),
       gridSize: this.getGridSize(),
     };
+  }
+
+  /** 同一工程重开会复用画布。上次启动失败时重新挂载，启动中或已有场景时只恢复视图。 */
+  restoreProjectView(canvas: HTMLCanvasElement, view: SavedView): void {
+    if (this.canvas !== canvas) this.mount(canvas);
+    this.applySavedView(view);
   }
 
   applySavedView(view: SavedView): void {
@@ -1939,7 +1946,10 @@ export class Viz3DEngine implements Disposable {
     try {
       await this.bootstrapCore(generation);
     } catch (err) {
+      if (generation !== this.mountGeneration || !this.mounted) return;
       console.error("[Viz3D] engine bootstrap failed", err);
+      // 同一工程重开时会复用画布，释放这次未完成的挂载，允许重新初始化。
+      this.unmount();
       return;
     }
 
@@ -1973,19 +1983,32 @@ export class Viz3DEngine implements Disposable {
       adaptToDeviceRatio: false,
     } as const;
 
+    let webgpu: WebGPUEngine | undefined;
     try {
       if (await WebGPUEngine.IsSupportedAsync) {
-        const webgpu = await WebGPUEngine.CreateAsync(canvas, {
+        // Babylon 9.23 的 CreateAsync 没有向外传递 initAsync 的拒绝，失败时会一直等待。
+        webgpu = new WebGPUEngine(canvas, {
           antialias: true,
           stencil: true,
           adaptToDeviceRatio: false,
         });
+        await webgpu.initAsync();
         if (import.meta.env.DEV) {
           console.info("[Viz3D] using WebGPU");
         }
         return webgpu;
       }
     } catch (err) {
+      if (webgpu) {
+        try {
+          webgpu.dispose();
+        } catch {
+          // 申请设备失败时 Babylon 的 dispose 会在访问未创建的 GPU 资源时中断。
+          // 仍需清掉构造时注册的画布事件和引擎实例。
+          _CommonDispose(webgpu, canvas);
+          AbstractEngine.prototype.dispose.call(webgpu);
+        }
+      }
       console.warn("[Viz3D] WebGPU init failed, falling back to WebGL", err);
     }
 
