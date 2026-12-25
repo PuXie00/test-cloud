@@ -62,12 +62,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   live.snapshots = [snapshotOf(1, 100)];
   moveTargetModel.mockClear();
-  window.csocketApi = { moveTargetModel } as unknown as Window["csocketApi"];
+  vi.stubGlobal("csocketApi", { moveTargetModel });
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  delete window.csocketApi;
+  vi.unstubAllGlobals();
 });
 
 const targetsOf = (state: ReturnType<typeof useGoReady>["state"]) =>
@@ -114,7 +114,7 @@ it("运行中的动作占着的物体不能 GO、回原、点动，没出发的�
     id = result.current.cards.launch({
       kind: "sequence", name: "景片就位", durationMs: null, source: { kind: "manual" }, sequenceId: 11,
       sequenceHandle: { actionId: 11, deviceId: [1] }, singleFrame: true,
-      departures: [{ objectId: 1, departMs: 28_000, arriveMs: 60_000, from: {}, to: {}, inPlace: false }],
+      departures: [{ objectId: 1, departMs: 28_000, arriveMs: 60_000, from: {}, to: {}, inPlace: false, controlType: 2, periods: [0, 0, 0] }],
     });
   });
   expect(result.current.go.goBlock()).toBe("obj1 在「景片就位」里，结束后再操作");

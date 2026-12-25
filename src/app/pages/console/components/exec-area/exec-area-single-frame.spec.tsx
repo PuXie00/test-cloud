@@ -120,6 +120,7 @@ const Stage = ({ initial }: { initial: Live }) => {
   return (
     <ConsoleModeProvider>
       <ExecCardsProvider idleObjectIds={new Set(snapshots.filter((item) => item.modelStatus === 16).map((item) => item.descriptor.id))}
+        getById={id => snapshots.find(item => item.descriptor.id === id)}
         faultByObjectId={faults} resolveActionSeed={(actionId) => buildActionCardSeed(actionId, document, [])}>
         <ExecutorSlotsProvider pageItems={pageItems} sequenceFingerprints={fingerprints}>
           <ExecArea />
@@ -197,6 +198,38 @@ describe("推子槽运行单帧", () => {
     expect(cards.cards.find((card) => card.status === "running")!.speedPercent).toBe(100);
   });
 
+  it("转台准备后漂移 0.8°，GO 拒绝并要求重新准备", async () => {
+    setup({ blocks: [pose("a", 1, 0, 90)] });
+    const objects = project.document.setup.controlledObjects;
+    objects[0] = { ...objects[0]!, controlType: 4, motionParams: { h: { ...MOTION_DEFAULTS.rotation } } };
+    render(<Stage initial={{ ...START, 1: { h: 10 } }} />);
+    await press("F1", "准备");
+    act(() => setLive({ ...START, 1: { h: 10.8 } }));
+    await press("F1", "GO");
+    expect(api.actionGo).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog").textContent).toContain("重新准备");
+  });
+
+  it("预计时间已过但实际停在半路，不能显示已到位或把末帧登记为完成", async () => {
+    await start();
+    act(() => setLive({ ...START, 1: { h: 1200 } }));
+    reports.push(72_000);
+    expect(rows()).toEqual(["模型 1未到位", "模型 20:28 后"]);
+    act(() => setLive({ ...START, 1: { h: 3000 }, 2: { h: 1000 } }));
+    reports.push(132_000);
+    await waitFor(() => expect(cards.cards[0]?.status).toBe("stopped"), { timeout: 3000 });
+    expect(cards.completedByItem.size).toBe(0);
+    expect(rows()).toEqual(["模型 1已到位", "模型 2未到位"]);
+    expect(within(strip()).queryByRole("button", { name: "F1 准备下一条" })).toBeNull();
+    expect(key("F1", "准备").disabled).toBe(false);
+    // 后来的位置变化不应覆盖当次停点记录。重新准备才采用新的实位。
+    act(() => setLive({ ...START, 1: { h: 2800 }, 2: { h: 2000 } }));
+    expect(rows()).toEqual(["模型 1已到位", "模型 2未到位"]);
+    await press("F1", "准备");
+    await waitFor(() => expect(api.actionReady).toHaveBeenCalledTimes(2));
+    expect(readyItem(1).modelList[0]!.timeBlockList[0]!.virtualAxis[0]!.pos).toBe(2800);
+  });
+
   it("强制轨迹：同一套操作，曲线从实机位置开始，安全组随报文下发", async () => {
     setup({ trajectoryMode: true }, true);
     await start({ ...START, 2: { h: 512 } });
@@ -257,6 +290,43 @@ describe("推子槽运行单帧", () => {
 });
 
 describe("等待出发的模型算占用", () => {
+  const holdNextGo = () => {
+    let reply!: (success: boolean) => void;
+    api.actionGo.mockImplementationOnce(() => new Promise((resolve) => {
+      reply = (success) => resolve({ success, data: [] });
+    }));
+    return async (success: boolean) => { await act(async () => { reply(success); }); };
+  };
+
+  it.each([["F1", "F2"], ["F2", "F1"]])("%s 的本地 GO 等待回执时，%s 不能抢先启动共享模型", async (first, second) => {
+    render(<Stage initial={START} />);
+    await press("F1", "准备");
+    await press("F2", "准备");
+    const reply = holdNextGo();
+    await press(first, "GO");
+    await press(second, "GO");
+    expect(api.actionGo).toHaveBeenCalledTimes(1);
+    expect(toasts.warning).toHaveBeenLastCalledWith("动作涉及的设备正在启动");
+
+    // 明确拒绝后释放启动占用，另一槽可再次按 GO。
+    await reply(false);
+    await press(second, "GO");
+    expect(api.actionGo).toHaveBeenCalledTimes(2);
+  });
+
+  it("本地 GO 等待回执时，不共享模型的两槽仍可并发启动", async () => {
+    setup({ blocks: [pose("a", 1, 0, 3000)] });
+    render(<Stage initial={START} />);
+    await press("F1", "准备");
+    await press("F2", "准备");
+    const reply = holdNextGo();
+    await press("F1", "GO");
+    await press("F2", "GO");
+    expect(api.actionGo).toHaveBeenCalledTimes(2);
+    await reply(true);
+    expect(cards.cards.filter((card) => card.status === "running")).toHaveLength(2);
+  });
+
   it("别的动作不能准备它，提示还有多久出发；走完后放开", async () => {
     await start();
     act(() => setLive({ ...START, 1: { h: 3000 } }));

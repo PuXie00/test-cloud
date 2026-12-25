@@ -1,12 +1,12 @@
+import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import { useOptionalControlledObjects } from "../../../hooks/use-controlled-objects";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import { formatWait } from "../../../hooks/member-occupancy";
-import { isMovingModelStatus, modelFault } from "../../monitor-grid/monitor-status";
-import type { ControlledObjectSnapshot } from "../../monitor-grid/monitor-data";
+import { singleFrameArrival, type SingleFrameArrival } from "../../../hooks/single-frame-arrival";
 import { cueClock } from "./channel-cue-time";
 
 /** 准备前只知道几秒出发；准备后才有预计到位时刻和谁已在位 */
-export type ChannelDeparture = { objectId: number; departMs: number; arriveMs?: number; inPlace?: boolean };
+export type ChannelDeparture = SingleFrameDeparture | { objectId: number; departMs: number; arriveMs?: number; inPlace?: boolean };
 
 type DepartureGroup = { departMs: number; arriveMs?: number; objectIds: number[]; inPlace: boolean };
 
@@ -26,27 +26,34 @@ export const departureGroups = (departures: readonly ChannelDeparture[]): Depart
   return [...groups.values()].sort((left, right) => left.departMs - right.departMs);
 };
 
-type DepartureState = "waiting" | "moving" | "arrived" | "in-place" | "fault";
+type DepartureState = "waiting" | "in-place" | SingleFrameArrival;
 
-/** 到位以停稳为准：过了预计时刻还在动（多级升降过分段点会慢一些）仍算运行中 */
+/** 预计时刻只用于显示进度。同批每台都已停稳且实位符合本次目标，才能显示到位。 */
 const stateOf = (
   group: DepartureGroup,
   runMs: number | null,
-  getById: ((id: number) => ControlledObjectSnapshot | undefined) | undefined,
+  arrivals: ReadonlyMap<number, SingleFrameArrival>,
+  settled: boolean,
 ): DepartureState => {
-  if (group.inPlace) return "in-place";
-  if (runMs === null) return "waiting";
-  const members = group.objectIds.flatMap((id) => getById?.(id) ?? []);
-  if (members.some((snapshot) => modelFault(snapshot) !== null)) return "fault";
-  if (runMs < group.departMs) return "waiting";
-  const moving = members.some((snapshot) => isMovingModelStatus(snapshot.modelStatus));
-  return moving || group.arriveMs === undefined || runMs < group.arriveMs ? "moving" : "arrived";
+  if (!settled && runMs === null && !group.inPlace) return "waiting";
+  const states = group.objectIds.map(id => arrivals.get(id) ?? "unknown");
+  if (states.includes("fault")) return "fault";
+  if (!settled && !group.inPlace && runMs !== null) {
+    if (runMs < group.departMs) return "waiting";
+    if (group.arriveMs !== undefined && runMs < group.arriveMs) return "moving";
+  }
+  if (states.includes("moving")) return "moving";
+  if (states.includes("missed")) return "missed";
+  if (states.includes("unknown")) return "unknown";
+  return group.inPlace ? "in-place" : "arrived";
 };
 
 const STATE_TEXT: Record<Exclude<DepartureState, "waiting">, string> = {
   moving: "运行中",
   arrived: "已到位",
   "in-place": "已在位",
+  missed: "未到位",
+  unknown: "待确认",
   fault: "异常",
 };
 
@@ -65,11 +72,19 @@ type ChannelDeparturesProps = {
 export function ChannelDepartures({ departures, task, objectName, detail = false }: ChannelDeparturesProps) {
   const getById = useOptionalControlledObjects()?.getById;
   const runMs = task?.status === "running" && !task.emergencyStopped ? task.run?.runTimeMs ?? 0 : null;
+  const atStop = task?.status === "stopped" ? task.arrivalAtStop : undefined;
+  const current = new Map<number, SingleFrameArrival>();
+  if (!atStop) {
+    for (const row of task?.departures ?? departures) {
+      if (runMs === null && !row.inPlace) continue;
+      current.set(row.objectId, singleFrameArrival("to" in row ? row : undefined, getById?.(row.objectId)));
+    }
+  }
   const nameOf = (id: number) => objectName?.(id) ?? `模型 ${id}`;
   const rows = (detail
     ? departures.map((item): DepartureGroup => ({ ...item, objectIds: [item.objectId], inPlace: item.inPlace === true }))
     : departureGroups(departures)
-  ).map((group) => ({ ...group, state: stateOf(group, runMs, getById) }));
+  ).map((group) => ({ ...group, state: stateOf(group, runMs, atStop ?? current, !!atStop) }));
   // 逐台列出时同一时刻的几台都是下一批
   const nextMs = runMs === null ? undefined : rows.find((row) => row.state === "waiting")?.departMs;
   // 走完的让位给后面的批次

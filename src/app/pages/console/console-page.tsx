@@ -78,7 +78,7 @@ import { TripleConsoleContent } from "./components/triple-display/triple-console
 const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
   const resolveActionSeed = useActionCardSeed();
   const listening = useTelemetryListening();
-  const { snapshots } = useControlledObjects();
+  const { snapshots, getById } = useControlledObjects();
   const idleObjectIds = useMemo(() => new Set(snapshots
     .filter(snapshot => snapshot.live && isIdleModelStatus(snapshot.modelStatus))
     .map(snapshot => snapshot.descriptor.id)), [snapshots]);
@@ -89,7 +89,7 @@ const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
   }) : []), [snapshots, listening]);
   return (
     <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}
-      faultByObjectId={faultByObjectId}>
+      getById={getById} faultByObjectId={faultByObjectId}>
       {children}
     </ExecCardsProvider>
   );

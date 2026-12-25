@@ -8,9 +8,9 @@ const card = (change: Partial<ExecCard> = {}): ExecCard => ({
   sequenceId: 11, sequenceHandle: { actionId: 11, deviceId: [1, 2] }, plcActive: true,
   run: { state: 4, loopCount: 1, loopCountSet: 1, runTimeMs: 72_000, reportedAt: 0 }, ...change,
 });
-const departures = [
-  { objectId: 1, departMs: 0, arriveMs: 62_000, from: {}, to: {}, inPlace: false },
-  { objectId: 2, departMs: 100_000, arriveMs: 132_000, from: {}, to: {}, inPlace: false },
+const departures: NonNullable<ExecCard["departures"]> = [
+  { objectId: 1, departMs: 0, arriveMs: 62_000, from: {}, to: {}, inPlace: false, controlType: 2, periods: [0, 0, 0] },
+  { objectId: 2, departMs: 100_000, arriveMs: 132_000, from: {}, to: {}, inPlace: false, controlType: 2, periods: [0, 0, 0] },
 ];
 const notice = (cards: ExecCard[], id: number) => {
   const occupancy = memberOccupancy(cards, id);

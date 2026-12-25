@@ -117,7 +117,7 @@ describe("applyActionRunReports", () => {
   it("adds a card for a running action that has none", () => {
     const next = applyActionRunReports([card()], [report({ actionId: 9 })], 1000, (actionId) => ({
       name: "追光",
-      source: { kind: "fader", slotIndex: 2 },
+      source: { kind: "fader", slotIndex: 2, itemKey: "ch#item#9" },
       speedPercent: 80,
       sequenceId: actionId,
       sequenceHandle: { actionId, deviceId: [1, 2] },
@@ -129,7 +129,7 @@ describe("applyActionRunReports", () => {
       name: "追光",
       status: "running",
       plcActive: true,
-      source: { kind: "fader", slotIndex: 2 },
+      source: { kind: "fader", slotIndex: 2, itemKey: "ch#item#9" },
       speedPercent: 80,
       sequenceId: 9,
       sequenceHandle: { actionId: 9, deviceId: [1, 2] },
@@ -153,7 +153,7 @@ describe("addLaunchedCard", () => {
   const launched = card({
     id: "card-launched",
     name: "开幕升降",
-    source: { kind: "fader", slotIndex: 3 },
+    source: { kind: "fader", slotIndex: 3, itemKey: "ch#item#4" },
     speedPercent: 60,
     trajectoryMode: true,
     reverse: true,
@@ -202,6 +202,63 @@ describe("settleSilentCards", () => {
     const next = settleSilentCards([task], silentAt, 0, new Set([1]));
     expect(next).toHaveLength(1);
     expect(next?.[0]).toMatchObject({ status: "completed", plcActive: false, run: task.run });
+  });
+
+  it("单帧的末帧时间和静止只是前提，每个目标轴都要有有效实位且在容差内", () => {
+    const task = card({
+      singleFrame: true, run: { ...run, runTimeMs: 2000 }, totalMs: 2000, plcActive: true,
+      departures: [{
+        objectId: 1, departMs: 0, arriveMs: 2000, inPlace: false, controlType: 4, periods: [360, 0, 0],
+        from: { v1: 350 }, to: { v1: 10 },
+      }],
+    });
+    const settle = (current: ExecCard, h?: number, modelStatus = 16, live = true) =>
+      settleSilentCards([current], silentAt, 0, new Set([1]), () => ({
+        live, modelStatus, positions: h === undefined ? {} : { h },
+      }))?.[0]?.status;
+    expect(settle(task, 370.1)).toBe("completed");
+    expect(settle(task, 10.8)).toBe("stopped");
+    expect(settle(task, NaN)).toBe("stopped");
+    expect(settle(task)).toBe("stopped");
+    expect(settle(task, 10, 16, false)).not.toBe("completed");
+    expect(settle(task, 10, 17)).not.toBe("completed");
+    expect(settle({ ...task, departures: undefined }, 10)).toBe("stopped");
+    expect(settle({ ...task, stopRequestedAt: reportedAt }, 10)).toBe("stopped");
+    expect(settle({ ...task, singleFrame: false }, 10.8)).toBe("completed");
+  });
+
+  it("单帧即使进入末帧的采样余量，也不能略过尚未出发的模型", () => {
+    const task = card({
+      singleFrame: true, run: { ...run, runTimeMs: 1950 }, totalMs: 2000, plcActive: true,
+      departures: [{
+        objectId: 1, departMs: 1960, arriveMs: 2000, inPlace: false, controlType: 2, periods: [0, 0, 0],
+        from: { v1: 0 }, to: { v1: 2 },
+      }],
+    });
+    const settled = settleSilentCards([task], silentAt, 0, new Set([1]), () => ({
+      live: true, modelStatus: 16, positions: { h: 2 },
+    }))?.[0];
+    expect(settled?.status).toBe("stopped");
+    expect(settled?.arrivalAtStop?.get(1)).toBe("unknown");
+  });
+
+  it("单帧包含已在位成员时也要复核，不能漏掉该成员或用 0 补缺失轴", () => {
+    const task = card({
+      singleFrame: true, run: { ...run, runTimeMs: 2000 }, totalMs: 2000, plcActive: true,
+      sequenceHandle: { actionId: 4, deviceId: [1, 2] },
+      departures: [
+        { objectId: 1, departMs: 0, arriveMs: 2000, inPlace: false, controlType: 2, periods: [0, 0, 0], from: { v1: 0 }, to: { v1: 500 } },
+        { objectId: 2, departMs: 100_000, arriveMs: 100_000, inPlace: true, controlType: 2, periods: [0, 0, 0], from: { v1: 0 }, to: { v1: 0 } },
+      ],
+    });
+    const settle = (current: ExecCard, h?: number) =>
+      settleSilentCards([current], silentAt, 0, new Set([1, 2]), id => ({
+        live: true, modelStatus: 16, positions: id === 1 ? { h: 501 } : h === undefined ? {} : { h },
+      }))?.[0]?.status;
+    expect(settle(task, -1)).toBe("completed");
+    expect(settle(task, 2)).toBe("stopped");
+    expect(settle(task)).toBe("stopped");
+    expect(settle({ ...task, departures: task.departures!.slice(0, 1) }, 0)).toBe("stopped");
   });
 
   it("反向终点在零帧，非末轮、半途、停止请求或断联前的上报都保留停点", () => {

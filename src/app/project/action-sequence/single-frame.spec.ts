@@ -53,7 +53,7 @@ const heightAt = (run: SingleFrameRun, id: number, ms: number) =>
 describe("出发表", () => {
   it("模型 1 在 0 s 走，模型 2 等到 100 s 才走", () => {
     const run = ready(example(), { 1: { v1: 0 }, 2: { v1: 500 } });
-    expect(run.departures).toEqual([
+    expect(run.departures).toMatchObject([
       { objectId: 1, departMs: 0, arriveMs: 62_000, from: { v1: 0 }, to: { v1: 3000 }, inPlace: false },
       { objectId: 2, departMs: 100_000, arriveMs: 132_000, from: { v1: 500 }, to: { v1: 2000 }, inPlace: false },
     ]);
@@ -87,6 +87,14 @@ describe("出发表", () => {
     expect(new Set(run.sequence.blocks.map((block) => (block as PoseBlock).atMs))).toEqual(new Set([0, 2000, row!.arriveMs]));
   });
 
+  it("到位复核保留所有指定轴的原目标，包括无需移动的轴和转台的周期", () => {
+    const run = ready(sequenceOf([
+      target("a", 4, 0, { v1: 1800, v2: 6, v3: -10 }), target("b", 5, 1000, { v1: 10 }),
+    ]), { 4: { v1: 1000, v2: 6.05, v3: -10 }, 5: { v1: 350 } });
+    expect(run.departures[0]?.to).toEqual({ v1: 1800, v2: 6, v3: -10 });
+    expect(run.departures[1]).toMatchObject({ to: { v1: 10 }, periods: [360, 0, 0], controlType: 4 });
+  });
+
   it("静态预设整组同一时刻出发，预设不管的轴不动", () => {
     const run = ready(sequenceOf([{
       id: "p", kind: "static-preset", presetId: "static-flat", atMs: 5000, orderedObjectIds: [1, 4], params: { v1: 1500 },
@@ -98,7 +106,7 @@ describe("出发表", () => {
 
   it("1 mm / 0.1° 以内算已在位，不下发；不为它多等", () => {
     const run = ready(example(), { 1: { v1: 0 }, 2: { v1: 1999.4 } });
-    expect(run.departures[1]).toMatchObject({ objectId: 2, inPlace: true });
+    expect(run.departures[1]).toMatchObject({ objectId: 2, inPlace: true, to: { v1: 2000 } });
     expect(run.totalMs).toBe(62_000);
     const frames = compile(run).models.find((model) => model.deviceId === 2)!.timeBlockList;
     expect(frames.every((frame) => frame.virtualAxis.every((axis) => axis.vel === 0))).toBe(true);

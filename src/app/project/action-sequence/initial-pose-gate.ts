@@ -1,3 +1,4 @@
+import { decodeControlType } from "../control-type-code";
 import type {
   ControlledObjectConfig,
   MotorConfig,
@@ -17,7 +18,18 @@ export const AXIS_EPSILON: Record<VirtualAxisId, number> = {
   v3: 0.1,
 };
 
+type AxisObject = Pick<ControlledObjectConfig, "controlType">;
+
+export const isAngleAxis = (object: AxisObject, axis: VirtualAxisId): boolean => {
+  const type = decodeControlType(object.controlType);
+  return axis !== "v1" || type === "continuousRotation" || type === "singlePointRotation";
+};
+
 const CLOSED_POSE_SLACK = 1e-9;
+
+/** 单帧的规划、GO 复核和到位确认共用 1 mm / 0.1° 容差。 */
+export const singleFrameAxisNear = (object: AxisObject, axis: VirtualAxisId, distance: number): boolean =>
+  Math.abs(distance) <= (isAngleAxis(object, axis) ? AXIS_EPSILON.v2 : AXIS_EPSILON.v1) + CLOSED_POSE_SLACK;
 
 export const hpyFromPositions = (
   positions: { h?: number; p?: number; y?: number } | null | undefined,
@@ -45,15 +57,16 @@ export const capturePreparedPoses = (
 
 export const preparedPosesMatchTelemetry = (
   prepared: PreparedPoses,
-  objects: readonly { id: number; enabledVirtualAxes: readonly VirtualAxisId[] }[],
+  objects: readonly (AxisObject & { id: number; enabledVirtualAxes: readonly VirtualAxisId[] })[],
   telemetryByObjectId: ReadonlyMap<number, HpyPose>,
+  singleFrame = false,
 ): boolean => {
   for (const [idText, preparedPose] of Object.entries(prepared)) {
     const objectId = Number(idText);
     const object = objects.find((item) => item.id === objectId);
     const current = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };
     const enabled = object?.enabledVirtualAxes ?? (["v1", "v2", "v3"] as const);
-    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose))) return false;
+    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose), singleFrame ? object : undefined)) return false;
   }
   return true;
 };
@@ -62,12 +75,14 @@ export const enabledAxesMatchStart = (
   enabledAxes: readonly VirtualAxisId[],
   current: HpyPose,
   target: ModelPose,
+  singleFrameObject?: AxisObject,
 ): boolean => {
   const currentPose = poseFromHpy(current);
-  return enabledAxes.every(
-    (axis) =>
-      Math.abs(currentPose[axis] - target[axis]) <= AXIS_EPSILON[axis] + CLOSED_POSE_SLACK,
-  );
+  return enabledAxes.every((axis) => {
+    const distance = currentPose[axis] - target[axis];
+    return singleFrameObject ? singleFrameAxisNear(singleFrameObject, axis, distance)
+      : Math.abs(distance) <= AXIS_EPSILON[axis] + CLOSED_POSE_SLACK;
+  });
 };
 
 /**

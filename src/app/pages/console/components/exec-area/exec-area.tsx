@@ -181,8 +181,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const poseConfirmLockRef = useRef(false);
   const releasedForPreparation = useRef(new Set<string>());
   const pendingKeys = useRef(new Set<string>());
-  // 不同条目也可能共用模型。GO 下发前同步占用，保持到回执后的任务卡提交，避免同一批信号穿透。
-  const pendingStarts = useRef(new Map<string, { members: Set<number>; external: boolean }>());
+  // 屏幕、实体按键和外部信号共用启动占用，GO 下发前锁住全部模型，直到回执后的任务卡提交。
+  const pendingStarts = useRef(new Map<string, ReadonlySet<number>>());
   useLayoutEffect(() => {
     for (const key of pendingStarts.current.keys()) {
       if (!pendingKeys.current.has(key)) pendingStarts.current.delete(key);
@@ -392,7 +392,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const preparedPoses = capturePreparedPoses(members, plannedFrom);
     const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
       (!panel.isHardwareEnabled() || members.every((id) => plannedFrom.has(id))) &&
-      matchesCurrentPosition(preparedPoses, document.setup.controlledObjects, current);
+      matchesCurrentPosition(preparedPoses, document.setup.controlledObjects, current, single);
     if (!poseStillValid(atSend)) {
       clearSlotReady(itemKey);
       toast.warning("设备位置未确认，请按当前实机位置重新准备");
@@ -500,13 +500,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!authored) return { status: "skipped", reason: "动作序列不存在" };
     const members = sequenceObjectIds(authored);
     for (const pending of pendingStarts.current.values()) {
-      if ((external || pending.external) && [...members].some(id => pending.members.has(id))) {
+      if ([...members].some(id => pending.has(id))) {
         const reason = "动作涉及的设备正在启动";
         if (!external) toast.warning(reason);
         return { status: "skipped", reason };
       }
     }
-    pendingStarts.current.set(slot.itemKey, { members, external: !!external });
+    pendingStarts.current.set(slot.itemKey, members);
     const forcedReadySpeed =
       authored.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
     const single = isSingleFrame(authored);
@@ -986,7 +986,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     // 准备之后别的动作可能先走了。它等着出发的模型位置没变，下面的位置核对看不出来
     const occupied = occupiedIssue(sequenceObjectIds(authored));
     if (occupied) return skip(occupied, true);
-    if (slot.preparedPoses && !matchesCurrentPosition(slot.preparedPoses, document.setup.controlledObjects, telemetryByObjectId)) {
+    if (slot.preparedPoses && !matchesCurrentPosition(
+      slot.preparedPoses, document.setup.controlledObjects, telemetryByObjectId, isSingleFrame(authored),
+    )) {
       if (!signal) setPreparedPoseAlert({ itemKey: slot.itemKey, sequenceId });
       return skip("设备位置已变化，请重新准备");
     }
@@ -1082,7 +1084,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
           transfer={transfer}
           onNavigate={handleNavigateChannel} onContinue={handleContinue}
           poseValid={(slot) => !!slot.preparedPoses && !!currentProject?.document && matchesCurrentPosition(
-            slot.preparedPoses, currentProject.document.setup.controlledObjects, telemetryByObjectId,
+            slot.preparedPoses, currentProject.document.setup.controlledObjects, telemetryByObjectId, slot.sequence?.singleFrame === true,
           )} />
       ) : null}
       <div data-guide="console-action-faders" className="min-w-0 flex-1">

@@ -3,6 +3,7 @@ import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-
 import { isCppAckOk } from "@shared/csocket/ack";
 import { ACTION_RUN_STALE_MS, ACTION_RUN_STATE, isActionInMotion } from "@shared/csocket/action-run";
 import type { SequenceRuntimeHandle } from "./sequence-execution";
+import { singleFrameArrival, type ReadModelFeedback } from "./single-frame-arrival";
 import type { ExecCard, ExecCardRun, ExecCardSource } from "./use-exec-cards";
 
 export { ACTION_RUN_STALE_MS, ACTION_RUN_STATE };
@@ -149,6 +150,7 @@ export const applyActionRunReports = (
       ...card,
       run,
       plcActive: true,
+      ...(card.arrivalAtStop ? { arrivalAtStop: undefined } : {}),
       ...(revive ? { status: "running" as const } : {}),
     };
     next = next.map((entry, entryIndex) => (entryIndex === index ? updated : entry));
@@ -224,6 +226,7 @@ const silentRunStatus = (card: ExecCard, listeningSince: number): "completed" | 
  */
 export const settleSilentCards = (
   cards: ExecCard[], now: number, listeningSince = 0, idleObjectIds?: ReadonlySet<number>,
+  getById?: ReadModelFeedback,
 ): ExecCard[] | null => {
   let changed = false;
   const next = cards.flatMap((card): ExecCard[] => {
@@ -239,14 +242,21 @@ export const settleSilentCards = (
         card.sequenceHandle?.deviceId?.some(id => !idleObjectIds.has(id))) return [card];
     changed = true;
     if (card.dismissWhenSettled) return [];
-    return [
-      {
-        ...card,
-        plcActive: false,
-        ...(stopSettled ? { status: "stopped" as const } : {}),
-        ...(runSettled ? { status: silentRunStatus(card, listeningSince) } : {}),
-      },
-    ];
+    const status = runSettled ? silentRunStatus(card, listeningSince) : stopSettled ? "stopped" : card.status;
+    if (runSettled && status === "completed" && card.singleFrame) {
+      // 末帧时间只能说明时间轴走完。停在目标外或无法确认时保留任务，不能生成 C 键的完成记录。
+      const { departures = [], run } = card;
+      const arrivalAtStop = new Map(departures.map(row => {
+        // 末帧允许缺两个采样周期，但不能据此跳过尚未出发的模型。
+        const due = row.inPlace || (run && row.departMs <= run.runTimeMs);
+        return [row.objectId, due ? singleFrameArrival(row, getById?.(row.objectId)) : "unknown"] as const;
+      }));
+      const confirmed = arrivalAtStop.size > 0 &&
+        [...arrivalAtStop.values()].every(state => state === "arrived") &&
+        !card.sequenceHandle?.deviceId?.some(id => !arrivalAtStop.has(id));
+      if (!confirmed) return [{ ...card, status: "stopped", plcActive: false, arrivalAtStop }];
+    }
+    return [{ ...card, plcActive: false, status }];
   });
   return changed ? next : null;
 };

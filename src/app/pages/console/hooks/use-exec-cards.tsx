@@ -33,6 +33,7 @@ import {
   type SequenceRuntimeHandle,
 } from "./sequence-execution";
 import { createSpeedSender } from "./sequence-speed";
+import type { ReadModelFeedback, SingleFrameArrival } from "./single-frame-arrival";
 import { capSpeedPercent } from "./speed-cap";
 
 export type ExecCardSource =
@@ -88,6 +89,8 @@ export type ExecCard = {
   singleFrame?: boolean;
   /** 单帧的出发表，准备时算出；不是本机准备的（如重启后接着上报）没有 */
   departures?: readonly SingleFrameDeparture[];
+  /** 到末帧却未确认全部到位，保留当次停点判定供操作员查看。 */
+  arrivalAtStop?: ReadonlyMap<number, SingleFrameArrival>;
   /** GO 时执行槽的安全组开关 */
   safeGroup?: boolean;
   /** PLC 还没上报过时为 undefined */
@@ -157,6 +160,7 @@ type ExecCardsProviderProps = {
   /** false 时不处理 Info|act（聚合状态不正常） */
   listenActionReports?: boolean;
   idleObjectIds?: ReadonlySet<number>;
+  getById?: ReadModelFeedback;
   /** 报警或单独掉线的物体 → 提示用的说明，如「模型 2 报警」 */
   faultByObjectId?: ReadonlyMap<number, string>;
 };
@@ -175,6 +179,7 @@ export const ExecCardsProvider = ({
   resolveActionSeed = fallbackActionCardSeed,
   listenActionReports = true,
   idleObjectIds,
+  getById,
   faultByObjectId,
 }: ExecCardsProviderProps) => {
   const [state, setState] = useState<TaskState>(() => ({ cards: [], completedByItem: new Map() }));
@@ -204,8 +209,8 @@ export const ExecCardsProvider = ({
   const recordCompletion = useCallback((itemKey: string, completion: FaderCompletion) => {
     setState(current => ({ ...current, completedByItem: new Map(current.completedByItem).set(itemKey, completion) }));
   }, []);
-  const idleRef = useRef(idleObjectIds);
-  idleRef.current = idleObjectIds;
+  const feedbackRef = useRef({ idleObjectIds, getById });
+  feedbackRef.current = { idleObjectIds, getById };
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
   const resolveActionSeedRef = useRef(resolveActionSeed);
@@ -244,9 +249,9 @@ export const ExecCardsProvider = ({
     const timer = setInterval(() => {
       const now = Date.now();
       if (now < settleAfter) return;
-      const idle = idleRef.current;
+      const feedback = feedbackRef.current;
       setState(current => {
-        const settled = settleSilentCards(current.cards, now, listeningSince, idle);
+        const settled = settleSilentCards(current.cards, now, listeningSince, feedback.idleObjectIds, feedback.getById);
         if (!settled) return current;
         // 同一次提交释放任务占用并留下过渡来源，避免 C 短暂变成普通切条。
         const completedByItem = new Map(current.completedByItem);

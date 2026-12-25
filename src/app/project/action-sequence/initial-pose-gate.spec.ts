@@ -131,6 +131,26 @@ describe("preparedPosesMatchTelemetry", () => {
       preparedPosesMatchTelemetry(prepared, [object], new Map([[1, { h: 12, p: 0, y: 0 }]])),
     ).toBe(false);
   });
+
+  it.each([4, 10] as const)("单帧 GO 复核旋转模型 %i 的第一虚轴用 0.1°，多帧保持原容差", (controlType) => {
+    const rotation = singlePointObject({ controlType });
+    const prepared = { 1: { h: 10, p: 0, y: 0 } };
+    const telemetry = (h: number) => new Map([[1, { h, p: 0, y: 0 }]]);
+    expect(preparedPosesMatchTelemetry(prepared, [rotation], telemetry(10.1), true)).toBe(true);
+    expect(preparedPosesMatchTelemetry(prepared, [rotation], telemetry(10.8), true)).toBe(false);
+    expect(preparedPosesMatchTelemetry(prepared, [rotation], telemetry(10.8))).toBe(true);
+  });
+
+  it("单帧 GO 复核升降轴仍用 1 mm，倾斜轴仍用 0.1°", () => {
+    const swing = singlePointObject({ controlType: 7, enabledVirtualAxes: ["v1", "v2", "v3"] });
+    const prepared = { 1: { h: 10, p: 0, y: 0 } };
+    const matches = (h: number, p: number, y: number) =>
+      preparedPosesMatchTelemetry(prepared, [swing], new Map([[1, { h, p, y }]]), true);
+    expect(matches(11, 0.1, -0.1)).toBe(true);
+    expect(matches(11.1, 0, 0)).toBe(false);
+    expect(matches(10, 0.2, 0)).toBe(false);
+    expect(matches(10, 0, -0.2)).toBe(false);
+  });
 });
 
 describe("evaluateStartGate", () => {

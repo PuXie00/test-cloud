@@ -5,7 +5,7 @@ import { motionAxisIdForVirtualAxis } from "../virtual-axis-mapping";
 import { defaultVadFor, maxVadFor } from "./algorithm-models";
 import type { AlgorithmModel, Hpy } from "./algorithm-params";
 import { axisDelta, axisPeriods } from "./entry-model";
-import { AXIS_EPSILON } from "./initial-pose-gate";
+import { AXIS_EPSILON, isAngleAxis, singleFrameAxisNear as near } from "./initial-pose-gate";
 import type { NearestStartAxisMove, NearestStartMemberPlan, NearestStartPlan } from "./nearest-start";
 import { forcedAxisSeconds } from "./nearest-entry";
 import { quantize } from "./nonforced-move";
@@ -34,8 +34,6 @@ import {
 export { isSingleFrame } from "./single-frame-shape";
 
 const AXES: readonly VirtualAxisId[] = ["v1", "v2", "v3"];
-
-const POSITION_SLACK = 1e-9;
 
 export type SingleFrameTarget = {
   /** 目标写在哪个块里 */
@@ -108,9 +106,12 @@ export type SingleFrameDeparture = {
   departMs: number;
   /** 预计到位的时刻；已在位时等于出发时刻 */
   arriveMs: number;
-  /** 这次要走的轴 */
+  /** 本次有目标的全部轴，包括准备时已经在容差内的轴。to 保留编排原值。 */
   from: KeyframePose;
   to: KeyframePose;
+  /** 与准备时一致的轴单位和周期，仅用于控台复核实位。 */
+  controlType: ControlledObjectConfig["controlType"];
+  periods: Hpy;
   /** 已在目标上，这次不走 */
   inPlace: boolean;
 };
@@ -172,18 +173,9 @@ const inStroke = (object: ControlledObjectConfig, axis: VirtualAxisId, value: nu
   return min + (((value - min) % period) + period) % period;
 };
 
-const isAngle = (object: ControlledObjectConfig, axis: VirtualAxisId): boolean => {
-  const controlType = decodeControlType(object.controlType);
-  return axis !== "v1" || controlType === "continuousRotation" || controlType === "singlePointRotation";
-};
-
-/** 相差 1 mm / 0.1° 以内算在同一个位置。转台的 v1 是角度，不能按 1 算 */
-const near = (object: ControlledObjectConfig, axis: VirtualAxisId, distance: number): boolean =>
-  Math.abs(distance) <= (isAngle(object, axis) ? AXIS_EPSILON.v2 : AXIS_EPSILON.v1) + POSITION_SLACK;
-
 /** 只用于准备时的提示，界面上的长度单位不在这里处理 */
 const formatPosition = (object: ControlledObjectConfig, axis: VirtualAxisId, value: number): string =>
-  `${Math.round(value * 10) / 10}${isAngle(object, axis) ? "°" : " mm"}`;
+  `${Math.round(value * 10) / 10}${isAngleAxis(object, axis) ? "°" : " mm"}`;
 
 type AxisTravel = {
   axis: VirtualAxisId;
@@ -346,15 +338,17 @@ export const planSingleFrame = (input: SingleFrameInput): SingleFramePlan => {
       const moving = travels.filter((travel) => travel.moving);
       const start: KeyframePose = Object.fromEntries(travels.map(({ axis, from }) => [axis, from]));
       actualAxes.set(object.id, { ...measured, ...start });
+      const departure = {
+        objectId: object.id, departMs: target.departMs, controlType: object.controlType, periods,
+        from: start, to: Object.fromEntries(travels.map(({ axis, target: value }) => [axis, value])),
+      };
 
       const ref = `${target.blockId}/${object.id}`;
       const pose = (id: string, atMs: number, value: KeyframePose): PoseBlock =>
         ({ id: `${ref}@${id}`, kind: "pose", objectId: object.id, atMs, pose: value });
       if (moving.length === 0) {
         blocks.push(pose("from", 0, start));
-        departures.push({
-          objectId: object.id, departMs: target.departMs, arriveMs: target.departMs, from: {}, to: {}, inPlace: true,
-        });
+        departures.push({ ...departure, arriveMs: target.departMs, inPlace: true });
       } else {
         const { durationMs, profiles } = travelProfiles(object, motors, target, moving);
         const arriveMs = target.departMs + durationMs;
@@ -364,11 +358,7 @@ export const planSingleFrame = (input: SingleFrameInput): SingleFramePlan => {
           pose("to", arriveMs, { ...start, ...Object.fromEntries(moving.map(({ axis, to }) => [axis, to])) }),
         );
         segments.push({ fromRef: `${ref}@from`, toRef: `${ref}@to`, settings: { profiles } });
-        departures.push({
-          objectId: object.id, departMs: target.departMs, arriveMs, inPlace: false,
-          from: Object.fromEntries(moving.map(({ axis, from }) => [axis, from])),
-          to: Object.fromEntries(moving.map(({ axis, target: value }) => [axis, value])),
-        });
+        departures.push({ ...departure, arriveMs, inPlace: false });
         const wrapped = moving.filter(({ to, target: value }) => to !== value);
         if (wrapped.length) moveTargets.set(object.id, Object.fromEntries(wrapped.map(({ axis, target: value }) => [axis, value])));
       }
