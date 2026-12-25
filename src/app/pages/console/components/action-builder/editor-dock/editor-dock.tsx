@@ -266,7 +266,7 @@ const SequenceEditor = () => {
   // 单帧（每台只有起始帧）：按设备现在的位置估算各台走多久。时间轴画出来，播放到最后一台到位
   const singleFrame = !channel && isSingleFrame(sequence);
   // 先后出发的不画曲线：曲线按编排的位姿画，会像设备一直停在位姿上
-  const curvesBlocked = singleFrame && sequence && departsSeparately(sequence) ? "单帧没有曲线" : undefined;
+  const curvesBlocked = singleFrame && sequence && departsSeparately(sequence) ? "没有曲线" : undefined;
   const estimate = useSingleFrameEstimate(channel ? null : sequence);
   const estimatedRun = estimate?.status === "ready" ? estimate.run : null;
   const departures = useMemo(

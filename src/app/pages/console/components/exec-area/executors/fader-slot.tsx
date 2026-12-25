@@ -319,7 +319,7 @@ export const FaderSlot = ({
           "bg-primary text-primary-foreground enabled:hover:bg-primary/90" : "channel-browse-key")}
           aria-label={`${slot.label} ${transitionNext ? (nextSingleFrame ? "准备下一条" : "过渡到下一条") : "下一条"}`}
           title={keyTitle("C", !transitionNext ? "选中下一条动作"
-            : nextSingleFrame ? `准备「${nextName}」，设备不动，等待 GO` : `过渡到「${nextName}」起点${upcomingText}，准备后等待 GO`)}
+            : nextSingleFrame ? `准备「${nextName}」，等待 GO` : `过渡到「${nextName}」起点${upcomingText}，准备后等待 GO`)}
           disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
           {transitionNext ? <span className="leading-tight">{nextSingleFrame ? "准备" : "过渡到"}<br />下一条</span> : <>下一条<ChevronRight size={14} aria-hidden /></>}
         </button>

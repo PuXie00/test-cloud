@@ -103,7 +103,7 @@ describe("sequencePathIsClosed", () => {
 describe("reconcileSequenceLoop", () => {
   it("leaves a non-looping sequence unchanged", () => {
     const sequence = sequenceOf([poseBlock("a", 0, pose(0)), poseBlock("b", 1000, pose(80))]);
-    expect(reconcileSequenceLoop(sequence)).toEqual({ sequence, cleared: false });
+    expect(reconcileSequenceLoop(sequence)).toBe(sequence);
   });
 
   it("keeps loop on a closed path", () => {
@@ -111,7 +111,7 @@ describe("reconcileSequenceLoop", () => {
       [poseBlock("a", 0, pose(0)), poseBlock("b", 1000, pose(80)), poseBlock("c", 2000, pose(0))],
       true,
     );
-    expect(reconcileSequenceLoop(sequence)).toEqual({ sequence, cleared: false });
+    expect(reconcileSequenceLoop(sequence)).toBe(sequence);
     expect(isSequenceLooping(sequence)).toBe(true);
   });
 
@@ -120,10 +120,7 @@ describe("reconcileSequenceLoop", () => {
       [poseBlock("a", 0, pose(0)), poseBlock("b", 1000, pose(80))],
       true,
     );
-    expect(reconcileSequenceLoop(sequence)).toEqual({
-      sequence: { ...sequence, loop: false },
-      cleared: true,
-    });
+    expect(reconcileSequenceLoop(sequence)).toEqual({ ...sequence, loop: false });
   });
 
   it("treats missing loop as off", () => {

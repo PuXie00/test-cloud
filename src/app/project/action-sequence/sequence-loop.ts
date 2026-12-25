@@ -1,7 +1,6 @@
 import { resolveActionSequence, type ResolvedActionSequence } from "./resolve-sequence";
 import type { ActionSequenceConfig, ModelPose } from "./types";
 
-export const SEQUENCE_LOOP_CLEARED_TOAST = "起点与终点位姿不一致，已关闭循环";
 export const SEQUENCE_LOOP_DISABLED_HINT = "起点与终点位姿不一致，无法循环";
 
 const V1_EPS_MM = 1;
@@ -37,10 +36,6 @@ export const actionSequencePathIsClosed = (sequence: ActionSequenceConfig): bool
 
 export const isSequenceLooping = (sequence: ActionSequenceConfig): boolean => sequence.loop === true;
 
-export const reconcileSequenceLoop = (
-  sequence: ActionSequenceConfig,
-): { sequence: ActionSequenceConfig; cleared: boolean } => {
-  if (sequence.loop !== true) return { sequence, cleared: false };
-  if (actionSequencePathIsClosed(sequence)) return { sequence, cleared: false };
-  return { sequence: { ...sequence, loop: false }, cleared: true };
-};
+/** 首尾位姿对不上时关掉循环 */
+export const reconcileSequenceLoop = (sequence: ActionSequenceConfig): ActionSequenceConfig =>
+  sequence.loop !== true || actionSequencePathIsClosed(sequence) ? sequence : { ...sequence, loop: false };

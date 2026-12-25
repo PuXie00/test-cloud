@@ -10,7 +10,7 @@ import type { NearestStartAxisMove, NearestStartMemberPlan, NearestStartPlan } f
 import { forcedAxisSeconds } from "./nearest-entry";
 import { quantize } from "./nonforced-move";
 import { getPresetDefinition, resolvePreset } from "./preset-registry";
-import { singleFrameObstacle } from "./single-frame-shape";
+import { isSingleFrame } from "./single-frame-shape";
 import { withTransitionDefaults } from "./transition-defaults";
 import type {
   ActionSequenceConfig,
@@ -314,8 +314,7 @@ const issueMessage = (issue: SequenceIssue, objects: readonly ControlledObjectCo
 export const planSingleFrame = (input: SingleFrameInput): SingleFramePlan => {
   const { sequence, objects, motors, livePoses, validation } = input;
   const forced = sequence.trajectoryMode === true;
-  const obstacle = singleFrameObstacle(sequence.blocks);
-  if (obstacle) return { status: "error", message: "不是单帧动作" };
+  if (!isSingleFrame(sequence)) return { status: "error", message: "不是单帧动作" };
 
   const blocks: PoseBlock[] = [];
   const segments: ActionSequenceConfig["segments"] = [];

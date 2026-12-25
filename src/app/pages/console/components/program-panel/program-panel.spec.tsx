@@ -314,7 +314,7 @@ describe("通道内过渡", () => {
     cleanup();
     toSingle(3);
     renderAuthoring();
-    expect([edit().disabled, edit().title]).toEqual([true, "后面都是单帧，没有过渡"]);
+    expect([edit().disabled, edit().title]).toEqual([true, "无需过渡"]);
   });
 
   it("移除条目前说明会丢弃的自定义过渡", () => {

@@ -128,7 +128,7 @@ export const ChannelTransitionProperties = ({
 
         {interval?.toSingleFrame ? (
           <p className="rounded-md bg-muted p-3 text-body-sm text-muted-foreground">
-            后一条是单帧，从设备现在的位置出发，没有过渡
+            无需过渡
           </p>
         ) : <section aria-label="整段时长" className="rounded-md bg-muted p-3">
           <div className="flex items-center gap-2">

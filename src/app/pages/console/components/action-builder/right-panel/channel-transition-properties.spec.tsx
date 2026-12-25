@@ -79,7 +79,7 @@ const setup = (
 };
 
 describe("通道过渡属性", () => {
-  it("后一条是单帧时只说明没有过渡，不写成同位，也没有时长可改", () => {
+  it("后一条是单帧时写无需过渡，不写成同位，也没有时长可改", () => {
     const entries = [action(1, { 7: { v1: 0 } }), action(2, { 7: { v1: 100 } }, [0])]
       .map((source, index) => ({ source, reverse: false, entryId: `entry-${index}` }));
     const channel = createChannelTransitionDraft({ programId: "show", chapterId: "ch", channelIndex: 0 },
@@ -92,7 +92,7 @@ describe("通道过渡属性", () => {
           onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
       </DisplayLengthUnitProvider>,
     );
-    expect(screen.getByText("后一条是单帧，从设备现在的位置出发，没有过渡")).toBeTruthy();
+    expect(screen.getByText("无需过渡")).toBeTruthy();
     expect(screen.queryByLabelText("过渡时长")).toBeNull();
     expect(screen.queryByText(/同位|没有共同控制/)).toBeNull();
   });

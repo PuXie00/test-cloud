@@ -103,7 +103,7 @@ const AuthoredChapterSection = ({
     !summaries?.some((summary) => summary.toSingleFrame && summary.fromEntryId === item.fromEntryId && summary.toEntryId === item.toEntryId));
   const firstTransition = summaries?.findIndex((summary) => !summary.toSingleFrame) ?? 0;
   const noTransition = indices.length < 2 ? "通道内至少需要两个动作"
-    : firstTransition < 0 ? "后面都是单帧，没有过渡" : undefined;
+    : firstTransition < 0 ? "无需过渡" : undefined;
   const entryName = (item: ProgramNode) => {
     const name = itemMetaById.get(`${item.type}:${item.id}`)?.name ?? item.name;
     return item.runOptions?.reverse ? `${name} · 反向` : name;

@@ -12,7 +12,7 @@ import { multiPointFixture, singlePointFixture } from "./nearest-start.fixture";
 import { toActionDataSaveItems } from "./plc-action-payload";
 import { resolveActionSequence } from "./resolve-sequence";
 import { planSingleFrame, singleFrameContext, withMoveRates, type SingleFrameRun } from "./single-frame";
-import { departsSeparately, isSingleFrame, singleFrameObstacle } from "./single-frame-shape";
+import { departsSeparately, isSingleFrame } from "./single-frame-shape";
 import type { ActionSequenceConfig, KeyframePose, PoseBlock, TimelineBlock } from "./types";
 import { validateActionSequence } from "./validate-sequence";
 
@@ -222,10 +222,10 @@ describe("哪些序列是单帧", () => {
   it("每台只有起始帧就是单帧，不管各自在什么时刻；加了第二个位姿就是多帧", () => {
     expect(isSingleFrame(example())).toBe(true);
     expect(isSingleFrame(sequenceOf([target("a", 1, 0, { v1: 3000 }), flat]))).toBe(true);
-    expect(singleFrameObstacle([...example().blocks, target("c", 1, 5000, { v1: 1 })])).toEqual({ kind: "repeat", objectId: 1 });
-    expect(singleFrameObstacle([...example().blocks, flat])).toEqual({ kind: "repeat", objectId: 2 });
-    expect(singleFrameObstacle([...example().blocks, instruction])).toEqual({ kind: "block", block: instruction });
-    expect(singleFrameObstacle([])).toEqual({ kind: "empty" });
+    expect(isSingleFrame(sequenceOf([...example().blocks, target("c", 1, 5000, { v1: 1 })]))).toBe(false);
+    expect(isSingleFrame(sequenceOf([...example().blocks, flat]))).toBe(false);
+    expect(isSingleFrame(sequenceOf([...example().blocks, instruction]))).toBe(false);
+    expect(isSingleFrame(sequenceOf([]))).toBe(false);
     expect(isSingleFrame(undefined)).toBe(false);
     // 展开后的动作不能再被当成单帧
     expect(isSingleFrame(ready(example(), { 1: { v1: 0 }, 2: { v1: 500 } }).sequence)).toBe(false);
