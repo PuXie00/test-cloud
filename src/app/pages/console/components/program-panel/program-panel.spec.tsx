@@ -338,16 +338,16 @@ describe("条目上的标识", () => {
     <ProgramSequenceRow name="景片就位" sequenceId={1} chapterName="开场" itemIndex={0} durationLabel="160.0 s" singleFrame={singleFrame} {...options} />,
   );
 
-  it("单帧写在名称下面，只留起作用的强制和安全组，时间是末次出发", () => {
+  it("单帧在时间的位置标单帧、不写时间，只留起作用的强制和安全组", () => {
     show(true);
     const row = screen.getByLabelText("景片就位，单帧，强制轨迹，安全组");
     expect(within(row).getByText("单帧")).toBeTruthy();
-    expect(within(row).getByText("160.0 s").title).toBe("末次出发");
+    expect(within(row).queryByText("160.0 s")).toBeNull();
     cleanup();
     show(false);
     const multi = screen.getByLabelText("景片就位，强制轨迹，安全组，就近，反向");
     expect(within(multi).queryByText("单帧")).toBeNull();
-    expect(within(multi).getByText("160.0 s").title).toBe("");
+    expect(within(multi).getByText("160.0 s")).toBeTruthy();
   });
 });
 

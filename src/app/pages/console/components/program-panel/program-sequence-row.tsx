@@ -39,7 +39,7 @@ export type ProgramSequenceRowProps = {
   repairMessage?: string | null;
   forced?: boolean;
   loop?: boolean;
-  /** 单帧动作：durationLabel 是末次出发时刻 */
+  /** 单帧没有编排好的时长：时间的位置改放标签 */
   singleFrame?: boolean;
   /** 推子槽运行选项（存于节目条目） */
   safeGroup?: boolean;
@@ -252,19 +252,17 @@ export const ProgramSequenceRow = ({
         </span>
         <div className="min-w-0 flex-1 py-1">
           <div className="truncate text-body-sm text-foreground">{name}</div>
-          {/* 和推子槽一样「单帧」带着图标，放在名称下面：排在同一行会把名称挤成省略号 */}
-          {singleFrame && <div className="flex items-center gap-1.5"><SingleFrameBadge />{optionBadges}</div>}
           {note && (
             <p id={noteId} className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</p>
           )}
         </div>
       </div>
-      {singleFrame ? null : optionBadges}
+      {optionBadges}
       {warning ? (
         <span className="shrink-0 text-body-sm text-warning">待修复</span>
       ) : null}
-      {durationLabel ? (
-        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground" title={singleFrame ? "末次出发" : undefined}>
+      {singleFrame ? <SingleFrameBadge /> : durationLabel ? (
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
           {durationLabel}
         </span>
       ) : null}

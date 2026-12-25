@@ -261,12 +261,13 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
             >
               {entry.sequence.name}
             </p>
-            {singleFrame ? <SingleFrameBadge /> : null}
             {forced ? <ForcedTrajectoryBadge /> : null}
             {loop ? <LoopBadge /> : null}
           </div>
           <p className="pb-1.5 font-mono text-[10px] tabular-nums text-muted-foreground">
-            {`${formatDurationSeconds(sequenceDurationMs(entry.sequence))} · ${countSequenceBlocks(entry.sequence)} 块`}
+            {/* 单帧没有编排好的时长，这里只标单帧 */}
+            {singleFrame ? <SingleFrameBadge className="align-middle" /> : formatDurationSeconds(sequenceDurationMs(entry.sequence))}
+            {` · ${countSequenceBlocks(entry.sequence)} 块`}
             {unsaved ? (
               <span className="ml-1.5 font-sans text-body-sm text-warning">未保存</span>
             ) : null}
