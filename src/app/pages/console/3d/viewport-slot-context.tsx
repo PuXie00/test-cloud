@@ -182,7 +182,6 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
   const [contextMenuObjectId, setContextMenuObjectId] = useState<string | null>(null);
   /** 右键所在的那一格（动作页「看全」在这一格里框） */
   const [contextMenuCellId, setContextMenuCellId] = useState<ViewportCellId | null>(null);
-  const appliedViewProjectIdRef = useRef<string | null>(null);
   const [arrayPrompt, setArrayPrompt] = useState<ArrayPrompt | null>(null);
   const activeArrayPrompt = arrayPrompt && arrayPrompt.projectId === currentProject?.id ? arrayPrompt : null;
   const closeArray = () => setArrayPrompt(null);
@@ -277,7 +276,6 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       pointerRef.current = null;
       observer.disconnect();
       engine.unmount();
-      appliedViewProjectIdRef.current = null;
     };
   }, [engine, touchGesture]);
 
@@ -288,26 +286,8 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
 
   // 打开/切换工程后恢复落盘视角；引擎异步 ready 前会排队
   useEffect(() => {
-    if (!currentProject) {
-      appliedViewProjectIdRef.current = null;
-      return;
-    }
-    const projectId = currentProject.id;
-
-    const view = currentProject.document?.view ?? createDefaultSavedView();
-    const apply = () => {
-      engine.applySavedView(view);
-      appliedViewProjectIdRef.current = projectId;
-    };
-
-    apply();
-    const handleReady = () => {
-      apply();
-    };
-    engine.events.on("ready", handleReady);
-    return () => {
-      engine.events.off("ready", handleReady);
-    };
+    if (!currentProject || !canvasRef.current) return;
+    engine.restoreProjectView(canvasRef.current, currentProject.document?.view ?? createDefaultSavedView());
   }, [currentProject?.id, currentProject?.document?.view, engine]);
 
   const { targetCell, focusSelection, copyFromCanvas, deleteFromCanvas, cancelMeasurement } = useViewportEditCommands({
