@@ -7,7 +7,6 @@ import type {
   StaticPresetBlock,
 } from "@/app/project/action-sequence/types";
 import type { ResolvedMotionSegment, ResolvedPosePoint } from "@/app/project/action-sequence/resolve-sequence";
-import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import type { InvalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { isBlockSelected, type SequenceSelection } from "../sequence-selection";
 import { CommandEventMarker } from "./command-event-marker";
@@ -15,8 +14,7 @@ import { PoseMarker } from "./pose-marker";
 import { PresetProjection } from "./preset-projection";
 import { SegmentBand } from "./segment-band";
 import { SequenceRefBar } from "./sequence-ref-bar";
-import { formatTime, msToPx, VIRTUAL_AXIS_IDS } from "./timeline-data";
-import { viewPxFromMs } from "./timeline-view-extent";
+import { VIRTUAL_AXIS_IDS } from "./timeline-data";
 
 export type TimelineTrackPose = {
   id: string;
@@ -48,8 +46,6 @@ export type TimelineTrackProps = {
   segments: ResolvedMotionSegment[];
   /** 单帧：位姿的时刻是出发时刻 */
   singleFrame?: boolean;
-  /** 单帧：按设备现在的位置估算的出发和到位 */
-  departure?: SingleFrameDeparture;
   selection: SequenceSelection;
   /** 两端都选中的运动区间 */
   selectedSegmentKeys: ReadonlySet<string>;
@@ -105,7 +101,6 @@ export const TimelineTrack = ({
   generatedTicksByPreset,
   segments,
   singleFrame = false,
-  departure,
   selection,
   selectedSegmentKeys,
   viewStartMs,
@@ -147,19 +142,6 @@ export const TimelineTrack = ({
           onMoveEnd={onBlockMoveEnd}
         />
       ))}
-      {departure && !departure.inPlace ? (
-        // 走多久随起点变，右边画虚线
-        <span
-          data-testid="departure-estimate"
-          title={`按现在的位置约 ${formatTime(departure.arriveMs - departure.departMs)} s`}
-          className="pointer-events-auto absolute top-1/2 z-0 h-5 -translate-y-1/2 rounded-l-sm border-r-2 border-dashed border-foreground/70 bg-secondary/15"
-          style={{
-            left: viewPxFromMs(departure.departMs, viewStartMs, pxPerSecond),
-            width: Math.max(msToPx(departure.arriveMs - departure.departMs, pxPerSecond), 2),
-            ...(objectColor ? { backgroundColor: `color-mix(in srgb, ${objectColor} 40%, transparent)` } : {}),
-          }}
-        />
-      ) : null}
       {dynamicPresets.map((block) => (
         <PresetProjection
           key={block.id}

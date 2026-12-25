@@ -44,13 +44,18 @@ export const TimelineRulerReadout = ({
   occupiedEndMs,
 }: {
   cursorMs: number;
-  occupiedEndMs: number;
+  /** 不传时只写游标时刻：单帧几时到位要准备时才知道 */
+  occupiedEndMs?: number;
 }) => (
   <div className="flex h-8 shrink-0 items-center justify-end bg-muted px-2 any-pointer-coarse:h-10">
     <span className="font-mono text-mono-sm tabular-nums text-muted-foreground">
       {formatTime(cursorMs)}
-      <span className="text-muted-foreground/50"> / </span>
-      {formatTime(occupiedEndMs)}
+      {occupiedEndMs === undefined ? null : (
+        <>
+          <span className="text-muted-foreground/50"> / </span>
+          {formatTime(occupiedEndMs)}
+        </>
+      )}
     </span>
   </div>
 );

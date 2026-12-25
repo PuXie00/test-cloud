@@ -23,7 +23,6 @@ import {
   type ResolvedActionSequence,
   type ResolvedMotionSegment,
 } from "@/app/project/action-sequence/resolve-sequence";
-import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { InvalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import {
@@ -104,8 +103,6 @@ import {
 export type TimelineEditorProps = {
   sequence: ActionSequenceConfig;
   resolved: ResolvedActionSequence;
-  /** 单帧：按设备现在的位置估算的各台出发和到位（按物体 id） */
-  departures?: ReadonlyMap<number, SingleFrameDeparture>;
   objects: TimelineControlledObject[];
   selection: SequenceSelection;
   cursorMs: number;
@@ -236,7 +233,6 @@ type MarqueeDrag = {
 export const TimelineEditor = ({
   sequence,
   resolved,
-  departures,
   objects,
   selection,
   cursorMs,
@@ -1285,7 +1281,7 @@ export const TimelineEditor = ({
       >
         <TimelineRulerReadout
           cursorMs={cursorMs}
-          occupiedEndMs={occupiedEndMs}
+          occupiedEndMs={singleFrame ? undefined : occupiedEndMs}
         />
         {curveMode ? (
           <div className="flex min-h-0 flex-1 overflow-hidden bg-card">
@@ -1555,7 +1551,6 @@ export const TimelineEditor = ({
                       generatedTicksByPreset={row.generatedTicksByPreset}
                       segments={row.segments}
                       singleFrame={singleFrame}
-                      departure={departures?.get(row.objectId)}
                       selection={selection}
                       selectedSegmentKeys={selectedSegmentKeys}
                       viewStartMs={viewStartMs}

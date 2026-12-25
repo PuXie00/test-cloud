@@ -70,6 +70,9 @@ vi.mock("../timeline/timeline-editor", async (importActual) => {
   };
 });
 
+const estimateState = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("../../../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => estimateState.current }));
+
 vi.mock("../use-action-builder", () => ({
   useActionBuilder: () => builderState.current,
 }));
@@ -649,6 +652,20 @@ describe("editor dock sequence editor", () => {
     expect(show([pose("a", 7, 0), pose("b", 8, 4000)])).toEqual({ badge: true, loop: false, before });
     expect(screen.queryByRole("switch", { name: "单帧" })).toBeNull();
     expect(show([pose("a", 7, 0), pose("b", 8, 4000), pose("c", 7, 5000)])).toEqual({ badge: false, loop: true, before });
+  });
+
+  it("单帧的时间轴只到末次出发，不加估算的用时", () => {
+    const pose = (id: string, objectId: number, atMs: number) => ({ id, kind: "pose" as const, objectId, atMs, pose: { v1: 100 } });
+    estimateState.current = { status: "ready", run: { totalMs: 9000, sequence: { ...sequence, blocks: [] }, departures: [] } };
+    mockBuilder({ sequence: { ...sequence, segments: [], blocks: [pose("a", 7, 0), pose("b", 8, 4000)] } });
+    render(<EditorDock />);
+    expect(capturedEditor.current!.resolved.totalMs).toBe(4000);
+    cleanup();
+    // 同一时刻出发的排在 0 s，时间轴长度是 0，仍能播放演示
+    mockBuilder({ sequence: { ...sequence, segments: [], blocks: [pose("a", 7, 0)] } });
+    render(<EditorDock />);
+    expect((screen.getByRole("button", { name: "播放" }) as HTMLButtonElement).disabled).toBe(false);
+    estimateState.current = null;
   });
 
   it("先后出发的单帧固定用轨道，曲线用不了；都在同一时刻的照常看曲线", () => {

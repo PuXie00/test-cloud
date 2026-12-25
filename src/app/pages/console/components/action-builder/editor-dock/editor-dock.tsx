@@ -263,27 +263,21 @@ const SequenceEditor = () => {
     [sequences],
   );
 
-  // 单帧（每台只有起始帧）：按设备现在的位置估算各台走多久。时间轴画出来，播放到最后一台到位
+  // 单帧（每台只有起始帧）播放时从设备现在的位置演示到最后一台到位。走多久随起点变，界面上不写用时，免得当成演出时的用时
   const singleFrame = !channel && isSingleFrame(sequence);
   // 先后出发的不画曲线：曲线按编排的位姿画，会像设备一直停在位姿上
   const curvesBlocked = singleFrame && sequence && departsSeparately(sequence) ? "没有曲线" : undefined;
   const estimate = useSingleFrameEstimate(channel ? null : sequence);
   const estimatedRun = estimate?.status === "ready" ? estimate.run : null;
-  const departures = useMemo(
-    () => (estimatedRun ? new Map(estimatedRun.departures.map((item) => [item.objectId, item])) : undefined),
-    [estimatedRun],
-  );
 
   const { resolved, resolveError } = useMemo(() => {
     if (!sequence) return { resolved: null, resolveError: null };
     try {
-      const authored = resolveActionSequence(sequence);
-      const totalMs = Math.max(authored.totalMs, estimatedRun?.totalMs ?? 0);
-      return { resolved: totalMs === authored.totalMs ? authored : { ...authored, totalMs }, resolveError: null };
+      return { resolved: resolveActionSequence(sequence), resolveError: null };
     } catch (error) {
       return { resolved: null, resolveError: error instanceof Error ? error.message : String(error) };
     }
-  }, [sequence, estimatedRun]);
+  }, [sequence]);
   // 总览看的是运动过程，单帧要用展开后的动作
   const report = useMemo(
     () => (estimatedRun ? { sequence: estimatedRun.sequence, resolved: resolveActionSequence(estimatedRun.sequence) } : { sequence, resolved }),
@@ -301,13 +295,14 @@ const SequenceEditor = () => {
     ? curveAxis
     : (curveAxes.find((item) => item.available)?.axis ?? curveAxis);
 
-  const totalMs = interval?.durationMs ?? resolved?.totalMs ?? 0;
+  const authoredMs = interval?.durationMs ?? resolved?.totalMs ?? 0;
+  const totalMs = Math.max(authoredMs, estimatedRun?.totalMs ?? 0);
   const canPlay = resolved !== null && totalMs > 0 && !interval?.issues.length;
 
   // 在整条序列的关键帧之间跳，和选中的物体无关
   const keyframes = useMemo(
-    () => (sequence ? keyframeTimesMs(sequence, totalMs) : []),
-    [sequence, totalMs],
+    () => (sequence ? keyframeTimesMs(sequence, authoredMs) : []),
+    [sequence, authoredMs],
   );
   const prevKeyframe = previousKeyframeMs(keyframes, cursorMs);
   const nextKeyframe = nextKeyframeMs(keyframes, cursorMs);
@@ -776,7 +771,6 @@ const SequenceEditor = () => {
           <TimelineEditor
             sequence={timeline?.sequence ?? sequence}
             resolved={timeline?.resolved ?? timelineResolved}
-            departures={departures}
             readOnlyRefs={Boolean(channel)}
             objects={timelineObjects}
             selection={trackSelection}

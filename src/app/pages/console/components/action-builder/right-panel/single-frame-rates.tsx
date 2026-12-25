@@ -11,7 +11,6 @@ import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { ProjectContext } from "@/app/project/project-provider";
 import { useSingleFrameEstimate } from "../../../hooks/use-single-frame-estimate";
 import { formatQuantity } from "../motion-profile/quantity-format";
-import { formatDurationSeconds } from "../timeline/timeline-data";
 import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
 import { virtualAxisLabel } from "../virtual-axis-edit";
 import { useActionBuilder } from "../use-action-builder";
@@ -21,7 +20,7 @@ const fields = [
   { key: "acceleration", label: "加减速度", suffix: "/s²" },
 ] as const;
 
-/** 单帧：各轴走到起始帧用的速度、加减速度，没填用搭建默认值；再按设备现在的位置写出要走多久 */
+/** 单帧：各轴走到起始帧用的速度、加减速度，没填用搭建默认值。走不了时写明原因 */
 export const SingleFrameRates = ({ sequence, block }: { sequence: ActionSequenceConfig; block: PoseBlock }) => {
   const setup = useContext(ProjectContext)?.currentProject?.document?.setup;
   const { getTimelineObject, handleMoveRatesChange } = useActionBuilder();
@@ -31,9 +30,6 @@ export const SingleFrameRates = ({ sequence, block }: { sequence: ActionSequence
   if (!setup || !object) return null;
   const controlType = getTimelineObject(block.objectId)?.controlType;
   const axes = object.enabledVirtualAxes.filter((axis) => isAxisSet(block.pose, axis));
-  const departure = estimate?.status === "ready" ? estimate.run.departures.find((item) => item.objectId === object.id)
-    : estimate?.status === "in-place" ? estimate.departures.find((item) => item.objectId === object.id)
-    : undefined;
 
   const current = moveRatesOf(sequence, block.objectId, block.moveRates);
   const commit = (axis: VirtualAxisId, rates: MoveRates | undefined) => {
@@ -92,12 +88,7 @@ export const SingleFrameRates = ({ sequence, block }: { sequence: ActionSequence
           </div>
         );
       })}
-      <p className={cn("text-body-sm", estimate?.status === "error" ? "text-warning" : "text-muted-foreground")}>
-        {estimate?.status === "error" ? estimate.message
-          : departure?.inPlace ? "现在已在这个位置"
-          : departure ? <>按现在的位置约 <span className="font-mono tabular-nums text-foreground">{formatDurationSeconds(departure.arriveMs - departure.departMs)}</span></>
-          : null}
-      </p>
+      {estimate?.status === "error" ? <p className="text-body-sm text-warning">{estimate.message}</p> : null}
     </section>
   );
 };
