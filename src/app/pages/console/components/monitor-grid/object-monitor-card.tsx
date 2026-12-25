@@ -5,7 +5,7 @@ import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-p
 import type { ControlledObject } from "../right-sidebar/config-wizard/config-wizard-types";
 import type { ControlledObjectSnapshot } from "./monitor-data";
 import { formatMonitorDimension } from "./monitor-display";
-import { formatHpyLines } from "./monitor-format";
+import { formatHpyLines, hUnitOf } from "./monitor-format";
 import type { UncoupledMotors } from "./motor-monitor-rows";
 import { motorSpread, resolveObjectHeight } from "./object-height";
 import { ObjectHeightGauge } from "./object-height-gauge";
@@ -40,10 +40,10 @@ export const ObjectMonitorCard = ({
 }: ObjectMonitorCardProps) => {
   const displayUnit = useSessionDisplayLengthUnit();
   const { descriptor, positions } = snapshot;
-  const hUnit = descriptor.dimensions[0]?.unit ?? "mm";
+  const hUnit = hUnitOf(snapshot);
   const hasAlarm = descriptor.status === "alarm" || descriptor.status === "warning";
   const height = resolveObjectHeight(object, positions?.h, uncoupledMotors?.positions ?? null);
-  const readings = formatHpyLines(positions, displayUnit, hUnit);
+  const readings = formatHpyLines(snapshot, displayUnit);
 
   return (
     <div

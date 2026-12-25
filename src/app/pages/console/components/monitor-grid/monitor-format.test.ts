@@ -1,16 +1,27 @@
 import { describe, expect, it } from "vitest";
 import type { DisplayAttribute } from "@shared/config";
+import type { MonitorPositions } from "./monitor-data";
 import { formatExtendedValue, formatHpyLines } from "./monitor-format";
 
 describe("formatHpyLines", () => {
-  it("returns dashes when positions is null", () => {
-    expect(formatHpyLines(null, "mm")).toEqual({ h: "—", angles: "— / —" });
+  const of = (units: string[], positions: MonitorPositions | null) => ({
+    descriptor: { dimensions: units.map((unit, index) => ({ key: `d${index}`, label: "", unit })) },
+    positions,
+  });
+  const swing = ["mm", "°", "°"];
+
+  it("H 单独一行，P / Y 一行；有轴但没有读数写「—」", () => {
+    expect(formatHpyLines(of(swing, { h: 10, p: 20, y: -0.5 }), "mm")).toEqual({ h: "10.0 mm", angles: "20.0° / -0.5°" });
+    expect(formatHpyLines(of(swing, { h: 1500 }), "m")).toEqual({ h: "1.5000 m", angles: "— / —" });
+    expect(formatHpyLines(of(swing, null), "mm")).toEqual({ h: "—", angles: "— / —" });
   });
 
-  it("puts H on its own line and P / Y on the other", () => {
-    expect(formatHpyLines({ h: 10, p: 20, y: -0.5 }, "mm")).toEqual({ h: "10.0 mm", angles: "20.0° / -0.5°" });
-    expect(formatHpyLines({ h: 1500 }, "m")).toEqual({ h: "1.5000 m", angles: "— / —" });
-    expect(formatHpyLines({ h: 90 }, "m", "°")).toEqual({ h: "90.0 °", angles: "— / —" });
+  it("物体没有的虚轴写「—」，主控报 0 也不算读数", () => {
+    const zeros = { h: 0, p: 0, y: 0 };
+    expect(formatHpyLines(of(["mm"], zeros), "mm")).toEqual({ h: "0.0 mm", angles: "— / —" });
+    expect(formatHpyLines(of(["°"], { ...zeros, h: 90 }), "m")).toEqual({ h: "90.0 °", angles: "— / —" });
+    expect(formatHpyLines(of([], zeros), "mm")).toEqual({ h: "—", angles: "— / —" });
+    expect(formatHpyLines(of(swing, zeros), "mm")).toEqual({ h: "0.0 mm", angles: "0.0° / 0.0°" });
   });
 });
 

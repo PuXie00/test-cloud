@@ -7,6 +7,8 @@ export type ProjectVersionEntry = {
   /** 展示用版本标签 */
   version: string;
   date: string;
+  /** 备份时间（ISO），恢复弹窗里写到星期 */
+  createdAt?: string;
   /** History 快照 id，用于恢复 */
   historyId?: string;
   kind?: "manual";

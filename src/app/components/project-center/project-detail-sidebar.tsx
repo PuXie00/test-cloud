@@ -17,7 +17,6 @@ type ProjectDetailSidebarProps = {
   deleteDisabled?: boolean;
   onRestore?: (entry: ProjectVersionEntry) => void;
   onBackup?: () => void;
-  busy?: boolean;
   focusHistory?: boolean;
 };
 
@@ -35,7 +34,6 @@ export const ProjectDetailSidebar = ({
   deleteDisabled = false,
   onRestore,
   onBackup,
-  busy = false,
   focusHistory = false,
 }: ProjectDetailSidebarProps) => {
   const historyHeading = useRef<HTMLHeadingElement>(null);
@@ -105,7 +103,7 @@ export const ProjectDetailSidebar = ({
           data-guide="project-center-open"
           type="button"
           onClick={onOpen}
-          disabled={project.status === "archived" || opening || busy || (!openable && !needsRecovery)}
+          disabled={project.status === "archived" || opening || (!openable && !needsRecovery)}
           className="flex h-11 w-full items-center justify-center gap-2 rounded-md bg-primary font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {opening ? (
@@ -118,19 +116,19 @@ export const ProjectDetailSidebar = ({
           {opening ? "正在打开…" : needsRecovery ? "恢复工程" : "打开工程"}
         </button>
         {onRename && openable ? (
-          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onRename}>
+          <button type="button" className={ghostAction} disabled={opening} onClick={onRename}>
             <Pencil className="h-4 w-4" aria-hidden />
             重命名工程
           </button>
         ) : null}
         {onSaveAs && openable ? (
-          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onSaveAs}>
+          <button type="button" className={ghostAction} disabled={opening} onClick={onSaveAs}>
             <Copy className="h-4 w-4" aria-hidden />
             另存为副本
           </button>
         ) : null}
         {onExport ? (
-          <button type="button" className={ghostAction} disabled={busy || opening} onClick={onExport}>
+          <button type="button" className={ghostAction} disabled={opening} onClick={onExport}>
             <Download className="h-4 w-4" aria-hidden />
             导出
           </button>
@@ -139,7 +137,7 @@ export const ProjectDetailSidebar = ({
           <button
             data-guide="project-center-delete"
             type="button"
-            disabled={deleteDisabled || busy || opening}
+            disabled={deleteDisabled || opening}
             title={deleteDisabled ? "当前打开的工程不能删除" : undefined}
             className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent text-body-sm text-destructive hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             onClick={() => {
@@ -159,7 +157,7 @@ export const ProjectDetailSidebar = ({
           <h3 ref={historyHeading} tabIndex={-1}>版本历史</h3>
         </div>
         {onBackup && openable ? (
-          <button type="button" className={cn(ghostAction, "mb-2")} disabled={busy || opening} onClick={onBackup}>
+          <button type="button" className={cn(ghostAction, "mb-2")} disabled={opening} onClick={onBackup}>
             <PackagePlus className="h-4 w-4" aria-hidden />
             手动备份
           </button>
@@ -183,7 +181,7 @@ export const ProjectDetailSidebar = ({
                   <button
                     type="button"
                     className="grid size-8 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
-                    disabled={!entry.historyId || busy || opening}
+                    disabled={!entry.historyId || opening}
                     onClick={() => onRestore(entry)}
                     aria-label={`恢复 ${entry.version}`}
                     title="恢复此版本"

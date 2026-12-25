@@ -53,8 +53,10 @@ const formatDisplayTime = (iso: string): string => {
 
 export const historyToVersionEntries = (entries: HistoryEntry[]): ProjectVersionEntry[] =>
   entries.map((entry) => ({
-    version: entry.label,
-    date: entry.kind === "manual" ? formatDisplayTime(entry.createdAt) : entry.createdAt.slice(0, 10),
+    // 旧版历史恢复前的自动备份，索引里存的是英文标记
+    version: entry.label === "auto-before-restore" ? "恢复前备份" : entry.label,
+    date: formatDisplayTime(entry.createdAt),
+    createdAt: entry.createdAt,
     historyId: entry.id,
     ...(entry.kind ? { kind: entry.kind, draftCount: entry.draftCount } : {}),
   }));

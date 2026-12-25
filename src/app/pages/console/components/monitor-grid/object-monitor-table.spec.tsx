@@ -26,6 +26,12 @@ const snapshot = (
   modelStatus: null,
 });
 
+const swingDims = (unit = "mm") => [
+  { key: "height", label: "升降", unit },
+  { key: "pitch", label: "摆动 X", unit: "°" },
+  { key: "yaw", label: "摆动 Y", unit: "°" },
+];
+
 afterEach(() => cleanup());
 
 describe("物体监控表格", () => {
@@ -34,7 +40,7 @@ describe("物体监控表格", () => {
       <ObjectMonitorTable
         snapshots={[
           snapshot(1, "转台", [{ key: "rotation", label: "旋转", unit: "°" }], { h: 90 }),
-          snapshot(2, "灯架", [{ key: "height", label: "升降", unit: "mm" }], { h: 1500, p: 5 }),
+          snapshot(2, "灯架", swingDims(), { h: 1500, p: 5 }),
         ]}
         objectById={new Map([[1, { color: "#2286ee" }], [2, { color: "#d0bd03" }]])}
         uncoupledIds={new Set([2])}
@@ -55,6 +61,30 @@ describe("物体监控表格", () => {
     expect(rowOf("灯架")).toContain("5.0 °");
   });
 
+  it("物体没有的虚轴留空，主控报 0 也不写、不参与排序；有轴没读数写「—」", () => {
+    const zeros = { h: 0, p: 0, y: 0 };
+    const rows = [
+      snapshot(1, "转台", [{ key: "angle", label: "旋转", unit: "°" }], zeros),
+      snapshot(2, "灯架甲", swingDims(), { h: 0, p: 3, y: 0 }),
+      snapshot(3, "灯架乙", swingDims(), null),
+      snapshot(4, "灯架丙", swingDims(), { h: 0, p: -2, y: 0 }),
+      snapshot(5, "轨道车", [], zeros),
+    ];
+    render(
+      <ObjectMonitorTable snapshots={rows} objectById={new Map()} uncoupledIds={new Set()} selectedIds={[]}
+        onSelect={vi.fn()} sort={null} onSort={vi.fn()} />,
+    );
+    const axesOf = (name: string) =>
+      [...screen.getByText(name).closest("tr")!.cells].slice(2).map(cell => cell.textContent);
+    expect(axesOf("转台")).toEqual(["0.0 °", "", ""]);
+    expect(axesOf("灯架甲")).toEqual(["0.0000 m", "3.0 °", "0.0 °"]);
+    expect(axesOf("灯架乙")).toEqual(["—", "—", "—"]);
+    expect(axesOf("轨道车")).toEqual(["", "", ""]);
+    // 没有 P 的排在最后，不会按 0 插到 -2 和 3 中间
+    expect(sortMonitorObjects(rows, { key: "p", direction: "ascending" }).map(row => row.descriptor.id))
+      .toEqual([4, 2, 1, 3, 5]);
+  });
+
   it("按状态优先级排序", () => {
     const states = ["offline", "running", "disabled", "warning", "alarm", "ready"] as const;
     const rows = states.map((status, index) => {
@@ -73,13 +103,12 @@ describe("物体监控表格", () => {
   });
 
   it("H 按单位分组并比较原始数值，P 和 Y 直接按角度排序；空值均置后", () => {
-    const dims = (unit: string) => [{ key: "h", label: "H", unit }];
     const rows = [
-      snapshot(1, "转台甲", dims("°"), { h: 16, p: 80, y: -8 }),
-      snapshot(2, "灯架甲", dims("mm"), { h: 15.02, p: 9 }),
-      snapshot(3, "转台乙", dims("°"), { h: -15, y: 10 }),
-      snapshot(4, "灯架乙", dims("mm"), { h: 15.01, p: -1, y: 2 }),
-      snapshot(5, "无反馈", dims("°"), null),
+      snapshot(1, "转台甲", swingDims("°"), { h: 16, p: 80, y: -8 }),
+      snapshot(2, "灯架甲", swingDims(), { h: 15.02, p: 9 }),
+      snapshot(3, "转台乙", swingDims("°"), { h: -15, y: 10 }),
+      snapshot(4, "灯架乙", swingDims(), { h: 15.01, p: -1, y: 2 }),
+      snapshot(5, "无反馈", swingDims("°"), null),
     ];
     const sort = (key: string, direction: "ascending" | "descending") => sortMonitorObjects(rows, { key, direction });
     const ids = (data: typeof rows) => data.map(row => row.descriptor.id);
