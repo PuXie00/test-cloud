@@ -44,8 +44,10 @@ import { useProjectStore } from "./use-project-store";
 import { sendHomeModel } from "./manual-commands";
 import { onAllStop, executionGeneration } from "./all-stop-generation";
 import type { JogClearance } from "./jog-clearance";
+import { occupancyNotice } from "./member-occupancy";
 import { startMoveRun, type MoveRun } from "./move-run";
 import { useMoveRuns } from "./use-move-runs";
+import { useOccupancyOf, useOccupiedMembers } from "./use-exec-cards";
 import { panel } from "@/app/panel/panel-events";
 import { usePhysicalPlcSession } from "./plc-runtime-provider";
 
@@ -127,7 +129,22 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   // GO 时按最新位置再算一次
   const latestRef = useRef({ infoOf, timing, getById });
   latestRef.current = { infoOf, timing, getById };
-  const { runs, begin, withdraw, dismiss: dismissRuns, clearForJog, isYielding } = useMoveRuns(snapshots, getById);
+  const { runs, begin, withdraw, dismiss: dismissRuns, clearForJog: clearMoveForJog, isYielding } = useMoveRuns(snapshots, getById);
+
+  // 运行中的动作占着的物体不能点动、GO、回原：没出发的、停着等下一段的看着是静止的，到点会和这里的指令撞上
+  const occupiedMembers = useOccupiedMembers();
+  const occupancyOf = useOccupancyOf();
+  const occupiedIssue = useCallback((objectIds: readonly number[]): string | null => {
+    for (const id of objectIds) {
+      const occupancy = occupancyOf(id);
+      if (occupancy) return occupancyNotice(latestRef.current.getById(id)?.descriptor.name ?? `物体 ${id}`, occupancy);
+    }
+    return null;
+  }, [occupancyOf]);
+  const clearForJog = useCallback((objectIds: readonly number[]): JogClearance => {
+    const notice = occupiedIssue(objectIds);
+    return notice ? { state: "blocked", notice } : clearMoveForJog(objectIds);
+  }, [occupiedIssue, clearMoveForJog]);
 
   const clear = useCallback(() => {
     bindingsRef.current = NO_BINDINGS;
@@ -200,9 +217,16 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     });
   }, [dismissRuns]);
 
-  const goBlock = useCallback((objectIds?: readonly string[]) => goBlockReason(
-    pendingGoEntries(objectIds ? goEntriesForObjectIds(state.entries, objectIds) : state.entries), getById,
-  ), [state.entries, getById]);
+  const goBlock = useCallback((objectIds?: readonly string[]) => {
+    const pending = pendingGoEntries(objectIds ? goEntriesForObjectIds(state.entries, objectIds) : state.entries);
+    const reason = goBlockReason(pending, getById);
+    if (reason) return reason;
+    const occupied = pending.find((entry) => occupiedMembers.has(Number(entry.objectId)));
+    if (!occupied) return null;
+    const id = Number(occupied.objectId);
+    // 一直显示着的原因不带倒计时，这里不会每秒刷新
+    return occupancyNotice(getById(id)?.descriptor.name ?? `物体 ${id}`, { actionName: occupiedMembers.get(id)! });
+  }, [state.entries, getById, occupiedMembers]);
 
   const cancel = useCallback((objectIds?: readonly string[]) => {
     dismissRuns(objectIds);
@@ -227,7 +251,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       : stateRef.current.entries;
     const entries = pendingGoEntries(pool);
     const latest = latestRef.current;
-    const blocked = goBlockReason(entries, latest.getById);
+    const blocked = goBlockReason(entries, latest.getById) ?? occupiedIssue(entries.map((entry) => Number(entry.objectId)));
     if (blocked) {
       toast.warning(blocked);
       return;
@@ -275,12 +299,17 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
       const nextEntries = markGoDispatched(current.entries, dispatchedIds);
       return { ...current, phase: goPhaseFromEntries(nextEntries), entries: nextEntries };
     });
-  }, [begin, withdraw]);
+  }, [begin, withdraw, occupiedIssue]);
 
   const home = useCallback(async (objectIds: readonly string[]) => {
     const latest = latestRef.current;
     if (objectIds.some((objectId) => isOfflineSnapshot(latest.getById(Number(objectId))))) {
       toast.warning("未连接主控，不能回原");
+      return;
+    }
+    const occupied = occupiedIssue(objectIds.map(Number));
+    if (occupied) {
+      toast.warning(occupied);
       return;
     }
     const now = Date.now();
@@ -295,7 +324,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     });
     begin(started);
     if (!await sendHomeModel(objectIds.map(Number))) withdraw(started);
-  }, [begin, withdraw]);
+  }, [begin, withdraw, occupiedIssue]);
 
   // 切换导航 / 模式时回到 idle；选择变化不清除，GO 准备可跨物体累积
   useEffect(() => {

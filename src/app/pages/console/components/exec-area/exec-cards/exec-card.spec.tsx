@@ -63,6 +63,12 @@ describe("ExecCardView PLC run data", () => {
     expect(speedControls().every((control) => !control.disabled)).toBe(true);
   });
 
+  it("单帧标明单帧，速度锁住", () => {
+    render(<ExecCardView card={card({ run: run(), singleFrame: true })} hasNextSequence {...handlers} />);
+    expect(screen.getByText("单帧")).toBeTruthy();
+    expect(speedControls().every((control) => control.disabled)).toBe(true);
+  });
+
   it("keeps the last reported time after the action stops", () => {
     render(
       <ExecCardView

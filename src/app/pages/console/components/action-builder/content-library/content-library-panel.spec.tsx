@@ -161,7 +161,7 @@ describe("content library panel", () => {
       selectedSequenceId: 98,
     });
     render(<ContentLibraryPanel />);
-    expect(screen.getByRole("button", { name: "坏序列，待修复" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "坏序列，单帧，待修复" })).not.toBeNull();
   });
 
   it("deselects the current sequence when its library row is clicked again", () => {

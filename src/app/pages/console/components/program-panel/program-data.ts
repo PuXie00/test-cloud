@@ -12,6 +12,10 @@ export type ActionSequence = {
   trajectoryMode?: TrajectoryMode;
   /** Closed-path repeat. Missing or false stays unmarked on the fader. */
   loop?: boolean;
+  /** 单帧动作：durationMs 是末次出发时刻，走多久要准备时才知道 */
+  singleFrame?: boolean;
+  /** 单帧里每台的出发时刻，按时间排好 */
+  departures?: readonly { objectId: number; departMs: number }[];
 };
 
 export type ChapterItem = ProgramEntryPlacement & {

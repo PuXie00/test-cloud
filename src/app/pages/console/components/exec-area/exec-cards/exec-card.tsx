@@ -10,6 +10,7 @@ import {
 } from "../../../hooks/exec-card-run-status";
 import { formatExecTime } from "../../../hooks/sequence-run-status";
 import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajectory-badge";
+import { SingleFrameBadge } from "../../single-frame-badge";
 import { speedTopPercent } from "../../../hooks/speed-cap";
 
 type ExecCardProps = {
@@ -83,7 +84,7 @@ export const ExecCardView = ({
   const isError = card.status === "error" || card.emergencyStopped;
   const rerunDisabled = detached || busy || !canRerunExecCard(card);
   const skipDisabled = busy || !isExecCardAtRest(card) || !hasNextSequence || isError;
-  const speedDisabled = !canRun || isError || isStopping || isExecCardInTransition(card);
+  const speedDisabled = !canRun || card.singleFrame || isError || isStopping || isExecCardInTransition(card);
   // 调速范围封顶，不超过系统上限
   const maxSpeed = speedTopPercent(card.maxSpeedPercent);
 
@@ -103,6 +104,7 @@ export const ExecCardView = ({
         <span className="min-w-0 flex-1 truncate text-body-sm font-semibold text-foreground">
           {card.name}
         </span>
+        {card.singleFrame ? <SingleFrameBadge /> : null}
         {isForcedTrajectory(card.trajectoryMode) ? (
           <ForcedTrajectoryBadge className="px-1.5 text-muted-foreground" />
         ) : null}

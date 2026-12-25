@@ -5,6 +5,7 @@ import { compilePlcAction } from "@/app/project/action-sequence/compile-plc-acti
 import { createDefaultAxisProfiles } from "@/app/project/action-sequence/motion-profile";
 import { toActionDataSaveItems } from "@/app/project/action-sequence/plc-action-payload";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
+import { planSingleFrame } from "@/app/project/action-sequence/single-frame";
 import { adjustSequenceSpeed, createSpeedSender } from "./sequence-speed";
 import { SPEED_CEILING_PERCENT } from "./speed-cap";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
@@ -46,7 +47,15 @@ const validSequence: ActionSequenceConfig = {
   id: 1,
   name: "Seq",
   trajectoryMode: true,
+  // 两个位姿：只有一个就是单帧了
   blocks: [
+    {
+      id: "start",
+      kind: "pose",
+      objectId: 7,
+      atMs: 0,
+      pose: { v1: 500, v2: 0, v3: 0 },
+    },
     {
       id: "pose",
       kind: "pose",
@@ -461,6 +470,63 @@ describe("readySequence", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("单帧", () => {
+  const objects = [1, 2].map((id): ControlledObjectConfig => ({
+    ...fixtureObject(), id, name: `模型 ${id}`, motionParams: { h: { ...MOTION_DEFAULTS.move, maxAngle: 8000 } },
+  }));
+  const sceneOf = (trajectoryMode: boolean) => {
+    const document = documentWithSequence({
+      id: 1, name: "景片就位", trajectoryMode, segments: [],
+      blocks: [
+        { id: "a", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 3000 } },
+        { id: "b", kind: "pose", objectId: 2, atMs: 100_000, pose: { v1: 2000 } },
+      ],
+    });
+    document.setup.controlledObjects = objects;
+    const plan = planSingleFrame({
+      sequence: document.motion.actionSequences[0]!, objects, motors: [], livePoses: new Map([[1, { v1: 0 }], [2, { v1: 500 }]]),
+    });
+    if (plan.status !== "ready") throw new Error(JSON.stringify(plan));
+    return { document, run: plan.run };
+  };
+  const saved = (transport: InstrumentedTransport) => transport.saveAction.mock.calls[0]![0][0];
+
+  it("没有按实机位置算出发表就不准备，免得两台一起走", async () => {
+    const transport = createTransport();
+    const readied = await readySequence({ document: sceneOf(false).document, sequenceId: 1, transport });
+    expect(readied).toMatchObject({ ok: false, message: "单帧动作没有按实机位置计算，无法准备" });
+    expect(transport.saveAction).not.toHaveBeenCalled();
+  });
+
+  it("非强制准备：帧表带着出发时刻，接入计划固定从 0 开始", async () => {
+    const transport = createTransport();
+    const { document, run } = sceneOf(false);
+    const readied = await readySequence({ document, sequenceId: 1, singleFrame: run, runDirection: false, faderPercent: 40, transport });
+    expect(readied).toMatchObject({ ok: true, speedPercent: 100, fingerprint: sequenceReadyFingerprint(document.motion.actionSequences[0]!) });
+    const item = saved(transport);
+    expect(item).toMatchObject({ actionId: 1, trajectoryMode: false, runDirection: true, totalDuration: 132_000 });
+    expect(item.modelList[1].timeBlockList.map((frame: { time: number }) => frame.time)).toEqual([0, 100_000, 132_000]);
+    expect(item.startPlan).toMatchObject({ startMode: "at-start", targetFrameMs: 0, prepareTimeMs: 0, loopCount: 1 });
+  });
+
+  it("强制准备：曲线和 1006 参数一起带上，速度固定 100%", async () => {
+    const transport = createTransport();
+    const { document, run } = sceneOf(true);
+    await readySequence({ document, sequenceId: 1, singleFrame: run, runDirection: false, faderPercent: 40, safeGroup: 1, transport });
+    const item = saved(transport);
+    expect(item).toMatchObject({ trajectoryMode: true, runDirection: true, safeGroup: 1, deviceId: [1, 2], loopCount: 1, speedScale: 1 });
+    expect(item.timelineList[1].segmentList.map((row: { startTime: number }) => row.startTime)).toEqual([0, 100_000, 102_000, 130_000, 132_000]);
+  });
+
+  it("GO 只有正向、原速、走一次，槽上的反向和推子不算", async () => {
+    const transport = createTransport();
+    const { document, run } = sceneOf(false);
+    const started = await goSequence({ document, sequenceId: 1, startPlan: run.startPlan, reverse: true, faderPercent: 300, transport });
+    expect(started).toMatchObject({ ok: true, speedPercent: 100, sequenceHandle: { deviceId: [1, 2], loopCount: 1 } });
+    expect(transport.syncCall).toHaveBeenCalledWith(expect.objectContaining({ runDirection: 1, speedScale: 1, loopCount: 1 }));
   });
 });
 

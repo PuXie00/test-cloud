@@ -249,7 +249,8 @@ describe("motion-persist authored sequences", () => {
       kind: "sequence",
       channelIndex: 0,
       entryId: "first",
-      sequence: { id: 1, name: "Seq", durationMs: 1000, trajectoryMode: false },
+      // 每台只有一个位姿，按单帧走：时长是末次出发，另带各台的出发时刻
+      sequence: { id: 1, name: "Seq", durationMs: 1000, trajectoryMode: false, singleFrame: true, departures: [{ objectId: 7, departMs: 1000 }] },
     });
   });
 
@@ -292,7 +293,7 @@ describe("motion-persist authored sequences", () => {
       kind: "sequence",
       channelIndex: 0,
       entryId: "first",
-      sequence: { id: 1, name: "Seq", durationMs: 0, trajectoryMode: false },
+      sequence: { id: 1, name: "Seq", durationMs: 0, trajectoryMode: false, singleFrame: true },
     });
   });
 });

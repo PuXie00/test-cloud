@@ -14,7 +14,7 @@ import { BuildDebugProvider } from "./components/build-debug/build-debug-provide
 import { ConsoleModeProvider, useConsoleMode } from "./hooks/use-console-mode";
 import { ConsoleNavProvider, type ConsoleNavOptions } from "./hooks/use-console-nav";
 import { ControlledObjectsProvider, useControlledObjects } from "./hooks/use-controlled-objects";
-import { isIdleModelStatus } from "./components/monitor-grid/monitor-status";
+import { isIdleModelStatus, modelFault } from "./components/monitor-grid/monitor-status";
 import { LogStreamProvider } from "./hooks/use-log-stream";
 import { useActionCardSeed } from "./hooks/action-card-seed";
 import { ExecCardsProvider } from "./hooks/use-exec-cards";
@@ -82,8 +82,14 @@ const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
   const idleObjectIds = useMemo(() => new Set(snapshots
     .filter(snapshot => snapshot.live && isIdleModelStatus(snapshot.modelStatus))
     .map(snapshot => snapshot.descriptor.id)), [snapshots]);
+  // 全场异常时遥测整个清空，不能当成每台都掉线
+  const faultByObjectId = useMemo(() => new Map(listening ? snapshots.flatMap((snapshot) => {
+    const fault = modelFault(snapshot);
+    return fault ? [[snapshot.descriptor.id, fault] as const] : [];
+  }) : []), [snapshots, listening]);
   return (
-    <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}>
+    <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}
+      faultByObjectId={faultByObjectId}>
       {children}
     </ExecCardsProvider>
   );

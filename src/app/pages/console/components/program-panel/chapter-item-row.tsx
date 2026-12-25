@@ -68,6 +68,7 @@ export const ChapterItemRow = ({
       repairMessage={repairMessage}
       forced={isForcedTrajectory(item.sequence.trajectoryMode)}
       loop={item.sequence.loop === true}
+      singleFrame={item.sequence.singleFrame === true}
       safeGroup={item.runOptions?.safeGroup === true}
       nearest={item.runOptions?.nearest === true}
       reverse={item.runOptions?.reverse === true}

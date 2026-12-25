@@ -122,7 +122,10 @@ vi.mock("@/app/display/console-displays", () => ({ useConsoleDisplays: () => ({ 
 vi.mock("@/app/project/display-length-unit-provider", () => ({ useSessionDisplayLengthUnit: () => "mm" }));
 vi.mock("../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: state.nav }) }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects, motors }) }));
-vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots, motorSnapshots }) }));
+vi.mock("../hooks/use-controlled-objects", () => {
+  const value = () => ({ snapshots, motorSnapshots });
+  return { useControlledObjects: value, useOptionalControlledObjects: value };
+});
 vi.mock("../hooks/use-selection", () => ({
   useSelection: () => ({ treeFocus: state.treeFocus, multiSelectedMotorIds: [], multiSelectedIds: [] }),
 }));

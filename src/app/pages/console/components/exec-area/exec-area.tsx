@@ -18,17 +18,20 @@ import {
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import { defaultStartEntry } from "@/app/project/action-sequence/start-entry";
 import { hasUncoupledSequenceMember, sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
-import { resolveMotionLaunchBlock } from "@/app/project/project-motion-readiness";
+import { isSingleFrame, planSingleFrame, type SingleFrameRun } from "@/app/project/action-sequence/single-frame";
+import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
+import { resolveMotionLaunchBlock, sequenceValidationContextFromSetup } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { sequenceTotalMs } from "../../hooks/action-card-seed";
 import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
 import { useSignalExecutor } from "../../hooks/external-signals";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
-import { isOfflineSnapshot } from "../../hooks/go-ready";
+import { isOfflineSnapshot, positionsToAxisValues } from "../../hooks/go-ready";
+import { memberOccupancy, occupancyNotice } from "../../hooks/member-occupancy";
 import { useChannelTransition } from "../../hooks/use-channel-transition";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
-import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
+import { useExecutorSlots, type FaderSlotState, type SingleFrameSchedule } from "../../hooks/use-executor-slots";
 import { useExecCards, type ExecCard, type FaderCompletion } from "../../hooks/use-exec-cards";
 import { useProgram } from "../../hooks/use-program";
 import {
@@ -120,7 +123,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     useExecutorSlots();
   const canRun = usePermissions().can("control.run");
   const { isLocked } = useConsoleMode();
-  const { cards, launch, close, completedByItem, forgetCompletion } = useExecCards();
+  const { cards, launch, close, completedByItem, forgetCompletion, recordCompletion } = useExecCards();
   const { program, currentChapterId, selectChannelEntry } = useProgram();
   const { currentProject } = useProject();
   const { coupledObjectIds } = useBuildDebug();
@@ -151,15 +154,19 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     !!physicalSession && physicalRef.current === physicalSession && !panel.getStatus().stopBlocked;
   const [poseDialog, setPoseDialog] = useState<EntryDialogState | null>(null);
   const [preparedPoseAlert, setPreparedPoseAlert] = useState<PreparedPoseAlert | null>(null);
-  const { telemetryByObjectId, idleObjectIds } = useMemo(() => {
+  const { telemetryByObjectId, livePoses, idleObjectIds } = useMemo(() => {
     const poses = new Map<number, HpyPose>();
+    // 单帧要拿实机位置当起点：没有读数的轴留空，不能像上面那样补 0
+    const live = new Map<number, KeyframePose>();
     const idle = new Set<number>();
     for (const snapshot of snapshots) {
       const id = snapshot.descriptor.id;
       if (snapshot.live && isIdleModelStatus(snapshot.modelStatus)) idle.add(id);
-      if (snapshot.positions) poses.set(id, hpyFromPositions(snapshot.positions));
+      if (!snapshot.positions) continue;
+      poses.set(id, hpyFromPositions(snapshot.positions));
+      live.set(id, positionsToAxisValues(snapshot.positions));
     }
-    return { telemetryByObjectId: poses, idleObjectIds: idle };
+    return { telemetryByObjectId: poses, livePoses: live, idleObjectIds: idle };
   }, [snapshots]);
   const controls = {
     projectId: currentProject?.id, document: currentProject?.document, canRun, faderSlots, cards, completedByItem,
@@ -204,18 +211,26 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
   }, [cards]);
 
+  const memberName = (id: number) =>
+    liveControl.current.document?.setup.controlledObjects.find(object => object.id === id)?.name ?? `模型 ${id}`;
+  /** 运行中的动作占着这些模型。还没出发、停着等下一段的模型看着是静止的，也算 */
+  const occupiedIssue = (members: Iterable<number>) => {
+    for (const id of members) {
+      const occupancy = memberOccupancy(liveControl.current.cards, id);
+      if (occupancy) return occupancyNotice(memberName(id), occupancy);
+    }
+    return null;
+  };
   // 屏幕和 B 键共用。确认弹窗、释放旧任务和等待回执期间都可能收到新状态。
   const preparationIssue = (members: Iterable<number>) => {
     const live = liveControl.current;
-    for (const id of members) {
-      if (!live.coupledObjectIds.has(id)) return "未耦合";
-      if (live.peerBusy.has(id)) return "动作涉及的模型已被其他控台占用";
-      if (!live.idleObjectIds.has(id)) {
-        const name = live.document?.setup.controlledObjects.find(object => object.id === id)?.name;
-        return `${name ?? `模型 ${id}`} 未静止，无法准备`;
-      }
-    }
-    return null;
+    const ids = [...members];
+    if (ids.some(id => !live.coupledObjectIds.has(id))) return "未耦合";
+    if (ids.some(id => live.peerBusy.has(id))) return "动作涉及的模型已被其他控台占用";
+    const occupied = occupiedIssue(ids);
+    if (occupied) return occupied;
+    const moving = ids.find(id => !live.idleObjectIds.has(id));
+    return moving === undefined ? null : `${memberName(moving)} 未静止，无法准备`;
   };
   const canPrepare = (members: Iterable<number>) => {
     const issue = preparationIssue(members);
@@ -225,6 +240,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
 
   const telemetryRef = useRef(telemetryByObjectId);
   telemetryRef.current = telemetryByObjectId;
+  const livePosesRef = useRef(livePoses);
+  livePosesRef.current = livePoses;
   const pendingPoseChecks = useRef(new Set<(poses: ReadonlyMap<number, HpyPose>) => void>());
   useLayoutEffect(() => {
     for (const check of pendingPoseChecks.current) check(telemetryByObjectId);
@@ -333,16 +350,17 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   /**
    * 准备一个推子槽；成功后槽显示“已准备”，推子按调速范围封顶。
    * 强制轨迹准备时就发 1006，速度按此刻的推子（受调速上限封顶），GO 沿用它，所以调速上限要在准备前算好。
-   * 返回调速上限和准备时下发的速度；失败返回 false。
+   * 单帧不看 startPlan 和速度：按下发这一刻的实机位置算出发表，不用就近算法，速度固定。
+   * 返回调速上限和准备时下发的速度；单帧全部已在位时没有要下发的，返回 in-place；失败返回 false。
    */
   const readySlot = async (
     itemKey: string,
     sequenceId: number,
     startPlan: NearestStartPlan | null,
     options: ReadySlotOptions,
-    plannedFrom = telemetryRef.current,
+    askedFrom = telemetryRef.current,
     isCurrent?: () => boolean,
-  ): Promise<SlotReadied | false> => {
+  ): Promise<SlotReadied | "in-place" | false> => {
     const document = currentProject?.document;
     const generation = executionGeneration();
     if (!document || generation === null) return false;
@@ -355,6 +373,22 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const members = [...sequenceObjectIds(authored)];
     if (!canPrepare(members)) return false;
     const atSend = telemetryRef.current;
+    const single = isSingleFrame(authored);
+    const plannedFrom = single ? atSend : askedFrom;
+    let run: SingleFrameRun | undefined;
+    if (single) {
+      const plan = planSingleFrame({
+        sequence: authored, objects: document.setup.controlledObjects, motors: document.setup.motors,
+        livePoses: livePosesRef.current, validation: sequenceValidationContextFromSetup(document),
+      });
+      if (plan.status === "in-place") return "in-place";
+      if (plan.status === "error") {
+        clearSlotReady(itemKey);
+        toast.warning(plan.message);
+        return false;
+      }
+      run = plan.run;
+    }
     const preparedPoses = capturePreparedPoses(members, plannedFrom);
     const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
       (!panel.isHardwareEnabled() || members.every((id) => plannedFrom.has(id))) &&
@@ -364,7 +398,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       toast.warning("设备位置未确认，请按当前实机位置重新准备");
       return false;
     }
-    const speedCap = resolveSequenceSpeedCap(document, sequenceId, atSend);
+    const speedCap = single
+      ? { ok: true as const, maxPercent: null }
+      : resolveSequenceSpeedCap(document, sequenceId, atSend);
     const faderPercent =
       options.speedPercent ??
       (options.faderValue !== undefined
@@ -386,6 +422,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       runDirection: options.runDirection,
       ...(faderPercent !== undefined ? { faderPercent } : {}),
       maxSpeedPercent: speedCap.maxPercent,
+      ...(run ? { singleFrame: run } : {}),
     }).finally(() => pendingPoseChecks.current.delete(observe));
     if (executionGeneration() !== generation) return false;
     if (!readied.ok) {
@@ -423,16 +460,19 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       toast.warning(`该动作最高只能 ${speedCap.maxPercent}%，低于编程速度`);
     }
     forgetCompletion(itemKey);
+    const confirmedSession = physicalSession && readied.plcConfirmed && isCurrentPhysicalSession() &&
+      members.every((id) => plannedFrom.has(id) && atSend.has(id)) ? physicalSession : undefined;
+    const extras: [session?: symbol, schedule?: SingleFrameSchedule] =
+      run ? [confirmedSession, { departures: run.departures, totalMs: run.totalMs }] : confirmedSession ? [confirmedSession] : [];
     markSlotReady(
       itemKey,
       sequenceId,
       readied.fingerprint,
-      startPlan,
+      run?.startPlan ?? startPlan,
       preparedPoses,
       speedCap.maxPercent,
       readied.speedPercent,
-      ...(physicalSession && readied.plcConfirmed && isCurrentPhysicalSession() &&
-        members.every((id) => plannedFrom.has(id) && atSend.has(id)) ? [physicalSession] as const : []),
+      ...extras,
     );
     return { maxSpeedPercent: speedCap.maxPercent, speedPercent: readied.speedPercent };
   };
@@ -469,7 +509,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     pendingStarts.current.set(slot.itemKey, { members, external: !!external });
     const forcedReadySpeed =
       authored.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
-    const reverse = run?.reverse ?? slot.runOptions.reverse;
+    const single = isSingleFrame(authored);
+    const reverse = !single && (run?.reverse ?? slot.runOptions.reverse);
     const started = await goSequence({
       document,
       sequenceId,
@@ -502,11 +543,19 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       sequenceId,
       sequenceHandle: started.sequenceHandle,
       trajectoryMode: slot.sequence?.trajectoryMode,
-      totalMs: sequenceTotalMs(authored),
+      // 单帧按准备时算出的总时长。拿末次出发时刻当总时长，正常走完会被判成中途停下
+      totalMs: single ? slot.schedule?.totalMs : sequenceTotalMs(authored),
       reverse,
+      ...(single ? { singleFrame: true, departures: slot.schedule?.departures, safeGroup: slot.runOptions.safeGroup } : {}),
     });
     stopPreview();
     return { status: "started" };
+  };
+
+  /** 单帧的模型都已在目标上：没有运动可发，按走完处理，C 键可以接着往下 */
+  const finishInPlace = (itemKey: string, authored: ActionSequenceConfig) => {
+    recordCompletion(itemKey, { sequenceId: authored.id, reverse: false, deviceIds: [...sequenceObjectIds(authored)] });
+    toast.info(`「${authored.name}」的模型都已在目标位置`);
   };
 
   // 释放会停掉同一批物体，必须在准备或过渡运动前做。失败重试不重复释放。
@@ -559,7 +608,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const keys = new Set([from.itemKey, to.itemKey]);
     if (held) keys.add(held.itemKey);
     const members = sequenceObjectIds(target);
-    for (const member of previous.deviceIds) members.add(member);
+    // 单帧从设备现在的位置起步，这一步只准备，不发过渡运动，也就不涉及上一条的模型
+    const single = isSingleFrame(target);
+    if (!single) for (const member of previous.deviceIds) members.add(member);
     const prepared = held && sequences.find((entry) => entry.id === held.sequence?.id);
     if (prepared) for (const member of sequenceObjectIds(prepared)) members.add(member);
     const affected = new Set([previous.sequenceId, id]);
@@ -599,6 +650,16 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     };
     let release: Promise<boolean> | undefined;
     try {
+      if (single) {
+        release = releaseForPreparation(held, undefined, isCurrent);
+        if (!await release || !isCurrent()) return;
+        const ready = await readySlot(to.itemKey, id, null, slotReadyOptions(to), telemetryRef.current, isCurrent);
+        if (!ready || !isCurrent()) return;
+        forgetCompletion(from.itemKey);
+        selectChannelEntry(from.chapterId, from.index, to.entryId);
+        if (ready === "in-place") finishInPlace(to.itemKey, target);
+        return;
+      }
       const arrived = await transition.run({
         from, to, previous, isCurrent,
         confirmReplan: () => replan.confirm(target.name, isCurrent),
@@ -670,6 +731,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         close(previous.id, { release: false });
         releasedForPreparation.current.delete(previous.id);
       }
+      const authored = document.motion.actionSequences.find(entry => entry.id === sequenceId);
+      if (ready === "in-place" && authored) finishInPlace(slot.itemKey, authored);
     } finally {
       releaseSlots(...keys);
     }
@@ -709,7 +772,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
           runDirection: !reverse,
           speedPercent: card.speedPercent,
         });
-        if (!readied) return;
+        if (!readied || readied === "in-place") return;
         const started = await goSlot(slot, sequenceId, startPlan, readied, {
           run: { speedPercent: card.speedPercent, reverse },
         });
@@ -826,7 +889,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   };
 
 
-  /** 推子槽 Ready：按槽的就近 / 反向开关判断，需要时先弹接入点选择 */
+  /** 推子槽 Ready：按槽的就近 / 反向开关判断，需要时先弹接入点选择。单帧只能从头，不用选 */
   const readyFromSlot = (slot: FaderSlotState, sequenceId: number, cardId?: string) => {
     if (poseDialog) return;
     const document = currentProject?.document;
@@ -835,6 +898,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     let startPlan: NearestStartPlan | null = null;
     if (authored) {
       if (!canPrepare(sequenceObjectIds(authored))) return;
+      if (isSingleFrame(authored)) {
+        void beginReady(slot, sequenceId, null, cardId);
+        return;
+      }
       const gate = evaluateStartGate({
         sequence: authored,
         objects: document.setup.controlledObjects,
@@ -871,7 +938,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     const channelCards = cardsInChannel(slot);
     const prior = channelCards[0];
     if (channelCards.length > 1 || (prior && (signal || blocksChannelNavigation(prior)))) return skip("通道已被占用");
-    if (slot.phase === "running" && (!prior || prior.status !== "completed")) return skip("节目项正在运行");
+    // 单帧停下后不能继续，再按准备就是从头来
+    const restartable = prior?.status === "completed" || (prior?.singleFrame && prior.status === "stopped");
+    if (slot.phase === "running" && !restartable) return skip("节目项正在运行");
     if (sequenceClaimed(sequenceId, slot.itemKey, prior?.id, preparedSlotForChannel(slot)?.itemKey)) {
       return skip("该动作已由其他任务占用", true);
     }
@@ -914,6 +983,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       clearSlotReady(slot.itemKey);
       return skip("主控状态已变化，请重新准备", true);
     }
+    // 准备之后别的动作可能先走了。它等着出发的模型位置没变，下面的位置核对看不出来
+    const occupied = occupiedIssue(sequenceObjectIds(authored));
+    if (occupied) return skip(occupied, true);
     if (slot.preparedPoses && !matchesCurrentPosition(slot.preparedPoses, document.setup.controlledObjects, telemetryByObjectId)) {
       if (!signal) setPreparedPoseAlert({ itemKey: slot.itemKey, sequenceId });
       return skip("设备位置已变化，请重新准备");

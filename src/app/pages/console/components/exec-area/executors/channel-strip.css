@@ -173,7 +173,10 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   border-radius: 2px;
   background: var(--accent);
 }
+.channel-progress-track { position: relative; }
 .channel-progress-track > div { height: 100%; background: var(--phase-color); }
+/* 单帧里还没到的出发时刻 */
+.channel-progress-track > i { position: absolute; inset-block: 0; width: 2px; margin-left: -1px; background: var(--foreground); }
 .channel-queue-trigger {
   display: flex;
   align-items: center;
@@ -261,6 +264,19 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
   height: 2px;
   background: var(--background);
 }
+/* 单帧没有推子，整块列出谁几秒走 */
+.channel-strip-instrument.channel-strip-single { display: block; overflow: hidden; padding-inline: 5px; }
+.channel-strip-single .channel-flags { gap: 4px; margin-bottom: 4px; color: var(--muted-foreground); }
+.channel-departures { font-size: 12px; line-height: 15px; color: var(--muted-foreground); }
+.channel-departures > li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; min-width: 0; padding-block: 2px; }
+.channel-departures > li > span { max-width: 100%; color: var(--foreground); }
+.channel-departures b { margin-left: auto; font: 500 12px/15px var(--font-mono, monospace); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.channel-departures [data-next] b { color: var(--primary); font-weight: 700; }
+.channel-departures [data-state="moving"] b { color: var(--show); }
+.channel-departures [data-state="fault"] b { color: var(--destructive); }
+.channel-departures .channel-departures-more { font-size: 11px; line-height: 13px; }
+.channel-departures-detail { max-height: 12rem; overflow-y: auto; padding: 4px 8px; font-size: 13px; }
+.channel-departures-detail > li { flex-wrap: nowrap; padding-block: 3px; }
 .channel-strip-navigation, .channel-strip-action {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

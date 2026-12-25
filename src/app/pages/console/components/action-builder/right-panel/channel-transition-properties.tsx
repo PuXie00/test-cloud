@@ -126,7 +126,11 @@ export const ChannelTransitionProperties = ({
           </p>
         )}
 
-        <section aria-label="整段时长" className="rounded-md bg-muted p-3">
+        {interval?.toSingleFrame ? (
+          <p className="rounded-md bg-muted p-3 text-body-sm text-muted-foreground">
+            后一条是单帧，从设备现在的位置出发，没有过渡
+          </p>
+        ) : <section aria-label="整段时长" className="rounded-md bg-muted p-3">
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-body-sm text-muted-foreground">时长</span>
             <UnitAwareNumericInput aria-label="过渡时长" value={msToSeconds(durationMs)} unit="s" step={0.1} precision={1}
@@ -147,7 +151,7 @@ export const ChannelTransitionProperties = ({
               )}
             </div>
           )}
-        </section>
+        </section>}
 
         {(rows.length > 0 || (interval?.onlyTo.length ?? 0) > 0) && (
           <section aria-label="模型总览" className="rounded-md bg-muted p-1.5">
@@ -208,7 +212,7 @@ export const ChannelTransitionProperties = ({
             <SegmentPanel key={segment.key} sequence={sequence} resolved={resolved} segment={segment}
               onReplaceBlock={onReplaceBlock} onUpdateSegment={onUpdateSegment} fixedEndpoints sharedDuration />
           </section>
-        ) : (interval?.issues[0] || durationMs > 0 || rows.length === 0) && (
+        ) : !interval?.toSingleFrame && (interval?.issues[0] || durationMs > 0 || rows.length === 0) && (
           <p className={`rounded-md bg-muted p-3 text-body-sm ${interval?.issues[0] ? "text-warning" : "text-muted-foreground"}`}>
             {interval?.issues[0] ?? (durationMs > 0 ? "点选一台模型查看它的曲线" : "没有共同控制的模型")}
           </p>

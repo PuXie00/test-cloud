@@ -3,6 +3,7 @@ import { targetWindow } from "@/app/display/target-window";
 import { ArrowDownToLine, ChevronLeft, ChevronRight, CornerDownRight, Loader2, Play, Repeat2, Shield, Square } from "lucide-react";
 import { ChannelOptions } from "./channel-options";
 import { ChannelCueTime } from "./channel-cue-time";
+import { ChannelDepartures } from "./channel-departures";
 import { ChannelQueuePicker } from "./channel-queue-picker";
 import { ChannelTaskMenu } from "./channel-task";
 import { channelControls, type ChannelDestination, type ChannelTransfer } from "./channel-controls";
@@ -19,6 +20,7 @@ import { describeChannelTransition } from "../../program-panel/channel-transitio
 import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajectory-badge";
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
+import { SingleFrameBadge } from "../../single-frame-badge";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
 import { loopText } from "../exec-cards/exec-card";
@@ -117,6 +119,16 @@ export const FaderSlot = ({
   const objectName = (objectId: number) => document?.setup.controlledObjects.find((item) => item.id === objectId)?.name;
   const upcoming = transitions?.[slot.queuePosition];
   const upcomingText = upcoming && !upcoming.unavailable ? ` · ${describeChannelTransition(upcoming, objectName)}` : "";
+  // 单帧：没有推子，列出谁几秒走。准备前只有编排的出发时刻，准备后换成按实机位置算出的出发表
+  const singleFrame = slot.sequence?.singleFrame === true;
+  const departures = !singleFrame ? undefined : task?.departures ?? slot.schedule?.departures ?? slot.sequence?.departures ?? [];
+  const lastDepartMs = slot.sequence?.durationMs ?? 0;
+  const time = !singleFrame ? { durationMs: lastDepartMs }
+    : task ? { durationMs: task.totalMs ?? Number.NaN }
+    : slot.schedule ? { durationMs: slot.schedule.totalMs, label: "全程" }
+    : { durationMs: lastDepartMs, label: lastDepartMs > 0 ? "末次出发" : "同时出发" };
+  // C 键到单帧不动设备，只选中并准备
+  const nextSingleFrame = slot.nextSequence?.singleFrame === true;
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startPointRef = useRef<{ x: number; y: number } | null>(null);
@@ -276,6 +288,9 @@ export const FaderSlot = ({
         onCancelReady={canRun ? onCancelReady : undefined}
         onEdit={onEdit}
         onSpeedChange={canRun ? onTaskSpeedChange : undefined}
+        time={time}
+        departures={departures}
+        objectName={objectName}
       />
       <div className={cn("channel-strip-cues", slot.queue && !task && "channel-queue-cues")}>
         <div className="channel-cue-meta channel-current-row">
@@ -287,7 +302,8 @@ export const FaderSlot = ({
             onSelect={(itemKey) => onNavigate?.({ itemKey })} />
         </div>
         {notice && <span id={reasonId} className="sr-only">{notice}</span>}
-        <ChannelCueTime task={task} durationMs={slot.sequence!.durationMs} />
+        <ChannelCueTime task={task} {...time}
+          marks={departures?.flatMap((item) => ("inPlace" in item && item.inPlace ? [] : [item.departMs]))} />
         <div className="channel-next-cue" title={nextName ? ["下一条", nextName, slot.nextItemNote].filter(Boolean).join(" · ") : "没有下一条"}>
           <CornerDownRight size={12} className="shrink-0 text-muted-foreground" aria-hidden />
           <span className="sr-only">{nextName ? "下一条：" : "没有下一条"}</span>
@@ -301,13 +317,22 @@ export const FaderSlot = ({
         </button>
         <button type="button" className={cn("channel-main-key", transitionNext ?
           "bg-primary text-primary-foreground enabled:hover:bg-primary/90" : "channel-browse-key")}
-          aria-label={`${slot.label} ${transitionNext ? "过渡到下一条" : "下一条"}`}
-          title={keyTitle("C", transitionNext ? `过渡到「${nextName}」起点${upcomingText}，准备后等待 GO` : "选中下一条动作")}
+          aria-label={`${slot.label} ${transitionNext ? (nextSingleFrame ? "准备下一条" : "过渡到下一条") : "下一条"}`}
+          title={keyTitle("C", !transitionNext ? "选中下一条动作"
+            : nextSingleFrame ? `准备「${nextName}」，设备不动，等待 GO` : `过渡到「${nextName}」起点${upcomingText}，准备后等待 GO`)}
           disabled={!buttons.C || !onNavigate} onClick={() => onNavigate?.(1)}>
-          {transitionNext ? <span className="leading-tight">过渡到<br />下一条</span> : <>下一条<ChevronRight size={14} aria-hidden /></>}
+          {transitionNext ? <span className="leading-tight">{nextSingleFrame ? "准备" : "过渡到"}<br />下一条</span> : <>下一条<ChevronRight size={14} aria-hidden /></>}
         </button>
       </div>
-      <div className="channel-strip-instrument">
+      {singleFrame ? <div className="channel-strip-instrument channel-strip-single">
+        <div className="channel-flags">
+          <SingleFrameBadge />
+          {isForced && <ForcedTrajectoryBadge />}
+          {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
+          <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+        </div>
+        <ChannelDepartures departures={departures ?? []} task={task} objectName={objectName} />
+      </div> : <div className="channel-strip-instrument">
         <VerticalFader value={faderPosition ?? slot.faderValue} onChange={onFaderChange} disabled={speedDisabled}
           aria-label={`${slot.label} 速度`} valueText={`${speed}%`} />
         <div className="channel-strip-readings">
@@ -323,7 +348,7 @@ export const FaderSlot = ({
             {slot.sequence?.loop && <LoopBadge />}
           </div>
         </div>
-      </div>
+      </div>}
       <div className="channel-strip-action">
         <button type="button" disabled={isBlocked} aria-busy={busy || undefined}
           title={hardwareOnline ? keyTitle("B", actionLabel) : undefined}

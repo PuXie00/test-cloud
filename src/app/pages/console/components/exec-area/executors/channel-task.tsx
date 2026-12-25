@@ -16,7 +16,7 @@ export function ChannelTaskMenu({ task, busy, onReverse, onClose }: Props) {
   if (!canRun) return null;
   return (
     <>
-      {!task.emergencyStopped && task.status !== "error" && (
+      {!task.emergencyStopped && task.status !== "error" && !task.singleFrame && (
         <PopoverClose asChild>
           <button type="button" disabled={busy || !canRerunExecCard(task) || !onReverse}
             className="channel-menu-row gap-2 !justify-start" onClick={onReverse}

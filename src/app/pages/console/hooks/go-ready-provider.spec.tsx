@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import type { GoBinding } from "./go-ready";
 import { GoReadyProvider, useGoReady } from "./go-ready-provider";
+import { ExecCardsProvider, useExecCards } from "./use-exec-cards";
 import { toast } from "sonner";
 import { panel } from "@/app/panel/panel-events";
 import { beginAllStop } from "./all-stop-generation";
@@ -95,6 +96,40 @@ it("retains the last known position of each axis when re-arming from partial tel
     current: { v1: 120, v2: 10 },
     target: { v1: 400, v2: 25 },
   });
+});
+
+it("运行中的动作占着的物体不能 GO、回原、点动，没出发的也一样；动作关掉后放开", async () => {
+  const homeModel = vi.fn(async () => ({ success: true }));
+  Object.assign(window.csocketApi!, { homeModel });
+  live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 0, IDLE)];
+  const { result } = renderHook(() => ({ go: useGoReady(), cards: useExecCards() }), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <ExecCardsProvider><GoReadyProvider>{children}</GoReadyProvider></ExecCardsProvider>
+    ),
+  });
+  act(() => result.current.go.arm([{ objectId: "1", target: { v1: 300 }, current: { v1: 100 } }], "abs"));
+  expect(result.current.go.goBlock()).toBeNull();
+  let id = "";
+  act(() => {
+    id = result.current.cards.launch({
+      kind: "sequence", name: "景片就位", durationMs: null, source: { kind: "manual" }, sequenceId: 11,
+      sequenceHandle: { actionId: 11, deviceId: [1] }, singleFrame: true,
+      departures: [{ objectId: 1, departMs: 28_000, arriveMs: 60_000, from: {}, to: {}, inPlace: false }],
+    });
+  });
+  expect(result.current.go.goBlock()).toBe("obj1 在「景片就位」里，结束后再操作");
+  await act(async () => { await result.current.go.go(); await result.current.go.home(["1"]); });
+  expect(toast.warning).toHaveBeenCalledTimes(2);
+  expect(toast.warning).toHaveBeenLastCalledWith("obj1 在「景片就位」里，0:28 后出发");
+  expect(moveTargetModel).not.toHaveBeenCalled();
+  expect(result.current.go.clearForJog([1])).toEqual({ state: "blocked", notice: "obj1 在「景片就位」里，0:28 后出发" });
+  // 不在动作里的物体照常
+  expect(result.current.go.clearForJog([2])).toEqual({ state: "ready" });
+
+  await act(async () => { result.current.cards.stop(id); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(result.current.go.goBlock()).toBeNull();
+  expect(result.current.go.clearForJog([1])).toEqual({ state: "ready" });
 });
 
 it("clears real manual targets on total stop and before reusing a new hardware session", async () => {

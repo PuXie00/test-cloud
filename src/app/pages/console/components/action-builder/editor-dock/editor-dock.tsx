@@ -12,6 +12,7 @@ import {
   type ResolvedActionSequence,
 } from "@/app/project/action-sequence/resolve-sequence";
 import { sequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
+import { departsSeparately, isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import { invalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import { useActionBuilder } from "../use-action-builder";
 import { transitionEditPermission } from "../channel-transition-draft";
@@ -20,6 +21,7 @@ import { TransitionFooter } from "./transition-footer";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
 import { useRunningActionIds } from "../../../hooks/action-run";
+import { useSingleFrameEstimate } from "../../../hooks/use-single-frame-estimate";
 import { programKeyEvents } from "../../program-panel/program-key-events";
 import { runningSequenceMessage } from "@/app/project/running-sequence-lock";
 import {
@@ -261,14 +263,32 @@ const SequenceEditor = () => {
     [sequences],
   );
 
+  // 单帧（每台只有起始帧）：按设备现在的位置估算各台走多久。时间轴画出来，播放到最后一台到位
+  const singleFrame = !channel && isSingleFrame(sequence);
+  // 先后出发的不画曲线：曲线按编排的位姿画，会像设备一直停在位姿上
+  const curvesBlocked = singleFrame && sequence && departsSeparately(sequence) ? "单帧没有曲线" : undefined;
+  const estimate = useSingleFrameEstimate(channel ? null : sequence);
+  const estimatedRun = estimate?.status === "ready" ? estimate.run : null;
+  const departures = useMemo(
+    () => (estimatedRun ? new Map(estimatedRun.departures.map((item) => [item.objectId, item])) : undefined),
+    [estimatedRun],
+  );
+
   const { resolved, resolveError } = useMemo(() => {
     if (!sequence) return { resolved: null, resolveError: null };
     try {
-      return { resolved: resolveActionSequence(sequence), resolveError: null };
+      const authored = resolveActionSequence(sequence);
+      const totalMs = Math.max(authored.totalMs, estimatedRun?.totalMs ?? 0);
+      return { resolved: totalMs === authored.totalMs ? authored : { ...authored, totalMs }, resolveError: null };
     } catch (error) {
       return { resolved: null, resolveError: error instanceof Error ? error.message : String(error) };
     }
-  }, [sequence]);
+  }, [sequence, estimatedRun]);
+  // 总览看的是运动过程，单帧要用展开后的动作
+  const report = useMemo(
+    () => (estimatedRun ? { sequence: estimatedRun.sequence, resolved: resolveActionSequence(estimatedRun.sequence) } : { sequence, resolved }),
+    [estimatedRun, sequence, resolved],
+  );
 
   // 曲线视图的虚轴：显示的物体（选中的，没选就是全部）里有受序列控制的才能选
   const curveAxes = useMemo(() => {
@@ -685,6 +705,8 @@ const SequenceEditor = () => {
         canLoop={resolved !== null && sequencePathIsClosed(resolved)}
         loopDisabledHint={SEQUENCE_LOOP_DISABLED_HINT}
         onLoopChange={handleLoopChange}
+        singleFrame={singleFrame}
+        curvesBlocked={curvesBlocked}
         pxPerSecond={timelinePxPerSecond}
         onPxPerSecondChange={handleTimelinePxPerSecondChange}
         canDelete={!transitionDraft}
@@ -729,7 +751,7 @@ const SequenceEditor = () => {
         onCurveAxisChange={setCurveAxis}
       />
       <SequenceDeleteDialog open={deleteOpen} onOpenChange={setDeleteOpen} />
-      {reportOpen && <SequenceMotionReportDialog sequence={sequence} resolved={resolved} error={resolveError}
+      {reportOpen && report.sequence && <SequenceMotionReportDialog sequence={report.sequence} resolved={report.resolved} error={resolveError}
         objects={timelineObjects} selectedIds={reportScope.ids} onClose={() => setReportScope(null)} onLocate={locateMotion} />}
       <MarkerRenameDialog marker={renamingMarker} onClose={() => setRenamingMarkerId(null)} />
       <SecondsPromptDialog prompt={secondsPrompt} onClose={() => setSecondsPrompt(null)} />
@@ -754,6 +776,7 @@ const SequenceEditor = () => {
           <TimelineEditor
             sequence={timeline?.sequence ?? sequence}
             resolved={timeline?.resolved ?? timelineResolved}
+            departures={departures}
             readOnlyRefs={Boolean(channel)}
             objects={timelineObjects}
             selection={trackSelection}
@@ -783,10 +806,10 @@ const SequenceEditor = () => {
             onMarkersShift={canEdit ? handleShiftMarkers : undefined}
             onMarkersShiftEnd={canEdit ? handleShiftMarkersEnd : undefined}
             onMarkerRename={canEdit ? (marker) => setRenamingMarkerId(marker.id) : undefined}
-            viewMode={channel ? "tracks" : viewMode}
+            viewMode={channel || curvesBlocked ? "tracks" : viewMode}
             curveAxis={shownCurveAxis}
             curveGraph={curveGraph}
-            curveUnderlay={!channel && curveUnderlay}
+            curveUnderlay={!channel && !singleFrame && curveUnderlay}
             onPoseAxisDrag={canEdit ? handleDragPoseAxis : undefined}
             onPoseAxisDragEnd={canEdit ? handleDragPoseAxisEnd : undefined}
             onScaleSelection={

@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { isSequenceLooping } from "@/app/project/action-sequence/sequence-loop";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { ProjectDocument } from "@/app/project/project-document-types";
 import { useProject } from "@/app/project/use-project";
@@ -32,13 +33,15 @@ export const buildActionCardSeed = (
   const candidates = faderSlots.filter((entry) => entry.sequence?.id === actionId);
   const active = candidates.filter((entry) => entry.phase === "ready" || entry.phase === "running");
   const slot = active.length === 1 ? active[0] : candidates.length === 1 ? candidates[0] : undefined;
-  const totalMs = sequenceTotalMs(sequence);
+  const singleFrame = isSingleFrame(sequence);
+  // 单帧走多久要按准备时的实机位置算。没有准备记录（如重启后接着上报）时不知道，不能拿末次出发时刻充当
+  const totalMs = singleFrame ? slot?.schedule?.totalMs : sequenceTotalMs(sequence);
   return {
     name: sequence.name,
     source: slot
       ? { kind: "fader", slotIndex: slot.index, itemKey: slot.itemKey }
       : { kind: "external" },
-    speedPercent: slot?.speedPercent ?? 100,
+    speedPercent: singleFrame ? 100 : slot?.speedPercent ?? 100,
     ...(slot?.maxSpeedPercent != null ? { maxSpeedPercent: slot.maxSpeedPercent } : {}),
     sequenceId: sequence.id,
     sequenceHandle: {
@@ -48,7 +51,12 @@ export const buildActionCardSeed = (
     },
     trajectoryMode: sequence.trajectoryMode,
     ...(totalMs !== undefined ? { totalMs } : {}),
-    ...(slot ? { reverse: slot.runOptions.reverse } : {}),
+    ...(slot ? { reverse: slot.runOptions.reverse && !singleFrame } : {}),
+    ...(singleFrame ? {
+      singleFrame,
+      ...(slot ? { safeGroup: slot.runOptions.safeGroup } : {}),
+      ...(slot?.schedule ? { departures: slot.schedule.departures } : {}),
+    } : {}),
   };
 };
 

@@ -56,6 +56,19 @@ describe("通道过渡摘要", () => {
     });
   });
 
+  it("后一条是单帧时没有过渡，以前存的不算自定义，也不报待修复", () => {
+    const document = fixture();
+    const [, , last] = document.motion.actionSequences;
+    // 没打标记，但每台只有一个位姿
+    document.motion.actionSequences[1] = { ...document.motion.actionSequences[1]!, blocks: [last!.blocks[0]!] };
+    const idle = config("e0", "e1", { v1: { kind: "idle" }, v2: { kind: "idle" }, v3: { kind: "idle" } });
+    const [first, second] = summarize(document, [1, 2, 3], [idle]);
+    expect(first).toEqual({
+      fromEntryId: "e0", toEntryId: "e1", durationMs: 0, custom: false, objectCount: 0, onlyTo: [], toSingleFrame: true,
+    });
+    expect(second!.toSingleFrame).toBeUndefined();
+  });
+
   it("自定义区间失效时并入节目待修复，同一份工程数据只计算一次", () => {
     const document = fixture();
     const stale = config("a", "b", { v1: { kind: "idle" }, v2: { kind: "idle" }, v3: { kind: "idle" } });

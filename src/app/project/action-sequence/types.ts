@@ -32,6 +32,9 @@ export type AxisMotionProfiles = {
  */
 export type PassSpeedMode = "prev" | "next";
 
+/** 从静止走到静止用的速度和加减速度（加速、减速共用一个值），单位/秒、单位/秒² */
+export type MoveRates = { speed: number; acceleration: number };
+
 export type PoseBlock = {
   id: string;
   kind: "pose";
@@ -44,6 +47,11 @@ export type PoseBlock = {
   passSpeeds?: Partial<Record<"v1" | "v2" | "v3", number>>;
   /** 按规则算的经过速度（跟前段 / 跟后段）；和 passSpeeds 同一轴都有时以它为准 */
   passSpeedModes?: Partial<Record<"v1" | "v2" | "v3", PassSpeedMode>>;
+  /**
+   * 单帧：各轴走到这个位姿用的速度、加减速度，没填的轴用搭建里的默认值。
+   * 只控制虚轴 1 的模型不用它，存在序列的 transitionDefaultsByObject 里
+   */
+  moveRates?: Partial<Record<"v1" | "v2" | "v3", MoveRates>>;
   label?: string;
 };
 

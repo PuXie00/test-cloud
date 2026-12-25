@@ -40,9 +40,11 @@ const objectOf = (id: number): ControlledObject => ({
   enabledAxes: ["v1"], maxSpeedByAxis: { v1: 200 }, minAccelTimeByAxis: { v1: 1 },
   defaultSpeedByAxis: { v1: 10 }, defaultAccelByAxis: { v1: 10 },
 });
-const action = (id: number, poses: Record<number, KeyframePose>): ActionSequenceConfig => ({
+// 每台停在一个位置，写两个位姿：只有一个就是单帧，单帧前面没有过渡
+const action = (id: number, poses: Record<number, KeyframePose>, times = [0, 1000]): ActionSequenceConfig => ({
   id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
-  blocks: Object.entries(poses).map(([key, pose]) => ({ kind: "pose", objectId: Number(key), atMs: 0, pose, id: key })),
+  blocks: Object.entries(poses).flatMap(([key, pose]) =>
+    times.map((atMs) => ({ kind: "pose" as const, objectId: Number(key), atMs, pose, id: `${key}@${atMs}` }))),
 });
 
 /** 主吊杆走 100、侧吊杆走 20、转台不动、车台只在后一条：主吊杆决定最短时长。 */
@@ -77,6 +79,24 @@ const setup = (
 };
 
 describe("通道过渡属性", () => {
+  it("后一条是单帧时只说明没有过渡，不写成同位，也没有时长可改", () => {
+    const entries = [action(1, { 7: { v1: 0 } }), action(2, { 7: { v1: 100 } }, [0])]
+      .map((source, index) => ({ source, reverse: false, entryId: `entry-${index}` }));
+    const channel = createChannelTransitionDraft({ programId: "show", chapterId: "ch", channelIndex: 0 },
+      { entries, chapter: { id: "ch", name: "序章", type: "chapter" }, saved: [] }, objectOf);
+    builderState.current = { getTimelineObject: objectOf, channelTransitionDraft: channel, sequenceIssues: [] };
+    const shown = channel.intervals[0]!.sequence;
+    render(
+      <DisplayLengthUnitProvider initialUnit="mm">
+        <ChannelTransitionProperties sequence={shown} resolved={resolveActionSequence(shown)} objectId={channel.objectId}
+          onReplaceBlock={vi.fn()} onUpdateSegment={vi.fn()} />
+      </DisplayLengthUnitProvider>,
+    );
+    expect(screen.getByText("后一条是单帧，从设备现在的位置出发，没有过渡")).toBeTruthy();
+    expect(screen.queryByLabelText("过渡时长")).toBeNull();
+    expect(screen.queryByText(/同位|没有共同控制/)).toBeNull();
+  });
+
   it("时长和参考作用于整段，「最快」取所有模型都能做到的最短时长", () => {
     const { channel, handleRetimeSegmentCurves, handleResetChannelTransition } = setup();
     const { durationMs } = channel.intervals[0]!;

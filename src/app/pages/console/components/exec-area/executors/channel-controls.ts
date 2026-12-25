@@ -29,9 +29,11 @@ export function channelControls(
   const movingTask = task && isMoving(task) ? task : tasks.find(isMoving);
   const isRunning = !!movingTask || (!task && slot.phase === "running");
   const isReady = slot.phase === "ready";
-  const resume = (task?.status === "stopped" || task?.status === "paused") &&
+  const halted = (task?.status === "stopped" || task?.status === "paused") &&
     !isRunning && !isReady && !task.emergencyStopped;
-  const endTask = resume && task.status === "stopped" && !transitionPhase;
+  // 单帧停下后没有继续，B 键重新准备、从头计时
+  const resume = halted && !task.singleFrame;
+  const endTask = halted && task.status === "stopped" && !transitionPhase;
   const action = isRunning || isReady ? "go" : resume ? "continue" : "prepare";
   const otherTaskBlocks = tasks.some(card => card !== task && blocksChannelNavigation(card));
   const idle = !!slot.sequence && canRun && !slot.isBusy && !transitionPhase && !isRunning && !otherTaskBlocks;

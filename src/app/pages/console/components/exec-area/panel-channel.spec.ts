@@ -65,6 +65,16 @@ describe("physical channel feedback", () => {
       expect(feedback.lights.B).toBe(status === "completed" ? "available" : "active");
     }
   });
+  it("单帧待发和运行时实体推子都不接管，停下后 B 重新准备、D 结束，没有继续", () => {
+    const single = { sequence: { id: 1, singleFrame: true } } as Partial<FaderSlotState>;
+    const ready = channelFeedback(row({ ...single, phase: "ready" }), 500);
+    expect([ready.go, ready.commands]).toEqual([true, expect.objectContaining({ B: true, Fader: false })]);
+    const running = channelFeedback(row({ ...single, phase: "running" }, { ...motion, singleFrame: true }), 500);
+    expect(running.commands).toMatchObject({ D: true, Fader: false });
+    const stopped = row({ ...single, phase: "running" }, { ...motion, singleFrame: true, status: "stopped", plcActive: false });
+    expect(stopped.controls.action).toBe("prepare");
+    expect(channelFeedback(stopped, 500).commands).toMatchObject({ B: true, D: true, Fader: false });
+  });
   it("回轨迹时 B 灯显示运行，允许停止，推子暂不可调速", () => {
     const task = { ...motion, run: { ...motion.run!, state: 2 } };
     const feedback = channelFeedback(row({ phase: "running" }, task), 500);

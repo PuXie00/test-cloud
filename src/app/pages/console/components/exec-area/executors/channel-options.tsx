@@ -5,6 +5,7 @@ import { cn } from "@/app/components/ui/utils";
 import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor-slots";
 import { speedTopPercent } from "../../../hooks/speed-cap";
 import { ChannelCueTime } from "./channel-cue-time";
+import { ChannelDepartures, type ChannelDeparture } from "./channel-departures";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
 type ChannelOptionsProps = {
@@ -21,6 +22,11 @@ type ChannelOptionsProps = {
   onCancelReady?: () => void;
   onEdit?: () => void;
   onSpeedChange?: (percent: number) => void;
+  /** 时长那一行：单帧准备前写末次出发 */
+  time: { durationMs: number; label?: string };
+  /** 单帧的出发表；有它时没有就近、反向和调速 */
+  departures?: readonly ChannelDeparture[];
+  objectName?: (objectId: number) => string | undefined;
 };
 
 const options = [
@@ -29,8 +35,9 @@ const options = [
   { key: "reverse", name: "反向" },
 ] as const;
 
-export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onEdit, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo}: ChannelOptionsProps) {
+export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onEdit, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo, time, departures, objectName}: ChannelOptionsProps) {
   const [open, setOpen] = useState(false);
+  const singleFrame = slot.sequence?.singleFrame === true;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <div className="flex min-w-0">
@@ -55,11 +62,16 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
         <div className="px-2 pb-2">
           <div className="text-body-sm text-muted-foreground">{slot.label} {slot.channelNote}</div>
           <div className="break-words font-semibold">{slot.sequence?.name}</div>
-          {slot.sequence && <ChannelCueTime detail task={task} durationMs={slot.sequence.durationMs} />}
+          {slot.sequence && <ChannelCueTime detail task={task} {...time} />}
           {slot.itemNote && <div className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{slot.itemNote}</div>}
           {slot.nextSequence && <div className="mt-1 break-words text-body-sm text-muted-foreground">下一条 · {slot.nextSequence.name}{slot.nextItemNote && ` · ${slot.nextItemNote}`}</div>}
           {notice && <div className="text-body-sm text-warning">{notice}</div>}
         </div>
+        {departures && departures.length > 0 && (
+          <div className="mb-2 rounded-sm bg-input-background">
+            <ChannelDepartures detail departures={departures} task={task} objectName={objectName} />
+          </div>
+        )}
         {onEdit && (
           <button type="button" className="channel-menu-row gap-2 !justify-start" onClick={() => { setOpen(false); onEdit(); }}>
             <Pencil className="size-4" aria-hidden />编辑动作
@@ -69,7 +81,7 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
         {(slot.phase === "ready" || slot.hasHeldPreparation) && onCancelReady && (
           <button type="button" disabled={slot.isBusy} className="channel-menu-row text-warning" onClick={() => {setOpen(false); onCancelReady();}}>取消准备</button>
         )}
-        {task && onSpeedChange && (
+        {task && onSpeedChange && !singleFrame && (
           <div className="flex min-h-10 items-center justify-between gap-1 px-2">
             <span className="text-body-sm">速度</span>
             <button type="button" aria-label="降低速度" title="降低速度" disabled={speedDisabled || task.speedPercent <= 0} className="channel-step-button" onClick={() => onSpeedChange(Math.max(0, task.speedPercent - 10))}><Minus className="size-4" /></button>
@@ -78,7 +90,7 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
           </div>
         )}
         <div className="rounded-sm bg-input-background">
-          {options.map(({key, name}) => {
+          {options.filter(({key}) => !singleFrame || key === "safeGroup").map(({key, name}) => {
             const enabled = slot.runOptions[key];
             return (
               <button key={key} type="button" aria-pressed={enabled} aria-label={`${enabled ? "关闭" : "开启"}${name}`} disabled={!canChangeOptions}

@@ -1,4 +1,5 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
+import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import { isCppAckOk } from "@shared/csocket/ack";
 import { ACTION_RUN_STALE_MS, ACTION_RUN_STATE, isActionInMotion } from "@shared/csocket/action-run";
 import type { SequenceRuntimeHandle } from "./sequence-execution";
@@ -31,6 +32,9 @@ export type ActionCardSeed = {
   trajectoryMode?: TrajectoryMode;
   totalMs?: number;
   reverse?: boolean;
+  singleFrame?: boolean;
+  departures?: readonly SingleFrameDeparture[];
+  safeGroup?: boolean;
 };
 
 export const fallbackActionCardSeed = (actionId: number): ActionCardSeed => ({
@@ -83,8 +87,9 @@ export const isExecCardAtRest = (card: ExecCard): boolean =>
 export const blocksChannelNavigation = (card: ExecCard): boolean =>
   Boolean(card.plcActive || card.emergencyStopped || !isExecCardAtRest(card));
 
-/** 继续 / 反向回：停稳、PLC 不再上报之后才能重新准备 */
+/** 继续 / 反向回：停稳、PLC 不再上报之后才能重新准备。单帧没有这两个，只能从头准备 */
 export const canRerunExecCard = (card: ExecCard): boolean =>
+  !card.singleFrame &&
   !card.plcActive &&
   !card.emergencyStopped &&
   (isExecCardAtRest(card) || card.status === "paused");
@@ -108,6 +113,9 @@ const cardFromSeed = (actionId: number, seed: ActionCardSeed, run: ExecCardRun):
   ...(seed.trajectoryMode !== undefined ? { trajectoryMode: seed.trajectoryMode } : {}),
   ...(seed.totalMs !== undefined ? { totalMs: seed.totalMs } : {}),
   ...(seed.reverse !== undefined ? { reverse: seed.reverse } : {}),
+  ...(seed.singleFrame ? { singleFrame: true } : {}),
+  ...(seed.departures ? { departures: seed.departures } : {}),
+  ...(seed.safeGroup !== undefined ? { safeGroup: seed.safeGroup } : {}),
 });
 
 /**

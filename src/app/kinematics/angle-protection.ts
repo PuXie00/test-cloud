@@ -16,6 +16,8 @@ export type AngleProtectionObject = AngleProtectionLimits & {
   objectId: number;
   /** XY 多点摆（多点倾斜）：v2、v3 是 X、Y 两个倾角，按合成倾角 acos(cosX·cosY) 限制 */
   xyTilt?: boolean;
+  /** 超出这么多度以内不算（起点是实机读数时留的误差） */
+  slackDeg?: number;
 };
 
 export type AngleProtectionHit = {
@@ -97,7 +99,7 @@ const poseAtProgress = (segment: ResolvedMotionSegment, progress: number): Model
 const pitchViolationOf = (object: AngleProtectionObject, pose: ModelPose): AngleViolation | null => {
   const limits = pitchLimitsAtHeight(pose.v1, object);
   const excess = Math.max(limits.min - pose.v2, pose.v2 - limits.max, 0);
-  if (excess <= 1e-9) return null;
+  if (excess <= Math.max(1e-9, object.slackDeg ?? 0)) return null;
   return {
     excess,
     message: formatAngleProtectionMessage({
@@ -113,7 +115,7 @@ const xyTiltViolationOf = (object: AngleProtectionObject, pose: ModelPose): Angl
   const limit = pitchEnvelopeDeg(pose.v1, object);
   const combined = combinedTiltDeg(pose.v2, pose.v3);
   const excess = combined - limit;
-  if (excess <= 1e-9) return null;
+  if (excess <= Math.max(1e-9, object.slackDeg ?? 0)) return null;
   return {
     excess,
     message: formatXyTiltProtectionMessage({

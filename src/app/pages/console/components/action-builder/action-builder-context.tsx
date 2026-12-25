@@ -89,6 +89,7 @@ import type {
   ModelPose,
   MotionSegmentSettings,
   PassSpeedMode,
+  PoseBlock,
   TimelineBlock,
   TransitionDefaults,
 } from "@/app/project/action-sequence/types";
@@ -97,6 +98,12 @@ import {
   reconcileSequenceLoop,
   SEQUENCE_LOOP_CLEARED_TOAST,
 } from "@/app/project/action-sequence/sequence-loop";
+import {
+  departsSeparately,
+  isSingleFrame,
+  singleFrameObstacle,
+} from "@/app/project/action-sequence/single-frame-shape";
+import { withMoveRates } from "@/app/project/action-sequence/single-frame";
 import type {
   ProjectMotion,
   VirtualAxisId,
@@ -310,9 +317,23 @@ const objectFollowKey = (objectIds: readonly number[]): string =>
 
 const UNREPAIRED_SAVE_MESSAGE = "动作序列有待修复的问题，请先修复再保存";
 const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
+/** 引用里的时刻是到达时刻，先后出发的单帧搬过去先后就没了 */
+const separateDeparturesMessage = (name: string): string => `「${name}」是单帧，各台出发时间不同，不能引用`;
+
+/** 为什么不再是单帧；还是单帧、或者删空了时为 null */
+const multiFrameReason = (
+  { blocks }: ActionSequenceConfig, nameOf: (objectId: number) => string,
+): string | null => {
+  const obstacle = singleFrameObstacle(blocks);
+  if (!obstacle || obstacle.kind === "empty") return null;
+  if (obstacle.kind === "repeat") return `「${nameOf(obstacle.objectId)}」有了第二个位姿`;
+  const { kind } = obstacle.block;
+  return `加了${kind === "instruction" ? "指令" : kind === "dynamic-preset" ? "动态预设" : "引用"}`;
+};
 
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
 const DROPPED_TRANSITIONS_TOAST_ID = "channel-transitions-dropped";
+const MULTI_FRAME_TOAST_ID = "single-frame-became-multi";
 
 const countChannelTransitions = (programs: readonly ProgramNode[]): number =>
   programs.reduce((total, program) => (program.children ?? []).reduce(
@@ -864,6 +885,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [commitMotionProjection],
   );
 
+  // 单帧改成了多帧，各台不再先后出发。提示结果并可撤销，函数在撤销定义后接上。
+  const announceMultiFrameRef = useRef<(before: ActionSequenceConfig, after: ActionSequenceConfig) => void>(() => {});
   /** 序列内容的编辑只改草稿；改回和已保存的一样时草稿自动消失 */
   const updateSelectedSequence = useCallback(
     (updater: (current: ActionSequenceConfig) => ActionSequenceConfig | null, segmentEdit = false): boolean => {
@@ -887,6 +910,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
           setDraft(selectedSequenceId, sameSequence(reconciled.sequence, applied) ? null : reconciled.sequence);
         }
       });
+      if (departsSeparately(current)) announceMultiFrameRef.current(current, reconciled.sequence);
       return true;
     },
     [selectedSequenceId, setDraft, recordEditorStep, transitionRef, editTransition, canEditTransition],
@@ -1273,6 +1297,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [getTransitionDefaults, updateSelectedSequence],
   );
 
+  const handleMoveRatesChange = useCallback(
+    (blockId: string, rates: NonNullable<PoseBlock["moveRates"]>) =>
+      updateSelectedSequence((current) => withMoveRates(current, blockId, rates)),
+    [updateSelectedSequence],
+  );
+
   const handleUpdateSegmentSettings = useCallback(
     (fromRef: string, toRef: string, settings: MotionSegmentSettings) => {
       updateSelectedSequence((current) => updateSegmentSettings(current, fromRef, toRef, settings), true);
@@ -1636,6 +1666,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         ? transitionRef.current?.sequence
         : draftsRef.current.get(selectedSequenceId) ?? library.get(selectedSequenceId);
       if (!source || !current) return false;
+      if (departsSeparately(source)) {
+        toast.warning(separateDeparturesMessage(source.name));
+        return false;
+      }
       if (wouldCreateRefCycle(selectedSequenceId, source, library)) {
         toast.warning(
           sourceId === selectedSequenceId
@@ -2003,6 +2037,11 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         toast.warning(`「${empty.name}」没有已保存的动作，无法引用`);
         return false;
       }
+      const separate = [first, second].find(departsSeparately);
+      if (separate) {
+        toast.warning(separateDeparturesMessage(separate.name));
+        return false;
+      }
       let channel: ChannelTransitionDraft;
       try {
         channel = createPairTransitionDraft(first, second, getTimelineObject);
@@ -2106,7 +2145,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   const handleResetChannelTransition = useCallback(() => {
     const channel = transitionRef.current?.channel;
-    if (!channel || !channel.intervals[channel.index]?.config || !canEditTransition(channel)) return;
+    const interval = channel?.intervals[channel.index];
+    if (!channel || !interval?.config || interval.toSingleFrame || !canEditTransition(channel)) return;
     const next = resetChannelInterval(channel, getTimelineObject);
     editTransition(next.intervals[next.index]!.sequence, null, next);
     handleCursorChange(0);
@@ -2969,7 +3009,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setSavedBatch({ projectKey: currentProject.id, sequences: nextSequences.filter(item => item.id === id) });
     setDraft(id, null);
     toast.success(
-      `已保存「${draft.name}」，节目列表已更新${followers > 0 ? `，引用它的 ${followers} 个序列跟着更新` : ""}`,
+      `已保存${isSingleFrame(draft) ? "单帧" : ""}「${draft.name}」，节目列表已更新${followers > 0 ? `，引用它的 ${followers} 个序列跟着更新` : ""}`,
     );
   }, [selectedSequenceId, currentProject, commitSequences, setDraft, followSavedSequences]);
 
@@ -3108,7 +3148,22 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         },
       });
     };
-  }, [stepEditorHistory, transitionRef]);
+    announceMultiFrameRef.current = (before, after) => {
+      const reason = multiFrameReason(after, (id) => getTimelineObject(id)?.name ?? `模型 ${id}`);
+      if (!reason) return;
+      toast.warning(`${reason}，改按多帧走，各台不再先后出发`, {
+        id: MULTI_FRAME_TOAST_ID,
+        action: {
+          label: "撤销",
+          onClick: () => {
+            // 最近一步就是这次改动才直接撤销
+            if (editorHistoryRef.current.past.at(-1)?.sequences.includes(before)) stepEditorHistory("undo");
+            else toast.info("之后还有修改，请用撤销逐步恢复");
+          },
+        },
+      });
+    };
+  }, [stepEditorHistory, transitionRef, getTimelineObject]);
 
   const value = useMemo(
     (): ActionBuilderContextValue => ({
@@ -3210,6 +3265,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleDeleteMarkers,
       handleTrajectoryModeChange,
       handleLoopChange,
+      handleMoveRatesChange,
       handleBlockCopy,
       handleBlockPaste,
       handleSequenceCopy,
@@ -3344,6 +3400,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleDeleteMarkers,
       handleTrajectoryModeChange,
       handleLoopChange,
+      handleMoveRatesChange,
       handleBlockCopy,
       handleBlockPaste,
       handleSequenceCopy,

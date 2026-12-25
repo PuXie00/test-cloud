@@ -27,7 +27,7 @@ function timeline(sources: ActionSequenceConfig[], reversedIndex?: number) {
 
 describe("通道过渡原生轨道", () => {
   it("引用和过渡依次排布，重复出场及反向条目按条目和模型精确选择", () => {
-    const a = action(1, [[7, 1000, { v1: 10 }], [8, 0, { v1: 5 }]]);
+    const a = action(1, [[7, 1000, { v1: 10 }], [8, 0, { v1: 5 }], [8, 1000, { v1: 5 }]]);
     const b = action(2, [[7, 0, { v1: 20 }], [7, 3000, { v1: 40 }], [8, 0, { v1: 5 }]]);
     const { sequence, resolved, starts, intervals } = timeline([a, b, a], 1);
     const firstEnd = 1000 + intervals[0]!.durationMs;
@@ -61,6 +61,16 @@ describe("通道过渡原生轨道", () => {
     expect(intervals[1]!.sequence.blocks[0]).toMatchObject({ atMs: 0 });
   });
 
+  it("后一条是单帧时没有过渡，标尺上标无需过渡；单帧后面的多帧照常过渡", () => {
+    const single = action(1, [[7, 0, { v1: 100 }], [8, 2000, { v1: 5 }]]);
+    const multi = action(2, [[7, 0, { v1: 20 }], [7, 3000, { v1: 40 }]]);
+    const { starts, resolved, sequence, intervals } = timeline([multi, single, multi]);
+    expect(intervals.map((item) => [item.durationMs > 0, item.toSingleFrame === true])).toEqual([[false, true], [true, false]]);
+    expect(starts).toEqual([3000, 5000]);
+    expect(sequence.markers).toEqual([{ id: transitionMarkerId(0), atMs: 3000, name: "无需过渡" }]);
+    expect(resolved.segments).toMatchObject([{ objectId: 7, startMs: 5000, fromPose: { v1: 100 }, toPose: { v1: 20 } }]);
+  });
+
   it("连续同位单帧保留各自的交界位置，不人为补时长", () => {
     const same = action(1, [[7, 0, { v1: 100 }]]);
     const { starts, resolved, sequence } = timeline([same, same, same]);
@@ -70,18 +80,18 @@ describe("通道过渡原生轨道", () => {
     expect(resolved.segments).toEqual([]);
     // 零时长的过渡在标尺上用标记代替，可以点选
     expect(sequence.markers).toEqual([
-      { id: transitionMarkerId(0), atMs: 0, name: "同位" },
-      { id: transitionMarkerId(1), atMs: 0, name: "同位" },
+      { id: transitionMarkerId(0), atMs: 0, name: "无需过渡" },
+      { id: transitionMarkerId(1), atMs: 0, name: "无需过渡" },
     ]);
     expect(transitionMarkerIndex(transitionMarkerId(1))).toBe(1);
     expect(transitionMarkerIndex("marker-1")).toBeNull();
   });
 
   it("嵌套引用保留原时长，没有共同模型或共同轴的行不跨过中间条目连线", () => {
-    const source = action(1, [[7, 0, { v1: 100 }], [8, 700, { v1: 5 }], [9, 0, { v1: 20 }]]);
+    const source = action(1, [[7, 0, { v1: 100 }], [8, 700, { v1: 5 }], [9, 0, { v1: 20 }], [9, 700, { v1: 20 }]]);
     const nested = action(2, []);
     nested.blocks.push(buildSequenceRefBlock(source, { id: "ref", atMs: 300 }));
-    const middle = action(3, [[8, 0, { v2: 12 }], [9, 0, { v1: 40 }]]);
+    const middle = action(3, [[8, 0, { v2: 12 }], [9, 0, { v1: 40 }], [9, 500, { v1: 40 }]]);
     const { starts, resolved, sequence } = timeline([nested, middle, source]);
     expect(starts[0]).toBe(1000);
     expect(sequence.blocks[0]).toMatchObject({ durationMs: 1000, orderedObjectIds: [7, 8, 9] });

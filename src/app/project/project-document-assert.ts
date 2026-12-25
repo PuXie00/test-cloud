@@ -650,6 +650,17 @@ const validateKeyframePose = (value: unknown, path: string, a: StructuralAsserti
   a.optionalFinite(pose.v3, `${path}.v3`);
 };
 
+/** 速度、加减速度一组：都要大于 0 */
+const validateMotionRates = (value: unknown, path: string, a: StructuralAssertions): void => {
+  const rates = a.record(value, path);
+  for (const field of ["speed", "acceleration"]) {
+    const fieldPath = `${path}.${field}`;
+    if (a.finite(rates[field], fieldPath) <= 0) {
+      a.fail(fieldPath, "expected a positive finite number");
+    }
+  }
+};
+
 const validatePresetParams = (value: unknown, path: string, a: StructuralAssertions): void => {
   const params = a.record(value, path);
   for (const [key, paramValue] of Object.entries(params)) {
@@ -708,6 +719,13 @@ const validateTimelineBlock = (value: unknown, path: string, a: StructuralAssert
         for (const [axis, mode] of Object.entries(modes)) {
           a.enum(axis, VIRTUAL_AXES, `${path}.passSpeedModes`);
           a.enum(mode, PASS_SPEED_MODES, keyedPath(`${path}.passSpeedModes`, axis));
+        }
+      }
+      if (block.moveRates !== undefined) {
+        const byAxis = a.record(block.moveRates, `${path}.moveRates`);
+        for (const [axis, value] of Object.entries(byAxis)) {
+          a.enum(axis, VIRTUAL_AXES, `${path}.moveRates`);
+          validateMotionRates(value, keyedPath(`${path}.moveRates`, axis), a);
         }
       }
       break;
@@ -788,13 +806,7 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
       const itemPath = keyedPath(defaultsPath, key);
       const id = validateSetupEntityId(Number(key), itemPath, a);
       if (String(id) !== key) a.fail(itemPath, "expected a numeric object id");
-      const settings = a.record(value, itemPath);
-      for (const field of ["speed", "acceleration"]) {
-        const fieldPath = `${itemPath}.${field}`;
-        if (a.finite(settings[field], fieldPath) <= 0) {
-          a.fail(fieldPath, "expected a positive finite number");
-        }
-      }
+      validateMotionRates(value, itemPath, a);
     }
   }
   if (sequence.initialPoses !== undefined) {

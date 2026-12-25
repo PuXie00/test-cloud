@@ -53,6 +53,23 @@ describe("通道动作时间", () => {
     }
   });
 
+  it("单帧标出还没到的出发时刻，同一时刻几台只画一条，过了就没有", () => {
+    const marks = [0, 4000, 4000, 4000, 12000];
+    const at = (runTimeMs: number) => ({ ...task, run: report(runTimeMs), plcActive: true });
+    const { container, rerender } = render(<ChannelCueTime task={at(0)} durationMs={16000} marks={marks} />);
+    const lines = () => [...container.querySelectorAll<HTMLElement>("[role=progressbar] > i")].map((line) => line.style.left);
+    for (const frame of [100, 200, 300]) rerender(<ChannelCueTime task={at(frame)} durationMs={16000} marks={marks} />);
+    expect(lines()).toEqual(["25%", "75%"]);
+    rerender(<ChannelCueTime task={at(5000)} durationMs={16000} marks={marks} />);
+    expect(lines()).toEqual(["75%"]);
+    // 没有任务时不画，准备前只写末次出发；全部同时出发时没有时间可写
+    rerender(<ChannelCueTime durationMs={12000} label="末次出发" marks={marks} />);
+    expect(container.textContent).toBe("末次出发 0:12");
+    expect(container.querySelectorAll("i")).toHaveLength(0);
+    rerender(<ChannelCueTime durationMs={0} label="同时出发" />);
+    expect(container.textContent).toBe("同时出发");
+  });
+
   it.each([
     { scenario: "反向回", reverse: true, loopCount: 1 },
     { scenario: "进入下一循环", reverse: false, loopCount: 2 },

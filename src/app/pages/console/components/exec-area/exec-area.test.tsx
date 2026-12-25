@@ -529,6 +529,15 @@ const makeDocument = (): ProjectDocument => ({
             atMs: 2000,
             pose: { v1: 10, v2: 0, v3: 0 },
           },
+          // 带一条指令就不是单帧，下面测的是多帧的准备和过渡
+          {
+            id: "ok-enable",
+            kind: "instruction",
+            presetId: "set-enabled",
+            objectId: FIXTURE_OBJECT_ID,
+            atMs: 2000,
+            instr: { enabled: true },
+          },
         ],
         segments: [],
       },
@@ -1971,6 +1980,7 @@ describe("ExecArea launch guard", () => {
     snapshotsRef.current = [live(10)];
     documentRef.current!.motion.actionSequences[2]!.blocks = [
       { id: "target", kind: "pose", objectId: 1, atMs: 2000, pose: { v1: 410 } },
+      { id: "leave", kind: "pose", objectId: 1, atMs: 4000, pose: { v1: 200 } },
     ];
     first.nextTransition = {
       channelIndex: 0, fromEntryId: "first", toEntryId: "second", durationMs: 5000,
@@ -2748,9 +2758,10 @@ describe("ExecArea continue / reverse back", () => {
 
   it("pulls a runTime from before the first motion into the action instead of failing", async () => {
     forced();
-    // 只有 2000ms 一个位姿：曲线从 2000ms 开始，runTime 1500 早于它
+    // 曲线从 2000ms 开始，runTime 1500 早于它
     documentRef.current!.motion.actionSequences[1]!.blocks = [
       { id: "ok-pose", kind: "pose", objectId: FIXTURE_OBJECT_ID, atMs: 2000, pose: { v1: 10, v2: 0, v3: 0 } },
+      { id: "end", kind: "pose", objectId: FIXTURE_OBJECT_ID, atMs: 3000, pose: { v1: 50, v2: 0, v3: 0 } },
     ];
     armCard();
     render(withMode(<ExecArea />));

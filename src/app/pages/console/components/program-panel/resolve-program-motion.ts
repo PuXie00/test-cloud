@@ -1,4 +1,5 @@
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { isSingleFrame, singleFrameTargets } from "@/app/project/action-sequence/single-frame";
 import {
   isSequenceProgramItemRef,
   type ActionSequenceConfig,
@@ -6,7 +7,7 @@ import {
   type ProgramItemRunOptions,
   type ProjectMotion,
 } from "@/app/project/project-document-types";
-import type { Chapter, ChapterItem, Program } from "./program-data";
+import type { ActionSequence, Chapter, ChapterItem, Program } from "./program-data";
 import type { ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export type ResolvedChapterItem = ProgramEntryPlacement & {
@@ -48,6 +49,19 @@ const sequenceDisplayDurationMs = (sequence: ActionSequenceConfig): number => {
   }
 };
 
+const singleFrameInfo = (sequence: ActionSequenceConfig): Pick<ActionSequence, "singleFrame" | "departures"> => {
+  if (!isSingleFrame(sequence)) return {};
+  try {
+    return {
+      singleFrame: true,
+      departures: singleFrameTargets(sequence).map(({ objectId, departMs }) => ({ objectId, departMs })),
+    };
+  } catch {
+    // 预设参数有误，条目另显示待修复
+    return { singleFrame: true };
+  }
+};
+
 const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] =>
   resolved.map((item) => ({
     kind: "sequence",
@@ -60,7 +74,8 @@ const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] 
       ...(item.sequence.note ? { note: item.sequence.note } : {}),
       durationMs: sequenceDisplayDurationMs(item.sequence),
       trajectoryMode: item.sequence.trajectoryMode,
-      ...(item.sequence.loop ? { loop: true } : {}),
+      ...(item.sequence.loop && !isSingleFrame(item.sequence) ? { loop: true } : {}),
+      ...singleFrameInfo(item.sequence),
     },
     ...(item.runOptions ? { runOptions: item.runOptions } : {}),
   }));

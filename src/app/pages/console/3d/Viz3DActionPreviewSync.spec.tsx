@@ -2,7 +2,8 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import type { SingleFramePlan } from "@/app/project/action-sequence/single-frame";
+import type { ActionSequenceConfig, TimelineBlock } from "@/app/project/action-sequence/types";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { buildPreviewTimeline } from "../hooks/sequence-preview-timeline";
 import { Viz3DActionPreviewSync } from "./Viz3DActionPreviewSync";
@@ -13,6 +14,9 @@ const { state, applyVirtualAxisPose } = vi.hoisted(() => ({
     liveMode: false,
     programPreview: false,
     posePreview: null as { atMs: number; values: ReadonlyMap<number, VirtualAxisValues> } | null,
+    selection: null as { kind: "block"; blockId: string } | null,
+    timelinePlaying: false,
+    single: null as { sequence: ActionSequenceConfig; estimate: SingleFramePlan } | null,
   },
   applyVirtualAxisPose: vi.fn(),
 }));
@@ -48,11 +52,12 @@ vi.mock("../hooks/use-sequence-preview", () => ({
     : { sequenceId: null },
 }));
 vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots, motorSnapshots: [] }) }));
+vi.mock("../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => state.single?.estimate ?? null }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects }) }));
 vi.mock("../components/action-builder/use-action-builder", () => ({
   useActionBuilder: () => ({
     ...state,
-    sequence,
+    sequence: state.single?.sequence ?? sequence,
     dockMode: "sequence",
     collisionPreview: null,
     collisionObjectIds: [],
@@ -64,6 +69,9 @@ beforeEach(() => {
   state.liveMode = false;
   state.programPreview = false;
   state.posePreview = null;
+  state.selection = null;
+  state.timelinePlaying = false;
+  state.single = null;
   applyVirtualAxisPose.mockClear();
 });
 afterEach(cleanup);
@@ -103,6 +111,60 @@ it("keeps the live view on the live pose", () => {
   render(<Viz3DActionPreviewSync />);
   expect(applyVirtualAxisPose).toHaveBeenCalledWith("7", { v1: 80, v2: 2, v3: 0 });
   expect(applyVirtualAxisPose).not.toHaveBeenCalledWith("7", { v1: 135, v2: 5, v3: 0 });
+});
+
+const pose = (id: string, objectId: number, atMs: number, v1: number): TimelineBlock => ({ id, kind: "pose", objectId, atMs, pose: { v1 } });
+/** 7 从 80 走到 300，8 从 420 走到 900，各走 2 s；8 在 departMs 出发 */
+const showSingle = (departMs: number) => {
+  const authored: ActionSequenceConfig = { id: 2, name: "就位", trajectoryMode: false, segments: [],
+    blocks: [pose("t7", 7, 0, 300), pose("t8", 8, departMs, 900)] };
+  const expanded: ActionSequenceConfig = { ...authored, blocks: [
+    pose("a0", 7, 0, 80), pose("a1", 7, 2000, 300),
+    ...(departMs > 0 ? [pose("b0", 8, 0, 420)] : []), pose("b1", 8, departMs, 420), pose("b2", 8, departMs + 2000, 900),
+  ] };
+  state.single = { sequence: authored, estimate: { status: "ready", run: { sequence: expanded } } as unknown as SingleFramePlan };
+};
+const shown = (id: string) => (applyVirtualAxisPose.mock.calls.filter(([object]) => object === id).at(-1)?.[1] as { v1: number }).v1;
+
+it("全部同一时刻的编排时一直停在位姿上，挪游标编第二个位姿时不会跑到半路；播放才按时刻走，停下时画面不跳", () => {
+  showSingle(0);
+  const view = render(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([300, 900]);
+  state.cursorMs = 1000;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([300, 900]);
+
+  state.timelinePlaying = true;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([190, 660]);
+  state.timelinePlaying = false;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([190, 660]);
+  state.cursorMs = 1100;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([300, 900]);
+  // 再挪回刚才停下的时刻，也还是编排时的样子
+  state.cursorMs = 1000;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([300, 900]);
+});
+
+it("单帧从现在的位置按先后走；编排时选中的位姿直接显示，播放时不跳", () => {
+  showSingle(5000);
+
+  const view = render(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([80, 420]);
+  state.selection = { kind: "block", blockId: "t8" };
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([80, 900]);
+
+  state.timelinePlaying = true;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect([shown("7"), shown("8")]).toEqual([80, 420]);
+  state.cursorMs = 6000;
+  view.rerender(<Viz3DActionPreviewSync />);
+  expect(shown("7")).toBe(300);
+  expect(shown("8")).toBeCloseTo(660, 6);
 });
 
 it("restores a trial model outside the program without overwriting program participants", () => {

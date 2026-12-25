@@ -69,15 +69,14 @@ const validSequence = (id: number, atMs = 1000, startV1 = 0): ActionSequenceConf
   id,
   name: `Seq${id}`,
   trajectoryMode: false,
-  blocks: [
-    {
-      id: `pose-${id}`,
-      kind: "pose",
-      objectId: OBJECT_ID,
-      atMs,
-      pose: { v1: startV1, v2: 0, v3: 0 },
-    },
-  ],
+  // 两个位姿：只有一个就是单帧了
+  blocks: [0, atMs].map((at) => ({
+    id: `pose-${id}-${at}`,
+    kind: "pose",
+    objectId: OBJECT_ID,
+    atMs: at,
+    pose: { v1: startV1, v2: 0, v3: 0 },
+  })),
   segments: [],
 });
 

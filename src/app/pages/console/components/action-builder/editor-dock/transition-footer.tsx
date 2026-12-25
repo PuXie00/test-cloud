@@ -172,7 +172,7 @@ export const TransitionFooter = () => {
         {issue && <span role="alert" className="truncate text-warning" title={issue}>{issue}</span>}
       </div>
       {interval && editable && (
-        <Button type="button" variant="ghost" size="sm" disabled={!interval.config} onClick={handleResetChannelTransition}
+        <Button type="button" variant="ghost" size="sm" disabled={!interval.config || interval.toSingleFrame} onClick={handleResetChannelTransition}
           title="恢复所选过渡的默认速度" className="text-body-sm pointer-coarse:h-10">
           <RotateCcw aria-hidden />恢复默认
         </Button>

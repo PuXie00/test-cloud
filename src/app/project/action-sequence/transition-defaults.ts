@@ -1,4 +1,4 @@
-import type { ControlledObjectConfig, MotorConfig } from "../project-document-types";
+import type { ControlledObjectConfig, MotorConfig, VirtualAxisId } from "../project-document-types";
 import { controlledAxesOf, defaultVadFor, maxVadFor } from "./algorithm-models";
 import type { ResolvedActionSequence } from "./resolve-sequence";
 import type { ActionSequenceConfig, TransitionDefaults } from "./types";
@@ -22,9 +22,10 @@ export const transitionLimits = (speed: number, acceleration: number): Transitio
 export const transitionDefaultsFor = (
   object: ControlledObjectConfig,
   motors: readonly MotorConfig[],
+  axis: VirtualAxisId = "v1",
 ): { defaults: TransitionDefaults; limits: TransitionDefaults } => {
-  const max = maxVadFor(object, motors, "v1");
-  const [speed, acceleration] = defaultVadFor(object, "v1", max);
+  const max = maxVadFor(object, motors, axis);
+  const [speed, acceleration] = defaultVadFor(object, axis, max);
   const limits = transitionLimits(max[0], max[1]);
   return {
     defaults: {

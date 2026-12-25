@@ -72,13 +72,13 @@ export const ChannelTransitionRow = ({
   );
   const classes = cn(
     "mx-1 flex min-h-6 shrink-0 items-center gap-1.5 border-l-2 border-t-2 pl-2.5 pr-2 text-left",
-    onSelect && "pointer-coarse:min-h-10",
+    onSelect && !summary.toSingleFrame && "pointer-coarse:min-h-10",
     selected ? "border-l-primary bg-accent" : "border-l-transparent",
     dropActive ? "border-t-primary" : "border-t-transparent",
     className,
   );
   const drop = { onDragOver, onDragLeave, onDrop };
-  if (!onSelect) {
+  if (!onSelect || summary.toSingleFrame) {
     return (
       <div title={description} className={classes} {...drop}>
         {content}

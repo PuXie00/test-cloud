@@ -23,6 +23,8 @@ import {
   type ResolvedActionSequence,
   type ResolvedMotionSegment,
 } from "@/app/project/action-sequence/resolve-sequence";
+import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { InvalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import {
   segmentEndpointBlockIds,
@@ -102,6 +104,8 @@ import {
 export type TimelineEditorProps = {
   sequence: ActionSequenceConfig;
   resolved: ResolvedActionSequence;
+  /** 单帧：按设备现在的位置估算的各台出发和到位（按物体 id） */
+  departures?: ReadonlyMap<number, SingleFrameDeparture>;
   objects: TimelineControlledObject[];
   selection: SequenceSelection;
   cursorMs: number;
@@ -232,6 +236,7 @@ type MarqueeDrag = {
 export const TimelineEditor = ({
   sequence,
   resolved,
+  departures,
   objects,
   selection,
   cursorMs,
@@ -378,6 +383,7 @@ export const TimelineEditor = ({
   const used = usedBandScreenRect(occupiedEndMs, viewStartMs, pxPerSecond);
 
   const markers = useMemo(() => sortedMarkers(sequence), [sequence]);
+  const singleFrame = useMemo(() => isSingleFrame(sequence), [sequence]);
   const selectedMarkerIds = selectionMarkerIds(selection);
 
   // 缩放到全部：从 0 开始，整条序列和所有标记铺满时间区
@@ -1548,6 +1554,8 @@ export const TimelineEditor = ({
                       resolvedInitialPose={row.resolvedInitialPose}
                       generatedTicksByPreset={row.generatedTicksByPreset}
                       segments={row.segments}
+                      singleFrame={singleFrame}
+                      departure={departures?.get(row.objectId)}
                       selection={selection}
                       selectedSegmentKeys={selectedSegmentKeys}
                       viewStartMs={viewStartMs}

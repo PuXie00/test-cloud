@@ -350,10 +350,11 @@ describe("editor dock sequence editor", () => {
 
   const channelFixture = () => {
     const action = (id: number, v1: number): ActionSequenceConfig => ({
+      // 每台两个位姿：只有一个就是单帧，单帧前面没有过渡
       ...sequence, id, name: `动作 ${id}`,
-      blocks: [7, 8].map((objectId) => ({
-        id: `p${id}-${objectId}`, kind: "pose", objectId, atMs: 3000, pose: { v1 },
-      })),
+      blocks: [7, 8].flatMap((objectId) => [0, 3000].map((atMs) => ({
+        id: `p${id}-${objectId}-${atMs}`, kind: "pose" as const, objectId, atMs, pose: { v1 },
+      }))),
     });
     const entries = [action(1, 10), action(2, 20), action(3, 20), action(4, 30)].map((source, index) => ({
       source, reverse: index === 1, entryId: `entry-${index}`,
@@ -631,6 +632,38 @@ describe("editor dock sequence editor", () => {
     expect(handleTrajectoryModeChange).toHaveBeenCalledWith(false);
   });
 
+  it("单帧自动标出，没有开关，循环让出位置；视图菜单一直在，加第二个位姿时按钮不会挪位", () => {
+    const pose = (id: string, objectId: number, atMs: number) => ({ id, kind: "pose" as const, objectId, atMs, pose: { v1: atMs } });
+    const show = (blocks: ActionSequenceConfig["blocks"]) => {
+      cleanup();
+      mockBuilder({ sequence: { ...sequence, segments: [], blocks }, handleCreatePose: vi.fn(), handleUndoEdit: vi.fn() });
+      render(<EditorDock />);
+      return {
+        badge: screen.queryByText("单帧") !== null,
+        loop: screen.queryByRole("switch", { name: "循环" }) !== null,
+        before: screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent).slice(0, 3),
+      };
+    };
+    const before = ["整体校验", "视图", "加位姿"];
+    expect(show([])).toEqual({ badge: false, loop: true, before });
+    expect(show([pose("a", 7, 0), pose("b", 8, 4000)])).toEqual({ badge: true, loop: false, before });
+    expect(screen.queryByRole("switch", { name: "单帧" })).toBeNull();
+    expect(show([pose("a", 7, 0), pose("b", 8, 4000), pose("c", 7, 5000)])).toEqual({ badge: false, loop: true, before });
+  });
+
+  it("先后出发的单帧固定用轨道，曲线用不了；都在同一时刻的照常看曲线", () => {
+    const pose = (id: string, objectId: number, atMs: number) => ({ id, kind: "pose" as const, objectId, atMs, pose: { v1: 100 } });
+    const view = (blocks: ActionSequenceConfig["blocks"]) => {
+      cleanup();
+      mockBuilder({ sequence: { ...sequence, segments: [], blocks }, timelineViewMode: "curves" });
+      render(<EditorDock />);
+      return (capturedEditor.current as unknown as { viewMode: string }).viewMode;
+    };
+    expect(view([pose("a", 7, 0), pose("b", 8, 0)])).toBe("curves");
+    expect(view([pose("a", 7, 0), pose("b", 8, 4000)])).toBe("tracks");
+    expect(view([pose("a", 7, 0), pose("b", 8, 4000), pose("c", 7, 5000)])).toBe("curves");
+  });
+
   it("disables 循环 when the sequence path is not closed", () => {
     const handleLoopChange = vi.fn();
     mockBuilder({ handleLoopChange });
@@ -800,6 +833,13 @@ describe("editor dock sequence editor", () => {
             kind: "pose",
             objectId: 7,
             atMs: 0,
+            pose: { v1: 40, v2: 0, v3: 0 },
+          },
+          {
+            id: "b",
+            kind: "pose",
+            objectId: 7,
+            atMs: 1000,
             pose: { v1: 40, v2: 0, v3: 0 },
           },
         ],

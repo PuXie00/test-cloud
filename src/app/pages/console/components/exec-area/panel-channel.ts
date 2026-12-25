@@ -34,7 +34,8 @@ export function channelFeedback(state: ChannelState, now: number, stopBlocked = 
     B: buttons.B && !stopBlocked && (action === "prepare" ? state.prepareAllowed : motionAllowed),
     // 故障后 PLC 仍确认本路在动时保留停止重试。
     D: controls.endTask ? buttons.D && !stopBlocked : mayStop && (buttons.D || (!!fault && fresh)),
-    Fader: launch && !slot.isBusy && (task
+    // 单帧固定按目标上的速度走，实体推子不接管
+    Fader: launch && !slot.isBusy && !slot.sequence?.singleFrame && (task
       ? running && movingTask === task && !isExecCardInTransition(task)
       : slot.phase === "ready" && !movingTask && slot.sequence?.trajectoryMode !== true),
   };

@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
+import { createEmptyDocument } from "@/app/project/project-document-empty";
+import { sequenceValidationContextFromSetup } from "@/app/project/project-motion-readiness";
 import { createEmptySequence } from "./action-builder-ops";
 import {
-  channelDurationWrites, composePairTransition, createChannelTransitionDraft, createPairTransitionDraft,
-  editChannelInterval, resetChannelInterval, transitionEditPermission,
+  channelDurationWrites, channelTransitionsChanged, composePairTransition, createChannelTransitionDraft, createPairTransitionDraft,
+  editChannelInterval, resetChannelInterval, transitionEditPermission, validateChannelIntervals,
 } from "./channel-transition-draft";
 import { segmentDurationWrites } from "./right-panel/segment-retime";
 import { retimeSegmentCurves } from "./sequence-ops";
@@ -16,11 +19,16 @@ const objectOf = (id: number): ControlledObject => ({
   defaultSpeedByAxis: { v1: 10 }, defaultAccelByAxis: { v1: 10 },
 });
 const action = (id: number, poses: Record<number, KeyframePose>): ActionSequenceConfig => ({
+  // 每台停在一个位置，写两个位姿：只有一个就是单帧，单帧前面没有过渡
   id, name: String(id), trajectoryMode: true, segments: [],
-  blocks: Object.entries(poses).map(([key, pose]) => ({
-    kind: "pose", objectId: Number(key), atMs: 0, pose, id: key,
-  })),
+  blocks: Object.entries(poses).flatMap(([key, pose]) => [0, 1000].map((atMs) => ({
+    kind: "pose" as const, objectId: Number(key), atMs, pose, id: `${key}@${atMs}`,
+  }))),
 });
+const single = (id: number, poses: Record<number, KeyframePose>): ActionSequenceConfig => {
+  const source = action(id, poses);
+  return { ...source, blocks: source.blocks.filter((block) => "atMs" in block && block.atMs === 0) };
+};
 
 describe("通道临时区间", () => {
   it("改一行时同一对的其他模型同步到达，静止行保留零速，另一对不会跨过缺失模型", () => {
@@ -51,6 +59,32 @@ describe("通道临时区间", () => {
     expect(edited.intervals[1]!.onlyTo).toEqual([4]);
     expect(resetChannelInterval(edited, objectOf).intervals).toEqual(draft.intervals);
   });
+
+  it("后一条是单帧时没有过渡可编，以前存的过渡原样留着，改别的区间也不会删掉它", () => {
+    const entries = [
+      action(1, { 1: { v1: 300 } }), single(2, { 1: { v1: 310 } }), action(3, { 1: { v1: 360 } }),
+    ].map((source) => ({ source, reverse: false, entryId: String(source.id) }));
+    const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
+    document.setup.controlledObjects = [singlePointFixture()];
+    const idle = { kind: "idle" as const };
+    const old = { channelIndex: 0, fromEntryId: "1", toEntryId: "2", durationMs: 5000, profilesByObject: { 1: { v1: idle, v2: idle, v3: idle } } };
+    const draft = createChannelTransitionDraft(
+      { programId: "p", chapterId: "c", channelIndex: 0 },
+      { entries, chapter: { type: "chapter", id: "c", name: "C" }, saved: [old] },
+      objectOf,
+    );
+    expect(draft.intervals[0]).toMatchObject({ durationMs: 0, objects: [], issues: [], toSingleFrame: true, config: old });
+    expect(channelTransitionsChanged(draft)).toBe(false);
+    const { sequence, durationMs } = draft.intervals[1]!;
+    const row = resolveActionSequence(sequence).segments[0]!;
+    const changed = retimeSegmentCurves(sequence, segmentDurationWrites(row, objectOf(1), durationMs + 2000));
+    if (!changed.ok) throw new Error(changed.reason);
+    const edited = editChannelInterval({ ...draft, index: 1 }, changed.sequence);
+    expect(channelTransitionsChanged(edited)).toBe(true);
+    const checked = validateChannelIntervals(edited, objectOf, sequenceValidationContextFromSetup(document));
+    expect(checked.error).toBeUndefined();
+    expect(checked.configs?.map((item) => [item.fromEntryId, item.durationMs])).toEqual([["1", 5000], ["2", durationMs + 2000]]);
+  });
 });
 
 describe("双选两条序列", () => {
@@ -65,7 +99,7 @@ describe("双选两条序列", () => {
     );
 
   it("当作只有一段的通道过渡：默认与通道一致，生成的序列与预览同一时长和曲线", () => {
-    const first = action(1, { 1: { v1: 0 }, 2: { v1: 0 } });
+    const first = single(1, { 1: { v1: 0 }, 2: { v1: 0 } });
     const second = action(2, { 1: { v1: 40 }, 2: { v1: 10 } });
     const draft = createPairTransitionDraft(first, second, objectOf);
     const channel = channelOf(first, second, objectOf);

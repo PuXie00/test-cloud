@@ -113,6 +113,19 @@ export const isIdleModelStatus = (modelStatus: number | null | undefined): boole
 export const isMovingModelStatus = (modelStatus: number | null | undefined): boolean =>
   modelStatus != null && classifyModelStatus(modelStatus) === "running";
 
+/**
+ * 模型出了什么问题、不能照常跑动作：报警、保护（过载、限位等）、断使能、解耦或单独掉线。
+ * 静止和运动是正常状态，返回 null；没有状态码时不下结论。
+ */
+export const modelFault = (
+  { live, modelStatus, descriptor: { name } }: Pick<ControlledObjectSnapshot, "live" | "modelStatus" | "descriptor">,
+): string | null => {
+  if (!live) return `${name} 离线`;
+  if (modelStatus === null || isIdleModelStatus(modelStatus) || isMovingModelStatus(modelStatus)) return null;
+  const label = modelStatusLabel(modelStatus);
+  return classifyModelStatus(modelStatus) === "alarm" ? `${name} 报警（${label}）` : `${name} ${label}`;
+};
+
 export const formatMotorAxisStatus = (params: {
   live: boolean;
   axisStatus: number | null;

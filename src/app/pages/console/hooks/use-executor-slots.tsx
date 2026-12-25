@@ -13,6 +13,7 @@ import type { ChapterItem } from "../components/program-panel/program-data";
 import type { PageItems } from "./program-context";
 import type { PreparedPoses } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
+import type { SingleFrameRun } from "@/app/project/action-sequence/single-frame";
 import {
   resolveSlotRunOptions,
   type SlotRunOptions,
@@ -32,6 +33,9 @@ export const programItemKey = (
 ): string => `${encodeURIComponent(chapterId)}#${encodeURIComponent(entry)}#${sequenceId ?? ""}`;
 
 type QueueItem = { item: ChapterItem; itemIndex: number; entryId: string; key: string };
+
+/** 单帧准备时按实机位置算出的出发表和总时长 */
+export type SingleFrameSchedule = Pick<SingleFrameRun, "departures" | "totalMs">;
 
 export type FaderSlotState = {
   /** 当前页上的槽位（0–11），只用于显示 F1–F12 */
@@ -67,6 +71,8 @@ export type FaderSlotState = {
   isBusy: boolean;
   runOptions: SlotRunOptions;
   startPlan: NearestStartPlan | null;
+  /** 单帧的出发表，只在已准备时有；GO 后在任务卡上 */
+  schedule?: SingleFrameSchedule;
   preparedPoses: PreparedPoses | null;
   /** 调速范围给出的推子上限（百分比）；准备后到运行中有效，null 为不限 */
   maxSpeedPercent: number | null;
@@ -84,6 +90,7 @@ type SlotReadyRecord = {
   fingerprint: string;
   settings?: string;
   startPlan: NearestStartPlan | null;
+  schedule?: SingleFrameSchedule;
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
   physicalSession?: symbol;
@@ -117,6 +124,7 @@ type ExecutorSlotsValue = {
     maxSpeedPercent?: number | null,
     readySpeedPercent?: number | null,
     physicalSession?: symbol,
+    schedule?: SingleFrameSchedule,
   ) => void;
   clearSlotReady: (itemKey: string) => void;
   clearStalePhysicalPreparations: (session: symbol | null) => void;
@@ -273,6 +281,7 @@ export const ExecutorSlotsProvider = ({
       isBusy: queue.some(entry => busySlots.has(entry.key)),
       runOptions: resolveSlotRunOptions(entry?.item.runOptions),
       startPlan: phase === "ready" && ready ? ready.startPlan : null,
+      schedule: phase === "ready" ? ready?.schedule : undefined,
       preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
       maxSpeedPercent,
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
@@ -375,12 +384,13 @@ export const ExecutorSlotsProvider = ({
       maxSpeedPercent: number | null = null,
       readySpeedPercent: number | null = null,
       physicalSession?: symbol,
+      schedule?: SingleFrameSchedule,
     ) => {
       const stopGeneration = executionGeneration();
       const confirmation = physicalSession && stopGeneration !== null ? { at: Date.now(), stopGeneration } : undefined;
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
+        [itemKey]: { sequenceId, fingerprint, startPlan, schedule, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,

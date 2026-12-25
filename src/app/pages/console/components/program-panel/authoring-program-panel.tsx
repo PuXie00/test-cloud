@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Lock, NotebookPen, Plus, Spline } from "luci
 import { PanelHeader } from "@/app/components/ics/panel-header";
 import { cn } from "@/app/components/ui/utils";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import { getProgramRepairIssues } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
@@ -40,6 +41,7 @@ type ItemMeta = {
   durationMs: number | null;
   forced: boolean;
   loop: boolean;
+  singleFrame: boolean;
 };
 
 type AuthoredChapterSectionProps = {
@@ -80,7 +82,6 @@ const AuthoredChapterSection = ({
   const channels = groupProgramIndices(items);
   const indices = channels[channel]!;
   const note = chapter.channelNotes?.[channel] ?? "";
-  const customized = chapter.channelTransitions?.some((item) => item.channelIndex === channel);
   const location = `${chapter.name} · F${channel + 1}`;
   const actionIndex = items.findIndex(item => item.entryId === itemAction?.entryId);
   const actionItem = items[actionIndex];
@@ -97,6 +98,12 @@ const AuthoredChapterSection = ({
     return { entryId: item.entryId, sequenceId: Number(item.id), reverse: item.runOptions?.reverse };
   }), configs);
   const issueCount = summaries?.filter((summary) => summary.issue).length ?? 0;
+  // 单帧前面没有过渡：以前存的不算自定义，入口也不打开这一段
+  const customized = chapter.channelTransitions?.some((item) => item.channelIndex === channel &&
+    !summaries?.some((summary) => summary.toSingleFrame && summary.fromEntryId === item.fromEntryId && summary.toEntryId === item.toEntryId));
+  const firstTransition = summaries?.findIndex((summary) => !summary.toSingleFrame) ?? 0;
+  const noTransition = indices.length < 2 ? "通道内至少需要两个动作"
+    : firstTransition < 0 ? "后面都是单帧，没有过渡" : undefined;
   const entryName = (item: ProgramNode) => {
     const name = itemMetaById.get(`${item.type}:${item.id}`)?.name ?? item.name;
     return item.runOptions?.reverse ? `${name} · 反向` : name;
@@ -164,11 +171,10 @@ const AuthoredChapterSection = ({
             <NotebookPen className="size-3.5" aria-hidden />
           </button>}
           {canEdit && <button type="button" aria-label={`编辑通道内过渡 ${location}`}
-            title={indices.length < 2 ? "通道内至少需要两个动作"
-              : issueCount ? `编辑通道内过渡（${issueCount} 个待修复）` : "编辑通道内过渡"}
-            disabled={indices.length < 2}
+            title={noTransition ?? (issueCount ? `编辑通道内过渡（${issueCount} 个待修复）` : "编辑通道内过渡")}
+            disabled={noTransition !== undefined}
             onClick={() => onEditChannelTransitions(channel,
-              editing?.index ?? Math.max(0, summaries?.findIndex((item) => item.issue) ?? 0))}
+              editing?.index ?? (issueCount ? summaries!.findIndex((item) => item.issue) : firstTransition))}
             className={cn(
               "relative inline-flex size-7 shrink-0 items-center justify-center rounded-sm enabled:hover:bg-accent disabled:opacity-40",
               customized ? "text-primary" : "text-muted-foreground",
@@ -198,7 +204,7 @@ const AuthoredChapterSection = ({
                 note={item.note} chapterName={location} itemIndex={index} queueIndex={position}
                 readNoteItem={readNoteItem} onSaveNote={canEdit ? (text) => onSaveItemNote(index, sequenceId, text, id) : undefined}
                 durationLabel={meta?.durationMs != null ? formatDurationSeconds(meta.durationMs) : null}
-                forced={meta?.forced} loop={meta?.loop} safeGroup={item.runOptions?.safeGroup}
+                forced={meta?.forced} loop={meta?.loop} singleFrame={meta?.singleFrame} safeGroup={item.runOptions?.safeGroup}
                 nearest={item.runOptions?.nearest} reverse={item.runOptions?.reverse}
                 draggable={movable} dropActive={dropTarget?.index === index && !summary} striped={position % 2 !== 0}
                 highlightNumber={editing !== null && (editing.index === position || editing.index === position - 1)}
@@ -282,7 +288,8 @@ export const AuthoringProgramPanel = ({ className, title = "节目管理" }: Aut
         name: sequence.name,
         durationMs,
         forced: isForcedTrajectory(sequence.trajectoryMode),
-        loop: sequence.loop === true,
+        loop: sequence.loop === true && !isSingleFrame(sequence),
+        singleFrame: isSingleFrame(sequence),
       });
     }
     return map;

@@ -35,6 +35,8 @@ import { RepairBand } from "./repair-band";
 import { SegmentStatusBadge, segmentStatusOf } from "./segment-editor";
 import { SegmentPanel } from "./segment-panel";
 import { PanelBackButton } from "./panel-back-button";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
+import { SingleFrameRates } from "./single-frame-rates";
 import { TransitionDefaultsFields } from "./transition-defaults-fields";
 import {
   lookupSequenceSelection,
@@ -238,6 +240,7 @@ const PoseAxesEditor = ({
   junctions,
   uncontrolledAxes,
   objectId,
+  singleFrame = false,
   onChange,
 }: {
   pose: KeyframePose;
@@ -251,6 +254,8 @@ const PoseAxesEditor = ({
   /** 该物体在所有位姿上都不设定的轴：序列不控制，没有经过值 */
   uncontrolledAxes: readonly VirtualAxisId[];
   objectId: number;
+  /** 单帧：前后没有别的位姿，不设定的轴停在原位 */
+  singleFrame?: boolean;
   onChange: (change: PoseAxesChange) => void;
 }) => {
   const { getTimelineObject, getLivePose, handlePreviewPoseAxisWrite } = useActionBuilder();
@@ -395,13 +400,14 @@ const PoseAxesEditor = ({
               )}
             </div>
             <AxisToggle
-              label={`${label} 经过`}
+              label={`${label} ${singleFrame ? "不动" : "经过"}`}
               pressed={passing}
               disabled={onlySet}
-              title={onlySet ? "至少设定一个轴" : "不设定：这一帧不停，按前后设定值之间的曲线经过"}
+              title={onlySet ? "至少设定一个轴"
+                : singleFrame ? "不设定：这根轴停在原位" : "不设定：这一帧不停，按前后设定值之间的曲线经过"}
               onClick={() => handleTogglePassThrough(axis)}
             >
-              经过
+              {singleFrame ? "不动" : "经过"}
             </AxisToggle>
           </div>
         );
@@ -411,7 +417,7 @@ const PoseAxesEditor = ({
           经过的轴这一帧不停，显示的是按前后设定值算出的位置
         </p>
       ) : null}
-      {freeAxes.length > 0 ? (
+      {freeAxes.length > 0 && !singleFrame ? (
         <p className="text-body-sm text-muted-foreground">
           {freeAxes.map(virtualAxisLabel).join("、")} 在所有位姿上都不设定，这条序列不控制它，停在原位
         </p>
@@ -489,18 +495,21 @@ const PoseAxesEditor = ({
   );
 };
 
-/** 一个位姿的编辑：待修复提示、各轴（绝对 / 相对、经过、经过速度）和到达时间 */
+/** 一个位姿的编辑：待修复提示、各轴（绝对 / 相对、经过、经过速度）和到达时间；单帧是出发时间和走到这里的速度 */
 const PoseBlockFields = ({
+  sequence,
   block,
   resolved,
   onReplaceBlock,
 }: {
+  sequence: ActionSequenceConfig;
   block: PoseBlock;
   resolved: ResolvedActionSequence;
   onReplaceBlock: (block: TimelineBlock) => void;
 }) => {
   const { getTimelineObject, sequenceIssues, posePreview } = useActionBuilder();
   const resolvedPoint = resolved.poses.find((point) => point.sourceBlockId === block.id);
+  const singleFrame = isSingleFrame(sequence);
   return (
     <>
       <RepairBand
@@ -515,9 +524,10 @@ const PoseBlockFields = ({
         passSpeeds={block.passSpeeds ?? {}}
         passSpeedModes={block.passSpeedModes ?? {}}
         passThrough={resolvedPoint?.pose}
-        junctions={resolvedPoint?.junctions ?? {}}
+        junctions={singleFrame ? {} : resolvedPoint?.junctions ?? {}}
         uncontrolledAxes={uncontrolledAxesOf(resolved, block.objectId)}
         objectId={block.objectId}
+        singleFrame={singleFrame}
         onChange={({ pose, passSpeeds, passSpeedModes }) => {
           const { passSpeeds: _previous, passSpeedModes: _previousModes, ...rest } = block;
           onReplaceBlock({
@@ -528,9 +538,9 @@ const PoseBlockFields = ({
           });
         }}
       />
-      <Field label="时刻">
+      <Field label={singleFrame ? "出发时间" : "时刻"}>
         <UnitAwareNumericInput
-          aria-label="到达时间"
+          aria-label={singleFrame ? "出发时间" : "到达时间"}
           value={msToSeconds(block.atMs)}
           unit="s"
           step={0.1}
@@ -539,6 +549,7 @@ const PoseBlockFields = ({
           onChange={(seconds) => onReplaceBlock({ ...block, atMs: secondsToMs(seconds) })}
         />
       </Field>
+      {singleFrame ? <SingleFrameRates sequence={sequence} block={block} /> : null}
     </>
   );
 };
@@ -1037,8 +1048,9 @@ export const SequencePropertiesPanel = ({
     const poseBlock: PoseBlock = block;
     return (
       <PropertiesShell title="位姿" onDelete={() => onDeleteBlock(poseBlock.id)}>
-        <PoseBlockFields block={poseBlock} resolved={resolved} onReplaceBlock={onReplaceBlock} />
-        {transitionDefaults}
+        <PoseBlockFields sequence={sequence} block={poseBlock} resolved={resolved} onReplaceBlock={onReplaceBlock} />
+        {/* 单帧的速度就是默认过渡那个设置，已经列在上面 */}
+        {isSingleFrame(sequence) ? null : transitionDefaults}
       </PropertiesShell>
     );
   }

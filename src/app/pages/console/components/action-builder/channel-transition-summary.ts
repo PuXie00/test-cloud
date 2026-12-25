@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
@@ -25,6 +26,8 @@ export type ChannelTransitionSummary = {
   issue?: string;
   /** 来源序列已删除或为空，由条目本身的「待修复」提示 */
   unavailable?: boolean;
+  /** 后一条是单帧，从设备现在的位置起步，没有过渡可编排 */
+  toSingleFrame?: boolean;
 };
 
 type PairPlan = Pick<ChannelTransitionSummary, "durationMs" | "objectCount" | "onlyTo" | "issue">;
@@ -119,6 +122,9 @@ export function summarizeChannelTransitions(
     const toSource = library.get(to.sequenceId);
     if (!fromSource?.blocks.length || !toSource?.blocks.length) {
       return { ...pair, durationMs: 0, objectCount: 0, onlyTo: [], unavailable: true };
+    }
+    if (isSingleFrame(toSource)) {
+      return { ...pair, custom: false, durationMs: 0, objectCount: 0, onlyTo: [], toSingleFrame: true };
     }
     return { ...pair, ...planPair(scope, fromSource, toSource, Boolean(from.reverse), Boolean(to.reverse), config) };
   });

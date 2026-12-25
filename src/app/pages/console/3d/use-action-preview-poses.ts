@@ -1,17 +1,22 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import type { ModelPose } from "@/app/project/action-sequence/types";
+import { singleFrameTargets } from "@/app/project/action-sequence/single-frame";
+import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
+import type { ActionSequenceConfig, ModelPose } from "@/app/project/action-sequence/types";
 import { collisionPreviewPoses } from "../components/action-builder/collision-preview";
+import { selectionBlockIds } from "../components/action-builder/sequence-selection";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
+import { useSingleFrameEstimate } from "../hooks/use-single-frame-estimate";
 import { livePoseSources, mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "./resolve-live-poses";
 import { resolvePreviewPoses } from "./resolve-preview-poses";
 import { useSceneCoupling } from "./use-scene-coupling";
 
 export const useActionPreviewFrame = () => {
-  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision, posePreview } = useActionBuilder();
+  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision, posePreview,
+    selection, timelinePlaying } = useActionBuilder();
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
   const { uncoupledIds } = useSceneCoupling();
@@ -28,10 +33,31 @@ export const useActionPreviewFrame = () => {
     [objects],
   );
 
-  const previewPoses = useMemo(
-    () => resolvePreviewPoses({ dockMode, sequence, cursorMs, virtualAxisObjectIds }),
-    [dockMode, sequence, cursorMs, virtualAxisObjectIds],
-  );
+  // 播放停下时画面停在那一刻，挪了游标或改了内容才回到编排时的样子
+  const played = useRef<{ sequence: ActionSequenceConfig | null; cursorMs: number } | null>(null);
+  if (timelinePlaying) played.current = { sequence, cursorMs };
+  else if (played.current?.sequence !== sequence || played.current?.cursorMs !== cursorMs) played.current = null;
+  const replaying = played.current !== null;
+  // 单帧从设备现在的位置出发，各台按自己的时刻走。编排时全部同一时刻的不按时刻画，一直停在位姿上：
+  // 多帧刚编了第一个位姿也是这样，挪游标去编第二个时模型不能跑到半路上
+  const estimate = useSingleFrameEstimate(dockMode === "sequence" ? sequence : null);
+  const estimatedRun = estimate?.status === "ready" && sequence && (replaying || departsSeparately(sequence)) ? estimate.run : null;
+  // 选中的位姿在编排时直接显示，不显示它出发前的样子
+  const editedTargets = useMemo(() => {
+    if (!estimatedRun || !sequence || replaying) return null;
+    const selected = new Set(selectionBlockIds(selection));
+    return selected.size > 0 ? singleFrameTargets(sequence).filter((target) => selected.has(target.blockId)) : null;
+  }, [estimatedRun, sequence, selection, replaying]);
+  const previewPoses = useMemo(() => {
+    const poses = resolvePreviewPoses({ dockMode, sequence: estimatedRun?.sequence ?? sequence, cursorMs, virtualAxisObjectIds });
+    if (!editedTargets?.length) return poses;
+    const shown = new Map(poses);
+    for (const { objectId, pose } of editedTargets) {
+      const base = shown.get(objectId);
+      if (base) shown.set(objectId, { ...base, ...pose });
+    }
+    return shown;
+  }, [dockMode, sequence, estimatedRun, editedTargets, cursorMs, virtualAxisObjectIds]);
 
   const livePoses = useMemo(
     () => resolveLivePoses(livePoseSources(snapshots, uncoupledIds), virtualAxisObjectIds),

@@ -35,6 +35,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu";
+import { SingleFrameBadge } from "../../single-frame-badge";
 import { useCollisionMenu } from "../editor-dock/collision-menu-context";
 import { Switch } from "@/app/components/ui/switch";
 import { cn } from "@/app/components/ui/utils";
@@ -67,6 +68,10 @@ type TimelineToolbarProps = {
   canLoop?: boolean;
   loopDisabledHint?: string;
   onLoopChange?: (loop: boolean) => void;
+  /** 单帧：每台只有起始帧，时刻是出发时刻；没有循环，这个位置改放标识 */
+  singleFrame?: boolean;
+  /** 曲线视图这时用不了的原因 */
+  curvesBlocked?: string;
   /** 时间轴缩放（每秒多少像素）；滑条、− + 改它，时间轴以游标为准缩放 */
   pxPerSecond: number;
   onPxPerSecondChange?: (pxPerSecond: number) => void;
@@ -157,6 +162,8 @@ export const TimelineToolbar = ({
   canLoop = false,
   loopDisabledHint,
   onLoopChange,
+  singleFrame = false,
+  curvesBlocked,
   pxPerSecond,
   onPxPerSecondChange,
   canDelete,
@@ -228,12 +235,14 @@ export const TimelineToolbar = ({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-[12rem] border-border bg-card text-foreground">
           <DropdownMenuCheckboxItem
-            checked={viewMode === "curves"}
+            checked={viewMode === "curves" && !curvesBlocked}
+            disabled={curvesBlocked !== undefined}
             onCheckedChange={(checked) => onViewModeChange(checked ? "curves" : "tracks")}
             onSelect={keepMenuOpen}
             className={viewMenuItemClass}
           >
             显示曲线
+            {curvesBlocked ? <DropdownMenuShortcut className="tracking-normal">{curvesBlocked}</DropdownMenuShortcut> : null}
           </DropdownMenuCheckboxItem>
           {(onCurveUnderlayChange || hasGraphSettings || hasAxisSettings) && (
             <DropdownMenuSub>
@@ -458,7 +467,7 @@ export const TimelineToolbar = ({
             onCheckedChange={onTrajectoryModeChange}
           />
         </label>
-        {onLoopChange ? (
+        {singleFrame ? <SingleFrameBadge /> : onLoopChange ? (
           <label
             className="inline-flex h-7 items-center gap-0.5"
             title={!canLoop ? loopDisabledHint : undefined}

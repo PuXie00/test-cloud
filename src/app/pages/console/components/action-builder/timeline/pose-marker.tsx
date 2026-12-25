@@ -14,6 +14,8 @@ export type PoseMarkerProps = {
   isInitialPose: boolean;
   /** 有轴不设定：空心菱形 */
   partial?: boolean;
+  /** 单帧：这一刻是出发时刻，画成向右的三角 */
+  departure?: boolean;
   selected: boolean;
   invalid?: boolean;
   invalidMessage?: string;
@@ -33,6 +35,7 @@ export const PoseMarker = ({
   label,
   isInitialPose,
   partial = false,
+  departure = false,
   selected,
   invalid = false,
   invalidMessage,
@@ -100,7 +103,7 @@ export const PoseMarker = ({
       type="button"
       data-timeline-time={String(atMs)}
       data-block-id={blockId}
-      aria-label={`${isInitialPose ? `位姿 ${blockId} 起始位姿` : `位姿 ${blockId}`}${partial ? " 部分轴经过" : ""}`}
+      aria-label={`${isInitialPose ? `位姿 ${blockId} 起始位姿` : `位姿 ${blockId}`}${partial && !departure ? " 部分轴经过" : ""}`}
       aria-pressed={selected}
       aria-invalid={invalid || undefined}
       data-invalid={invalid ? "true" : undefined}
@@ -118,7 +121,15 @@ export const PoseMarker = ({
       )}
       style={{ left: viewPxFromMs(atMs, viewStartMs, pxPerSecond) }}
     >
-      <span
+      {departure ? (
+        <span
+          aria-hidden
+          className={cn(
+            "h-4 w-3 shrink-0 [clip-path:polygon(0_0,100%_50%,0_100%)]",
+            invalid ? "bg-warning" : selected ? "bg-primary" : "bg-foreground",
+          )}
+        />
+      ) : <span
         className={cn(
           // 描一圈底色，压在哪种颜色的区间上都看得清
           "size-2.5 shrink-0 -translate-x-1/2 rotate-45 ring-1 ring-background",
@@ -134,9 +145,9 @@ export const PoseMarker = ({
                 : "bg-muted-foreground",
         )}
         aria-hidden
-      />
+      />}
       {isInitialPose ? (
-        <span className="rounded-full -ml-1.5 text-[10px] font-medium text-white">
+        <span className={cn("rounded-full text-[10px] font-medium text-white", !departure && "-ml-1.5")}>
           起
         </span>
       ) : null}

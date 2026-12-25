@@ -105,7 +105,7 @@ describe("referencing another sequence", () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
     const first = createSaved(result, [[0, 100], [4000, 110]]);
-    const second = createSaved(result, [[0, 120]]);
+    const second = createSaved(result, [[0, 120], [4000, 120]]);
     const programId = result.current.builder.programs[0]!.id;
     const chapterId = result.current.builder.programs[0]!.children![0]!.id;
     const edit = () => result.current.builder.handleEditChannelTransitions(programId, chapterId, 10);
@@ -254,7 +254,7 @@ describe("referencing another sequence", () => {
     const { result } = renderBuilder();
     await openFixtureProject(result);
     const first = createSaved(result, [[0, 100], [4000, 110]]);
-    const second = createSaved(result, [[0, 120]]);
+    const second = createSaved(result, [[0, 120], [4000, 120]]);
     const programId = result.current.builder.programs[0]!.id;
     const chapterId = result.current.builder.programs[0]!.children![0]!.id;
     for (const refId of [first, second]) {

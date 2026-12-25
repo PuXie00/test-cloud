@@ -6,6 +6,7 @@ import { cn } from "@/app/components/ui/utils";
 import type { ProgramItemRef } from "@/app/project/project-document-types";
 import { ForcedTrajectoryBadge } from "../forced-trajectory-badge";
 import { LoopBadge } from "../loop-badge";
+import { SINGLE_FRAME_LABEL, SingleFrameBadge } from "../single-frame-badge";
 import { isNestedDragControl, useTouchHtmlDrag } from "../use-touch-html-drag";
 import { ProgramItemNoteDialog } from "./program-item-note-dialog";
 import type { ReadProgramNoteItem } from "./use-program-note-item";
@@ -38,6 +39,8 @@ export type ProgramSequenceRowProps = {
   repairMessage?: string | null;
   forced?: boolean;
   loop?: boolean;
+  /** 单帧动作：durationLabel 是末次出发时刻 */
+  singleFrame?: boolean;
   /** 推子槽运行选项（存于节目条目） */
   safeGroup?: boolean;
   nearest?: boolean;
@@ -81,6 +84,7 @@ export const ProgramSequenceRow = ({
   repairMessage,
   forced = false,
   loop = false,
+  singleFrame = false,
   safeGroup = false,
   nearest = false,
   reverse = false,
@@ -109,13 +113,17 @@ export const ProgramSequenceRow = ({
   const itemNumber = queueIndex + 1;
   const noteLocation = `${chapterName} · 第 ${itemNumber} 项`;
   const warning = repairMessage ?? undefined;
+  // 单帧没有就近和反向，条目上原来存着的不起作用
+  const showNearest = nearest && !singleFrame;
+  const showReverse = reverse && !singleFrame;
   const accessibleLabel = [
     name,
+    singleFrame ? SINGLE_FRAME_LABEL : null,
     forced ? "强制轨迹" : null,
     loop ? "循环" : null,
     safeGroup ? SAFE_GROUP_LABEL : null,
-    nearest ? NEAREST_LABEL : null,
-    reverse ? REVERSE_LABEL : null,
+    showNearest ? NEAREST_LABEL : null,
+    showReverse ? REVERSE_LABEL : null,
     warning,
   ]
     .filter(Boolean)
@@ -184,6 +192,16 @@ export const ProgramSequenceRow = ({
     setEditingNote({ item: matchesRow ? item : undefined, note });
   });
 
+  const optionBadges = (
+    <>
+      {forced ? <ForcedTrajectoryBadge /> : null}
+      {loop ? <LoopBadge /> : null}
+      {safeGroup ? <SafeGroupBadge /> : null}
+      {showNearest ? <NearestBadge /> : null}
+      {showReverse ? <ReverseBadge /> : null}
+    </>
+  );
+
   const row = (
     <div
       role={role}
@@ -234,21 +252,19 @@ export const ProgramSequenceRow = ({
         </span>
         <div className="min-w-0 flex-1 py-1">
           <div className="truncate text-body-sm text-foreground">{name}</div>
+          {/* 和推子槽一样「单帧」带着图标，放在名称下面：排在同一行会把名称挤成省略号 */}
+          {singleFrame && <div className="flex items-center gap-1.5"><SingleFrameBadge />{optionBadges}</div>}
           {note && (
             <p id={noteId} className="whitespace-pre-wrap break-words text-body-sm text-muted-foreground">{note}</p>
           )}
         </div>
       </div>
-      {forced ? <ForcedTrajectoryBadge /> : null}
-      {loop ? <LoopBadge /> : null}
-      {safeGroup ? <SafeGroupBadge /> : null}
-      {nearest ? <NearestBadge /> : null}
-      {reverse ? <ReverseBadge /> : null}
+      {singleFrame ? null : optionBadges}
       {warning ? (
         <span className="shrink-0 text-body-sm text-warning">待修复</span>
       ) : null}
       {durationLabel ? (
-        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
+        <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground" title={singleFrame ? "末次出发" : undefined}>
           {durationLabel}
         </span>
       ) : null}

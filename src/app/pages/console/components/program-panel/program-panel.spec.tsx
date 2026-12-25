@@ -9,6 +9,7 @@ import { TestPermissionsProvider } from "@/app/auth/permissions";
 import { ConsoleModeProvider, useConsoleMode } from "../../hooks/use-console-mode";
 import type { Program } from "./program-data";
 import { ProgramPanel } from "./program-panel";
+import { ProgramSequenceRow } from "./program-sequence-row";
 
 const okSequence: ActionSequenceConfig = {
   id: 15,
@@ -296,6 +297,26 @@ describe("通道内过渡", () => {
     expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenCalledWith("p", "c", 0, 0);
   });
 
+  it("单帧前面没有过渡：入口跳过这一段，后面全是单帧时不能打开", () => {
+    transitionProject();
+    const toSingle = (id: number) => {
+      const document = documentRef.current as ReturnType<typeof createEmptyDocument>;
+      const actionSequences = document.motion.actionSequences.map((item) => (item.id === id ? { ...item, blocks: [item.blocks[1]!] } : item));
+      documentRef.current = { ...document, motion: { ...document.motion, actionSequences } };
+      actionBuilderState.current.sequences = actionSequences;
+    };
+    toSingle(2);
+    renderAuthoring();
+    expect(screen.getByText("第 1→2 条过渡：升起 → 下降 · 无需过渡")).toBeTruthy();
+    const edit = () => screen.getByRole("button", { name: "编辑通道内过渡 开场 · F1" }) as HTMLButtonElement;
+    fireEvent.click(edit());
+    expect(actionBuilderState.current.handleEditChannelTransitions).toHaveBeenLastCalledWith("p", "c", 0, 1);
+    cleanup();
+    toSingle(3);
+    renderAuthoring();
+    expect([edit().disabled, edit().title]).toEqual([true, "后面都是单帧，没有过渡"]);
+  });
+
   it("移除条目前说明会丢弃的自定义过渡", () => {
     transitionProject();
     renderAuthoring();
@@ -308,6 +329,25 @@ describe("通道内过渡", () => {
     render(<ConsoleModeProvider><ProgramPanel variant="control" /></ConsoleModeProvider>);
     expect(screen.getByText("第 1→2 条过渡：升起 → 下降 · 5.0 s · 自定义")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /条过渡/ })).toBeNull();
+  });
+});
+
+describe("条目上的标识", () => {
+  const options = { safeGroup: true, nearest: true, reverse: true, forced: true };
+  const show = (singleFrame: boolean) => render(
+    <ProgramSequenceRow name="景片就位" sequenceId={1} chapterName="开场" itemIndex={0} durationLabel="160.0 s" singleFrame={singleFrame} {...options} />,
+  );
+
+  it("单帧写在名称下面，只留起作用的强制和安全组，时间是末次出发", () => {
+    show(true);
+    const row = screen.getByLabelText("景片就位，单帧，强制轨迹，安全组");
+    expect(within(row).getByText("单帧")).toBeTruthy();
+    expect(within(row).getByText("160.0 s").title).toBe("末次出发");
+    cleanup();
+    show(false);
+    const multi = screen.getByLabelText("景片就位，强制轨迹，安全组，就近，反向");
+    expect(within(multi).queryByText("单帧")).toBeNull();
+    expect(within(multi).getByText("160.0 s").title).toBe("");
   });
 });
 
@@ -324,11 +364,11 @@ describe("ProgramPanel variants", () => {
       getData: (key: string) => payload.get(key) ?? "",
       setData: (key: string, value: string) => payload.set(key, value),
     };
-    fireEvent.drop(screen.getByLabelText("正常序列"), { dataTransfer });
+    fireEvent.drop(screen.getByLabelText("正常序列，单帧"), { dataTransfer });
     expect(actionBuilderState.current.handleProgramItemInsert)
       .toHaveBeenCalledWith("c", { kind: "sequence", refId: 15, channelIndex: 0 }, 0, "p");
     payload.clear();
-    const row = screen.getByLabelText("正常序列");
+    const row = screen.getByLabelText("正常序列，单帧");
     const remove = screen.getByRole("button", { name: "移除 正常序列" });
     fireEvent.pointerDown(remove, { button: 0 });
     expect(fireEvent.dragStart(row, { dataTransfer })).toBe(false);

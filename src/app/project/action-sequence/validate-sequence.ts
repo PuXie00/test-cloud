@@ -96,6 +96,8 @@ export type SequenceValidationContext = {
     xyTilt?: boolean;
   }>;
   hoistObjects?: MotorOverspeedObject[];
+  /** 起点是实机读数时角度保护放宽多少度，缺省不放宽 */
+  angleSlackDeg?: number;
 };
 
 type MotionSpan =
@@ -127,6 +129,7 @@ const angleProtectObjectsOf = (context: SequenceValidationContext): AngleProtect
         minPitch: pitch.min,
         maxPitch: pitch.max,
         ...(object.xyTilt ? { xyTilt: true } : {}),
+        ...(context.angleSlackDeg ? { slackDeg: context.angleSlackDeg } : {}),
       },
     ];
   });

@@ -19,11 +19,13 @@ import {
   resolveActionSequence,
   type ResolvedActionSequence,
 } from "@/app/project/action-sequence/resolve-sequence";
+import { isSingleFrame, planSingleFrame } from "@/app/project/action-sequence/single-frame";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
 import { useConsoleNav } from "./use-console-nav";
 import { useOptionalControlledObjects } from "./use-controlled-objects";
 import { advancePreviewTimeline, buildPreviewTimeline } from "./sequence-preview-timeline";
+import { displayedPoses } from "./use-single-frame-estimate";
 import {
   DEFAULT_PREVIEW_MULTIPLIER,
   SequencePreviewPlayingContext,
@@ -92,15 +94,28 @@ export const SequencePreviewProvider: FC<{ children: ReactNode }> = ({ children 
       return;
     }
 
+    const { controlledObjects: objects, motors } = document.setup;
+    // 单帧从设备现在的位置出发，没有过渡段，也没有就近、反向和调速
+    const single = isSingleFrame(sequence)
+      ? planSingleFrame({ sequence, objects, motors, livePoses: displayedPoses(objects, snapshotsRef.current ?? []) })
+      : null;
+    if (single?.status === "error") {
+      toast.warning(single.message);
+      return;
+    }
+    if (single?.status === "in-place") {
+      toast.info(`「${sequence.name}」的模型都已在目标位置`);
+      return;
+    }
     let resolved: ResolvedActionSequence;
     try {
-      resolved = resolveActionSequence(sequence);
+      resolved = resolveActionSequence(single?.run.sequence ?? sequence);
     } catch {
       toast.warning(PREVIEW_UNAVAILABLE);
       return;
     }
 
-    const reverse = !!options?.reverse;
+    const reverse = !!options?.reverse && !single;
     const telemetryByObjectId = new Map<number, HpyPose>();
     for (const snapshot of snapshotsRef.current ?? []) {
       telemetryByObjectId.set(snapshot.descriptor.id, hpyFromPositions(snapshot.positions));
@@ -113,11 +128,11 @@ export const SequencePreviewProvider: FC<{ children: ReactNode }> = ({ children 
     });
     let plan: NearestStartPlan | null = null;
     try {
-      plan = planStartTransition({
+      plan = single ? null : planStartTransition({
         resolved,
         sequence,
-        objects: document.setup.controlledObjects,
-        motors: document.setup.motors,
+        objects,
+        motors,
         telemetryByObjectId,
         nearest: !!options?.nearest,
         reverse,
@@ -133,7 +148,7 @@ export const SequencePreviewProvider: FC<{ children: ReactNode }> = ({ children 
       // 进入预览就开始播放，默认 5 倍速
       isPlaying: options?.autoplay ?? true,
       holdMode: !!options?.holdMode,
-      faderPercent: options?.faderPercent ?? 100,
+      faderPercent: single ? 100 : options?.faderPercent ?? 100,
       multiplier: DEFAULT_PREVIEW_MULTIPLIER,
       totalMs: timeline.totalMs,
       resolved,

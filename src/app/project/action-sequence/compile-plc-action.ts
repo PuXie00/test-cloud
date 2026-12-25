@@ -35,8 +35,11 @@ export type PlcCompileObject = {
 export type PlcCompileContext = {
   objects: readonly PlcCompileObject[];
   hoistObjects?: SequenceValidationContext["hoistObjects"];
+  angleSlackDeg?: SequenceValidationContext["angleSlackDeg"];
   /** 准备时各物体的实时虚轴值：序列不控制的轴在 move 表里填它 */
   livePoseByObjectId?: ReadonlyMap<number, Partial<Record<VirtualAxisId, number>>>;
+  /** 单帧走短弧跨过行程端点的轴：速度按展开后的行程算，move 表里的目标写原始角度 */
+  moveTargetByObjectId?: ReadonlyMap<number, Partial<Record<VirtualAxisId, number>>>;
 };
 
 export const MAX_PLC_CURVE_SEGMENTS = 100;
@@ -79,7 +82,7 @@ const AXES: VirtualAxisId[] = ["v1", "v2", "v3"];
 const compileModels = (
   resolved: ResolvedActionSequence,
   objectById: Map<number, PlcCompileObject>,
-  options: { reverse: boolean },
+  options: { reverse: boolean; moveTargets?: PlcCompileContext["moveTargetByObjectId"] },
 ): cCompiledModel[] =>
   [...resolved.posesByObject.entries()]
     .sort((left, right) => compareNumber(left[0], right[0]))
@@ -95,7 +98,7 @@ const compileModels = (
           uncontrolled.includes(axis)
             ? new Map<number, AxisMoveCommand>()
             : new Map(
-                axisMoveCommands(objectAxisMotions(objectSegments, axis), options).map((command) => [
+                axisMoveCommands(objectAxisMotions(objectSegments, axis), { reverse: options.reverse }).map((command) => [
                   command.atMs,
                   command,
                 ]),
@@ -120,8 +123,9 @@ const compileModels = (
               poseAt ??= evaluateResolvedSequence(resolved, time).get(deviceId);
               return { pos: roundProjectCoordinate(poseAt?.[axis] ?? 0), vel: 0, accVel: 0, decVel: 0, passVel: 0 };
             }
+            const wireTarget = options.moveTargets?.get(deviceId)?.[axis];
             return {
-              pos: command.target,
+              pos: wireTarget === undefined ? command.target : roundProjectCoordinate(wireTarget),
               vel: command.velocity,
               accVel: command.acceleration,
               decVel: command.deceleration,
@@ -148,6 +152,7 @@ export const compilePlcAction = (
       ...(object.xyTilt ? { xyTilt: true } : {}),
     })),
     ...(context.hoistObjects ? { hoistObjects: context.hoistObjects } : {}),
+    ...(context.angleSlackDeg ? { angleSlackDeg: context.angleSlackDeg } : {}),
   });
   if (hasBlockingSequenceIssues(issues)) {
     throw new Error("sequence has blocking validation issues");
@@ -212,7 +217,7 @@ export const compilePlcAction = (
         ? pinUncontrolledAxes(resolved, (objectId, axis) => context.livePoseByObjectId?.get(objectId)?.[axis])
         : resolved,
       objectById,
-      { reverse },
+      { reverse, moveTargets: context.moveTargetByObjectId },
     ),
     ioBlocks: sortIoBlocks(resolved.commands.map(instructionToCompiledEvent)),
   };

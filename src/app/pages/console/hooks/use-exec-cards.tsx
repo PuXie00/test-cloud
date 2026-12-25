@@ -11,6 +11,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { panel } from "@/app/panel/panel-events";
+import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import { advanceRunningCards } from "./advance-running-cards";
 import {
   ACTION_RUN_STALE_MS,
@@ -25,6 +26,7 @@ import {
   settleSilentCards,
   type ActionCardSeed,
 } from "./exec-card-run-status";
+import { memberOccupancy, occupiedMembers, type MemberOccupancy } from "./member-occupancy";
 import {
   getSequenceTransport,
   stopSequence,
@@ -82,6 +84,12 @@ export type ExecCard = {
   totalMs?: number;
   /** 反向运行，来自执行槽 */
   reverse?: boolean;
+  /** 单帧动作：速度固定，停下后只能重新准备，没有继续和反向回 */
+  singleFrame?: boolean;
+  /** 单帧的出发表，准备时算出；不是本机准备的（如重启后接着上报）没有 */
+  departures?: readonly SingleFrameDeparture[];
+  /** GO 时执行槽的安全组开关 */
+  safeGroup?: boolean;
   /** PLC 还没上报过时为 undefined */
   run?: ExecCardRun;
   /** PLC 仍在上报这个动作 */
@@ -104,6 +112,10 @@ type TaskState = {
 
 type ExecCardsContextValue = TaskState & {
   forgetCompletion: (itemKey: string) => void;
+  /** 没有要走的运动（单帧全部已在位）：直接按走完记下，C 键可以接着往下 */
+  recordCompletion: (itemKey: string, completion: FaderCompletion) => void;
+  /** 物体是不是正被运行中的动作占着；读的是最新状态，任务卡每帧更新也不会重渲染 */
+  occupancyOf: (objectId: number) => MemberOccupancy | null;
   launch: (input: {
     kind: ExecCardKind;
     name: string;
@@ -116,6 +128,9 @@ type ExecCardsContextValue = TaskState & {
     trajectoryMode?: TrajectoryMode;
     totalMs?: number;
     reverse?: boolean;
+    singleFrame?: boolean;
+    departures?: readonly SingleFrameDeparture[];
+    safeGroup?: boolean;
   }) => string;
   pause: (id: string) => void;
   stop: (id: string) => void;
@@ -132,6 +147,8 @@ type ExecCardActions = Omit<ExecCardsContextValue, keyof TaskState>;
 
 const ExecCardsContext = createContext<ExecCardsContextValue | null>(null);
 const ExecCardActionsContext = createContext<ExecCardActions | null>(null);
+const NO_MEMBERS: ReadonlyMap<number, string> = new Map();
+const OccupiedMembersContext = createContext<ReadonlyMap<number, string>>(NO_MEMBERS);
 
 type ExecCardsProviderProps = {
   children: ReactNode;
@@ -140,6 +157,8 @@ type ExecCardsProviderProps = {
   /** false 时不处理 Info|act（聚合状态不正常） */
   listenActionReports?: boolean;
   idleObjectIds?: ReadonlySet<number>;
+  /** 报警或单独掉线的物体 → 提示用的说明，如「模型 2 报警」 */
+  faultByObjectId?: ReadonlyMap<number, string>;
 };
 
 const RUN_SETTLE_CHECK_MS = 100;
@@ -156,6 +175,7 @@ export const ExecCardsProvider = ({
   resolveActionSeed = fallbackActionCardSeed,
   listenActionReports = true,
   idleObjectIds,
+  faultByObjectId,
 }: ExecCardsProviderProps) => {
   const [state, setState] = useState<TaskState>(() => ({ cards: [], completedByItem: new Map() }));
   const { cards } = state;
@@ -180,6 +200,9 @@ export const ExecCardsProvider = ({
       completedByItem.delete(itemKey);
       return { ...current, completedByItem };
     });
+  }, []);
+  const recordCompletion = useCallback((itemKey: string, completion: FaderCompletion) => {
+    setState(current => ({ ...current, completedByItem: new Map(current.completedByItem).set(itemKey, completion) }));
   }, []);
   const idleRef = useRef(idleObjectIds);
   idleRef.current = idleObjectIds;
@@ -297,6 +320,9 @@ export const ExecCardsProvider = ({
       trajectoryMode,
       totalMs,
       reverse,
+      singleFrame,
+      departures,
+      safeGroup,
     }) => {
       const launched: ExecCard = {
         id: `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -315,6 +341,9 @@ export const ExecCardsProvider = ({
         ...(trajectoryMode !== undefined ? { trajectoryMode } : {}),
         ...(totalMs !== undefined ? { totalMs } : {}),
         ...(reverse !== undefined ? { reverse } : {}),
+        ...(singleFrame ? { singleFrame } : {}),
+        ...(departures ? { departures } : {}),
+        ...(safeGroup !== undefined ? { safeGroup } : {}),
       };
       const actionId = execCardActionId(launched);
       const existing =
@@ -366,14 +395,32 @@ export const ExecCardsProvider = ({
     );
   }, [setCards]);
 
+  // 单帧非强制的准备报文里没有安全组：成员报警或掉线时由控台停整条，没出发的也一起取消。
+  // 强制轨迹的安全组随 0x1016 下发，由 PLC 处理。每次运行只自动停一次，没停下来由操作员按 D。
+  const safetyStopped = useRef(new Set<string>());
+  useEffect(() => {
+    if (!faultByObjectId?.size) return;
+    for (const card of cards) {
+      if (!card.singleFrame || !card.safeGroup || card.trajectoryMode === true || card.status !== "running" ||
+          card.emergencyStopped) continue;
+      const fault = card.sequenceHandle?.deviceId?.map((id) => faultByObjectId.get(id)).find((text) => text !== undefined);
+      const runKey = `${card.id}:${card.startedAt}`;
+      if (fault === undefined || safetyStopped.current.has(runKey)) continue;
+      safetyStopped.current.add(runKey);
+      // 指令刚发出，还没确认停下；没停下来时 stop 会另报
+      toast.error(`${fault}，正在停止「${card.name}」`);
+      stop(card.id);
+    }
+  }, [cards, faultByObjectId, stop]);
+
   const skipNext = useCallback(() => {}, []);
 
   const sendSpeedRef = useRef(createSpeedSender((message) => toast.error(message)));
 
   const setSpeed = useCallback((id: string, percent: number) => {
     const card = cardsRef.current.find((entry) => entry.id === id);
-    // 回轨迹中、停止中不能调速
-    if (!card || isExecCardInTransition(card) || card.status === "stopping") return;
+    // 回轨迹中、停止中不能调速；单帧固定按目标上的速度走
+    if (!card || card.singleFrame || isExecCardInTransition(card) || card.status === "stopping") return;
     const speedPercent = capSpeedPercent(percent, card.maxSpeedPercent);
     if (speedPercent === card.speedPercent) return;
     // PLC 还在执行（暂停只是本地状态）时才下发新倍率
@@ -403,18 +450,33 @@ export const ExecCardsProvider = ({
     setCards(current => current.filter(card => card.id !== id || !canCloseExecCard(card)));
   }, [setCards]);
 
+  const occupancyOf = useCallback((objectId: number) => memberOccupancy(cardsRef.current, objectId), []);
+  const occupiedRef = useRef(NO_MEMBERS);
+  occupiedRef.current = occupiedMembers(cards, occupiedRef.current);
+
   const actions = useMemo<ExecCardActions>(
-    () => ({ launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion }),
-    [launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion],
+    () => ({ launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion, recordCompletion, occupancyOf }),
+    [launch, pause, stop, skipNext, setSpeed, emergencyStopAll, clearAll, close, forgetCompletion, recordCompletion, occupancyOf],
   );
   const value = useMemo(() => ({ ...state, ...actions }), [state, actions]);
 
   return (
     <ExecCardActionsContext.Provider value={actions}>
-      <ExecCardsContext.Provider value={value}>{children}</ExecCardsContext.Provider>
+      <OccupiedMembersContext.Provider value={occupiedRef.current}>
+        <ExecCardsContext.Provider value={value}>{children}</ExecCardsContext.Provider>
+      </OccupiedMembersContext.Provider>
     </ExecCardActionsContext.Provider>
   );
 };
+
+/** 正被运行中的动作占着的物体 → 动作名；只在占用变化时更新 */
+export const useOccupiedMembers = (): ReadonlyMap<number, string> => useContext(OccupiedMembersContext);
+
+const NOT_OCCUPIED = (): MemberOccupancy | null => null;
+
+/** 发运动指令前查物体有没有被运行中的动作占着。函数不变，读的是最新状态；不在任务卡里单独渲染时都算没有 */
+export const useOccupancyOf = (): ((objectId: number) => MemberOccupancy | null) =>
+  useContext(ExecCardActionsContext)?.occupancyOf ?? NOT_OCCUPIED;
 
 export const useExecCards = (): ExecCardsContextValue => {
   const value = useContext(ExecCardsContext);

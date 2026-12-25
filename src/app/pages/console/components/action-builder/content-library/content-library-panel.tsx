@@ -30,6 +30,8 @@ import {
 import { isAdditiveClick } from "../timeline/suppress-click";
 import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajectory-badge";
 import { LoopBadge } from "../../loop-badge";
+import { SINGLE_FRAME_LABEL, SingleFrameBadge } from "../../single-frame-badge";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import { writeLibraryDrag, writeSequenceRefDrag } from "./library-dnd";
 import { ClipboardContextMenu } from "../action-clipboard-menu";
 import { SequenceNameDialog } from "./sequence-name-dialog";
@@ -202,9 +204,11 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
     const unsaved = draftSequenceIds.has(id);
     const selected = picking ? first?.id === id : dockMode === "sequence" && selectedSequenceId === id;
     const forced = isForcedTrajectory(entry.sequence.trajectoryMode);
-    const loop = entry.sequence.loop === true;
+    const singleFrame = isSingleFrame(entry.sequence);
+    const loop = entry.sequence.loop === true && !singleFrame;
     const rowLabel = [
       entry.sequence.name,
+      singleFrame ? SINGLE_FRAME_LABEL : null,
       forced ? "强制轨迹" : null,
       loop ? "循环" : null,
       unsaved ? "未保存" : null,
@@ -257,6 +261,7 @@ export const ContentLibraryPanel = ({ className }: { className?: string }) => {
             >
               {entry.sequence.name}
             </p>
+            {singleFrame ? <SingleFrameBadge /> : null}
             {forced ? <ForcedTrajectoryBadge /> : null}
             {loop ? <LoopBadge /> : null}
           </div>

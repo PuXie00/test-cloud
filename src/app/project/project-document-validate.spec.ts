@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MOTION_DEFAULTS } from "./configuration-rules";
+import { isSingleFrame } from "./action-sequence/single-frame-shape";
 import type { ActionSequenceConfig, TimelineBlock } from "./action-sequence/types";
 import { GZ_2025_DOCUMENT } from "./mock-documents/gz-2025.document";
 import { SH_BALLET_DOCUMENT } from "./mock-documents/sh-ballet.document";
@@ -122,6 +123,31 @@ describe("setup.safetyGroup", () => {
     const document = structuredClone(GZ_2025_DOCUMENT);
     document.snapshots[0]!.payload.setup.safetyGroup = [{ ...group, modelList: [65535] }];
     expect(() => readStoredProjectDocument(document)).toThrow(/snapshots\[0\]\.payload\.setup\.safetyGroup/);
+  });
+});
+
+describe("单帧", () => {
+  const reopen = (document: ProjectDocument) => readStoredProjectDocument(JSON.parse(JSON.stringify(document)));
+
+  it("试用时存过单帧标记的工程照样能打开，标记不起作用", () => {
+    const document = documentOf();
+    const [first, second] = [validSequence(2), validSequence(3)];
+    const marked = { ...second, singleFrame: true, blocks: [...second.blocks, { ...second.blocks[0]!, id: "again", atMs: 9000 } as TimelineBlock] };
+    document.motion.actionSequences = [first, marked];
+    const [single, multi] = reopen(document).motion.actionSequences;
+    expect([isSingleFrame(single), isSingleFrame(multi)]).toEqual([true, false]);
+  });
+
+  it("位姿上的速度、加减速度必须大于 0", () => {
+    const document = documentOf();
+    const withRates = (speed: number): ActionSequenceConfig => {
+      const sequence = validSequence();
+      return { ...sequence, blocks: [{ ...sequence.blocks[0]!, moveRates: { v1: { speed, acceleration: 20 } } } as TimelineBlock] };
+    };
+    document.motion.actionSequences = [withRates(80)];
+    expect(reopen(document).motion.actionSequences[0]!.blocks[0]).toMatchObject({ moveRates: { v1: { speed: 80, acceleration: 20 } } });
+    document.motion.actionSequences = [withRates(0)];
+    expect(() => reopen(document)).toThrow(/moveRates/);
   });
 });
 

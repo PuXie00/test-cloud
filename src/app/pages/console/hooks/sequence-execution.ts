@@ -14,6 +14,7 @@ import { resolveActionSequence } from "@/app/project/action-sequence/resolve-seq
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { isSequenceLooping } from "@/app/project/action-sequence/sequence-loop";
 import { evaluateSequenceSpeedRange } from "@/app/project/action-sequence/sequence-speed-range";
+import { isSingleFrame, singleFrameContext, type SingleFrameRun } from "@/app/project/action-sequence/single-frame";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import {
   hasBlockingSequenceIssues,
@@ -37,8 +38,10 @@ export type SequenceExecutionObject = {
 export type SequenceExecutionContext = {
   objects: readonly SequenceExecutionObject[];
   hoistObjects?: SequenceValidationContext["hoistObjects"];
+  angleSlackDeg?: SequenceValidationContext["angleSlackDeg"];
   /** 准备时各物体的实时虚轴值：非强制 move 表里序列不控制的轴填它 */
   livePoseByObjectId?: PlcCompileContext["livePoseByObjectId"];
+  moveTargetByObjectId?: PlcCompileContext["moveTargetByObjectId"];
 };
 
 export type SequenceRuntimeHandle = {
@@ -139,6 +142,7 @@ const toValidationContext = (
     ...(object.xyTilt ? { xyTilt: true } : {}),
   })),
   ...(context.hoistObjects ? { hoistObjects: context.hoistObjects } : {}),
+  ...(context.angleSlackDeg ? { angleSlackDeg: context.angleSlackDeg } : {}),
 });
 
 const toCompileContext = (context: SequenceExecutionContext): PlcCompileContext => ({
@@ -150,7 +154,9 @@ const toCompileContext = (context: SequenceExecutionContext): PlcCompileContext 
     ...(object.xyTilt ? { xyTilt: true } : {}),
   })),
   ...(context.hoistObjects ? { hoistObjects: context.hoistObjects } : {}),
+  ...(context.angleSlackDeg ? { angleSlackDeg: context.angleSlackDeg } : {}),
   ...(context.livePoseByObjectId ? { livePoseByObjectId: context.livePoseByObjectId } : {}),
+  ...(context.moveTargetByObjectId ? { moveTargetByObjectId: context.moveTargetByObjectId } : {}),
 });
 
 /** 实时 H/P/Y → 虚轴 v1/v2/v3 */
@@ -570,24 +576,35 @@ export const readySequence = async (args: {
   faderPercent?: number;
   /** 调速范围给出的速度上限（百分比）；缺省或 null 为不限 */
   maxSpeedPercent?: number | null;
+  /** 单帧：按实机位置展开的这次动作（planSingleFrame），下发的是它；方向、速度、接入计划都固定 */
+  singleFrame?: SingleFrameRun;
   transport?: SequenceExecutionTransport;
 }): Promise<LocalSequenceReadyResult> => {
   const found = lookupAuthoredSequence(args.document, args.sequenceId);
   if (!found.ok) return found;
+  const run = isSingleFrame(found.sequence) ? args.singleFrame : undefined;
+  // 没展开的单帧按多帧下发会一起走，出发时刻全丢，宁可不准备
+  if (isSingleFrame(found.sequence) && !run) {
+    return { ok: false, toast: "warning", message: "单帧动作没有按实机位置计算，无法准备" };
+  }
 
   const transport = args.transport ?? getSequenceTransport();
-  const speedPercent = capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
+  const speedPercent = run ? 100 : capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
+  const documentContext = sequenceExecutionContextFromDocument(args.document);
+  const context: SequenceExecutionContext = {
+    ...(run
+      ? { ...singleFrameContext(toValidationContext(documentContext), run.moveTargets), moveTargetByObjectId: run.moveTargets }
+      : documentContext),
+    ...(args.telemetryByObjectId ? { livePoseByObjectId: livePosesOf(args.telemetryByObjectId) } : {}),
+  };
   try {
     const downloaded = await downloadSequence(
-      found.sequence,
-      {
-        ...sequenceExecutionContextFromDocument(args.document),
-        ...(args.telemetryByObjectId ? { livePoseByObjectId: livePosesOf(args.telemetryByObjectId) } : {}),
-      },
+      run?.sequence ?? found.sequence,
+      context,
       transport,
-      args.startPlan,
+      run?.startPlan ?? args.startPlan,
       args.safeGroup ?? 1,
-      args.runDirection ?? true,
+      run ? true : (args.runDirection ?? true),
       mapFaderPercentToSpeedScale(speedPercent),
     );
     if (!downloaded.ok) {
@@ -637,14 +654,16 @@ export const goSequence = async (args: {
   const found = lookupAuthoredSequence(args.document, args.sequenceId);
   if (!found.ok) return found;
 
-  const speedPercent = capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
+  // 单帧只有正向、原速、走一次，槽上存着的反向和推子都不算
+  const singleFrame = isSingleFrame(found.sequence);
+  const speedPercent = singleFrame ? 100 : capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
   const deviceId = [...sequenceObjectIds(found.sequence)].sort((left, right) => left - right);
   const transport = args.transport ?? getSequenceTransport();
   if (args.requirePlcAck && !transport.confirmsPlc) return plcFailure("动作启动失败", "PLC 未连接");
   const plan = args.startPlan ?? null;
-  const loopCount = plan?.loopCount ?? toActionGoLoopCount(isSequenceLooping(found.sequence));
+  const loopCount = singleFrame ? 1 : plan?.loopCount ?? toActionGoLoopCount(isSequenceLooping(found.sequence));
   const speedScale = mapFaderPercentToSpeedScale(speedPercent);
-  const runDirection = toPlcRunDirection(args.reverse === true);
+  const runDirection = toPlcRunDirection(args.reverse === true && !singleFrame);
 
   try {
     // 非强制的 GO（syncMovebegin）不带速度，先把推子倍率发下去。有接入计划时 C++ 按 100% 准备，

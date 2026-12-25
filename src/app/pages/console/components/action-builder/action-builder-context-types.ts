@@ -4,6 +4,7 @@ import type {
   ModelPose,
   MotionSegmentSettings,
   PassSpeedMode,
+  PoseBlock,
   TimelineBlock,
   TransitionDefaults,
 } from "@/app/project/action-sequence/types";
@@ -211,6 +212,8 @@ export type ActionBuilderContextValue = {
   handleDeleteMarkers: (markerIds?: readonly string[]) => void;
   handleTrajectoryModeChange: (mode: TrajectoryMode) => void;
   handleLoopChange: (loop: boolean) => void;
+  /** 单帧里走到这个位姿用的速度；rates 是各轴改完的全部设置，空对象就是都用搭建默认值 */
+  handleMoveRatesChange: (blockId: string, rates: NonNullable<PoseBlock["moveRates"]>) => void;
   handleBlockCopy: () => void;
   handleBlockPaste: () => void;
   handleSequenceCopy: (sequenceId: number) => void;

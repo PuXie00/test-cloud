@@ -2,6 +2,7 @@ import type { PermissionId } from "@shared/auth/permissions";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import { areSemanticallyEqual } from "@/app/project/project-configuration-history";
 import { planChannelTransition, type ChannelTransitionPlan } from "./channel-transition-plan";
@@ -14,7 +15,11 @@ import { VIRTUAL_AXIS_IDS, type ControlledObject, type ProgramNode } from "./tim
 type ChannelKey = { programId: string; chapterId: string; channelIndex: number };
 type ObjectOf = (objectId: number) => ControlledObject | undefined;
 type ChannelEntry = { entryId: string; source: ActionSequenceConfig; reverse: boolean };
-type Interval = ChannelTransitionPlan & { config?: ChannelTransitionConfig };
+type Interval = ChannelTransitionPlan & {
+  config?: ChannelTransitionConfig;
+  /** 后一条是单帧：从设备现在的位置起步，没有过渡可编排。以前存的 config 不起作用，原样留着 */
+  toSingleFrame?: boolean;
+};
 
 export type ChannelTransitionDraft = ChannelKey & {
   chapterName: string;
@@ -62,6 +67,12 @@ function planInterval(
 ): Interval {
   const from = entries[index]!;
   const to = entries[index + 1]!;
+  if (!pair && isSingleFrame(to.source)) {
+    return {
+      durationMs: 0, objects: [], onlyTo: [], issues: [], config, toSingleFrame: true,
+      sequence: { id: -1, name: "通道过渡", trajectoryMode: true, blocks: [], segments: [] },
+    };
+  }
   return {
     ...planChannelTransition({
       from: from.source, to: to.source, fromReverse: from.reverse, toReverse: to.reverse,
@@ -180,9 +191,13 @@ export function resetChannelInterval(channel: ChannelTransitionDraft, objectOf: 
   return selectChannelInterval({ ...channel, intervals }, channel.index, channel.objectId);
 }
 
-/** 与工程里保存的区间比较。保存时同样只写有时长的自定义区间，恢复默认的那一对不再保存。 */
+/** 只写有时长的自定义区间，恢复默认的那一对不再保存；单帧前面以前存的不动 */
+const savedConfigOf = ({ config, durationMs, toSingleFrame }: Interval) =>
+  config && (durationMs > 0 || toSingleFrame) ? [config] : [];
+
+/** 与工程里保存的区间比较。 */
 export function channelTransitionsChanged({ intervals, saved }: ChannelTransitionDraft): boolean {
-  const current = intervals.flatMap(({ config, durationMs }) => (config && durationMs > 0 ? [config] : []));
+  const current = intervals.flatMap(savedConfigOf);
   if (current.length !== saved.length) return true;
   const byFrom = new Map(saved.map((item) => [item.fromEntryId, item]));
   return current.some((config) => !areSemanticallyEqual(config, byFrom.get(config.fromEntryId)));
@@ -196,7 +211,7 @@ export function validateChannelIntervals(
   for (const [index, { config }] of channel.intervals.entries()) {
     const plan = planInterval(channel, index, objectOf, config, validation);
     if (plan.issues.length) return { error: plan.issues[0], index };
-    if (config && plan.durationMs > 0) configs.push(config);
+    configs.push(...savedConfigOf(plan));
   }
   return { configs };
 }

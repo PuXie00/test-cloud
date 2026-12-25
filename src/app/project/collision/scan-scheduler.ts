@@ -16,6 +16,8 @@ export const IDLE: ScanState = { status: "idle", report: null, error: null, base
 type Job = {
   id: number;
   sequence: ActionSequenceConfig;
+  /** 实际扫描的运动，一般就是 sequence；单帧是按 poses 展开后的动作 */
+  motion: ActionSequenceConfig;
   poses: Poses;
   full: boolean;
   saved: boolean;
@@ -53,7 +55,7 @@ export class CollisionScanScheduler {
     this.pump();
   }
 
-  request(sequence: ActionSequenceConfig, poses: Poses, saved: boolean) {
+  request(sequence: ActionSequenceConfig, poses: Poses, saved: boolean, motion = sequence) {
     const previous = this.state(sequence);
     if (saved && previous.status === "ready" && samePoses(previous.basePoses, poses)) return;
     const jobs = [this.active, ...this.queue];
@@ -66,7 +68,7 @@ export class CollisionScanScheduler {
     for (const job of jobs) {
       if (job?.sequence.id === sequence.id && (job === matching || job.saved === saved)) this.cancel(job);
     }
-    const job = { id: ++this.serial, sequence, poses, saved: saved || !!matching?.saved, full: !saved, sent: false };
+    const job = { id: ++this.serial, sequence, motion, poses, saved: saved || !!matching?.saved, full: !saved, sent: false };
     if (saved) this.queue.push(job);
     else this.queue.unshift(job);
     this.set(job, { ...IDLE, status: this.paused ? "paused" : "queued" });
@@ -181,7 +183,7 @@ export class CollisionScanScheduler {
         } catch { /* 缺失的资产由扫描器逐项报告。 */ }
       }
       await this.whenRunning(job, () => {
-        const input = { sequence: job.sequence, objects: snapshotCollisionObjects(this.objects, job.poses) };
+        const input = { sequence: job.motion, objects: snapshotCollisionObjects(this.objects, job.poses) };
         const request: ScanRequest = { jobId: job.id, input, assets, full: job.full };
         this.getWorker().postMessage(request, Array.from(assets.values(), asset => asset.bytes.buffer as ArrayBuffer));
         job.sent = true;
