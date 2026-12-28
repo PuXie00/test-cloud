@@ -1,9 +1,13 @@
 import { buildMotorOverspeedObjects } from "@/app/kinematics/motor-overspeed-from-setup";
 import { decodeControlType } from "./control-type-code";
 import { controlTypeHasMultiPointSwingParams } from "./configuration-rules";
+import { previewStartPoses } from "./action-sequence/single-frame-preview";
+import { expandStaggeredRefs, hasStaggeredRefs } from "./action-sequence/single-frame-references";
+import type { KeyframePose } from "./action-sequence/types";
 import {
   hasBlockingSequenceIssues,
   validateActionSequence,
+  type SequenceIssue,
   type SequenceValidationContext,
 } from "./action-sequence/validate-sequence";
 import { isSequenceProgramItemRef, type ActionSequenceConfig, type ControlledObjectConfig, type MotorConfig, type ProjectDocument } from "./project-document-types";
@@ -60,14 +64,39 @@ export const sequenceValidationContextFromSetup = (
   ),
 });
 
+/** 编排时预估错峰引用占用的时间，保存的仍是原引用。准备时按本次实位重新展开。 */
+export const estimateSequenceRefs = (
+  sequence: ActionSequenceConfig,
+  setup: ProjectDocument["setup"],
+  poses: ReadonlyMap<number, KeyframePose> = new Map(),
+  selected?: ReadonlySet<string>,
+) => {
+  if (!hasStaggeredRefs(sequence)) return { status: "ready" as const, sequence };
+  return expandStaggeredRefs({
+    sequence, objects: setup.controlledObjects, motors: setup.motors,
+    livePoses: previewStartPoses(sequence, setup, poses, true),
+  }, selected);
+};
+
+export const validateAuthoredSequence = (
+  sequence: ActionSequenceConfig,
+  document: Pick<ProjectDocument, "setup">,
+  poses?: ReadonlyMap<number, KeyframePose>,
+): SequenceIssue[] => {
+  const expanded = estimateSequenceRefs(sequence, document.setup, poses);
+  if (expanded.status === "error") {
+    return [{ severity: "error", code: "invalid-sequence-ref", message: expanded.message }];
+  }
+  return validateActionSequence(expanded.sequence, sequenceValidationContextFromSetup(document));
+};
+
 const sequenceHasBlockingIssues = (
   document: ProjectDocument,
   sequence: ActionSequenceConfig,
+  poses?: ReadonlyMap<number, KeyframePose>,
 ): boolean => {
   try {
-    return hasBlockingSequenceIssues(
-      validateActionSequence(sequence, sequenceValidationContextFromSetup(document)),
-    );
+    return hasBlockingSequenceIssues(validateAuthoredSequence(sequence, document, poses));
   } catch {
     return true;
   }
@@ -97,6 +126,7 @@ export const getMotionItemRepairIssue = (
 export const getSequenceContentRepairIssue = (
   document: ProjectDocument,
   sequence: ActionSequenceConfig,
+  poses?: ReadonlyMap<number, KeyframePose>,
 ): MotionRepairIssue | null => {
   if (sequence.blocks.length === 0) {
     return {
@@ -105,7 +135,7 @@ export const getSequenceContentRepairIssue = (
       message: EMPTY_SEQUENCE_PENDING_MESSAGE,
     };
   }
-  if (sequenceHasBlockingIssues(document, sequence)) {
+  if (sequenceHasBlockingIssues(document, sequence, poses)) {
     return {
       code: "empty-sequence",
       itemId: sequence.id,

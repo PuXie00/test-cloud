@@ -1,6 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import { useProject } from "@/app/project/use-project";
 import { useEditSequence } from "../../../hooks/use-edit-sequence";
@@ -107,8 +108,10 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
                   const task = attached[slot.index];
                   const channelTasks = owners.filter((owner) => owner.slot?.index === slot.index).map((owner) => owner.card);
                   const maxPercent = task?.maxSpeedPercent ?? slot.maxSpeedPercent;
+                  // 错峰引用的占用时长取决于起点，按准备键时用实际读数校验，不能按安装位提前禁用。
+                  const authored = document?.motion.actionSequences.find(item => item.id === slot.sequence?.id);
                   const repairMessage =
-                    document && slot.sequence
+                    document && slot.sequence && !(authored && hasStaggeredRefs(authored))
                       ? getMotionItemRepairIssue(document, "sequence", slot.sequence.id)?.message ??
                         null
                       : null;

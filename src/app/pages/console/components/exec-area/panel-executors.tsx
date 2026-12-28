@@ -9,6 +9,7 @@ import { panelLampColor, type PanelLampState } from "@/app/panel/panel-lights";
 import { readPanelFocus, subscribePanelFocus, usePanelWindows } from "@/app/panel/panel-focus";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { resolveMotionLaunchBlock } from "@/app/project/project-motion-readiness";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import { useProject } from "@/app/project/use-project";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
@@ -49,7 +50,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
   const availability = useMemo(() => {
     const allowed = (id: number | undefined) => {
       const seq = doc?.motion.actionSequences.find((source) => source.id === id);
-      if (!doc || !seq || resolveMotionLaunchBlock(doc, "sequence", seq.id)) return null;
+      if (!doc || !seq || (!hasStaggeredRefs(seq) && resolveMotionLaunchBlock(doc, "sequence", seq.id))) return null;
       return {
         canMove: [...sequenceObjectIds(seq)].every(object => !occupied.has(object) && coupledObjectIds.has(object)),
       };

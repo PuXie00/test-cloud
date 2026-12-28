@@ -8,6 +8,7 @@ import {
   uninstallMemoryProjectAPI,
 } from "@/app/project/install-memory-project-api";
 import { GZ_2025_RECORD } from "@/app/project/test-fixtures";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import { useProject } from "@/app/project/use-project";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
 import { ProjectStoreProvider } from "@/app/pages/console/hooks/use-project-store";
@@ -86,7 +87,7 @@ describe("action builder save current pose", () => {
 
   afterEach(() => {
     uninstallMemoryProjectAPI();
-    delete window.csocketApi;
+    Reflect.deleteProperty(window, "csocketApi");
   });
 
   it("adds the live pose at the playhead of the selected sequence", async () => {
@@ -229,6 +230,26 @@ describe("action builder save current pose", () => {
     expect(at(100_000)).toEqual({ v1: 500 });
     expect(at(105_000)).toEqual({ v1: 700 });
     expect(at(110_000)).toEqual({ v1: 900 });
+  });
+
+  it("错峰引用存造型按父动作游标取值，不能提前取到目标", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const editor = () => result.current.builder;
+    act(() => editor().handleCreateSequence([]));
+    const ref = buildSequenceRefBlock({
+      id: 883, name: "错峰", trajectoryMode: false, segments: [], blocks: [
+        { id: "a", kind: "pose", objectId: 8, atMs: 0, pose: { v1: 600 } },
+        { id: "b", kind: "pose", objectId: 7, atMs: 100_000, pose: { v1: 900 } },
+      ],
+    }, { id: "r", atMs: 30_000 });
+    act(() => editor().handleInsertTimelineBlock(ref));
+    act(() => editor().handleCursorChange(135_000));
+    act(() => editor().handleObjectsSelect([7]));
+    act(() => editor().handleSaveShapeAtCursor());
+    expect(editor().sequences.at(-1)!.blocks).toEqual([
+      expect.objectContaining({ objectId: 7, pose: { v1: 700 } }),
+    ]);
   });
 
   it("同一时刻出发的静态造型在编排时仍保存目标", async () => {

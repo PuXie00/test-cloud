@@ -1,9 +1,9 @@
 import type { AiWriteResult } from "@shared/ai-bridge/types";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
-import {
-  hasBlockingSequenceIssues,
-  validateActionSequence,
-} from "@/app/project/action-sequence/validate-sequence";
+import { hasBlockingSequenceIssues } from "@/app/project/action-sequence/validate-sequence";
+import { refreshSequenceRefs, sequencesReferencing } from "@/app/project/action-sequence/sequence-ref";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
+import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import {
   normalizeSequenceName,
   sequenceNameError,
@@ -15,7 +15,7 @@ import {
 import { assertActionSequenceStructure } from "@/app/project/project-document-assert";
 import type { ProjectDocument } from "@/app/project/project-document-types";
 import { validateProjectDocument } from "@/app/project/project-document-validate";
-import { sequenceValidationContextFromSetup } from "@/app/project/project-motion-readiness";
+import { validateAuthoredSequence } from "@/app/project/project-motion-readiness";
 
 export type AiSequenceUpsertPlan = {
   result: AiWriteResult;
@@ -52,6 +52,20 @@ const duplicateBlockId = (sequence: ActionSequenceConfig): string | null => {
   return null;
 };
 
+/** 整条替换时也要同步错峰时刻和速度。只刷新这条序列的直接、间接引用。 */
+const refreshStaggeredFollowers = (
+  sequences: ActionSequenceConfig[], source: ActionSequenceConfig, previous?: ActionSequenceConfig,
+) => {
+  if (![source, previous].some(item => item && (departsSeparately(item) || hasStaggeredRefs(item)))) {
+    return sequences;
+  }
+  const affected = new Map([[source.id, source]]);
+  for (const id of affected.keys()) {
+    for (const parent of sequencesReferencing(sequences, id)) affected.set(parent.id, parent);
+  }
+  return refreshSequenceRefs(sequences, affected);
+};
+
 /**
  * AI 提交的动作序列：结构与工程文件一致，按 id 新增或整条替换。
  * 与界面同一套校验（结构、序列名、引用、validateActionSequence、循环闭合），有错误即拒绝，只有警告则写入并带回。
@@ -81,19 +95,20 @@ export const planAiSequenceUpsert = (
   const duplicate = duplicateBlockId(sequence);
   if (duplicate !== null) return rejected("VALIDATION_FAILED", `块 id 重复：${duplicate}`);
 
+  const updated = created
+    ? [...sequences, sequence]
+    : sequences.map((item, position) => (position === index ? sequence : item));
   const nextDocument: ProjectDocument = {
     ...document,
     motion: {
       ...document.motion,
-      actionSequences: created
-        ? [...sequences, sequence]
-        : sequences.map((item, position) => (position === index ? sequence : item)),
+      actionSequences: refreshStaggeredFollowers(updated, sequence, sequences[index]),
     },
   };
   const documentCheck = validateProjectDocument(nextDocument);
   if (!documentCheck.ok) return rejected("VALIDATION_FAILED", documentCheck.errors.join("；"));
 
-  const issues = validateActionSequence(sequence, sequenceValidationContextFromSetup(document));
+  const issues = validateAuthoredSequence(sequence, document);
   if (hasBlockingSequenceIssues(issues)) {
     const firstError = issues.find((issue) => issue.severity === "error");
     return rejected("VALIDATION_FAILED", `动作序列校验未通过：${firstError?.message ?? ""}`, issues);

@@ -9,11 +9,13 @@ import { buildChannelMove, channelMoveArrived } from "./channel-transition-motio
 import { GO_START_GRACE_MS } from "./go-ready";
 import { useControlledObjects } from "./use-controlled-objects";
 import type { FaderSlotState } from "./use-executor-slots";
+import type { ReferenceMotion } from "./sequence-execution";
 
 type RunRequest = {
   from: FaderSlotState;
   to: FaderSlotState;
-  previous: { reverse?: boolean };
+  previous: { reverse?: boolean; referenceMotion?: ReferenceMotion };
+  referenceMotion?: ReferenceMotion;
   confirmReplan: () => Promise<boolean>;
   beforeMove: () => Promise<boolean>;
   isCurrent: () => boolean;
@@ -103,7 +105,7 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
     setActive({ itemKey: from.itemKey, toItemKey: to.itemKey, phase: "moving" });
     const config = from.nextTransition;
     const plan = () => buildChannelMove({
-      document, from: source, to: target,
+      document, from: previous.referenceMotion?.sequence ?? source, to: request.referenceMotion?.sequence ?? target,
       fromReverse: previous.reverse ?? from.runOptions.reverse, toReverse: to.runOptions.reverse,
       config: config && config.fromEntryId === from.entryId && config.toEntryId === to.entryId &&
         config.channelIndex === from.index ? config : undefined,

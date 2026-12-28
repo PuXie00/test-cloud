@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineBlock, ActionSequenceConfig } from "@/app/project/action-sequence/types";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import type { ControlledObjectConfig, ProjectDocument } from "@/app/project/project-document-types";
@@ -162,6 +163,66 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+describe("推子槽运行引用错峰单帧的父动作", () => {
+  const parent = (forced = false, atMs = 30_000) => {
+    const child = project.document.motion.actionSequences[0]!;
+    project.document.motion.actionSequences[0] = single(11, "父动作", [
+      buildSequenceRefBlock({ ...child, id: 88 }, { id: "ref", atMs }),
+    ], { trajectoryMode: forced });
+  };
+
+  it.each([false, true])("按准备实位展开，父动作一次 GO，保留多帧推子和实际结束时刻（强制 %s）", async forced => {
+    parent(forced);
+    await start();
+    expect(within(strip()).getByRole("slider")).toBeTruthy();
+    expect(within(strip()).queryByText("单帧")).toBeNull();
+    expect(api.actionReady).toHaveBeenCalledTimes(1);
+    expect(api.actionGo).toHaveBeenCalledTimes(1);
+    expect(readyItem()).toMatchObject({ actionId: 11, trajectoryMode: forced });
+    if (forced) {
+      const track = readyItem().timelineList.find(entry => entry.modelId === 2)!;
+      expect(track.segmentList).toContainEqual(expect.objectContaining({ startTime: 130_000, position: 500 }));
+    } else {
+      const frames = readyItem().modelList.find(entry => entry.deviceId === 2)!.timeBlockList;
+      const move = frames.findIndex(frame => frame.virtualAxis[0]!.vel > 0);
+      expect(frames[move - 1]).toMatchObject({ time: 130_000, virtualAxis: [{ pos: 500 }] });
+      expect(frames[move]).toMatchObject({ time: 162_000, virtualAxis: [{ pos: 2000 }] });
+    }
+    const task = cards.cards.find(card => card.status === "running")!;
+    expect(task.singleFrame).toBeFalsy();
+    expect(task.totalMs).toBe(162_000);
+    expect(task.referenceMotion?.sequence.id).toBe(11);
+    act(() => cards.setSpeed(task.id, 50));
+    await waitFor(() => expect(api.actionSpeedScale).toHaveBeenCalled());
+  });
+
+  it("等待段停止再继续，第一次运动和等待段仍按原时间轴下发", async () => {
+    parent();
+    await start();
+    const first = readyItem().modelList;
+    act(() => setLive({ ...START, 1: { h: 3000 } }));
+    reports.push(110_000);
+    await press("F1", "停止");
+    await waitFor(() => expect(key("F1", "继续").disabled).toBe(false), { timeout: 3500 });
+    await press("F1", "继续");
+    const confirm = document.querySelector<HTMLButtonElement>('[data-guide="console-action-start-confirm"]');
+    if (confirm) await act(async () => { fireEvent.click(confirm); });
+    await waitFor(() => expect(api.actionGo).toHaveBeenCalledTimes(2));
+    expect(readyItem(1).modelList).toEqual(first);
+    expect(cards.cards[0]!.totalMs).toBe(162_000);
+    expect(cards.cards[0]!.stopRequestedAt).toBeUndefined();
+  });
+
+  it("后续同一模型已有定时动作时拒绝重叠，不能提前下发", async () => {
+    parent();
+    project.document.motion.actionSequences[0]!.blocks.push(pose("next", 2, 145_000, 900));
+    render(<Stage initial={START} />);
+    await press("F1", "准备");
+    expect(api.actionReady).not.toHaveBeenCalled();
+    expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/重叠|冲突/));
+  });
 });
 
 describe("推子槽运行单帧", () => {

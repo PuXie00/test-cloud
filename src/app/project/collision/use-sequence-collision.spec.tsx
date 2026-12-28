@@ -6,6 +6,7 @@ import type { ProjectSetup } from "../project-document-types";
 import { singlePointFixture } from "../action-sequence/nearest-start.fixture";
 import { evaluateResolvedSequence } from "../action-sequence/evaluate-sequence";
 import { resolveActionSequence } from "../action-sequence/resolve-sequence";
+import { buildSequenceRefBlock } from "../action-sequence/sequence-ref";
 import { captureCollisionBasePoses } from "@/app/pages/console/components/action-builder/collision-preview";
 import { useSequenceCollision } from "./use-sequence-collision";
 import type { CollisionSaveBatch, ScanControl, ScanReply, ScanRequest } from "./types";
@@ -72,6 +73,21 @@ describe("editor collision checks", () => {
     expect(view.result.current.status).toBe("failed");
     expect(view.result.current.error).toMatch(/位置|起点/);
     expect(TestWorker.instances).toHaveLength(0);
+  });
+
+  it("错峰引用的扫描包含父动作偏移和末台出发后的整段运动", async () => {
+    const parent = { ...staggered, id: 21, blocks: [buildSequenceRefBlock(staggered, { id: "r", atMs: 30_000 })] };
+    const read = (includeLast?: boolean) => captureCollisionBasePoses([
+      { descriptor: { id: 1 }, live: true, positions: { h: 0 } },
+      { descriptor: { id: 2 }, live: false, positions: null, lastPositions: { h: 500 } },
+    ], includeLast);
+    const view = renderHook(() => useSequenceCollision(parent, scene, "stage", false, read, null));
+    act(() => view.result.current.runFull());
+    await flush();
+    const path = resolveActionSequence(TestWorker.instances[0]!.requests()[0]!.input.sequence);
+    expect(evaluateResolvedSequence(path, 129_999).get(2)?.v1).toBe(500);
+    expect(evaluateResolvedSequence(path, 140_000).get(2)?.v1).toBeCloseTo(950);
+    expect(path.totalMs).toBe(162_000);
   });
 
   it("edits and initial selection stay silent; checking a draft uses its current contents", async () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { isSingleFrame } from "../action-sequence/single-frame-shape";
-import { singleFramePreviewMotion } from "../action-sequence/single-frame-preview";
+import { previewStartPoses, singleFramePreviewMotion } from "../action-sequence/single-frame-preview";
+import { expandStaggeredRefs, hasStaggeredRefs } from "../action-sequence/single-frame-references";
 import type { ActionSequenceConfig, ModelPose } from "../action-sequence/types";
 import type { ProjectSetup } from "../project-document-types";
 import { CollisionScanScheduler, IDLE } from "./scan-scheduler";
@@ -13,8 +14,17 @@ const requestScan = (
   scheduler: CollisionScanScheduler, sequence: ActionSequenceConfig, setup: ProjectSetup | null, read: ReadPoses, saved: boolean,
 ) => {
   const single = isSingleFrame(sequence);
-  const poses = read(single);
-  const motion = single && setup ? singleFramePreviewMotion(sequence, setup, poses, false) : sequence;
+  const references = hasStaggeredRefs(sequence);
+  const poses = read(single || references);
+  let motion: ActionSequenceConfig | { error: string } = sequence;
+  if (single && setup) motion = singleFramePreviewMotion(sequence, setup, poses, false);
+  if (references && setup) {
+    const expanded = expandStaggeredRefs({
+      sequence, objects: setup.controlledObjects, motors: setup.motors,
+      livePoses: previewStartPoses(sequence, setup, poses, false),
+    });
+    motion = expanded.status === "ready" ? expanded.sequence : { error: expanded.message };
+  }
   scheduler.request(sequence, poses, saved, motion);
 };
 

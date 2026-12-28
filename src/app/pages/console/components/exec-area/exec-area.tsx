@@ -19,6 +19,7 @@ import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-sta
 import { defaultStartEntry } from "@/app/project/action-sequence/start-entry";
 import { hasUncoupledSequenceMember, sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { isSingleFrame, planSingleFrame, type SingleFrameRun } from "@/app/project/action-sequence/single-frame";
+import { expandStaggeredRefs, hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { resolveMotionLaunchBlock, sequenceValidationContextFromSetup } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
@@ -40,6 +41,9 @@ import {
   readySequence,
   releaseSequence,
   resolveSequenceSpeedCap,
+  sequenceReadyFingerprint,
+  withReferenceMotion,
+  type ReferenceMotion,
 } from "../../hooks/sequence-execution";
 import { useSequencePreview } from "../../hooks/use-sequence-preview";
 import { faderToSpeedPercent, PROGRAMMED_SPEED_PERCENT } from "../../hooks/speed-cap";
@@ -62,6 +66,7 @@ import {
 type ExecAreaProps = { className?: string };
 
 type EntryDialogState = {
+  referenceMotion?: ReferenceMotion;
   intent: StartEntryIntent;
   /** 推子槽所挂节目项（FaderSlotState.itemKey）；翻页、换章节后不在当前页，弹窗就关掉 */
   itemKey: string;
@@ -91,6 +96,7 @@ type RerunIntent = "continue" | "reverse-back";
 
 /** 准备时的速度：推子位置（按调速范围换算），或指定的速度百分比（继续 / 反向回沿用卡上的） */
 type ReadySlotOptions = {
+  referenceMotion?: ReferenceMotion;
   safeGroup: number;
   runDirection: boolean;
   faderValue?: number;
@@ -104,7 +110,7 @@ const slotReadyOptions = (slot: FaderSlotState): ReadySlotOptions => ({
 });
 
 /** 准备的结果：调速上限（百分比，null 为不限）和准备时下发的速度 */
-type SlotReadied = { maxSpeedPercent: number | null; speedPercent: number | null };
+type SlotReadied = { maxSpeedPercent: number | null; speedPercent: number | null; referenceMotion?: ReferenceMotion };
 
 /**
  * 要先过渡、算不出方案时都弹；不用过渡但从曲线中间开始（就近落在中间）也弹，免得 GO 后跳着跑。
@@ -244,6 +250,24 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   telemetryRef.current = telemetryByObjectId;
   const livePosesRef = useRef(livePoses);
   livePosesRef.current = livePoses;
+  // 先展开再算接入点。选择接入、准备、GO 和停后续跑共享同一条多帧曲线。
+  const planReferences = (sequence: ActionSequenceConfig): ReferenceMotion | undefined | null => {
+    const setup = currentProject?.document?.setup;
+    if (!setup || !hasStaggeredRefs(sequence)) return undefined;
+    const result = expandStaggeredRefs({
+      sequence, objects: setup.controlledObjects, motors: setup.motors, livePoses: livePosesRef.current,
+    });
+    if (result.status === "error") {
+      toast.warning(result.message);
+      return null;
+    }
+    const totalMs = sequenceTotalMs(result.sequence);
+    if (totalMs === undefined) {
+      toast.warning("无法计算引用动作时长，请检查编排");
+      return null;
+    }
+    return { sequence: result.sequence, fingerprint: sequenceReadyFingerprint(sequence), totalMs };
+  };
   const pendingPoseChecks = useRef(new Set<(poses: ReadonlyMap<number, HpyPose>) => void>());
   useLayoutEffect(() => {
     for (const check of pendingPoseChecks.current) check(telemetryByObjectId);
@@ -320,12 +344,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (dialogSlotSequenceId !== poseDialog.sequenceId) return null;
     const authored = document.motion.actionSequences.find((entry) => entry.id === poseDialog.sequenceId);
     if (!authored) return null;
+    if (poseDialog.referenceMotion && poseDialog.referenceMotion.fingerprint !== sequenceReadyFingerprint(authored)) return null;
     return {
       intent: poseDialog.intent,
       defaultChoice: defaultStartEntry(poseDialog),
       notice: poseDialog.notice,
       input: {
-        sequence: authored,
+        sequence: poseDialog.referenceMotion?.sequence ?? authored,
         objects: document.setup.controlledObjects,
         motors: document.setup.motors,
         telemetryByObjectId: poseDialog.telemetryByObjectId,
@@ -376,6 +401,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!canPrepare(members)) return false;
     const atSend = telemetryRef.current;
     const single = isSingleFrame(authored);
+    const { referenceMotion } = options;
+    if (hasStaggeredRefs(authored) && referenceMotion?.fingerprint !== sequenceReadyFingerprint(authored)) {
+      toast.warning("引用动作已变化，请重新准备");
+      return false;
+    }
+    const executionDocument = referenceMotion ? withReferenceMotion(document, referenceMotion) : document;
     const plannedFrom = single ? atSend : askedFrom;
     let run: SingleFrameRun | undefined;
     if (single) {
@@ -402,7 +433,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
     const speedCap = single
       ? { ok: true as const, maxPercent: null }
-      : resolveSequenceSpeedCap(document, sequenceId, atSend);
+      : resolveSequenceSpeedCap(executionDocument, sequenceId, atSend);
     const faderPercent =
       options.speedPercent ??
       (options.faderValue !== undefined
@@ -416,7 +447,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     };
     pendingPoseChecks.current.add(observe);
     const readied = await readySequence({
-      document,
+      document: executionDocument,
       sequenceId,
       startPlan,
       telemetryByObjectId: atSend,
@@ -464,19 +495,20 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     forgetCompletion(itemKey);
     const confirmedSession = physicalSession && readied.plcConfirmed && isCurrentPhysicalSession() &&
       members.every((id) => plannedFrom.has(id) && atSend.has(id)) ? physicalSession : undefined;
-    const extras: [session?: symbol, schedule?: SingleFrameSchedule] =
-      run ? [confirmedSession, { departures: run.departures, totalMs: run.totalMs }] : confirmedSession ? [confirmedSession] : [];
+    const extras: [session?: symbol, schedule?: SingleFrameSchedule, referenceMotion?: ReferenceMotion] =
+      run ? [confirmedSession, { departures: run.departures, totalMs: run.totalMs }]
+        : referenceMotion ? [confirmedSession, undefined, referenceMotion] : confirmedSession ? [confirmedSession] : [];
     markSlotReady(
       itemKey,
       sequenceId,
-      readied.fingerprint,
+      referenceMotion?.fingerprint ?? readied.fingerprint,
       run?.startPlan ?? startPlan,
       preparedPoses,
       speedCap.maxPercent,
       readied.speedPercent,
       ...extras,
     );
-    return { maxSpeedPercent: speedCap.maxPercent, speedPercent: readied.speedPercent };
+    return { maxSpeedPercent: speedCap.maxPercent, speedPercent: readied.speedPercent, referenceMotion };
   };
 
   /**
@@ -515,8 +547,9 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       authored.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
     const single = isSingleFrame(authored);
     const reverse = !single && (run?.reverse ?? slot.runOptions.reverse);
+    const referenceMotion = ready.referenceMotion ?? slot.referenceMotion;
     const started = await goSequence({
-      document,
+      document: referenceMotion ? withReferenceMotion(document, referenceMotion) : document,
       sequenceId,
       ...(external ? { requirePlcAck: true } : {}),
       // 非强制用本次准备的调速上限换算：下一条连做时 slot 还是准备前的快照
@@ -557,7 +590,8 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       sequenceHandle: started.sequenceHandle,
       trajectoryMode: slot.sequence?.trajectoryMode,
       // 单帧按准备时算出的总时长。拿末次出发时刻当总时长，正常走完会被判成中途停下
-      totalMs: single ? slot.schedule?.totalMs : sequenceTotalMs(authored),
+      totalMs: single ? slot.schedule?.totalMs : referenceMotion?.totalMs ?? sequenceTotalMs(authored),
+      ...(referenceMotion ? { referenceMotion } : {}),
       reverse,
       ...(single ? { singleFrame: true, departures: slot.schedule?.departures, safeGroup: slot.runOptions.safeGroup } : {}),
     });
@@ -609,7 +643,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return;
     }
     const id = to.sequence.id;
-    const issue = resolveMotionLaunchBlock(document, "sequence", id);
+    const nextAuthored = document.motion.actionSequences.find(entry => entry.id === id);
+    const referenceMotion = nextAuthored && planReferences(nextAuthored);
+    if (referenceMotion === null) return;
+    const issue = resolveMotionLaunchBlock(referenceMotion ? withReferenceMotion(document, referenceMotion) : document, "sequence", id);
     if (issue) { toast.warning(issue.message); return; }
     const sequences = document.motion.actionSequences;
     const target = sequences.find((entry) => entry.id === id);
@@ -675,6 +712,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       }
       const arrived = await transition.run({
         from, to, previous, isCurrent,
+        ...(referenceMotion ? { referenceMotion } : {}),
         confirmReplan: () => replan.confirm(target.name, isCurrent),
         beforeMove: async () => {
           if (!isCurrent()) return false;
@@ -687,14 +725,14 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       // 过渡已经把设备带到下一条的运行起点，禁止就近接入中间帧。
       const telemetry = telemetryRef.current;
       const gate = evaluateStartGate({
-        sequence: target, objects: document.setup.controlledObjects, motors: document.setup.motors,
+        sequence: referenceMotion?.sequence ?? target, objects: document.setup.controlledObjects, motors: document.setup.motors,
         telemetryByObjectId: telemetry, nearest: false, reverse: to.runOptions.reverse,
       });
       if (gate.status !== "at-start" || gate.midCurve) {
         toast.warning(gate.status === "error" ? gate.message : "设备不在下一条起点，未准备");
         return;
       }
-      const ready = await readySlot(to.itemKey, id, gate.plan, slotReadyOptions(to), telemetry, isCurrent);
+      const ready = await readySlot(to.itemKey, id, gate.plan, { ...slotReadyOptions(to), referenceMotion }, telemetry, isCurrent);
       if (!ready || !isCurrent()) return;
       forgetCompletion(from.itemKey);
       selectChannelEntry(from.chapterId, from.index, to.entryId);
@@ -713,7 +751,10 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   };
 
   // 停点仍属于旧任务，浏览不动它。只有显式准备成功，才将本路交给新条目。
-  const beginReady = async (slot: FaderSlotState, sequenceId: number, startPlan: NearestStartPlan | null, cardId?: string | null) => {
+  const beginReady = async (
+    slot: FaderSlotState, sequenceId: number, startPlan: NearestStartPlan | null,
+    cardId?: string | null, referenceMotion?: ReferenceMotion,
+  ) => {
     const document = currentProject?.document;
     const generation = executionGeneration();
     const plannedFrom = telemetryRef.current;
@@ -739,7 +780,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       const live = liveControl.current;
       if (!validSession() || !live.canRun || live.projectId !== currentProject?.id || live.faderSlots[slot.index]?.itemKey !== slot.itemKey) return;
       if (previous && !live.cards.some(card => card.id === previous.id && !blocksChannelNavigation(card))) return;
-      const ready = await readySlot(slot.itemKey, sequenceId, startPlan, slotReadyOptions(slot), plannedFrom);
+      const ready = await readySlot(slot.itemKey, sequenceId, startPlan, { ...slotReadyOptions(slot), referenceMotion }, plannedFrom);
       if (ready && previous) {
         close(previous.id, { release: false });
         releasedForPreparation.current.delete(previous.id);
@@ -784,6 +825,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
           safeGroup: slot.runOptions.safeGroup ? 1 : 0,
           runDirection: !reverse,
           speedPercent: card.speedPercent,
+          referenceMotion: card.referenceMotion,
         });
         if (!readied || readied === "in-place") return;
         const started = await goSlot(slot, sequenceId, startPlan, readied, {
@@ -814,8 +856,15 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       poseDialog.telemetryByObjectId,
     );
     if (!matchesCurrentPosition(atOpen, entryRequest.input.objects, telemetryRef.current)) {
+      const source = currentProject?.document?.motion.actionSequences.find(item => item.id === poseDialog.sequenceId);
+      const referenceMotion = poseDialog.intent === "rerun" ? poseDialog.referenceMotion : source && planReferences(source);
+      if (referenceMotion === null) {
+        setPoseDialog(null);
+        return;
+      }
       setPoseDialog({
         ...poseDialog,
+        referenceMotion,
         telemetryByObjectId: new Map(telemetryRef.current),
         notice: POSITION_CHANGED_NOTICE,
       });
@@ -828,7 +877,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       rerunOnSlot(cardId, slot, sequenceId, plan, poseDialog.reverse);
       return;
     }
-    void beginReady(slot, sequenceId, plan, cardId);
+    void beginReady(slot, sequenceId, plan, cardId, poseDialog.referenceMotion);
   };
 
   const openEntryDialog = (
@@ -858,7 +907,14 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     }
     if (slot.isBusy || sequenceClaimed(sequenceId, slot.itemKey, cardId)) return;
     const document = currentProject?.document;
-    const issue = resolveMotionLaunchBlock(document, "sequence", sequenceId);
+    const source = document?.motion.actionSequences.find(entry => entry.id === sequenceId);
+    if (source && (card.referenceMotion || hasStaggeredRefs(source)) &&
+      card.referenceMotion?.fingerprint !== sequenceReadyFingerprint(source)) {
+      toast.warning("本次运行的引用轨迹不可用或已变化，请重新准备");
+      return;
+    }
+    const issue = resolveMotionLaunchBlock(document && card.referenceMotion
+      ? withReferenceMotion(document, card.referenceMotion) : document, "sequence", sequenceId);
     if (issue) {
       toast.warning(issue.message);
       return;
@@ -876,7 +932,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     let startPlan: NearestStartPlan | null = null;
     if (authored) {
       const gate = evaluateStartGate({
-        sequence: authored,
+        sequence: card.referenceMotion?.sequence ?? authored,
         objects: document.setup.controlledObjects,
         motors: document.setup.motors,
         telemetryByObjectId,
@@ -886,6 +942,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         openEntryDialog(
           {
             intent: "rerun",
+            referenceMotion: card.referenceMotion,
             itemKey: slot.itemKey,
             cardId,
             sequenceId,
@@ -903,11 +960,13 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
 
 
   /** 推子槽 Ready：按槽的就近 / 反向开关判断，需要时先弹接入点选择。单帧只能从头，不用选 */
-  const readyFromSlot = (slot: FaderSlotState, sequenceId: number, cardId?: string) => {
+  const readyFromSlot = (slot: FaderSlotState, sequenceId: number, cardId?: string, prepared?: ReferenceMotion) => {
     if (poseDialog) return;
     const document = currentProject?.document;
     if (!document) return;
     const authored = document.motion.actionSequences.find((entry) => entry.id === sequenceId);
+    const referenceMotion = prepared ?? (authored && planReferences(authored));
+    if (referenceMotion === null) return;
     let startPlan: NearestStartPlan | null = null;
     if (authored) {
       if (!canPrepare(sequenceObjectIds(authored))) return;
@@ -916,7 +975,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
         return;
       }
       const gate = evaluateStartGate({
-        sequence: authored,
+        sequence: referenceMotion?.sequence ?? authored,
         objects: document.setup.controlledObjects,
         motors: document.setup.motors,
         telemetryByObjectId,
@@ -924,14 +983,14 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       });
       if (needsEntryDialog(gate, "fader")) {
         openEntryDialog(
-          { intent: "fader", itemKey: slot.itemKey, cardId: cardId ?? null, sequenceId, reverse: slot.runOptions.reverse },
+          { intent: "fader", itemKey: slot.itemKey, cardId: cardId ?? null, sequenceId, reverse: slot.runOptions.reverse, referenceMotion },
           slot.runOptions,
         );
         return;
       }
       if (gate.status === "at-start") startPlan = gate.plan;
     }
-    void beginReady(slot, sequenceId, startPlan, cardId);
+    void beginReady(slot, sequenceId, startPlan, cardId, referenceMotion);
   };
 
   /** 手动 B 可发起准备。外部信号只消费已确认的 GO，不切换条目、补准备或等待人工确认。 */
@@ -958,7 +1017,14 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return skip("该动作已由其他任务占用", true);
     }
     const document = currentProject?.document;
-    const issue = resolveMotionLaunchBlock(document, "sequence", sequenceId);
+    const original = document?.motion.actionSequences.find(item => item.id === sequenceId);
+    const referenceMotion = slot.phase === "ready" ? slot.referenceMotion : original && planReferences(original);
+    if (referenceMotion === null) return skip("引用动作无法展开");
+    if (original && hasStaggeredRefs(original) && referenceMotion?.fingerprint !== sequenceReadyFingerprint(original)) {
+      return skip("引用动作已变化，请重新准备", true);
+    }
+    const issue = resolveMotionLaunchBlock(document && referenceMotion
+      ? withReferenceMotion(document, referenceMotion) : document, "sequence", sequenceId);
     if (issue) return skip(issue.message, true);
     if (!document) return skip("未打开工程");
 
@@ -967,7 +1033,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (hasUncoupledSequenceMember(authored, coupledObjectIds)) return skip("未耦合", true);
 
     if (slot.phase !== "ready") {
-      readyFromSlot(slot, sequenceId, prior?.id);
+      readyFromSlot(slot, sequenceId, prior?.id, referenceMotion);
       return skip("节目项未准备");
     }
 

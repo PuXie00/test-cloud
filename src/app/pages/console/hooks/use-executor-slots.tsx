@@ -14,6 +14,7 @@ import type { PageItems } from "./program-context";
 import type { PreparedPoses } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import type { SingleFrameRun } from "@/app/project/action-sequence/single-frame";
+import type { ReferenceMotion } from "./sequence-execution";
 import {
   resolveSlotRunOptions,
   type SlotRunOptions,
@@ -73,6 +74,7 @@ export type FaderSlotState = {
   startPlan: NearestStartPlan | null;
   /** 单帧的出发表，只在已准备时有；GO 后在任务卡上 */
   schedule?: SingleFrameSchedule;
+  referenceMotion?: ReferenceMotion;
   preparedPoses: PreparedPoses | null;
   /** 调速范围给出的推子上限（百分比）；准备后到运行中有效，null 为不限 */
   maxSpeedPercent: number | null;
@@ -91,6 +93,7 @@ type SlotReadyRecord = {
   settings?: string;
   startPlan: NearestStartPlan | null;
   schedule?: SingleFrameSchedule;
+  referenceMotion?: ReferenceMotion;
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
   physicalSession?: symbol;
@@ -125,6 +128,7 @@ type ExecutorSlotsValue = {
     readySpeedPercent?: number | null,
     physicalSession?: symbol,
     schedule?: SingleFrameSchedule,
+    referenceMotion?: ReferenceMotion,
   ) => void;
   clearSlotReady: (itemKey: string) => void;
   clearStalePhysicalPreparations: (session: symbol | null) => void;
@@ -282,6 +286,7 @@ export const ExecutorSlotsProvider = ({
       runOptions: resolveSlotRunOptions(entry?.item.runOptions),
       startPlan: phase === "ready" && ready ? ready.startPlan : null,
       schedule: phase === "ready" ? ready?.schedule : undefined,
+      referenceMotion: phase === "ready" ? ready?.referenceMotion : undefined,
       preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
       maxSpeedPercent,
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
@@ -385,12 +390,13 @@ export const ExecutorSlotsProvider = ({
       readySpeedPercent: number | null = null,
       physicalSession?: symbol,
       schedule?: SingleFrameSchedule,
+      referenceMotion?: ReferenceMotion,
     ) => {
       const stopGeneration = executionGeneration();
       const confirmation = physicalSession && stopGeneration !== null ? { at: Date.now(), stopGeneration } : undefined;
       setReadyBySlot((current) => ({
         ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, schedule, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
+        [itemKey]: { sequenceId, fingerprint, startPlan, schedule, referenceMotion, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
       }));
       setSpeedCapBySlot((current) => ({
         ...current,

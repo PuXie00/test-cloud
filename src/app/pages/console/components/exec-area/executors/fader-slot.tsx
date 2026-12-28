@@ -123,7 +123,10 @@ export const FaderSlot = ({
   const singleFrame = slot.sequence?.singleFrame === true;
   const departures = !singleFrame ? undefined : task?.departures ?? slot.schedule?.departures ?? slot.sequence?.departures ?? [];
   const lastDepartMs = slot.sequence?.durationMs ?? 0;
-  const time = !singleFrame ? { durationMs: lastDepartMs }
+  const time = slot.sequence?.staggeredRefs
+    ? task ? { durationMs: task.totalMs ?? Number.NaN }
+      : slot.referenceMotion ? { durationMs: slot.referenceMotion.totalMs } : { durationMs: 0, label: "准备后计算时长" }
+    : !singleFrame ? { durationMs: lastDepartMs }
     : task ? { durationMs: task.totalMs ?? Number.NaN }
     : slot.schedule ? { durationMs: slot.schedule.totalMs, label: "全程" }
     : { durationMs: lastDepartMs, label: lastDepartMs > 0 ? "末次出发" : "同时出发" };

@@ -11,6 +11,8 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { ControlledObjectConfig, ProjectDocument } from "@/app/project/project-document-types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { SequencePreviewProvider } from "./sequence-preview-provider";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
 import { useSequencePreview, useSequencePreviewPlaying } from "./use-sequence-preview";
 
 const OBJECT_ID = 1;
@@ -294,6 +296,23 @@ describe("SequencePreviewProvider", () => {
 
     expect(toastWarning).toHaveBeenCalled();
     expect(result.current.sequenceId).toBeNull();
+  });
+
+  it("错峰引用保留父动作的预览倍率和等待段，时长包含最后一台的运动", () => {
+    const document = projectState.current.currentProject!.document;
+    document.setup.controlledObjects = [singlePointFixture(), { ...singlePointFixture(), id: 2 }];
+    const ref = buildSequenceRefBlock({
+      id: 88, name: "错峰", trajectoryMode: false, segments: [], blocks: [
+        { id: "a", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 3000 } },
+        { id: "b", kind: "pose", objectId: 2, atMs: 100_000, pose: { v1: 1500 } },
+      ],
+    }, { id: "ref", atMs: 30_000 });
+    document.motion.actionSequences[0] = { ...validSequence(1), blocks: [ref] };
+    const { result } = renderHook(() => useSequencePreview(), { wrapper: SequencePreviewProvider });
+    act(() => result.current.startPreview(1, { faderPercent: 50 }));
+    expect(result.current.totalMs).toBe(162_000);
+    expect(result.current.faderPercent).toBe(50);
+    expect(result.current.resolved?.posesByObject.get(2)?.map(point => [point.atMs, point.pose.v1])).toContainEqual([130_000, 0]);
   });
 
   it("推子预览只在就近开启时按动作序列的默认参数计算过渡", () => {

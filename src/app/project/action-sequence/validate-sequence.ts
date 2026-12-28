@@ -42,6 +42,7 @@ export type SequenceIssueSeverity = "error" | "warning";
 export type SequenceIssueCode =
   | "missing-object"
   | "invalid-preset"
+  | "invalid-sequence-ref"
   | "invalid-time"
   | "invalid-trajectory-mode"
   | "duplicate-pose-time"

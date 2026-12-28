@@ -9,6 +9,8 @@ import { axisMotionShape, axisMotionValueAt } from "@/app/project/action-sequenc
 import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate-sequence";
 import { expandSequenceRefs } from "@/app/project/action-sequence/sequence-ref-expand";
 import { buildSequenceRefBlock, refContentAsSequence } from "@/app/project/action-sequence/sequence-ref";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
+import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import { sequenceShape } from "@/app/project/action-sequence/sequence-shape";
 import {
   isPassThroughMotion,
@@ -66,7 +68,10 @@ export type TimelineClipboard = {
 /** 源物体 id → 目标物体 id；不在表里的物体上的块不粘贴 */
 export type ObjectIdMap = ReadonlyMap<number, number>;
 
-export type SequenceEditOptions = ReconcileSegmentOptions;
+export type SequenceEditOptions = ReconcileSegmentOptions & {
+  /** 只用于插入时预留空间和主动展开引用，不把预估时长写回原引用。 */
+  estimateRefs?: (sequence: ActionSequenceConfig, selected?: ReadonlySet<string>) => ActionSequenceConfig | null;
+};
 
 export type PoseAxisWrite = {
   mode: "abs" | "rel";
@@ -231,16 +236,27 @@ const presetError = (block: TimelineBlock): SequenceEditError | null => {
 const blockError = (block: TimelineBlock): SequenceEditError | null =>
   timeRangeError(block) ?? presetError(block);
 
+const staggeredRef = (block: TimelineBlock): block is Extract<TimelineBlock, { kind: "sequence-ref" }> =>
+  block.kind === "sequence-ref" && (departsSeparately(block.content) || hasStaggeredRefs(block.content));
+
 const finalize = (
   sequence: ActionSequenceConfig,
   options?: SequenceEditOptions,
 ): ActionSequenceConfig => {
   try {
     const resolved = resolveActionSequence(sequence);
-    return {
-      ...sequence,
-      segments: reconcileSegmentConfigs(resolved.segments, sequence.segments, options),
-    };
+    const segments = reconcileSegmentConfigs(resolved.segments, sequence.segments, options);
+    const staggered = new Set(sequence.blocks.filter(staggeredRef).map(block => block.id));
+    if (!staggered.size) return { ...sequence, segments };
+    // 占位的末次出发到后续块之间还要走一段。不能按这段虚假的长区间生成加减速，
+    // 否则展开后的实际区间可能根本放不下。已编排的接缝参数保留，留给实际展开后校验。
+    const endpoints = new Set(resolved.poses.filter(p => p.sourceBlockId && staggered.has(p.sourceBlockId)).map(p => p.sourceRef));
+    const explicit = new Map(sequence.segments.map(s => [`${s.fromRef}=>${s.toRef}`, s]));
+    return { ...sequence, segments: segments.flatMap(s => {
+      if (!endpoints.has(s.fromRef) && !endpoints.has(s.toRef)) return [s];
+      const saved = explicit.get(`${s.fromRef}=>${s.toRef}`);
+      return saved ? [saved] : [];
+    }) };
   } catch {
     return sequence;
   }
@@ -264,10 +280,16 @@ const tryFinalize = (
 const sameTimeKeys = (sequence: ActionSequenceConfig): Set<string> => {
   const keys = new Set<string>();
   try {
+    // 错峰引用的首个目标是出发标记，允许与作为出发位置的父位姿同刻。
+    const starts = new Map(sequence.blocks.filter(staggeredRef).map(block => [block.id, block.atMs]));
     for (const [objectId, points] of resolveActionSequence(sequence).posesByObject) {
       for (let index = 0; index < points.length - 1; index += 1) {
         const atMs = points[index]?.atMs;
         if (atMs !== undefined && atMs === points[index + 1]?.atMs) {
+          const a = points[index]!;
+          const b = points[index + 1]!;
+          if ((a.sourceBlockId && starts.get(a.sourceBlockId) === atMs) ||
+              (b.sourceBlockId && starts.get(b.sourceBlockId) === atMs)) continue;
           keys.add(`pose:${objectId}@${atMs}`);
         }
       }
@@ -1585,7 +1607,23 @@ export const explodeSequenceRefs = (
     return { ok: false, reason: "missing-block" };
   }
   try {
-    const expanded = expandSequenceRefs(sequence, resolveActionSequence, ids);
+    // 错峰目标不能直接拆成到达点。只把选中引用的本次运动固化，未选中的仍随来源更新。
+    const selected = sequence.blocks.filter((block) => ids.has(block.id));
+    let authored = sequence;
+    if (hasStaggeredRefs({ blocks: selected })) {
+      const estimate = options?.estimateRefs?.(sequence, ids);
+      if (!estimate) return { ok: false, reason: "invalid-preset" };
+      authored = estimate;
+    }
+    const expanded = expandSequenceRefs(authored, resolveActionSequence, ids);
+    // 普通拆解会为接缝两边添加等待帧。未选中的错峰引用到位时间仍随实位变化，不能固化其占位端点。
+    const retained = new Set(sequence.blocks.filter(staggeredRef).filter(b => !ids.has(b.id)).map(b => b.id));
+    if (retained.size) {
+      expanded.sequence.blocks = expanded.sequence.blocks.filter(b => {
+        const owner = expanded.ownerOf.get(b.id);
+        return !owner || !retained.has(owner);
+      });
+    }
     return commitBlocks(sequence, expanded.sequence, options);
   } catch {
     return { ok: false, reason: "invalid-preset" };
@@ -1636,21 +1674,24 @@ export const insertSequenceRef = (
   const existingIds = new Set(sequence.blocks.map((block) => block.id));
   let ref: Extract<TimelineBlock, { kind: "sequence-ref" }>;
   let contentStart: Map<number, KeyframePose>;
+  const staggered = departsSeparately(request.source) || hasStaggeredRefs(request.source);
   try {
     ref = buildSequenceRefBlock(request.source, { id: nextBlockId(existingIds), atMs });
-    contentStart = sequenceShape(resolveActionSequence(refContentAsSequence(ref.content)), "start");
+    // 错峰单帧的位姿是运动目标，不能提前过渡到目标。
+    contentStart = staggered ? new Map() : sequenceShape(resolveActionSequence(refContentAsSequence(ref.content)), "start");
   } catch {
     return { ok: false, reason: "invalid-preset" };
   }
   if (ref.orderedObjectIds.length === 0 || ref.content.blocks.length === 0) {
     return { ok: false, reason: "empty-source" };
   }
-  const straddling = sequence.blocks.find((block) => blockTimeMs(block) < atMs && atMs < blockEndMs(block));
+  const planned = hasStaggeredRefs(sequence) ? options?.estimateRefs?.(sequence) ?? sequence : sequence;
+  const straddling = planned.blocks.find((block) => blockTimeMs(block) < atMs && atMs < blockEndMs(block));
   if (straddling) return { ok: false, reason: "straddles-block", atMs: blockTimeMs(straddling) };
 
   let resolved: ReturnType<typeof resolveActionSequence>;
   try {
-    resolved = resolveActionSequence(sequence);
+    resolved = resolveActionSequence(planned);
   } catch {
     return { ok: false, reason: "invalid-preset" };
   }
@@ -1668,7 +1709,7 @@ export const insertSequenceRef = (
     }
     from.set(objectId, controlled);
   }
-  const given = request.transition;
+  const given = staggered ? undefined : request.transition;
   const plan = given ? null : planShapeTransition({ from, to: contentStart, objectOf: request.objectOf, timing: "sync" });
   const moving = given
     ? [...given.profilesByObject].flatMap(([objectId, profiles]) =>
@@ -1678,22 +1719,29 @@ export const insertSequenceRef = (
         : [])
     : plan!.objects.filter((object) => object.durationMs > 0);
   // 接在完整引用后面时，由引用在展开时补齐各模型的等待，保持整条引用可移动。
-  const previousRefs = new Set(sequence.blocks
+  const previousRefs = new Set(planned.blocks
     .filter((block) => block.kind === "sequence-ref" && blockEndMs(block) === atMs)
     .map((block) => block.id));
   const pointAt = (objectId: number) =>
     resolved.posesByObject.get(objectId)?.some((point) =>
       point.atMs === atMs || (point.sourceBlockId !== null && previousRefs.has(point.sourceBlockId))) ?? false;
   // 不用动、但 atMs 那一刻已有关键点的物体：引用往后挪一档，免得同一时刻两个关键点
-  const transitionMs = moving.length > 0
+  const transitionMs = staggered ? 0 : moving.length > 0
     ? given?.durationMs ?? plan!.totalMs
     : ref.orderedObjectIds.some(pointAt) ? TIME_STEP_MS : 0;
-  const shiftMs = transitionMs + ref.durationMs;
+  ref = { ...ref, atMs: atMs + transitionMs };
+  let shiftMs = transitionMs + ref.durationMs;
 
   const next = cloneSequence(sequence);
   const later = next.blocks.some((block) => blockTimeMs(block) > atMs) ||
     (next.markers ?? []).some((marker) => marker.atMs > atMs);
   if (later) {
+    if (staggered && options?.estimateRefs) {
+      // 只在用户插入时给后面的内容让位。源序列后续保存时不得挪动父序列已编排的时刻。
+      const prefix = { ...sequence, blocks: [...sequence.blocks.filter((b) => blockTimeMs(b) <= atMs), ref] };
+      const estimated = options.estimateRefs(prefix)?.blocks.find((b) => b.id === ref.id);
+      if (estimated?.kind === "sequence-ref") shiftMs = Math.max(shiftMs, transitionMs + estimated.durationMs);
+    }
     next.blocks = next.blocks.map((block) =>
       blockTimeMs(block) > atMs ? snapBlockTimes(shiftBlock(block, shiftMs)) : block,
     );
@@ -1710,7 +1758,6 @@ export const insertSequenceRef = (
     existingIds.add(id);
     next.blocks.push({ id, kind: "pose", objectId: object.objectId, atMs, pose: { ...from.get(object.objectId) } });
   }
-  ref = { ...ref, atMs: atMs + transitionMs };
   next.blocks.push(ref);
   const committed = commitBlocks(sequence, next, options);
   if (!committed.ok) return committed;
@@ -1720,13 +1767,17 @@ export const insertSequenceRef = (
   if (moving.length > 0) {
     try {
       const after = resolveActionSequence(committed.sequence);
+      // 错峰引用的实际到位时间比保存的占位时长晚。按引用归属找接缝，仍用原端点保存曲线。
+      const priorEnds = new Set(after.poses
+        .filter(point => point.sourceBlockId && previousRefs.has(point.sourceBlockId))
+        .map(point => point.sourceRef));
       const writes: SegmentProfileWrite[] = [];
       for (const object of moving) {
         const segment = after.segments.find(
           (item) =>
             item.objectId === object.objectId &&
             item.configurable &&
-            item.startMs === atMs &&
+            (item.startMs === atMs || (planned !== sequence && priorEnds.has(item.fromRef))) &&
             item.endMs === atMs + transitionMs,
         );
         if (!segment) continue;
@@ -1736,7 +1787,7 @@ export const insertSequenceRef = (
             toRef: segment.toRef,
             axis: axis as VirtualAxisId,
             profile,
-            durationMs: segment.durationMs,
+            durationMs: transitionMs,
           });
         }
       }

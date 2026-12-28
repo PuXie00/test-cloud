@@ -45,11 +45,12 @@ import {
 } from "@/app/project/action-sequence/preset-registry";
 import { layoutParticipants, type LayoutPoint } from "@/app/project/action-sequence/preset-layout";
 import { objectWorldPose } from "@/app/project/object-mount";
-import { validateActionSequence } from "@/app/project/action-sequence/validate-sequence";
 import type { SequenceIssue } from "@/app/project/action-sequence/validate-sequence";
 import {
+  estimateSequenceRefs,
   getSequenceContentRepairIssue,
   sequenceValidationContextFromSetup,
+  validateAuthoredSequence,
 } from "@/app/project/project-motion-readiness";
 import { allocateSequenceIdsInProject } from "@/app/project/action-sequence/sequence-id";
 import { TRANSITION_EDIT_ID, useTransitionDraft } from "./use-transition-draft";
@@ -100,6 +101,7 @@ import {
 import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import { withMoveRates } from "@/app/project/action-sequence/single-frame";
 import { singleFramePreviewMotion } from "@/app/project/action-sequence/single-frame-preview";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import type {
   ProjectMotion,
   VirtualAxisId,
@@ -313,8 +315,6 @@ const objectFollowKey = (objectIds: readonly number[]): string =>
 
 const UNREPAIRED_SAVE_MESSAGE = "动作序列有待修复的问题，请先修复再保存";
 const EMPTY_SAVE_MESSAGE = "动作序列为空，请先编排再保存";
-/** 引用里的时刻是到达时刻，先后出发的单帧搬过去先后就没了 */
-const separateDeparturesMessage = (name: string): string => `「${name}」是单帧，各台出发时间不同，不能引用`;
 
 const EDIT_FORBIDDEN_TOAST_ID = "action-edit-forbidden";
 const DROPPED_TRANSITIONS_TOAST_ID = "channel-transitions-dropped";
@@ -845,11 +845,11 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       return;
     }
     try {
-      setSequenceIssues(validateActionSequence(sequence, sequenceValidationContextFromSetup(document)));
+      setSequenceIssues(validateAuthoredSequence(sequence, document, readBasePoses(true)));
     } catch {
       setSequenceIssues([]);
     }
-  }, [sequence, currentProject?.document, isDraggingTimeline]);
+  }, [sequence, currentProject?.document, isDraggingTimeline, readBasePoses]);
 
   const dockMode = useMemo((): EditorDockMode => {
     if (sequence) return "sequence";
@@ -1114,8 +1114,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const sequenceEditOptions = useMemo<SequenceEditOptions>(
     () => ({
       minAccelTimeByObject: (objectId) => getTimelineObject(objectId)?.minAccelTimeByAxis,
+      estimateRefs: (authored, selected) => {
+        if (!setup) return null;
+        const result = estimateSequenceRefs(authored, setup, readBasePoses(true), selected);
+        return result.status === "ready" ? result.sequence : null;
+      },
     }),
-    [getTimelineObject],
+    [getTimelineObject, readBasePoses, setup],
   );
 
   const handleInsertTimelineBlock = useCallback(
@@ -1646,10 +1651,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         ? transitionRef.current?.sequence
         : draftsRef.current.get(selectedSequenceId) ?? library.get(selectedSequenceId);
       if (!source || !current) return false;
-      if (departsSeparately(source)) {
-        toast.warning(separateDeparturesMessage(source.name));
-        return false;
-      }
       if (wouldCreateRefCycle(selectedSequenceId, source, library)) {
         toast.warning(
           sourceId === selectedSequenceId
@@ -2017,11 +2018,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         toast.warning(`「${empty.name}」没有已保存的动作，无法引用`);
         return false;
       }
-      const separate = [first, second].find(departsSeparately);
-      if (separate) {
-        toast.warning(separateDeparturesMessage(separate.name));
-        return false;
-      }
       let channel: ChannelTransitionDraft;
       try {
         channel = createPairTransitionDraft(first, second, getTimelineObject);
@@ -2213,7 +2209,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       toast.warning("存在循环引用，无法生成过渡动作");
       return false;
     }
-    if (getSequenceContentRepairIssue(document, created)) {
+    if (getSequenceContentRepairIssue(document, created, readBasePoses(true))) {
       toast.warning("过渡动作有待修复的问题，请修复后再生成");
       return false;
     }
@@ -2227,7 +2223,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     toast.success(`已生成「${created.name}」`);
     return true;
   }, [transitionRef, currentProject, openReferencePair, getTimelineObject, allocateEmptySequence, sequenceEditOptions,
-    recordEditorStep, commitSequences, selectSequence]);
+    recordEditorStep, commitSequences, selectSequence, readBasePoses]);
 
   /** 离开确认：保存（双选为生成）失败时留在编辑中，提示会指出问题。 */
   const handleResolveTransitionLeave = useCallback((choice: "save" | "discard" | "stay") => {
@@ -2337,9 +2333,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     if (!sequence || transitionRef.current?.channel) return;
     let resolved: ResolvedActionSequence;
     try {
-      const motion = setup && departsSeparately(sequence)
-        ? singleFramePreviewMotion(sequence, setup, readBasePoses(true), true)
-        : sequence;
+      let motion: ActionSequenceConfig | { error: string } = sequence;
+      if (setup && departsSeparately(sequence)) {
+        motion = singleFramePreviewMotion(sequence, setup, readBasePoses(true), true);
+      } else if (setup && hasStaggeredRefs(sequence)) {
+        const result = estimateSequenceRefs(sequence, setup, readBasePoses(true));
+        motion = result.status === "ready" ? result.sequence : { error: result.message };
+      }
       if ("error" in motion) {
         toast.warning(motion.error);
         return;
@@ -2982,7 +2982,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       toast.warning(runningSequenceMessage([draft.name], "保存"));
       return;
     }
-    if (getSequenceContentRepairIssue(document, draft)) {
+    if (getSequenceContentRepairIssue(document, draft, readBasePoses(true))) {
       toast.warning(draft.blocks.length === 0 ? EMPTY_SAVE_MESSAGE : UNREPAIRED_SAVE_MESSAGE);
       return;
     }
@@ -2997,7 +2997,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     toast.success(
       `已保存「${draft.name}」，节目列表已更新${followers > 0 ? `，引用它的 ${followers} 个序列跟着更新` : ""}`,
     );
-  }, [selectedSequenceId, currentProject, commitSequences, setDraft, followSavedSequences]);
+  }, [selectedSequenceId, currentProject, commitSequences, setDraft, followSavedSequences, readBasePoses]);
 
   /**
    * 保存所有能保存的草稿（离开动作页时用）；待修复的、对应动作正在运行的留着草稿，
@@ -3008,11 +3008,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     const drafted = draftsRef.current;
     if (!document || drafted.size === 0) return { saved: 0, blocked: [], running: [] };
     const savable = new Map<number, ActionSequenceConfig>();
+    const basePoses = readBasePoses(true);
     const blocked: string[] = [];
     const running: string[] = [];
     for (const [id, draft] of drafted) {
       if (runningActionIdsRef.current.has(id)) running.push(draft.name);
-      else if (getSequenceContentRepairIssue(document, draft)) blocked.push(draft.name);
+      else if (getSequenceContentRepairIssue(document, draft, basePoses)) blocked.push(draft.name);
       else savable.set(id, draft);
     }
     if (savable.size > 0) {
@@ -3023,7 +3024,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         return { saved: 0, blocked, running };
       }
       setSavedBatch({ projectKey: currentProject.id, sequences: nextSequences.filter(item => savable.has(item.id)) });
-      replaceDrafts(new Map([...drafted].filter(([id]) => !savable.has(id))));
+      replaceDrafts(new Map([...draftsRef.current].filter(([id]) => !savable.has(id))));
       toast.success(`已保存 ${savable.size} 个动作序列，节目列表已更新`);
     }
     if (blocked.length > 0) {
@@ -3031,7 +3032,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     }
     if (running.length > 0) toast.warning(runningSequenceMessage(running, "保存"));
     return { saved: savable.size, blocked, running };
-  }, [currentProject, commitSequences, replaceDrafts, followSavedSequences]);
+  }, [currentProject, commitSequences, replaceDrafts, followSavedSequences, readBasePoses]);
 
   /**
    * 退回到某一步：序列的增删、顺序、名字和节目列表写回工程；

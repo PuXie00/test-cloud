@@ -6,22 +6,20 @@ import type {
   TimelineBlock,
 } from "./types";
 
-/** 引用块里存的内容：这条序列的名字、块和区间设置（深拷贝，不含 id、标记） */
+/** 引用只保存编排内容，包含错峰单帧的速度，不含临时的实位和运动计划。 */
 export const sequenceRefContentOf = (sequence: ActionSequenceConfig): SequenceRefContent =>
   structuredClone({
     name: sequence.name,
     trajectoryMode: sequence.trajectoryMode,
     blocks: sequence.blocks,
     segments: sequence.segments,
+    ...(sequence.transitionDefaultsByObject ? { transitionDefaultsByObject: sequence.transitionDefaultsByObject } : {}),
   });
 
 /** 拿内容当一条序列解析（时长、物体、首尾的样子） */
 export const refContentAsSequence = (content: SequenceRefContent, id = 0): ActionSequenceConfig => ({
+  ...content,
   id,
-  name: content.name,
-  trajectoryMode: content.trajectoryMode,
-  blocks: content.blocks,
-  segments: content.segments,
 });
 
 /** 内容的总时长和动到的物体 */

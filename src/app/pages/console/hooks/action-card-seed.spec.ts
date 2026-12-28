@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fixtureSequence } from "@/app/project/action-sequence/nearest-start.fixture";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
+import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import type { ProjectDocument } from "@/app/project/project-document-types";
 import { buildActionCardSeed, sequenceTotalMs } from "./action-card-seed";
 import { DEFAULT_SLOT_RUN_OPTIONS, type FaderSlotState } from "./use-executor-slots";
@@ -68,6 +69,21 @@ describe("buildActionCardSeed", () => {
     expect(seed.speedPercent).toBe(100);
     expect(seed).not.toHaveProperty("reverse");
     expect(seed.totalMs).toBe(totalMs);
+  });
+
+  it("重启后错峰引用缺少准备记录时不能把末次出发时间当成结束时间", () => {
+    const ref = buildSequenceRefBlock({
+      id: 42, name: "错峰", trajectoryMode: false, segments: [],
+      blocks: [
+        { kind: "pose", id: "a", objectId: 1, atMs: 0, pose: { v1: 3000 } },
+        { kind: "pose", id: "b", objectId: 2, atMs: 100_000, pose: { v1: 2000 } },
+      ],
+    }, { id: "ref", atMs: 30_000 });
+    const parent = { ...sequence, blocks: [ref], segments: [] };
+    const project = { ...document, motion: { ...document.motion, actionSequences: [parent] } };
+    expect(buildActionCardSeed(parent.id, project, [])).not.toHaveProperty("totalMs");
+    const prepared = slot({ referenceMotion: { sequence, fingerprint: "prepared", totalMs: 162_000 } });
+    expect(buildActionCardSeed(parent.id, project, [prepared]).totalMs).toBe(162_000);
   });
 
   it("still yields a stoppable card for an action the project does not know", () => {

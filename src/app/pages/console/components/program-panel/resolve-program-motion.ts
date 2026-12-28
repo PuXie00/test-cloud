@@ -1,5 +1,6 @@
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { isSingleFrame, singleFrameTargets } from "@/app/project/action-sequence/single-frame";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import {
   isSequenceProgramItemRef,
   type ActionSequenceConfig,
@@ -73,6 +74,7 @@ const resolvedToChapterItems = (resolved: ResolvedChapterItem[]): ChapterItem[] 
       name: item.sequence.name,
       ...(item.sequence.note ? { note: item.sequence.note } : {}),
       durationMs: sequenceDisplayDurationMs(item.sequence),
+      ...(hasStaggeredRefs(item.sequence) ? { staggeredRefs: true } : {}),
       trajectoryMode: item.sequence.trajectoryMode,
       ...(item.sequence.loop && !isSingleFrame(item.sequence) ? { loop: true } : {}),
       ...singleFrameInfo(item.sequence),

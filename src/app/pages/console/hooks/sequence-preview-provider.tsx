@@ -20,7 +20,8 @@ import {
   type ResolvedActionSequence,
 } from "@/app/project/action-sequence/resolve-sequence";
 import { isSingleFrame, planSingleFrame } from "@/app/project/action-sequence/single-frame";
-import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
+import { estimateSequenceRefs, getSequenceContentRepairIssue } from "@/app/project/project-motion-readiness";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import { useProject } from "@/app/project/use-project";
 import { useConsoleNav } from "./use-console-nav";
 import { useOptionalControlledObjects } from "./use-controlled-objects";
@@ -87,14 +88,25 @@ export const SequencePreviewProvider: FC<{ children: ReactNode }> = ({ children 
 
   const startPreview = useCallback((sequenceId: number, options?: StartPreviewOptions) => {
     const document = projectRef.current?.document;
-    const sequence = document?.motion.actionSequences.find((entry) => entry.id === sequenceId);
-    const issue = document ? getMotionItemRepairIssue(document, "sequence", sequenceId) : null;
-    if (!document || !sequence || issue) {
-      toast.warning(issue?.message ?? PREVIEW_UNAVAILABLE);
+    const authored = document?.motion.actionSequences.find((entry) => entry.id === sequenceId);
+    if (!document || !authored) {
+      toast.warning(PREVIEW_UNAVAILABLE);
       return;
     }
 
     const { controlledObjects: objects, motors } = document.setup;
+    const referenced = hasStaggeredRefs(authored);
+    const expanded = referenced ? estimateSequenceRefs(authored, document.setup, displayedPoses(objects, snapshotsRef.current ?? [])) : null;
+    if (expanded?.status === "error") {
+      toast.warning(expanded.message);
+      return;
+    }
+    const sequence = expanded?.sequence ?? authored;
+    const issue = getSequenceContentRepairIssue(document, sequence);
+    if (issue) {
+      toast.warning(issue.message);
+      return;
+    }
     // 单帧从设备现在的位置出发，没有过渡段，也没有就近、反向和调速
     const single = isSingleFrame(sequence)
       ? planSingleFrame({ sequence, objects, motors, livePoses: displayedPoses(objects, snapshotsRef.current ?? []) })
@@ -118,7 +130,8 @@ export const SequencePreviewProvider: FC<{ children: ReactNode }> = ({ children 
     const reverse = !!options?.reverse && !single;
     const telemetryByObjectId = new Map<number, HpyPose>();
     for (const snapshot of snapshotsRef.current ?? []) {
-      telemetryByObjectId.set(snapshot.descriptor.id, hpyFromPositions(snapshot.positions));
+      const positions = (single || referenced) && !snapshot.live ? snapshot.lastPositions : snapshot.positions;
+      telemetryByObjectId.set(snapshot.descriptor.id, hpyFromPositions(positions));
     }
     // 序列不控制的轴在预览里停在开始预览时的实时位置
     resolved = pinUncontrolledAxes(resolved, (objectId, axis) => {

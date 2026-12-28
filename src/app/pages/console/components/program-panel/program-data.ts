@@ -14,6 +14,8 @@ export type ActionSequence = {
   loop?: boolean;
   /** 单帧动作：durationMs 是末次出发时刻，走多久要准备时才知道 */
   singleFrame?: boolean;
+  /** 引用了错峰单帧，实际总时长在准备时才能确定。 */
+  staggeredRefs?: boolean;
   /** 单帧里每台的出发时刻，按时间排好 */
   departures?: readonly { objectId: number; departMs: number }[];
 };

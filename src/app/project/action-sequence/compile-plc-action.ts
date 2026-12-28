@@ -5,6 +5,7 @@ import type {
   PlcCompiledTimeline,
 } from "@shared/csocket/action-data-save";
 import { roundProjectCoordinate } from "../project-quantity";
+import { hasStaggeredRefs } from "./single-frame-references";
 import { finalizePlcTimeline, trapezoidToCurveSegments } from "./curve-segments";
 import { evaluateResolvedSequence } from "./evaluate-sequence";
 import { instructionToCompiledEvent } from "./instruction-registry";
@@ -143,6 +144,7 @@ export const compilePlcAction = (
   /** 反向运行：非强制的 move 时间块按倒走的曲线生成（强制轨迹的曲线行不受影响） */
   reverse = false,
 ): PlcCompiledAction => {
+  if (hasStaggeredRefs(sequence)) throw new Error("错峰单帧引用尚未按起点展开，不能下发");
   const issues = validateActionSequence(sequence, {
     objects: context.objects.map((object) => ({
       id: object.id,

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { buildSequenceRefBlock, refreshSequenceRefs } from "@/app/project/action-sequence/sequence-ref";
+import { expandStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
+import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
+import { composePairTransition, createPairTransitionDraft } from "./channel-transition-draft";
 import type { ActionSequenceConfig, MotionSegmentConfig, PoseBlock, TimelineBlock } from "@/app/project/action-sequence/types";
 import { explodeSequenceRefs, insertSequenceRef, retimeSegmentCurves } from "./sequence-ops";
 import { lookupSequenceSelection, segmentSelection } from "./sequence-selection";
@@ -52,6 +55,72 @@ const objectOf = (id: number): ControlledObject => ({
 
 // 被引用：物体 1 一秒从 100 走到 300
 const source = sequenceOf(2, [pose("s0", 1, 0, 100), pose("s1", 1, 1000, 300)], [ramp("s0", "s1")]);
+
+describe("错峰引用", () => {
+  const staggered = sequenceOf(3, [pose("a", 1, 0, 3000), pose("b", 2, 100_000, 2000)]);
+  const objects = [1, 2].map(id => ({ ...singlePointFixture(), id }));
+  const estimateRefs = (sequence: ActionSequenceConfig, selected?: ReadonlySet<string>) => {
+    const estimate = expandStaggeredRefs({
+      sequence, objects, motors: [], livePoses: new Map([[1, { v1: 0 }], [2, { v1: 500 }]]),
+    }, selected);
+    if (estimate.status === "error") throw new Error(estimate.message);
+    return estimate.sequence;
+  };
+
+  it("同刻父位姿直接作为起点，插入时给最后一台留出行程，不写入临时运动", () => {
+    const parent = sequenceOf(1, [pose("here", 1, 1000, 100), pose("later", 2, 11_000, 2100)]);
+    const result = insertSequenceRef(parent, { source: staggered, atMs: 1000, objectOf }, { estimateRefs });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.transitionMs).toBe(0);
+    expect(result.shiftedMs).toBe(132_000);
+    expect(result.sequence.blocks).toMatchObject([
+      { id: "here", atMs: 1000 },
+      { id: "later", atMs: 143_000 },
+      { kind: "sequence-ref", atMs: 1000, durationMs: 100_000, content: { blocks: staggered.blocks } },
+    ]);
+    const detached = explodeSequenceRefs(result.sequence, [result.blockId], { estimateRefs });
+    if (!detached.ok) throw new Error(detached.reason);
+    const resolved = resolveActionSequence(detached.sequence);
+    expect(evaluateResolvedSequence(resolved, 1000).get(1)?.v1).toBe(100);
+    expect(evaluateResolvedSequence(resolved, 101_000).get(2)?.v1).toBe(500);
+    expect(evaluateResolvedSequence(resolved, 133_000).get(2)?.v1).toBe(2000);
+  });
+
+  it("只拆后一条时，前一条仍保留原引用、同刻父位姿和动态到位时间", () => {
+    const start = pose("here", 1, 0, 100);
+    const retained = buildSequenceRefBlock(staggered, { id: "first", atMs: 0 });
+    const selected = buildSequenceRefBlock(staggered, { id: "second", atMs: 150_000 });
+    const parent = sequenceOf(1, [start, retained, selected]);
+    const detached = explodeSequenceRefs(parent, ["second"], { estimateRefs });
+    if (!detached.ok) throw new Error(detached.reason);
+    expect(detached.sequence.blocks).toContainEqual(start);
+    expect(detached.sequence.blocks.filter(block => block.kind === "sequence-ref")).toEqual([retained]);
+    const resolved = resolveActionSequence(estimateRefs(detached.sequence));
+    expect(evaluateResolvedSequence(resolved, 0).get(1)?.v1).toBe(100);
+    expect(evaluateResolvedSequence(resolved, 100_000).get(2)?.v1).toBe(500);
+  });
+
+  it("双选拼接到错峰单帧，不提前过渡到目标；从错峰单帧拼接则先等最后一台到位", () => {
+    const shape = sequenceOf(2, [pose("p1", 1, 0, 100), pose("p2", 2, 0, 500)]);
+    const into = createPairTransitionDraft(shape, staggered, objectOf);
+    expect(into.intervals[0]).toMatchObject({ durationMs: 0, toSingleFrame: true });
+    const first = composePairTransition(into, sequenceOf(4, []), objectOf, { estimateRefs });
+    if (!first.ok) throw new Error(first.reason);
+    expect(first.transitionMs).toBe(0);
+    expect(first.sequence.blocks[1]).toMatchObject({ atMs: 0, durationMs: 100_000 });
+    expect(evaluateResolvedSequence(resolveActionSequence(estimateRefs(first.sequence)), 100_000).get(2)?.v1).toBe(500);
+    const out = createPairTransitionDraft(staggered, shape, objectOf);
+    const second = composePairTransition(out, sequenceOf(5, []), objectOf, { estimateRefs });
+    if (!second.ok) throw new Error(second.reason);
+    expect(second.sequence.blocks).toHaveLength(2);
+    expect(second.sequence.segments).toHaveLength(2);
+    expect(second.sequence.blocks.find(block => block.id === second.blockId))
+      .toMatchObject({ atMs: 132_000 + second.transitionMs });
+    const resolved = resolveActionSequence(estimateRefs(second.sequence));
+    expect(evaluateResolvedSequence(resolved, 132_000).get(2)?.v1).toBe(2000);
+    expect(evaluateResolvedSequence(resolved, resolved.totalMs).get(2)?.v1).toBe(500);
+  });
+});
 
 describe("explodeSequenceRefs", () => {
   it("turns a reference into ordinary blocks that move the same way", () => {

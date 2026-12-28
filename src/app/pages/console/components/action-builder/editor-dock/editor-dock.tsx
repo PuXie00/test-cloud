@@ -21,7 +21,7 @@ import { TransitionFooter } from "./transition-footer";
 import { idsInRange, resolveSelectionMode } from "../../../hooks/selection-range";
 import { useSelection } from "../../../hooks/use-selection";
 import { useRunningActionIds } from "../../../hooks/action-run";
-import { useSingleFrameEstimate } from "../../../hooks/use-single-frame-estimate";
+import { useReferencePreview, useSingleFrameEstimate } from "../../../hooks/use-single-frame-estimate";
 import { programKeyEvents } from "../../program-panel/program-key-events";
 import { runningSequenceMessage } from "@/app/project/running-sequence-lock";
 import {
@@ -269,19 +269,22 @@ const SequenceEditor = () => {
   const curvesBlocked = singleFrame && sequence && departsSeparately(sequence) ? "没有曲线" : undefined;
   const estimate = useSingleFrameEstimate(channel ? null : sequence);
   const estimatedRun = estimate?.status === "ready" ? estimate.run : null;
+  const expanded = useReferencePreview(channel ? null : sequence);
+  const motion = expanded?.status === "ready" ? expanded.sequence : sequence;
 
   const { resolved, resolveError } = useMemo(() => {
-    if (!sequence) return { resolved: null, resolveError: null };
+    if (!motion) return { resolved: null, resolveError: null };
+    if (expanded?.status === "error") return { resolved: null, resolveError: expanded.message };
     try {
-      return { resolved: resolveActionSequence(sequence), resolveError: null };
+      return { resolved: resolveActionSequence(motion), resolveError: null };
     } catch (error) {
       return { resolved: null, resolveError: error instanceof Error ? error.message : String(error) };
     }
-  }, [sequence]);
+  }, [motion, expanded]);
   // 总览看的是运动过程，单帧要用展开后的动作
   const report = useMemo(
-    () => (estimatedRun ? { sequence: estimatedRun.sequence, resolved: resolveActionSequence(estimatedRun.sequence) } : { sequence, resolved }),
-    [estimatedRun, sequence, resolved],
+    () => (estimatedRun ? { sequence: estimatedRun.sequence, resolved: resolveActionSequence(estimatedRun.sequence) } : { sequence: motion, resolved }),
+    [estimatedRun, motion, resolved],
   );
 
   // 曲线视图的虚轴：显示的物体（选中的，没选就是全部）里有受序列控制的才能选

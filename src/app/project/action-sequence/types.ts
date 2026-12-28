@@ -103,12 +103,13 @@ export type DynamicPresetBlock = PresetBlockBase & {
   profiles: AxisMotionProfiles;
 };
 
-/** 引用块里存的被引用序列内容：保存时的名字和块、区间设置（不含 id、标记） */
+/** 引用块里存的被引用序列内容，保留单帧从入点走向目标所用的速度。 */
 export type SequenceRefContent = {
   name: string;
   trajectoryMode: TrajectoryMode;
   blocks: TimelineBlock[];
   segments: MotionSegmentConfig[];
+  transitionDefaultsByObject?: Record<number, TransitionDefaults>;
 };
 
 /**
@@ -122,7 +123,7 @@ export type SequenceRefBlock = {
   /** 被引用的动作序列 id */
   sequenceId: number;
   atMs: number;
-  /** content 的总时长：时间轴上画多长，和后面的块会不会重叠 */
+  /** 编排时长。错峰单帧占位到末次出发，准备时另按实际入点展开到末次到位。 */
   durationMs: number;
   /** content 里动到的物体：时间轴上在哪几行 */
   orderedObjectIds: number[];
@@ -167,6 +168,6 @@ export type ActionSequenceConfig = {
   blocks: TimelineBlock[];
   segments: MotionSegmentConfig[];
   markers?: TimelineMarker[];
-  /** 按物体保存，跟随本序列的起始位姿，不随引用块传递。 */
+  /** 按物体保存，随起始位姿和引用内容传递，不覆盖父序列的接入参数。 */
   transitionDefaultsByObject?: Record<number, TransitionDefaults>;
 };

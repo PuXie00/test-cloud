@@ -86,20 +86,30 @@ describe("动作页自动判断单帧", () => {
     expect(builder().sequence!.transitionDefaultsByObject).toEqual({ 7: rates });
   });
 
-  it("各台出发时间不同的单帧不能被引用，同一时刻出发的可以", async () => {
+  it("错峰单帧可以直接引用，源序列改为同刻再改回错峰时引用跟着更新", async () => {
     const { builder, add } = await open();
     add(7, 0, 100);
     add(8, 5000, 200);
     act(() => builder().handleSave());
     const staggered = builder().sequence!;
     act(() => builder().handleCreateSequence([]));
-    act(() => { expect(builder().handleInsertSequenceRef(staggered.id)).toBe(false); });
-    expect(toasts.warning).toHaveBeenLastCalledWith(`「${staggered.name}」是单帧，各台出发时间不同，不能引用`);
+    act(() => { expect(builder().handleInsertSequenceRef(staggered.id)).toBe(true); });
+    act(() => builder().handleSave());
+    expect(builder().sequence!.blocks[0]).toMatchObject({ kind: "sequence-ref", durationMs: 5000 });
     const parent = builder().selectedSequenceId!;
     act(() => builder().handleSequenceSelect(staggered.id));
     act(() => builder().handleMoveTimelineBlock("p-8-5000", 0));
     act(() => builder().handleSave());
     act(() => builder().handleSequenceSelect(parent));
-    act(() => { expect(builder().handleInsertSequenceRef(staggered.id)).toBe(true); });
+    expect(builder().sequence!.blocks[0]).toMatchObject({ kind: "sequence-ref", durationMs: 0 });
+    act(() => builder().handleSequenceSelect(staggered.id));
+    act(() => builder().handleMoveTimelineBlock("p-8-5000", 100_000));
+    act(() => builder().handleMoveRatesChange("p-8-5000", { v1: { speed: 20, acceleration: 10 } }));
+    act(() => builder().handleSaveAll());
+    act(() => builder().handleSequenceSelect(parent));
+    expect(builder().sequence!.blocks[0]).toMatchObject({
+      kind: "sequence-ref", durationMs: 100_000,
+      content: { transitionDefaultsByObject: { 8: { speed: 20, acceleration: 10 } } },
+    });
   });
 });

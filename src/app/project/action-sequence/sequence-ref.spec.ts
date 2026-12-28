@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { resolveActionSequence } from "./resolve-sequence";
 import {
   buildSequenceRefBlock,
+  refContentAsSequence,
   refreshSequenceRefs,
   sequencesReferencing,
   wouldCreateRefCycle,
@@ -85,6 +86,36 @@ describe("sequence references", () => {
     const ref = refreshed?.blocks.find((block) => block.id === "ref");
     expect(ref?.kind === "sequence-ref" ? [ref.durationMs, ref.content.blocks.length] : null).toEqual([4000, 3]);
     expect(refreshSequenceRefs([refreshed!], library)[0]).toBe(refreshed);
+  });
+
+  it("造型改为错峰单帧时，直接和嵌套引用都更新出发时刻与速度，父序列的后续时刻不动", () => {
+    const together = sequenceOf(2, "造型", [pose("a", 1, 0, 100), pose("b", 2, 0, 200)]);
+    const middle = sequenceOf(3, "中层", [buildSequenceRefBlock(together, { id: "inner", atMs: 500 })]);
+    const later = pose("c", 1, 125_000, 0);
+    const parent = sequenceOf(1, "外层", [buildSequenceRefBlock(middle, { id: "outer", atMs: 2000 }), later]);
+    const rates = { speed: 30, acceleration: 10 };
+    const staggered = {
+      ...together,
+      blocks: [pose("a", 1, 0, 150), { ...pose("b", 2, 100_000, 300), moveRates: { v1: rates } }],
+      transitionDefaultsByObject: { 1: rates },
+    };
+    const library = new Map<number, ActionSequenceConfig>([[2, staggered], [3, middle]]);
+    const [direct, nested] = refreshSequenceRefs([middle, parent], library);
+    const inner = direct!.blocks[0]!;
+    const outer = nested!.blocks[0]!;
+    if (inner.kind !== "sequence-ref" || outer.kind !== "sequence-ref") throw new Error("缺少引用");
+    expect(inner.durationMs).toBe(100_000);
+    expect(outer.durationMs).toBe(100_500);
+    expect(outer.content.blocks[0]).toEqual(inner);
+    expect(nested!.blocks[1]).toBe(later);
+    expect(refContentAsSequence(inner.content, 2)).toEqual(staggered);
+    expect(refreshSequenceRefs([nested!], library)[0]).toBe(nested);
+    rates.speed = 60;
+    expect(inner.content.transitionDefaultsByObject?.[1]?.speed).toBe(30);
+    const [changed] = refreshSequenceRefs([nested!], library);
+    expect(changed!.blocks[0]).toMatchObject({
+      content: { blocks: [{ content: { transitionDefaultsByObject: { 1: { speed: 60 } } } }] },
+    });
   });
 
   it("refuses a reference that would loop back", () => {

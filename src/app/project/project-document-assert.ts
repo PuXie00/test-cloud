@@ -776,6 +776,16 @@ function validateSequenceContent(
   path: string,
   a: StructuralAssertions,
 ): void {
+  if (sequence.transitionDefaultsByObject !== undefined) {
+    const defaultsPath = `${path}.transitionDefaultsByObject`;
+    const defaults = a.record(sequence.transitionDefaultsByObject, defaultsPath);
+    for (const [key, value] of Object.entries(defaults)) {
+      const itemPath = keyedPath(defaultsPath, key);
+      const id = validateSetupEntityId(Number(key), itemPath, a);
+      if (String(id) !== key) a.fail(itemPath, "expected a numeric object id");
+      validateMotionRates(value, itemPath, a);
+    }
+  }
   a.array(sequence.blocks, `${path}.blocks`).forEach((block, index) =>
     validateTimelineBlock(block, indexedPath(`${path}.blocks`, index), a),
   );
@@ -799,16 +809,6 @@ const validateSequence = (value: unknown, path: string, a: StructuralAssertions)
   a.optionalString(sequence.note, `${path}.note`);
   a.boolean(sequence.trajectoryMode, `${path}.trajectoryMode`);
   a.optionalBoolean(sequence.loop, `${path}.loop`);
-  if (sequence.transitionDefaultsByObject !== undefined) {
-    const defaultsPath = `${path}.transitionDefaultsByObject`;
-    const defaults = a.record(sequence.transitionDefaultsByObject, defaultsPath);
-    for (const [key, value] of Object.entries(defaults)) {
-      const itemPath = keyedPath(defaultsPath, key);
-      const id = validateSetupEntityId(Number(key), itemPath, a);
-      if (String(id) !== key) a.fail(itemPath, "expected a numeric object id");
-      validateMotionRates(value, itemPath, a);
-    }
-  }
   if (sequence.initialPoses !== undefined) {
     a.fail(`${path}.initialPoses`, "legacy initialPoses are not accepted");
   }

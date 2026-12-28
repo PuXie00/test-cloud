@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { planAiSequenceUpsert } from "../src/app/ai-bridge/ai-sequence-upsert";
 import { MOTION_DEFAULTS } from "../src/app/project/configuration-rules";
+import { buildSequenceRefBlock } from "../src/app/project/action-sequence/sequence-ref";
 import type { ActionSequenceConfig } from "../src/app/project/action-sequence/types";
 import { createEmptyDocument } from "../src/app/project/project-document-empty";
 import type {
@@ -83,6 +84,29 @@ describe("planAiSequenceUpsert", () => {
     const plan = planAiSequenceUpsert(document, reordered);
     expect(plan.result).toMatchObject({ ok: true, created: false, changed: false });
     expect(plan.document).toBeUndefined();
+  });
+
+  it("同步错峰造型的直接和嵌套引用，改回同刻后也跟随", () => {
+    const document = documentOf();
+    document.setup.controlledObjects.push(makeObject(2, "B"));
+    const source: ActionSequenceConfig = { ...existing, blocks: [
+      { id: "a", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 100 } },
+      { id: "b", kind: "pose", objectId: 2, atMs: 0, pose: { v1: 200 } },
+    ] };
+    const parent = { ...existing, id: 6, name: "父", blocks: [buildSequenceRefBlock(source, { id: "r", atMs: 0 })] };
+    const outer = { ...existing, id: 7, name: "外", blocks: [buildSequenceRefBlock(parent, { id: "s", atMs: 0 })] };
+    document.motion.actionSequences = [source, parent, outer];
+    const rates = { 2: { speed: 20, acceleration: 10 } };
+    const plan = planAiSequenceUpsert(document, {
+      ...source, blocks: [source.blocks[0], { ...source.blocks[1], atMs: 100_000 }], transitionDefaultsByObject: rates,
+    });
+    expect(plan.result.ok).toBe(true);
+    const saved = plan.document!;
+    const ref = { durationMs: 100_000, content: { transitionDefaultsByObject: rates } };
+    expect(saved.motion.actionSequences[1].blocks[0]).toMatchObject(ref);
+    expect(saved.motion.actionSequences[2].blocks[0]).toMatchObject({ content: { blocks: [ref] } });
+    const again = planAiSequenceUpsert(saved, source);
+    expect(again.document?.motion.actionSequences[2]).toEqual(outer);
   });
 
   it("rejects a body that does not match the project sequence structure", () => {

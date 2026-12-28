@@ -9,7 +9,7 @@ import { selectionBlockIds } from "../components/action-builder/sequence-selecti
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
-import { useSingleFrameEstimate } from "../hooks/use-single-frame-estimate";
+import { useReferencePreview, useSingleFrameEstimate } from "../hooks/use-single-frame-estimate";
 import { livePoseSources, mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "./resolve-live-poses";
 import { resolvePreviewPoses } from "./resolve-preview-poses";
 import { useSceneCoupling } from "./use-scene-coupling";
@@ -40,7 +40,12 @@ export const useActionPreviewFrame = () => {
   const replaying = played.current !== null;
   // 单帧从设备现在的位置出发，各台按自己的时刻走。编排时全部同一时刻的不按时刻画，一直停在位姿上：
   // 多帧刚编了第一个位姿也是这样，挪游标去编第二个时模型不能跑到半路上
-  const estimate = useSingleFrameEstimate(dockMode === "sequence" ? sequence : null);
+  const inspectionBase = collisionPreview && (inspectingCollision || collisionObjectIds.length > 0)
+    ? collisionPreview.basePoses : null;
+  const active = dockMode === "sequence" ? sequence : null;
+  const estimate = useSingleFrameEstimate(active, inspectionBase);
+  const expanded = useReferencePreview(active, inspectionBase);
+  const motion = expanded ? (expanded.status === "ready" ? expanded.sequence : null) : sequence;
   const estimatedRun = estimate?.status === "ready" && sequence && (replaying || departsSeparately(sequence)) ? estimate.run : null;
   // 选中的位姿在编排时直接显示，不显示它出发前的样子
   const editedTargets = useMemo(() => {
@@ -49,7 +54,7 @@ export const useActionPreviewFrame = () => {
     return selected.size > 0 ? singleFrameTargets(sequence).filter((target) => selected.has(target.blockId)) : null;
   }, [estimatedRun, sequence, selection, replaying]);
   const previewPoses = useMemo(() => {
-    const poses = resolvePreviewPoses({ dockMode, sequence: estimatedRun?.sequence ?? sequence, cursorMs, virtualAxisObjectIds });
+    const poses = resolvePreviewPoses({ dockMode, sequence: estimatedRun?.sequence ?? motion, cursorMs, virtualAxisObjectIds });
     if (!editedTargets?.length) return poses;
     const shown = new Map(poses);
     for (const { objectId, pose } of editedTargets) {
@@ -57,7 +62,7 @@ export const useActionPreviewFrame = () => {
       if (base) shown.set(objectId, { ...base, ...pose });
     }
     return shown;
-  }, [dockMode, sequence, estimatedRun, editedTargets, cursorMs, virtualAxisObjectIds]);
+  }, [dockMode, motion, estimatedRun, editedTargets, cursorMs, virtualAxisObjectIds]);
 
   const livePoses = useMemo(
     () => resolveLivePoses(livePoseSources(snapshots, uncoupledIds), virtualAxisObjectIds),
@@ -65,16 +70,14 @@ export const useActionPreviewFrame = () => {
   );
 
   const uncontrolledByObject = useMemo(() => {
-    if (dockMode !== "sequence" || !sequence) return null;
+    if (dockMode !== "sequence" || !motion) return null;
     try {
-      return resolveActionSequence(sequence).uncontrolledAxesByObject ?? null;
+      return resolveActionSequence(motion).uncontrolledAxesByObject ?? null;
     } catch {
       return null;
     }
-  }, [dockMode, sequence]);
+  }, [dockMode, motion]);
 
-  const inspectionBase = collisionPreview && (inspectingCollision || collisionObjectIds.length > 0)
-    ? collisionPreview.basePoses : null;
   const sequencePoses = useMemo(() => {
     if (inspectionBase) return collisionPreviewPoses(previewPoses, uncontrolledByObject, inspectionBase);
     const pinned = pinLiveAxes(previewPoses, uncontrolledByObject, livePoses);

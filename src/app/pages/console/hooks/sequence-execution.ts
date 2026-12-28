@@ -543,6 +543,21 @@ export const sequenceReadyFingerprint = (sequence: ActionSequenceConfig): string
     transitionDefaultsByObject: sequence.transitionDefaultsByObject,
   });
 
+/** 准备时按实位展开的多帧轨迹。保留编排指纹，停后续跑沿用这次的起点和时间轴。 */
+export type ReferenceMotion = {
+  fingerprint: string;
+  sequence: ActionSequenceConfig;
+  totalMs: number;
+};
+
+export const withReferenceMotion = (document: ProjectDocument, motion: ReferenceMotion): ProjectDocument => ({
+  ...document,
+  motion: {
+    ...document.motion,
+    actionSequences: document.motion.actionSequences.map(item => item.id === motion.sequence.id ? motion.sequence : item),
+  },
+});
+
 export const sequenceExecutionContextFromDocument = (
   document: ProjectDocument,
 ): SequenceExecutionContext => {

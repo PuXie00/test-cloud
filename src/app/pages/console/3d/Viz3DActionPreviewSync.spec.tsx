@@ -52,7 +52,7 @@ vi.mock("../hooks/use-sequence-preview", () => ({
     : { sequenceId: null },
 }));
 vi.mock("../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots, motorSnapshots: [] }) }));
-vi.mock("../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => state.single?.estimate ?? null }));
+vi.mock("../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => state.single?.estimate ?? null, useReferencePreview: () => null }));
 vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects }) }));
 vi.mock("../components/action-builder/use-action-builder", () => ({
   useActionBuilder: () => ({

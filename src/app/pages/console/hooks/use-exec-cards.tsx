@@ -31,6 +31,7 @@ import {
   getSequenceTransport,
   stopSequence,
   type SequenceRuntimeHandle,
+  type ReferenceMotion,
 } from "./sequence-execution";
 import { createSpeedSender } from "./sequence-speed";
 import type { ReadModelFeedback, SingleFrameArrival } from "./single-frame-arrival";
@@ -89,6 +90,7 @@ export type ExecCard = {
   singleFrame?: boolean;
   /** 单帧的出发表，准备时算出；不是本机准备的（如重启后接着上报）没有 */
   departures?: readonly SingleFrameDeparture[];
+  referenceMotion?: ReferenceMotion;
   /** 到末帧却未确认全部到位，保留当次停点判定供操作员查看。 */
   arrivalAtStop?: ReadonlyMap<number, SingleFrameArrival>;
   /** GO 时执行槽的安全组开关 */
@@ -104,6 +106,7 @@ export type ExecCard = {
 
 export type FaderCompletion = {
   sequenceId: number;
+  referenceMotion?: ReferenceMotion;
   reverse?: boolean;
   deviceIds: readonly number[];
 };
@@ -133,6 +136,7 @@ type ExecCardsContextValue = TaskState & {
     reverse?: boolean;
     singleFrame?: boolean;
     departures?: readonly SingleFrameDeparture[];
+    referenceMotion?: ReferenceMotion;
     safeGroup?: boolean;
     /** 发 GO 前旧任务已有的停止记录，避免把这次 GO 之后的停止一并清除。 */
     previousStopRequestedAt?: number;
@@ -262,6 +266,7 @@ export const ExecCardsProvider = ({
           if (card.sequenceId !== undefined && card.sequenceHandle?.actionId === card.sequenceId) {
             completedByItem.set(card.source.itemKey, {
               sequenceId: card.sequenceId, reverse: card.reverse, deviceIds: card.sequenceHandle.deviceId ?? [],
+              ...(card.referenceMotion ? { referenceMotion: card.referenceMotion } : {}),
             });
           }
           return false;
@@ -329,6 +334,7 @@ export const ExecCardsProvider = ({
       reverse,
       singleFrame,
       departures,
+      referenceMotion,
       safeGroup,
       previousStopRequestedAt,
     }) => {
@@ -351,6 +357,7 @@ export const ExecCardsProvider = ({
         ...(reverse !== undefined ? { reverse } : {}),
         ...(singleFrame ? { singleFrame } : {}),
         ...(departures ? { departures } : {}),
+        ...(referenceMotion ? { referenceMotion } : {}),
         ...(safeGroup !== undefined ? { safeGroup } : {}),
       };
       const actionId = execCardActionId(launched);

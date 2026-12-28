@@ -254,7 +254,7 @@ describe("validateProjectDocument sequence refs", () => {
     const result = validateProjectDocument(document);
     expect(result.ok).toBe(false);
     expect(result.errors.some((error) => error.includes("must be sequence"))).toBe(true);
-    expect(result.errors.some((error) => error.includes(17))).toBe(true);
+    expect(result.errors.some((error) => error.includes("17"))).toBe(true);
     expect(result.errors.some((error) => error.includes("missing-cue-ref"))).toBe(false);
   });
 
@@ -291,9 +291,10 @@ describe("pose blocks with axes left unset", () => {
     document.motion.actionSequences = [sequence];
     expect(() => assertProjectDocumentStructure(document)).not.toThrow();
 
-    sequence.blocks[0] = { ...sequence.blocks[0]!, passSpeeds: { v1: -1 } } as never;
+    const valid = sequence.blocks[0]!;
+    sequence.blocks[0] = { ...valid, passSpeeds: { v1: -1 } } as never;
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeeds/);
-    sequence.blocks[0] = { ...sequence.blocks[0]!, passSpeeds: { v4: 1 } } as never;
+    sequence.blocks[0] = { ...valid, passSpeeds: { v4: 1 } } as never;
     expect(() => assertProjectDocumentStructure(document)).toThrow(/passSpeeds/);
   });
 
@@ -313,6 +314,11 @@ describe("pose blocks with axes left unset", () => {
     document.motion.actionSequences = [sequence];
     expect(() => assertProjectDocumentStructure(document)).not.toThrow();
 
+    ref.content.transitionDefaultsByObject = { [OBJECT_A]: { speed: 20, acceleration: 10 } };
+    expect(() => assertProjectDocumentStructure(document)).not.toThrow();
+    ref.content.transitionDefaultsByObject[OBJECT_A]!.speed = 0;
+    expect(() => assertProjectDocumentStructure(document)).toThrow(/content\.transitionDefaultsByObject/);
+    delete ref.content.transitionDefaultsByObject;
     sequence.blocks[0] = { ...ref, content: { ...ref.content, blocks: [{ ...stored, atMs: -1 }] } } as never;
     expect(() => assertProjectDocumentStructure(document)).toThrow(/content\.blocks/);
     sequence.blocks[0] = { ...ref, content: { ...ref.content, name: 3 } } as never;

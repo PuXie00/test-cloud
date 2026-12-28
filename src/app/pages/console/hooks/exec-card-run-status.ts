@@ -2,7 +2,7 @@ import type { TrajectoryMode } from "@shared/action-sequence";
 import type { SingleFrameDeparture } from "@/app/project/action-sequence/single-frame";
 import { isCppAckOk } from "@shared/csocket/ack";
 import { ACTION_RUN_STALE_MS, ACTION_RUN_STATE, isActionInMotion } from "@shared/csocket/action-run";
-import type { SequenceRuntimeHandle } from "./sequence-execution";
+import type { ReferenceMotion, SequenceRuntimeHandle } from "./sequence-execution";
 import { singleFrameArrival, type ReadModelFeedback } from "./single-frame-arrival";
 import type { ExecCard, ExecCardRun, ExecCardSource } from "./use-exec-cards";
 
@@ -35,6 +35,7 @@ export type ActionCardSeed = {
   reverse?: boolean;
   singleFrame?: boolean;
   departures?: readonly SingleFrameDeparture[];
+  referenceMotion?: ReferenceMotion;
   safeGroup?: boolean;
 };
 
@@ -116,6 +117,7 @@ const cardFromSeed = (actionId: number, seed: ActionCardSeed, run: ExecCardRun):
   ...(seed.reverse !== undefined ? { reverse: seed.reverse } : {}),
   ...(seed.singleFrame ? { singleFrame: true } : {}),
   ...(seed.departures ? { departures: seed.departures } : {}),
+  ...(seed.referenceMotion ? { referenceMotion: seed.referenceMotion } : {}),
   ...(seed.safeGroup !== undefined ? { safeGroup: seed.safeGroup } : {}),
 });
 

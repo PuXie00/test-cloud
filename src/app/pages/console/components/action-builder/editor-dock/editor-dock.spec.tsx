@@ -71,7 +71,7 @@ vi.mock("../timeline/timeline-editor", async (importActual) => {
 });
 
 const estimateState = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("../../../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => estimateState.current }));
+vi.mock("../../../hooks/use-single-frame-estimate", () => ({ useSingleFrameEstimate: () => estimateState.current, useReferencePreview: () => null }));
 
 vi.mock("../use-action-builder", () => ({
   useActionBuilder: () => builderState.current,

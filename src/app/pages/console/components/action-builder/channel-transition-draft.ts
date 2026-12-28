@@ -2,7 +2,8 @@ import type { PermissionId } from "@shared/auth/permissions";
 import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import type { SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
+import { departsSeparately, isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
+import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import { areSemanticallyEqual } from "@/app/project/project-configuration-history";
 import { planChannelTransition, type ChannelTransitionPlan } from "./channel-transition-plan";
@@ -67,7 +68,7 @@ function planInterval(
 ): Interval {
   const from = entries[index]!;
   const to = entries[index + 1]!;
-  if (!pair && isSingleFrame(to.source)) {
+  if ((!pair && isSingleFrame(to.source)) || (pair && (departsSeparately(to.source) || hasStaggeredRefs(to.source)))) {
     return {
       durationMs: 0, objects: [], onlyTo: [], issues: [], config, toSingleFrame: true,
       sequence: { id: -1, name: "通道过渡", trajectoryMode: true, blocks: [], segments: [] },
@@ -127,7 +128,9 @@ export function composePairTransition(
   const interval = channel.intervals[0]!;
   const head = insertSequenceRef(base, { source: first!.source, atMs: 0, objectOf }, options);
   if (!head.ok) return head;
-  const ref = head.sequence.blocks.find((block) => block.id === head.blockId);
+  // 错峰动作末次出发后还有行程，后一条不能在末次出发时就接走。
+  const planned = hasStaggeredRefs(head.sequence) ? options?.estimateRefs?.(head.sequence) : undefined;
+  const ref = (planned ?? head.sequence).blocks.find((block) => block.id === head.blockId);
   return insertSequenceRef(head.sequence, {
     source: second!.source,
     atMs: ref?.kind === "sequence-ref" ? ref.atMs + ref.durationMs : 0,
