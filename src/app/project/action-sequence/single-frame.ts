@@ -167,9 +167,14 @@ const periodsOf = (object: ControlledObjectConfig, forced: boolean): Hpy => {
 };
 
 /** 读数带圈数时换成行程里的同一姿态；直线轴原样返回 */
-const inStroke = (object: ControlledObjectConfig, axis: VirtualAxisId, value: number, period: number): number => {
+const inStroke = (
+  object: ControlledObjectConfig, axis: VirtualAxisId, value: number, period: number, keepInRange: boolean,
+): number => {
   if (!(period > 0)) return value;
-  const min = axisParams(object, axis)?.minAngle ?? 0;
+  const params = axisParams(object, axis);
+  // 多帧的上下限是两个不同的角度，不能把实位 360° 折成 0°。
+  if (keepInRange && params && value >= params.minAngle && value <= params.maxAngle) return value;
+  const min = params?.minAngle ?? 0;
   return min + (((value - min) % period) + period) % period;
 };
 
@@ -181,7 +186,7 @@ type AxisTravel = {
   axis: VirtualAxisId;
   /** 起点：实机位置，略超行程端点时收回端点 */
   from: number;
-  /** 沿短弧展开的终点 */
+  /** 规划终点。独立单帧的模轴沿短弧展开，引用保留编排角度 */
   to: number;
   /** 目标的原始值 */
   target: number;
@@ -303,7 +308,11 @@ const issueMessage = (issue: SequenceIssue, objects: readonly ControlledObjectCo
  * 以实机位置为起点算出这次怎么走。准备、预览共用。
  * 有一台算不出来就整条不准备，不能只走一部分。
  */
-export const planSingleFrame = (input: SingleFrameInput): SingleFramePlan => {
+export const planSingleFrame = (
+  input: SingleFrameInput,
+  /** 展开引用时按父动作的原角度计算。前段未设定的轴才读实位。 */
+  reference?: { priorPoses: ReadonlyMap<number, KeyframePose> },
+): SingleFramePlan => {
   const { sequence, objects, motors, livePoses, validation } = input;
   const forced = sequence.trajectoryMode === true;
   if (!isSingleFrame(sequence)) return { status: "error", message: "不是单帧动作" };
@@ -322,18 +331,21 @@ export const planSingleFrame = (input: SingleFrameInput): SingleFramePlan => {
       const object = objects.find((item) => item.id === target.objectId);
       if (!object) throw new SingleFrameError(`找不到模型 ${target.objectId}`);
       const live = livePoses.get(target.objectId);
+      const prior = reference?.priorPoses.get(target.objectId);
       const periods = periodsOf(object, forced);
       const measured = {} as Record<VirtualAxisId, number>;
       for (const axis of object.enabledVirtualAxes) {
-        const value = live?.[axis];
+        const authored = prior?.[axis];
+        const value = authored ?? live?.[axis];
         if (value === undefined || !Number.isFinite(value)) {
           throw new SingleFrameError(`「${object.name}」没有实时位置，无法准备`);
         }
-        measured[axis] = inStroke(object, axis, value, periods[AXES.indexOf(axis)]!);
+        measured[axis] = authored ?? inStroke(object, axis, value, periods[AXES.indexOf(axis)]!, !!reference);
       }
       const travels = object.enabledVirtualAxes.flatMap((axis) => {
         const value = target.pose[axis];
-        return value === undefined ? [] : [axisTravel(object, axis, measured[axis], value, periods[AXES.indexOf(axis)]!, forced)];
+        const period = reference ? 0 : periods[AXES.indexOf(axis)]!;
+        return value === undefined ? [] : [axisTravel(object, axis, measured[axis], value, period, forced)];
       });
       const moving = travels.filter((travel) => travel.moving);
       const start: KeyframePose = Object.fromEntries(travels.map(({ axis, from }) => [axis, from]));

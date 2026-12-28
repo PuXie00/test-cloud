@@ -11,7 +11,10 @@ import { evaluateSequenceSpeedRange } from "./sequence-speed-range";
 import { expandStaggeredRefs, hasStaggeredRefs } from "./single-frame-references";
 import type { ActionSequenceConfig, KeyframePose, PoseBlock, TimelineBlock } from "./types";
 
-const objects = [singlePointFixture(), { ...singlePointFixture(), id: 2, name: "后景" }, multiPointFixture()];
+const objects = [
+  singlePointFixture(), { ...singlePointFixture(), id: 2, name: "后景" }, multiPointFixture(),
+  { ...singlePointFixture(), id: 5, name: "转台", controlType: 4 as const, motionParams: { h: { ...MOTION_DEFAULTS.rotation } } },
+];
 const validation = sequenceValidationContextFromSetup({ setup: { controlledObjects: objects, motors: [] } } as never);
 const live = new Map<number, KeyframePose>([[1, { v1: 0 }], [2, { v1: 500 }], [4, { v1: 1000, v2: 0, v3: 0 }]]);
 const pose = (id: string, objectId: number, atMs: number, v1: number): PoseBlock =>
@@ -160,17 +163,58 @@ describe("父动作的错峰单帧引用", () => {
     });
   });
 
-  it("非强制转台可走行程内的短弧，跨端点时明确阻断，不能覆盖后续同轴目标", () => {
-    const turntable: (typeof objects)[number] = {
-      ...singlePointFixture(), id: 5, name: "转台", controlType: 4, motionParams: { h: { ...MOTION_DEFAULTS.rotation } },
-    };
-    const turn = (angle: number) => expandStaggeredRefs({
-      sequence: sequence([ref(0, sequence([pose("a", 1, 0, 3000), pose("turn", 5, 100_000, angle)], 2)),
-        pose("after", 5, 200_000, 240)]),
-      objects: [...objects, turntable], motors: [], livePoses: new Map(live).set(5, { v1: 350 }),
+  const turn = (angle: number) => ref(30_000, sequence([
+    pose("a", 1, 0, 3000), pose("turn", 5, 100_000, angle),
+  ], 2));
+
+  it.each([false, true])("转台 350°→10° 按原角度走 340°，正反向保留各段目标（强制 %s）", forced => {
+    const parent = { ...sequence([turn(10), pose("after", 5, 200_000, 240)]), trajectoryMode: forced };
+    const actual = ready(parent, new Map(live).set(5, { v1: 350 }));
+    const path = resolveActionSequence(actual);
+    // 30°/s、15°/s²，340° 用时 13.333… s，按原多帧步长向上取到 13.4 s。
+    expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(350);
+    expect(evaluateResolvedSequence(path, 136_700).get(5)?.v1).toBeCloseTo(180);
+    expect(evaluateResolvedSequence(path, 143_400).get(5)?.v1).toBe(10);
+    const moves = (reverse: boolean) => compilePlcAction(actual, validation, reverse).models
+      .find(model => model.deviceId === 5)!.timeBlockList
+      .filter(frame => frame.virtualAxis[0]!.vel > 0)
+      .map(frame => [frame.time, frame.virtualAxis[0]!.pos]);
+    expect(moves(false)).toEqual([[143_400, 10], [200_000, 240]]);
+    expect(moves(true)).toEqual([[130_000, 350], [143_400, 10]]);
+  });
+
+  it.each([[360, 0], [0, 360]])("父动作 %i°→%i° 保留整圈，不能把两端当成同一位姿", (from, to) => {
+    const path = resolveActionSequence(ready(sequence([pose("start", 5, 0, from), turn(to)])));
+    expect(path.totalMs).toBe(144_000);
+    expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(from);
+    expect(evaluateResolvedSequence(path, 137_000).get(5)?.v1).toBeCloseTo(180);
+    expect(evaluateResolvedSequence(path, 144_000).get(5)?.v1).toBe(to);
+  });
+
+  it("多点摆偏转轴 19°→−19° 按原角度走 38°", () => {
+    const swing = sequence([
+      pose("a", 1, 0, 3000), { ...pose("swing", 4, 100_000, 0), pose: { v3: -19 } },
+    ], 2);
+    const measured = new Map(live).set(4, { v1: 1000, v2: 0, v3: 19 });
+    const path = resolveActionSequence(ready(sequence([ref(0, swing)]), measured));
+    // 默认 2°/s、0.7°/s²，38° 用时向上取到 21.9 s。
+    expect(path.totalMs).toBe(121_900);
+    expect(evaluateResolvedSequence(path, 110_950).get(4)?.v3).toBeCloseTo(0);
+  });
+
+  it.each([[360, 360], [725, 5]])("首次引用用实位 %i° 起步，保留行程上限，仅换算带圈读数", (value, start) => {
+    const measured = new Map(live).set(5, { v1: value });
+    const path = resolveActionSequence(ready(sequence([turn(10)]), measured));
+    expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(start);
+  });
+
+  it("父动作前一帧和引用中的目标超限都不能折算为合法角度", () => {
+    expect(expand(sequence([pose("start", 5, 0, 370), turn(10)]))).toMatchObject({
+      status: "error", message: expect.stringContaining("超出行程"),
     });
-    expect(turn(300).status).toBe("ready");
-    expect(turn(10)).toMatchObject({ status: "error", message: expect.stringContaining("跨过行程端点") });
+    expect(expand(sequence([turn(370)]), new Map(live).set(5, { v1: 350 }))).toMatchObject({
+      status: "error", message: expect.stringContaining("超出行程"),
+    });
   });
 
   it("前一条造型引用和错峰引用同刻拼接，沿用前一条的实位，保留子动作的速度", () => {

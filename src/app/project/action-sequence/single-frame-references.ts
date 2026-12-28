@@ -40,7 +40,7 @@ const remember = (positions: Positions, block: TimelineBlock) => {
 const materialize = (input: SingleFrameInput, ref: SequenceRefBlock, positions: Positions): Expanded => {
   const source = refContentAsSequence(ref.content, ref.sequenceId);
   const sequence = { ...source, trajectoryMode: input.sequence.trajectoryMode };
-  const plan = planSingleFrame({ ...input, sequence, livePoses: positions });
+  const plan = planSingleFrame({ ...input, sequence }, { priorPoses: positions });
   if (plan.status === "error") throw new Error(`「${source.name}」${plan.message}`);
   const run = plan.status === "ready" ? plan.run : undefined;
   const departures = plan.status === "ready" ? plan.run.departures : plan.departures;
@@ -74,13 +74,6 @@ const materialize = (input: SingleFrameInput, ref: SequenceRefBlock, positions: 
     }
     const first = points[0]!;
     const last = points[points.length - 1]!;
-    // 单帧的短弧覆盖目标按模型存放，复用到父动作会覆盖同轴的其它 Move。
-    const wrapped = run?.moveTargets.get(row.objectId);
-    if (wrapped && AXES.some(axis => wrapped[axis] !== undefined &&
-      Math.abs(last.pose[axis]! - wrapped[axis]!) > 1e-8)) {
-      const name = input.objects.find(object => object.id === row.objectId)?.name ?? row.objectId;
-      throw new Error(`「${source.name}」的「${name}」需要跨过行程端点，无法按短弧引用`);
-    }
     // 先到位的模型仍归本段占用。显式保持到段尾，防止后面的父位姿从到位时刻开始插值。
     if (last.atMs < endMs) points.push({ ...last, id: `${last.id}@end`, atMs: endMs });
     edges.set(id, { first: first.id, last: points.at(-1)!.id });
@@ -229,7 +222,7 @@ const expandLevel = (
 export const expandStaggeredRefs = (input: SingleFrameInput, selected?: ReadonlySet<string>): Result => {
   if (!hasStaggeredRefs(input.sequence)) return { status: "ready", sequence: input.sequence };
   try {
-    const { sequence, edges } = expandLevel(input, input.sequence, new Map(input.livePoses), 0, selected);
+    const { sequence, edges } = expandLevel(input, input.sequence, new Map(), 0, selected);
     const resolved = resolveActionSequence(sequence);
     const starts = new Set([...edges.values()].map(pair => pair.first));
     for (const [objectId, first] of resolved.initialPoseByObject) {
