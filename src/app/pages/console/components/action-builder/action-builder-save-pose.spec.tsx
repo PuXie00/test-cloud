@@ -7,7 +7,8 @@ import {
   installMemoryProjectAPI,
   uninstallMemoryProjectAPI,
 } from "@/app/project/install-memory-project-api";
-import { GZ_2025_RECORD } from "@/app/project/test-fixtures";
+import { MOTION_DEFAULTS } from "@/app/project/configuration-rules";
+import { createMemoryProjectAPI, GZ_2025_RECORD } from "@/app/project/test-fixtures";
 import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import { useProject } from "@/app/project/use-project";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
@@ -230,6 +231,26 @@ describe("action builder save current pose", () => {
     expect(at(100_000)).toEqual({ v1: 500 });
     expect(at(105_000)).toEqual({ v1: 700 });
     expect(at(110_000)).toEqual({ v1: 900 });
+  });
+
+  it.each([false, true])("错峰单帧跨零后保存合法姿态，不能把曲线的负角度写回工程（强制 %s）", async trajectoryMode => {
+    const project = structuredClone(GZ_2025_RECORD);
+    const turn = project.document!.setup.controlledObjects.find(object => object.id === 7)!;
+    turn.controlType = 4;
+    turn.motionParams = { h: { ...MOTION_DEFAULTS.rotation } };
+    window.projectAPI = createMemoryProjectAPI([project]) as unknown as Window["projectAPI"];
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const editor = () => result.current.builder;
+    act(() => editor().handleCreateSequence([]));
+    act(() => editor().handleTrajectoryModeChange(trajectoryMode));
+    // 离线最后读数 500° 对应 140°，到 340° 的短弧终点是 −20°。
+    act(() => editor().handleInsertTimelineBlock({ id: "turn", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 340 } }));
+    act(() => editor().handleInsertTimelineBlock({ id: "later", kind: "pose", objectId: 8, atMs: 100_000, pose: { v1: 600 } }));
+    act(() => editor().handleCursorChange(50_000));
+    act(() => editor().handleObjectsSelect([7]));
+    act(() => editor().handleSaveShapeAtCursor());
+    expect(editor().sequences.at(-1)!.blocks).toMatchObject([{ objectId: 7, pose: { v1: 340 } }]);
   });
 
   it("错峰引用存造型按父动作游标取值，不能提前取到目标", async () => {

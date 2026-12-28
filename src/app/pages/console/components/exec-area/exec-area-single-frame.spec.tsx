@@ -259,6 +259,38 @@ describe("推子槽运行单帧", () => {
     expect(cards.cards.find((card) => card.status === "running")!.speedPercent).toBe(100);
   });
 
+  it.each([false, true])("转台错峰跨零只发一次 GO，保持、出发和到位沿用同一条短弧（强制 %s）", async trajectoryMode => {
+    setup({ blocks: [pose("a", 1, 0, 3000), pose("b", 2, 100_000, 10)], trajectoryMode });
+    const objects = project.document.setup.controlledObjects;
+    objects[1] = { ...objects[1]!, controlType: 4, motionParams: { h: { ...MOTION_DEFAULTS.rotation } } };
+    await start({ ...START, 2: { h: 350 } });
+    expect(api.actionReady).toHaveBeenCalledTimes(1);
+    const item = readyItem();
+    expect(item.trajectoryMode).toBe(trajectoryMode);
+    const rows = item.timelineList.find(row => row.modelId === 2)!.segmentList;
+    expect(rows[0]).toMatchObject({ startTime: 0, position: 350 });
+    expect(rows[1]).toMatchObject({ startTime: 100_000, position: 350 });
+    expect(rows.at(-1)).toMatchObject({ startTime: 102_400, position: 370 });
+    const moves = item.modelList.find(row => row.deviceId === 2)!.timeBlockList;
+    expect(moves.at(-1)!.virtualAxis[0]!.pos).toBe(10);
+    act(() => setLive({ ...START, 1: { h: 3000 }, 2: { h: trajectoryMode ? 370 : 10 } }));
+    reports.push(102_400);
+    await waitFor(() => expect(cards.completedByItem.size).toBe(1), { timeout: 3000 });
+    expect(api.actionGo).toHaveBeenCalledTimes(1);
+  });
+
+  it("强制单帧 GO 复核接受跨零的 0.04° 读数波动", async () => {
+    setup({ blocks: [pose("a", 1, 0, 10)], trajectoryMode: true });
+    const objects = project.document.setup.controlledObjects;
+    objects[0] = { ...objects[0]!, controlType: 4, motionParams: { h: { ...MOTION_DEFAULTS.rotation } } };
+    render(<Stage initial={{ ...START, 1: { h: 359.98 } }} />);
+    await press("F1", "准备");
+    await waitFor(() => expect(api.actionReady).toHaveBeenCalledTimes(1));
+    act(() => setLive({ ...START, 1: { h: 0.02 } }));
+    await press("F1", "GO");
+    expect(api.actionGo).toHaveBeenCalledTimes(1);
+  });
+
   it("转台准备后漂移 0.8°，GO 拒绝并要求重新准备", async () => {
     setup({ blocks: [pose("a", 1, 0, 90)] });
     const objects = project.document.setup.controlledObjects;

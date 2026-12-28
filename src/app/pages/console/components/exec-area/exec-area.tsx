@@ -422,7 +422,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       }
       run = plan.run;
     }
-    const preparedPoses = capturePreparedPoses(members, plannedFrom);
+    const preparedPoses = capturePreparedPoses(members, plannedFrom, run?.departures);
     const poseStillValid = (current: ReadonlyMap<number, HpyPose>) =>
       (!panel.isHardwareEnabled() || members.every((id) => plannedFrom.has(id))) &&
       matchesCurrentPosition(preparedPoses, document.setup.controlledObjects, current, single);

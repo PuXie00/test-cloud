@@ -201,23 +201,63 @@ describe("准备不了的情况", () => {
 describe("转台走短弧", () => {
   const turn = (v1: number, forced = false) => sequenceOf([target("a", 5, 0, { v1 })], forced);
 
-  it("非强制：用时按 20° 算，下发目标的原始角度", () => {
-    const run = ready(turn(10), { 5: { v1: 350 } });
-    expect(run.departures[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 10 } });
-    // 20°，默认 30°/s、15°/s²：到不了匀速
-    expect(run.totalMs).toBeLessThan(3000);
-    expect(compile(run).models[0]!.timeBlockList.at(-1)!.virtualAxis[0]!.pos).toBe(10);
+  it.each([[350, 10, 370], [10, 350, -10]])("%i°→%i° 两种模式的曲线都连续到 %i°，Move 保留原目标", (from, to, end) => {
+    const runs = [false, true].map(forced => ready(turn(to, forced), { 5: { v1: from } }));
+    for (const run of runs) {
+      expect(run.departures[0]).toMatchObject({ from: { v1: from }, to: { v1: to }, periods: [360, 0, 0] });
+      expect(run.totalMs).toBe(2400);
+      expect(run.startPlan.prepareTimeMs).toBe(0);
+      expect(heightAt(run, 5, 1200)).toBeCloseTo((from + end) / 2);
+      expect(heightAt(run, 5, 2400)).toBeCloseTo(end);
+      const compiled = compile(run);
+      expect(compiled.models[0]!.timeBlockList.at(-1)!.virtualAxis[0]!.pos).toBe(to);
+      const rows = compiled.timelines[0]!.segments;
+      expect(rows[0]).toMatchObject({ startTime: 0, position: from });
+      expect(rows.at(-1)).toMatchObject({ startTime: 2400, position: end, a: end, b: 0, c: 0 });
+      for (let i = 1; i < rows.length; i++) {
+        const prev = rows[i - 1]!;
+        const t = (rows[i]!.startTime - prev.startTime) / 100;
+        expect(prev.a + prev.b * t + prev.c * t * t).toBeCloseTo(rows[i]!.position, 6);
+      }
+    }
+    expect(compile(runs[0]!)).toEqual(compile(runs[1]!));
   });
 
   it("读数带圈数时按同一姿态处理", () => {
     expect(ready(turn(10), { 5: { v1: 725 } }).departures[0]).toMatchObject({ from: { v1: 5 }, to: { v1: 10 } });
   });
 
-  it("强制：不跨端点照常走，跨过端点不准备", () => {
-    expect(ready(turn(300, true), { 5: { v1: 350 } }).departures[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 300 } });
-    expect(plan(turn(10, true), { 5: { v1: 350 } })).toEqual({
-      status: "error", message: "「转台」要跨过 360°，强制轨迹走不了，请关闭强制轨迹",
+  it.each([false, true])("不跨端点、等价位置、半圈方向及越界目标（强制 %s）", forced => {
+    const live = { 5: { v1: 350 } };
+    expect(heightAt(ready(turn(300, forced), live), 5, 100_000)).toBe(300);
+    expect(plan(turn(0, forced), { 5: { v1: 359.95 } })).toMatchObject({ status: "in-place" });
+    expect(heightAt(ready(turn(170, forced), live), 5, 100_000)).toBe(530);
+    for (const invalid of [-10, 370]) {
+      expect(plan(turn(invalid, forced), live)).toMatchObject({ status: "error", message: expect.stringContaining("超出行程") });
+    }
+  });
+
+  it.each([false, true])("普通旋转轴和非整圈偏转不借用无极轴的周期（强制 %s）", forced => {
+    const bounded: ControlledObjectConfig = { ...turntable(), controlType: 10 };
+    const run = ready(turn(10, forced), { 5: { v1: 350 } }, [bounded]);
+    expect(run.moveTargets.size).toBe(0);
+    expect(heightAt(run, 5, run.totalMs / 2)).toBeCloseTo(180);
+    const swing = ready(sequenceOf([target("yaw", 4, 0, { v3: -19 })], forced), { 4: { v1: 1000, v2: 0, v3: 19 } });
+    expect(swing.departures[0]!.periods[2]).toBe(0);
+    expect(evaluateResolvedSequence(resolveActionSequence(swing.sequence), swing.totalMs / 2).get(4)?.v3).toBeCloseTo(0);
+  });
+
+  it.each([false, true])("多点摆偏转按短弧，100 s 之前保持，另两轴不随偏转折返（强制 %s）", forced => {
+    const swing = multiPointFixture();
+    const scene = [{ ...swing, motionParams: { ...swing.motionParams, y: { ...MOTION_DEFAULTS.yawY } } }];
+    const run = ready(sequenceOf([target("b", 4, 100_000, { v1: 1100, v2: 2, v3: 10 })], forced),
+      { 4: { v1: 1000, v2: 0, v3: 350 } }, scene);
+    expect(run.departures[0]).toMatchObject({
+      departMs: 100_000, periods: [0, 0, 360], to: { v1: 1100, v2: 2, v3: 10 },
     });
+    const path = resolveActionSequence(run.sequence);
+    expect(evaluateResolvedSequence(path, 100_000).get(4)).toEqual({ v1: 1000, v2: 0, v3: 350 });
+    expect(evaluateResolvedSequence(path, run.totalMs).get(4)).toEqual({ v1: 1100, v2: 2, v3: 370 });
   });
 });
 

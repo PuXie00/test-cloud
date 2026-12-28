@@ -5,6 +5,8 @@ import type {
   VirtualAxisId,
 } from "@/app/project/project-document-types";
 import type { ActionSequenceConfig, ModelPose } from "./types";
+import type { Hpy } from "./algorithm-params";
+import { axisDelta } from "./entry-model";
 import { isSequenceLooping } from "./sequence-loop";
 import { entryFramesOf, planNearestStart, type NearestStartPlan } from "./nearest-start";
 import type { HpyPose } from "./nearest-start-motion";
@@ -41,16 +43,22 @@ export const hpyFromPositions = (
 
 const poseFromHpy = (pose: HpyPose): ModelPose => ({ v1: pose.h, v2: pose.p, v3: pose.y });
 
-export type PreparedPoses = Record<number, HpyPose>;
+export type PreparedPoses = Record<number, HpyPose & { periods?: Hpy }>;
 
 export const capturePreparedPoses = (
   objectIds: Iterable<number>,
   telemetryByObjectId: ReadonlyMap<number, HpyPose>,
+  departures?: readonly { objectId: number; periods: Hpy }[],
 ): PreparedPoses => {
   const poses: PreparedPoses = {};
   for (const objectId of objectIds) {
     const pose = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };
     poses[objectId] = { h: pose.h, p: pose.p, y: pose.y };
+  }
+  // GO 复核和结束时的到位判定都沿用本次单帧准备的周期。
+  for (const { objectId, periods } of departures ?? []) {
+    const pose = poses[objectId];
+    if (pose && periods.some(period => period > 0)) pose.periods = periods;
   }
   return poses;
 };
@@ -66,7 +74,7 @@ export const preparedPosesMatchTelemetry = (
     const object = objects.find((item) => item.id === objectId);
     const current = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };
     const enabled = object?.enabledVirtualAxes ?? (["v1", "v2", "v3"] as const);
-    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose), singleFrame ? object : undefined)) return false;
+    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose), singleFrame ? object : undefined, preparedPose.periods)) return false;
   }
   return true;
 };
@@ -76,12 +84,14 @@ export const enabledAxesMatchStart = (
   current: HpyPose,
   target: ModelPose,
   singleFrameObject?: AxisObject,
+  periods?: Hpy,
 ): boolean => {
   const currentPose = poseFromHpy(current);
   return enabledAxes.every((axis) => {
     const distance = currentPose[axis] - target[axis];
-    return singleFrameObject ? singleFrameAxisNear(singleFrameObject, axis, distance)
-      : Math.abs(distance) <= AXIS_EPSILON[axis] + CLOSED_POSE_SLACK;
+    if (!singleFrameObject) return Math.abs(distance) <= AXIS_EPSILON[axis] + CLOSED_POSE_SLACK;
+    const period = periods?.[axis === "v1" ? 0 : axis === "v2" ? 1 : 2];
+    return singleFrameAxisNear(singleFrameObject, axis, axisDelta(distance, period));
   });
 };
 

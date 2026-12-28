@@ -141,6 +141,16 @@ describe("preparedPosesMatchTelemetry", () => {
     expect(preparedPosesMatchTelemetry(prepared, [rotation], telemetry(10.8))).toBe(true);
   });
 
+  it("只有单帧准备记录中的周期轴按等价角复核，跨零仍检查 0.1° 容差", () => {
+    const swing = singlePointObject({ controlType: 7, enabledVirtualAxes: ["v1", "v2", "v3"] });
+    const telemetry = (y: number, p = 0) => new Map([[1, { h: 1000, p, y }]]);
+    const prepared = capturePreparedPoses([1], telemetry(359.95), [{ objectId: 1, periods: [0, 0, 360] }]);
+    expect(preparedPosesMatchTelemetry(prepared, [swing], telemetry(0.05), true)).toBe(true);
+    expect(preparedPosesMatchTelemetry(prepared, [swing], telemetry(0.06), true)).toBe(false);
+    expect(preparedPosesMatchTelemetry(prepared, [swing], telemetry(0.05, 360), true)).toBe(false);
+    expect(preparedPosesMatchTelemetry(prepared, [swing], telemetry(0.05))).toBe(false);
+  });
+
   it("单帧 GO 复核升降轴仍用 1 mm，倾斜轴仍用 0.1°", () => {
     const swing = singlePointObject({ controlType: 7, enabledVirtualAxes: ["v1", "v2", "v3"] });
     const prepared = { 1: { h: 10, p: 0, y: 0 } };
