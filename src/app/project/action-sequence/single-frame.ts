@@ -16,7 +16,6 @@ import type {
   ActionSequenceConfig,
   AxisMotionProfiles,
   KeyframePose,
-  ModelPose,
   MoveRates,
   PoseBlock,
 } from "./types";
@@ -124,7 +123,7 @@ export type SingleFrameRun = {
   /** 最后一台到位的时刻 */
   totalMs: number;
   startPlan: NearestStartPlan;
-  /** 短弧跨零时，曲线保留连续角。原目标用于 Move 帧表和展开后的行程校验。 */
+  /** 转台、偏转走短弧跨过行程端点时，非强制仍下发目标的原始角度 */
   moveTargets: ReadonlyMap<number, KeyframePose>;
 };
 
@@ -156,7 +155,7 @@ const MODULO_MODEL_TYPE: Partial<Record<ReturnType<typeof decodeControlType>, nu
 const axisParams = (object: ControlledObjectConfig, axis: VirtualAxisId) =>
   object.motionParams[motionAxisIdForVirtualAxis(axis)];
 
-/** 沿用就近算法的周期规则，0 表示非周期轴。 */
+/** 各轴的周期，0 是直线轴。和就近算法用同一个规则 */
 const periodsOf = (object: ControlledObjectConfig, forced: boolean): Hpy => {
   const modelType = MODULO_MODEL_TYPE[decodeControlType(object.controlType)];
   if (modelType === undefined) return [0, 0, 0];
@@ -179,20 +178,6 @@ const inStroke = (
   return min + (((value - min) % period) + period) % period;
 };
 
-/** 两种模式的偏转目标都按 PLC 原生周期走。没有偏转目标时，保持指令仍沿用各自的准备规则。 */
-const singleFramePeriods = (object: ControlledObjectConfig, pose: KeyframePose, forced: boolean): Hpy =>
-  periodsOf(object, forced || pose.v3 !== undefined);
-
-/** 只在把连续曲线上的姿态写回造型时归圈，曲线本身不能在端点跳变。 */
-export const singleFrameShapePose = (object: ControlledObjectConfig, pose: ModelPose): ModelPose => {
-  const periods = periodsOf(object, true);
-  const result = { ...pose };
-  for (const [index, axis] of AXES.entries()) {
-    result[axis] = inStroke(object, axis, pose[axis], periods[index]!, true);
-  }
-  return result;
-};
-
 /** 只用于准备时的提示，界面上的长度单位不在这里处理 */
 const formatPosition = (object: ControlledObjectConfig, axis: VirtualAxisId, value: number): string =>
   `${Math.round(value * 10) / 10}${isAngleAxis(object, axis) ? "°" : " mm"}`;
@@ -213,7 +198,7 @@ class SingleFrameError extends Error {}
 /** measured：实机位置，模轴已换进行程 */
 const axisTravel = (
   object: ControlledObjectConfig, axis: VirtualAxisId, measured: number, target: number,
-  period: number,
+  period: number, forced: boolean,
 ): AxisTravel => {
   const params = axisParams(object, axis);
   const min = params?.minAngle ?? Number.NEGATIVE_INFINITY;
@@ -224,10 +209,13 @@ const axisTravel = (
   }
   if (period > 0) {
     const from = measured;
-    // 两种下发方式共用同一条短弧。350° 到 10° 的强制曲线连续走到 370°，Move 仍用 10°。
-    const delta = axisDelta(target - from, period);
-    const to = delta === target - from ? target : from + delta;
-    return { axis, from, to, target, moving: !near(object, axis, delta) };
+    const to = from + axisDelta(target - from, period);
+    const moving = !near(object, axis, to - from);
+    if (moving && forced && (to < min || to > max)) {
+      const edge = formatPosition(object, axis, to < min ? min : max);
+      throw new SingleFrameError(`${subject}要跨过 ${edge}，强制轨迹走不了，请关闭强制轨迹`);
+    }
+    return { axis, from, to, target, moving };
   }
   const from = Math.min(max, Math.max(min, measured));
   if (!near(object, axis, measured - from)) {
@@ -344,7 +332,7 @@ export const planSingleFrame = (
       if (!object) throw new SingleFrameError(`找不到模型 ${target.objectId}`);
       const live = livePoses.get(target.objectId);
       const prior = reference?.priorPoses.get(target.objectId);
-      const periods = reference ? periodsOf(object, forced) : singleFramePeriods(object, target.pose, forced);
+      const periods = periodsOf(object, forced);
       const measured = {} as Record<VirtualAxisId, number>;
       for (const axis of object.enabledVirtualAxes) {
         const authored = prior?.[axis];
@@ -357,7 +345,7 @@ export const planSingleFrame = (
       const travels = object.enabledVirtualAxes.flatMap((axis) => {
         const value = target.pose[axis];
         const period = reference ? 0 : periods[AXES.indexOf(axis)]!;
-        return value === undefined ? [] : [axisTravel(object, axis, measured[axis], value, period)];
+        return value === undefined ? [] : [axisTravel(object, axis, measured[axis], value, period, forced)];
       });
       const moving = travels.filter((travel) => travel.moving);
       const start: KeyframePose = Object.fromEntries(travels.map(({ axis, from }) => [axis, from]));

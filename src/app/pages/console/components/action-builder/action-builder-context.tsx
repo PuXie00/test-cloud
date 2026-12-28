@@ -99,7 +99,7 @@ import {
   reconcileSequenceLoop,
 } from "@/app/project/action-sequence/sequence-loop";
 import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
-import { singleFrameShapePose, withMoveRates } from "@/app/project/action-sequence/single-frame";
+import { withMoveRates } from "@/app/project/action-sequence/single-frame";
 import { singleFramePreviewMotion } from "@/app/project/action-sequence/single-frame-preview";
 import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import type {
@@ -2331,11 +2331,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   /** 游标处存为造型：序列在游标那一刻的值，选中的物体（没选就是序列里的全部物体） */
   const handleSaveShapeAtCursor = useCallback(() => {
     if (!sequence || transitionRef.current?.channel) return;
-    const staggered = departsSeparately(sequence);
     let resolved: ResolvedActionSequence;
     try {
       let motion: ActionSequenceConfig | { error: string } = sequence;
-      if (setup && staggered) {
+      if (setup && departsSeparately(sequence)) {
         motion = singleFramePreviewMotion(sequence, setup, readBasePoses(true), true);
       } else if (setup && hasStaggeredRefs(sequence)) {
         const result = estimateSequenceRefs(sequence, setup, readBasePoses(true));
@@ -2355,10 +2354,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     const picked = selectedObjectIds.filter((objectId) => inSequence.includes(objectId));
     const objectIds = picked.length > 0 ? picked : inSequence;
     addShapeSequence(objectIds, (objectId) => {
-      const point = evaluated.get(objectId);
-      if (!point) return null;
-      const object = staggered && setup?.controlledObjects.find(item => item.id === objectId);
-      const pose = object ? singleFrameShapePose(object, point) : point;
+      const pose = evaluated.get(objectId);
+      if (!pose) return null;
       const uncontrolled = uncontrolledAxesOf(resolved, objectId);
       const next: KeyframePose = {};
       for (const axis of ["v1", "v2", "v3"] as const) {
