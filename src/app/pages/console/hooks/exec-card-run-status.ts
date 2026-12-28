@@ -179,19 +179,25 @@ export const localActiveRuns = (cards: readonly ExecCard[]): LocalActiveRuns => 
 
 /**
  * GO 成功后登记任务卡。PLC 的上报可能比 GO 的应答先到，这时已经按上报补建过一张卡：
- * 同一个动作只保留一张，用 GO 的信息覆盖它并沿用已收到的运行数据，不再新增。
+ * 同一动作只保留一张。继续 / 反向回会复用旧停卡，只有发 GO 前已有的停止记录才属于上一轮。
  */
-export const addLaunchedCard = (cards: ExecCard[], launched: ExecCard): ExecCard[] => {
+export const addLaunchedCard = (cards: ExecCard[], launched: ExecCard, previousStopRequestedAt?: number): ExecCard[] => {
   const actionId = execCardActionId(launched);
   const index =
     actionId === undefined ? -1 : cards.findIndex((card) => execCardActionId(card) === actionId);
   if (index < 0) return [launched, ...cards];
   const existing = cards[index]!;
+  if (existing.emergencyStopped || existing.dismissWhenSettled) return cards;
+  // 等 GO 回执期间也能按停止，甚至可能已经停稳。停止未确认时状态会恢复为运行中，仍须保留停止记录。
+  const stoppedDuringGo = existing.status === "stopping" ||
+    (existing.stopRequestedAt !== undefined && existing.stopRequestedAt !== previousStopRequestedAt);
   const merged: ExecCard = {
     ...launched,
     id: existing.id,
-    // 新一次 GO 到来之前 PLC 可能已经上报。只接续实时上报，旧任务停稳前的读数属于上次执行。
-    ...(existing.plcActive ? { startedAt: existing.startedAt, run: existing.run, plcActive: true } : {}),
+    ...(existing.plcActive || stoppedDuringGo
+      ? { startedAt: existing.startedAt, run: existing.run, plcActive: existing.plcActive }
+      : {}),
+    ...(stoppedDuringGo ? { status: existing.status, stopRequestedAt: existing.stopRequestedAt } : {}),
   };
   return cards.map((card, cardIndex) => (cardIndex === index ? merged : card));
 };

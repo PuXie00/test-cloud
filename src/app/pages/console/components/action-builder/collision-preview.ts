@@ -9,7 +9,7 @@ export type CollisionSource = {
   setup: ProjectSetup;
   dragging: boolean;
   savedBatch: CollisionSaveBatch | null;
-  readBasePoses: () => Map<number, Partial<ModelPose>>;
+  readBasePoses: (includeLast?: boolean) => Map<number, Partial<ModelPose>>;
 };
 
 type Span = { startMs: number; endMs: number };
@@ -61,11 +61,14 @@ export const collisionIdsAt = (times: CollisionTimes, cursorMs: number): number[
 };
 
 export const captureCollisionBasePoses = (
-  snapshots: readonly { descriptor: { id: number }; live: boolean; positions: MonitorPositions | null }[],
+  snapshots: readonly { descriptor: { id: number }; live: boolean; positions: MonitorPositions | null; lastPositions?: MonitorPositions | null }[],
+  includeLast = false,
 ): Map<number, Partial<ModelPose>> => {
   const poses = new Map<number, Partial<ModelPose>>();
-  for (const { descriptor, live, positions } of snapshots) {
-    if (!live || !positions) continue;
+  for (const snapshot of snapshots) {
+    const { descriptor, live } = snapshot;
+    const positions = live ? snapshot.positions : includeLast ? snapshot.lastPositions : null;
+    if (!positions) continue;
     const pose: Partial<ModelPose> = {};
     if (Number.isFinite(positions.h)) pose.v1 = positions.h;
     if (Number.isFinite(positions.p)) pose.v2 = positions.p;

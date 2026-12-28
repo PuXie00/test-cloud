@@ -298,6 +298,36 @@ describe("等待出发的模型算占用", () => {
     return async (success: boolean) => { await act(async () => { reply(success); }); };
   };
 
+  it("先上报运行又按停止，迟到的 GO 回执保留停止中和任务归属", async () => {
+    const reply = holdNextGo();
+    await start();
+    reports.push(500);
+    const id = cards.cards[0]!.id;
+    act(() => cards.stop(id));
+    const requested = cards.cards[0]!.stopRequestedAt;
+    expect(requested).toBeDefined();
+    await reply(true);
+    expect(cards.cards).toHaveLength(1);
+    expect(cards.cards[0]).toMatchObject({
+      id, status: "stopping", stopRequestedAt: requested, source: { kind: "fader" }, run: { runTimeMs: 500 },
+    });
+    expect(api.actionStop).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("先停稳再收到 GO 回执，保持已停止或已关闭（关闭 %s）", async (close) => {
+    const reply = holdNextGo();
+    await start();
+    reports.push(500);
+    const id = cards.cards[0]!.id;
+    act(() => cards.stop(id));
+    await waitFor(() => expect(cards.cards[0]?.status).toBe("stopped"), { timeout: 3000 });
+    if (close) act(() => cards.close(id));
+    await reply(true);
+    if (close) expect(cards.cards).toHaveLength(0);
+    else expect(cards.cards[0]).toMatchObject({ id, status: "stopped", plcActive: false });
+    expect(cards.completedByItem.size).toBe(0);
+  });
+
   it.each([["F1", "F2"], ["F2", "F1"]])("%s 的本地 GO 等待回执时，%s 不能抢先启动共享模型", async (first, second) => {
     render(<Stage initial={START} />);
     await press("F1", "准备");

@@ -3,6 +3,10 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig, ModelPose } from "../action-sequence/types";
 import type { ProjectSetup } from "../project-document-types";
+import { singlePointFixture } from "../action-sequence/nearest-start.fixture";
+import { evaluateResolvedSequence } from "../action-sequence/evaluate-sequence";
+import { resolveActionSequence } from "../action-sequence/resolve-sequence";
+import { captureCollisionBasePoses } from "@/app/pages/console/components/action-builder/collision-preview";
 import { useSequenceCollision } from "./use-sequence-collision";
 import type { CollisionSaveBatch, ScanControl, ScanReply, ScanRequest } from "./types";
 
@@ -35,6 +39,40 @@ const flush = () => act(() => vi.advanceTimersByTimeAsync(1100));
 describe("editor collision checks", () => {
   beforeEach(() => { vi.useFakeTimers(); TestWorker.instances = []; vi.stubGlobal("Worker", TestWorker); });
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  const staggered: ActionSequenceConfig = {
+    id: 20, name: "错峰", trajectoryMode: false, segments: [], blocks: [
+      { id: "a", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 3000 } },
+      { id: "b", kind: "pose", objectId: 2, atMs: 100_000, pose: { v1: 2000 } },
+    ],
+  };
+  const scene = { controlledObjects: [singlePointFixture(), { ...singlePointFixture(), id: 2 }], motors: [] } as unknown as ProjectSetup;
+
+  it.each([true, false])("离线时按最后有效位置展开单帧，再发送完整路径给扫描器（保存触发 %s）", async saved => {
+    const read = (includeLast?: boolean) => captureCollisionBasePoses([
+      { descriptor: { id: 1 }, live: true, positions: { h: 0 }, lastPositions: { h: 750 } },
+      { descriptor: { id: 2 }, live: false, positions: null, lastPositions: { h: 500 } },
+    ], includeLast);
+    const batch = saved ? save(staggered) : null;
+    const view = renderHook(() => useSequenceCollision(staggered, scene, "stage", false, read, batch));
+    if (!saved) act(() => view.result.current.runFull());
+    await flush();
+    const input = TestWorker.instances[0]!.requests()[0]!.input;
+    expect(input.objects[1]!.basePose).toEqual({ v1: 500 });
+    const path = resolveActionSequence(input.sequence);
+    expect(evaluateResolvedSequence(path, 50_000).get(2)?.v1).toBe(500);
+    expect(evaluateResolvedSequence(path, 110_000).get(2)?.v1).toBeCloseTo(950);
+    expect(path.totalMs).toBe(132_000);
+  });
+
+  it("单帧缺少运动起点或无法规划时不能按静态目标给出无碰撞结论", async () => {
+    const view = renderHook(() => useSequenceCollision(staggered, scene, "stage", false, emptyPoses, null));
+    act(() => view.result.current.runFull());
+    await flush();
+    expect(view.result.current.status).toBe("failed");
+    expect(view.result.current.error).toMatch(/位置|起点/);
+    expect(TestWorker.instances).toHaveLength(0);
+  });
 
   it("edits and initial selection stay silent; checking a draft uses its current contents", async () => {
     const view = render();

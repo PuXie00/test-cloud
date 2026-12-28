@@ -134,6 +134,8 @@ type ExecCardsContextValue = TaskState & {
     singleFrame?: boolean;
     departures?: readonly SingleFrameDeparture[];
     safeGroup?: boolean;
+    /** 发 GO 前旧任务已有的停止记录，避免把这次 GO 之后的停止一并清除。 */
+    previousStopRequestedAt?: number;
   }) => string;
   pause: (id: string) => void;
   stop: (id: string) => void;
@@ -328,6 +330,7 @@ export const ExecCardsProvider = ({
       singleFrame,
       departures,
       safeGroup,
+      previousStopRequestedAt,
     }) => {
       const launched: ExecCard = {
         id: `card-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -355,7 +358,7 @@ export const ExecCardsProvider = ({
         actionId === undefined
           ? undefined
           : cardsRef.current.find((card) => execCardActionId(card) === actionId);
-      setCards((current) => addLaunchedCard(current, launched));
+      setCards((current) => addLaunchedCard(current, launched, previousStopRequestedAt));
       return existing?.id ?? launched.id;
     },
     [setCards],

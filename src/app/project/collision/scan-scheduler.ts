@@ -55,7 +55,16 @@ export class CollisionScanScheduler {
     this.pump();
   }
 
-  request(sequence: ActionSequenceConfig, poses: Poses, saved: boolean, motion = sequence) {
+  request(sequence: ActionSequenceConfig, poses: Poses, saved: boolean, motion: ActionSequenceConfig | { error: string } = sequence) {
+    if ("error" in motion) {
+      for (const job of [this.active, ...this.queue]) {
+        if (job?.sequence === sequence) this.cancel(job);
+      }
+      this.states.set(sequence, { ...IDLE, status: "failed", error: motion.error });
+      this.changed();
+      this.pump();
+      return;
+    }
     const previous = this.state(sequence);
     if (saved && previous.status === "ready" && samePoses(previous.basePoses, poses)) return;
     const jobs = [this.active, ...this.queue];

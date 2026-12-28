@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { isSingleFrame, planSingleFrame } from "../action-sequence/single-frame";
+import { isSingleFrame } from "../action-sequence/single-frame-shape";
+import { singleFramePreviewMotion } from "../action-sequence/single-frame-preview";
 import type { ActionSequenceConfig, ModelPose } from "../action-sequence/types";
 import type { ProjectSetup } from "../project-document-types";
 import { CollisionScanScheduler, IDLE } from "./scan-scheduler";
 import type { CollisionSaveBatch } from "./types";
 
-type Poses = ReadonlyMap<number, Partial<ModelPose>>;
+type ReadPoses = (includeLast?: boolean) => Map<number, Partial<ModelPose>>;
 
 /** 单帧编排里只有目标，要从设备现在的位置展开后再扫，才看得出途中谁先谁后 */
-const motionOf = (sequence: ActionSequenceConfig, setup: ProjectSetup | null, poses: Poses): ActionSequenceConfig => {
-  if (!setup || !isSingleFrame(sequence)) return sequence;
-  const { controlledObjects: objects, motors } = setup;
-  const livePoses = new Map(objects.map((object) => [object.id, Object.fromEntries(
-    object.enabledVirtualAxes.map((axis) => [axis, poses.get(object.id)?.[axis] ?? 0]),
-  )]));
-  const plan = planSingleFrame({ sequence, objects, motors, livePoses });
-  return plan.status === "ready" ? plan.run.sequence : sequence;
+const requestScan = (
+  scheduler: CollisionScanScheduler, sequence: ActionSequenceConfig, setup: ProjectSetup | null, read: ReadPoses, saved: boolean,
+) => {
+  const single = isSingleFrame(sequence);
+  const poses = read(single);
+  const motion = single && setup ? singleFramePreviewMotion(sequence, setup, poses, false) : sequence;
+  scheduler.request(sequence, poses, saved, motion);
 };
 
 export function useSequenceCollision(
@@ -23,7 +23,7 @@ export function useSequenceCollision(
   setup: ProjectSetup | null,
   projectKey: string | null,
   paused: boolean,
-  readBasePoses: () => Map<number, Partial<ModelPose>>,
+  readBasePoses: ReadPoses,
   savedBatch: CollisionSaveBatch | null,
 ) {
   const [, changed] = useReducer(n => n + 1, 0);
@@ -45,14 +45,12 @@ export function useSequenceCollision(
   useEffect(() => {
     const context = current.current;
     if (!savedBatch || savedBatch.projectKey !== context.projectKey || !context.scheduler) return;
-    const poses = read.current();
-    for (const saved of savedBatch.sequences) context.scheduler.request(saved, poses, true, motionOf(saved, context.setup, poses));
+    for (const saved of savedBatch.sequences) requestScan(context.scheduler, saved, context.setup, read.current, true);
   }, [savedBatch]);
 
   const runFull = useCallback(() => {
     if (!sequence || !scheduler) return;
-    const poses = read.current();
-    scheduler.request(sequence, poses, false, motionOf(sequence, current.current.setup, poses));
+    requestScan(scheduler, sequence, current.current.setup, read.current, false);
   }, [scheduler, sequence]);
   return { ...(scheduler?.state(sequence) ?? IDLE), runFull };
 }

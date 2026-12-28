@@ -24,6 +24,16 @@ vi.mock("sonner", () => ({
   toast: { success: toastSuccess, warning: toastWarning, error: vi.fn(), info: toastInfo },
 }));
 
+const snapshots = [
+  { descriptor: { id: 7 }, live: false, positions: null, lastPositions: { h: 500 } },
+  { descriptor: { id: 8 }, live: true, positions: { h: 300, p: 0, y: 0 } },
+];
+vi.mock("../../hooks/use-controlled-objects", () => ({
+  useOptionalControlledObjects: () => ({
+    snapshots, getById: (id: number) => snapshots.find(item => item.descriptor.id === id),
+  }),
+}));
+
 const stubCsocketOpenProject = () => {
   const ok = async () => ({ ok: true as const, data: { success: true as const } });
   window.csocketApi = {
@@ -195,6 +205,41 @@ describe("action builder save current pose", () => {
     expect(shape.blocks).toEqual([
       expect.objectContaining({ kind: "pose", objectId: 7, atMs: 0, pose: { v1: 400 } }),
     ]);
+  });
+
+  it("错峰单帧按游标的等待、运动和到位姿态存造型，离线延用最后一次位置", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const editor = () => result.current.builder;
+    act(() => editor().handleCreateSequence([]));
+    act(() => editor().handleInsertTimelineBlock({ id: "first", kind: "pose", objectId: 8, atMs: 0, pose: { v1: 600 } }));
+    act(() => editor().handleInsertTimelineBlock({ id: "later", kind: "pose", objectId: 7, atMs: 100_000, pose: { v1: 900 } }));
+    const at = (ms: number) => {
+      act(() => editor().handleCursorChange(ms));
+      act(() => editor().handleObjectsSelect([7]));
+      act(() => editor().handleSaveShapeAtCursor());
+      const shape = editor().sequences.at(-1)!;
+      expect(shape.blocks).toHaveLength(1);
+      const block = shape.blocks[0]!;
+      if (block.kind !== "pose") throw new Error("缺少位姿");
+      expect(block.objectId).toBe(7);
+      return block.pose;
+    };
+    expect(at(50_000)).toEqual({ v1: 500 });
+    expect(at(100_000)).toEqual({ v1: 500 });
+    expect(at(105_000)).toEqual({ v1: 700 });
+    expect(at(110_000)).toEqual({ v1: 900 });
+  });
+
+  it("同一时刻出发的静态造型在编排时仍保存目标", async () => {
+    const { result } = renderBuilder();
+    await openFixtureProject(result);
+    const editor = () => result.current.builder;
+    act(() => editor().handleCreateSequence([]));
+    act(() => editor().handleInsertTimelineBlock({ id: "a", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 900 } }));
+    act(() => editor().handleCursorChange(0));
+    act(() => editor().handleSaveShapeAtCursor());
+    expect(editor().sequences.at(-1)!.blocks[0]).toMatchObject({ pose: { v1: 900 } });
   });
 
   it("keeps the manual tab on object picks, playhead moves and block selection", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, type MutableRefObject } from "react";
+import { useLayoutEffect, type MutableRefObject } from "react";
 import type { ModelPose } from "@/app/project/action-sequence/types";
 import { captureCollisionBasePoses } from "./collision-preview";
 import { useOptionalControlledObjects } from "../../hooks/use-controlled-objects";
@@ -12,11 +12,11 @@ export const LivePoseBridge = ({
   collisionPosesRef,
 }: {
   lookupRef: MutableRefObject<LivePoseLookup | null>;
-  collisionPosesRef: MutableRefObject<() => Map<number, Partial<ModelPose>>>;
+  collisionPosesRef: MutableRefObject<(includeLast?: boolean) => Map<number, Partial<ModelPose>>>;
 }) => {
   const controlled = useOptionalControlledObjects();
-  useEffect(() => {
-    collisionPosesRef.current = () => captureCollisionBasePoses(controlled?.snapshots ?? []);
+  useLayoutEffect(() => {
+    collisionPosesRef.current = includeLast => captureCollisionBasePoses(controlled?.snapshots ?? [], includeLast);
     lookupRef.current = controlled
       ? (objectId) => {
           const snapshot = controlled.getById(objectId);

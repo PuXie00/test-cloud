@@ -182,10 +182,12 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
   const releasedForPreparation = useRef(new Set<string>());
   const pendingKeys = useRef(new Set<string>());
   // 屏幕、实体按键和外部信号共用启动占用，GO 下发前锁住全部模型，直到回执后的任务卡提交。
-  const pendingStarts = useRef(new Map<string, ReadonlySet<number>>());
+  const pendingStarts = useRef(new Map<string, { members: ReadonlySet<number>; sequenceId: number; reported: boolean }>());
   useLayoutEffect(() => {
-    for (const key of pendingStarts.current.keys()) {
+    for (const [key, pending] of pendingStarts.current) {
       if (!pendingKeys.current.has(key)) pendingStarts.current.delete(key);
+      else if (!pending.reported) pending.reported = cards.some(card =>
+        card.plcActive && execCardActionId(card) === pending.sequenceId);
     }
   });
   // GO 回执到 React 提交“运行中”之间，按准备记录同步挡住同一条的第二次 GO。
@@ -500,13 +502,15 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
     if (!authored) return { status: "skipped", reason: "动作序列不存在" };
     const members = sequenceObjectIds(authored);
     for (const pending of pendingStarts.current.values()) {
-      if ([...members].some(id => pending.has(id))) {
+      if ([...members].some(id => pending.members.has(id))) {
         const reason = "动作涉及的设备正在启动";
         if (!external) toast.warning(reason);
         return { status: "skipped", reason };
       }
     }
-    pendingStarts.current.set(slot.itemKey, members);
+    const pending = { members, sequenceId, reported: false };
+    pendingStarts.current.set(slot.itemKey, pending);
+    const previousStopRequestedAt = liveControl.current.cards.find(card => execCardActionId(card) === sequenceId)?.stopRequestedAt;
     const forcedReadySpeed =
       authored.trajectoryMode === true && typeof ready.speedPercent === "number" ? ready.speedPercent : undefined;
     const single = isSingleFrame(authored);
@@ -532,9 +536,18 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       return { status: "failed", reason: started.message };
     }
     clearSlotReady(slot.itemKey);
+    // 运行上报先到、任务已正常完成或已被操作员结束，迟到的 GO 回执不能重建任务。
+    if (pending.reported) {
+      const task = liveControl.current.cards.find(card => execCardActionId(card) === sequenceId);
+      if (!task || task.status === "completed") {
+        stopPreview();
+        return { status: "started" };
+      }
+    }
     setSlotRunning(slot.itemKey, true);
     launch({
       kind: "sequence",
+      previousStopRequestedAt,
       name: started.name,
       durationMs: null,
       source: { kind: "fader", slotIndex: slot.index, itemKey: slot.itemKey },

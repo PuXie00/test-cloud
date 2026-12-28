@@ -99,6 +99,7 @@ import {
 } from "@/app/project/action-sequence/sequence-loop";
 import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import { withMoveRates } from "@/app/project/action-sequence/single-frame";
+import { singleFramePreviewMotion } from "@/app/project/action-sequence/single-frame-preview";
 import type {
   ProjectMotion,
   VirtualAxisId,
@@ -384,8 +385,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const [collisionResult, setCollisionPreview] = useState<CollisionPreview | null>(null);
   const [savedBatch, setSavedBatch] = useState<CollisionSaveBatch | null>(null);
   const [inspectedResult, setInspectedResult] = useState<CollisionPreview | null>(null);
-  const collisionPosesRef = useRef<() => Map<number, Partial<ModelPose>>>(() => new Map());
-  const readBasePoses = useCallback(() => collisionPosesRef.current(), []);
+  const collisionPosesRef = useRef<CollisionSource["readBasePoses"]>(() => new Map());
+  const readBasePoses = useCallback((includeLast?: boolean) => collisionPosesRef.current(includeLast), []);
   const [activeRightTab, setActiveRightTab] = useState<ActionRightTab>("selection");
   // 「当前位置」和「手动控制」页签同步：在「手动控制」页就显示当前位置，切走就关
   const liveMode = activeRightTab === "manual";
@@ -2336,7 +2337,14 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     if (!sequence || transitionRef.current?.channel) return;
     let resolved: ResolvedActionSequence;
     try {
-      resolved = resolveActionSequence(sequence);
+      const motion = setup && departsSeparately(sequence)
+        ? singleFramePreviewMotion(sequence, setup, readBasePoses(true), true)
+        : sequence;
+      if ("error" in motion) {
+        toast.warning(motion.error);
+        return;
+      }
+      resolved = resolveActionSequence(motion);
     } catch {
       toast.warning("这条序列有待修复的内容，存不了造型");
       return;
@@ -2355,7 +2363,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       }
       return Object.keys(next).length > 0 ? next : null;
     });
-  }, [sequence, cursorMs, selectedObjectIds, addShapeSequence, transitionRef]);
+  }, [sequence, setup, readBasePoses, cursorMs, selectedObjectIds, addShapeSequence, transitionRef]);
 
   /** 错峰：选中的区间（每台一段）到达不动，起点按先后依次晚 gapMs 出发 */
   const handleStaggerSegments = useCallback(

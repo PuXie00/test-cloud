@@ -184,6 +184,36 @@ describe("addLaunchedCard", () => {
     expect(addLaunchedCard([anonymous], another)).toEqual([another, anonymous]);
   });
 
+  it("迟到的 GO 只补齐任务信息，保留停止中、停止请求和最新运行上报", () => {
+    const stopping = { ...seeded, status: "stopping" as const, stopRequestedAt: 970 };
+    const [merged] = addLaunchedCard([stopping], launched);
+    expect(merged).toMatchObject({
+      id: seeded.id, source: launched.source, reverse: true, status: "stopping", stopRequestedAt: 970,
+      startedAt: seeded.startedAt, run: seeded.run, plcActive: true,
+    });
+  });
+
+  it("停止未确认时保留停止记录，迟到的 GO 不能使末帧被判为正常完成", () => {
+    const task = { ...seeded, stopRequestedAt: 970, run: { ...seeded.run!, state: 4 } };
+    const merged = addLaunchedCard([task], launched);
+    expect(merged[0]?.stopRequestedAt).toBe(970);
+    expect(settleSilentCards(merged, 1000 + ACTION_RUN_STALE_MS)?.[0]?.status).toBe("stopped");
+  });
+
+  it("总停和待清理的任务不能被 GO 回执重新激活", () => {
+    const stopped = { ...seeded, status: "error" as const, emergencyStopped: true, dismissWhenSettled: true };
+    expect(addLaunchedCard([stopped], launched)).toEqual([stopped]);
+  });
+
+  it("重新 GO 后上报先到，清除上一轮的停止记录，保留新一轮的上报", () => {
+    const previous = { ...seeded, status: "stopped" as const, plcActive: false, stopRequestedAt: 960 };
+    const reported = applyActionRunReports([previous], [report({ runTimeMs: 605 })], 980, seed)!;
+    const [again] = addLaunchedCard(reported, launched, previous.stopRequestedAt);
+    expect(again).toMatchObject({ status: "running", plcActive: true, run: { runTimeMs: 605 } });
+    expect(again?.stopRequestedAt).toBeUndefined();
+    expect(addLaunchedCard([previous], launched, previous.stopRequestedAt)).toEqual([{ ...launched, id: seeded.id }]);
+  });
+
   it("does not show the previous run's final time on a new reference to the same action", () => {
     const completed = { ...seeded, status: "completed" as const, plcActive: false };
     const [again] = addLaunchedCard([completed], launched);
