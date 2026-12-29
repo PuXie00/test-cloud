@@ -7,7 +7,7 @@ import { useAiWriteHandler } from "../src/app/ai-bridge/use-ai-write-handler";
 
 const updateCurrentDocument = vi.fn();
 vi.mock("@/app/project/use-project", () => ({
-  useProject: () => ({ currentProject: null, updateCurrentDocument }),
+  useProject: () => ({ getCurrentDocument: () => null, updateCurrentDocument }),
 }));
 
 afterEach(() => {
@@ -33,9 +33,13 @@ const captureHandler = () => {
   return () => handler!;
 };
 
-const request = { kind: "upsert-sequence", sequence: {} } as AiWriteRequest;
+const requests: AiWriteRequest[] = [
+  { kind: "create-templates", templates: [{}] },
+  { kind: "update-templates", templates: [{ id: 5 }] },
+  { kind: "delete-templates", ids: [5] },
+];
 
-describe("本地 AI 写入按当前用户权限", () => {
+describe.each(requests)("本地 AI 写入按当前用户权限 $kind", request => {
   it("没有「编辑动作序列」时拒绝（FORBIDDEN），不碰工程", async () => {
     const handler = captureHandler();
     render(
@@ -57,4 +61,11 @@ describe("本地 AI 写入按当前用户权限", () => {
     );
     expect(await handler()(request)).toMatchObject({ ok: false, code: "NO_PROJECT" });
   });
+});
+
+it("按 ID 查询无需编辑权限，工程未打开时返回 NO_PROJECT", async () => {
+  const handler = captureHandler();
+  render(<TestPermissionsProvider permissions={["action.view"]}><Host /></TestPermissionsProvider>);
+  expect(await handler()({ kind: "query-templates", ids: [1] })).toMatchObject({ code: "NO_PROJECT" });
+  expect(updateCurrentDocument).not.toHaveBeenCalled();
 });

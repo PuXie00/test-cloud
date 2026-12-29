@@ -170,6 +170,8 @@ type ProjectContextValue = {
   ) => ProjectUpdateResult;
   /** 当前文档（同步读，不等重新渲染）；主备热备应用完对方内容后马上要读 */
   getCurrentDocument: () => ProjectDocument | null;
+  /** 同步读取文档对应的最新修订号，连续的外部请求不能等下一轮 React 渲染。 */
+  getCurrentRevision: () => number;
   /** 主备热备：主机保存后，备机把当前内容标成已保存 */
   markDocumentSaved: () => void;
   /** 轴运动中等暂时不许改搭建（跟踪修改、拖拽事务、撤销重做），null 表示不锁 */
@@ -1473,6 +1475,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
     (): ProjectDocument | null => currentProjectRef.current?.document ?? null,
     [],
   );
+  const getCurrentRevision = useCallback(() => revisionRef.current.value, []);
 
   const markDocumentSaved = useCallback(() => {
     const state = currentConfigurationStateRef.current;
@@ -1523,6 +1526,19 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       }
       if (nextDoc.motion === current.document.motion) {
         return okUpdate(false);
+      }
+      // AI 无法确认是否丢弃草稿，连带刷新的引用也必须检查。
+      if (origin === "ai") {
+        const pending = restoredDraftsRef.current;
+        const drafts = pending?.name === current.folderName ? pending.drafts : draftBridgeRef.current?.capture() ?? [];
+        if (drafts.length) {
+          const nextById = new Map(nextDoc.motion.actionSequences.map(item => [item.id, item]));
+          const draftIds = new Set(drafts.map(draft => draft.sequenceId));
+          const blocked = current.document.motion.actionSequences.find(
+            item => draftIds.has(item.id) && nextById.get(item.id) !== item,
+          );
+          if (blocked) return failUpdate(`动作序列「${blocked.name}」有未保存草稿，请先保存或放弃草稿`);
+        }
       }
       // 正在运行的动作不能改；控制页的节目操作（program）不受影响
       const runningBlock =
@@ -1654,6 +1670,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       updateCurrentDocument,
       applyRemoteDocument,
       getCurrentDocument,
+      getCurrentRevision,
       markDocumentSaved,
       setSetupEditLock,
       setCoupledObjectIds,
@@ -1712,6 +1729,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       updateCurrentDocument,
       applyRemoteDocument,
       getCurrentDocument,
+      getCurrentRevision,
       markDocumentSaved,
       setSetupEditLock,
       setCoupledObjectIds,

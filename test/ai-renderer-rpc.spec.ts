@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AiWriteRequestMessage } from "../shared/ai-bridge/types";
+import type { AiWriteRequest, AiWriteRequestMessage, AiWriteResult } from "../shared/ai-bridge/types";
 import { AiRendererRpc } from "../electron/ai-server/renderer-rpc";
 
 const portStub = () => {
@@ -7,7 +7,7 @@ const portStub = () => {
   return { sent, postMessage: (message: AiWriteRequestMessage) => sent.push(message) };
 };
 
-const request = { kind: "upsert-sequence", sequence: { id: 1 } } as const;
+const request: AiWriteRequest = { kind: "create-templates", templates: [{ name: "开场" }], projectId: "p1", revision: 7 };
 
 describe("AiRendererRpc", () => {
   afterEach(() => vi.useRealTimers());
@@ -17,16 +17,24 @@ describe("AiRendererRpc", () => {
     await expect(rpc.request(request)).resolves.toMatchObject({ ok: false, code: "RENDERER_UNAVAILABLE" });
   });
 
-  it("forwards the request and resolves with the matching response", async () => {
+  it("matches concurrent template queries and mutations by request id", async () => {
     const rpc = new AiRendererRpc();
     const port = portStub();
     rpc.attach(port);
     const pending = rpc.request(request);
-    expect(port.sent).toEqual([{ type: "request", requestId: 1, request }]);
+    const query: AiWriteRequest = { kind: "query-templates", ids: [5, 1, 5] };
+    const reading = rpc.request(query);
+    expect(port.sent).toEqual([
+      { type: "request", requestId: 1, request },
+      { type: "request", requestId: 2, request: query },
+    ]);
 
     // 不认识的 requestId 忽略
     rpc.settle({ type: "response", requestId: 99, result: { ok: false, code: "BUSY", message: "x" } });
-    const result = { ok: true, created: true, changed: true, sequence: { id: 1 }, warnings: [] } as const;
+    const listed: AiWriteResult = { ok: true, kind: "query-templates", templates: [{ id: 5 }, { id: 1 }, { id: 5 }] };
+    rpc.settle({ type: "response", requestId: 2, result: listed });
+    await expect(reading).resolves.toEqual(listed);
+    const result: AiWriteResult = { ok: true, kind: "create-templates", ids: [9] };
     rpc.settle({ type: "response", requestId: 1, result });
     await expect(pending).resolves.toEqual(result);
   });

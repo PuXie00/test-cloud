@@ -73,8 +73,15 @@ export type AiRendererMessage =
 
 // ── 子进程 ⇄ 渲染进程：AI 写入请求（同一 MessagePort，按 requestId 应答） ──
 
-/** 新增或修改动作序列：结构同工程文件里的 motion.actionSequences[]，id 由调用方给定 */
-export type AiWriteRequest = { kind: 'upsert-sequence'; sequence: unknown }
+/** 一次请求对应一次整批操作，模板沿用 motion.actionSequences[] 的结构。 */
+export type AiTemplateMutation = (
+  | { kind: 'create-templates' | 'update-templates'; templates: unknown[] }
+  | { kind: 'delete-templates'; ids: number[] }
+) & { revision?: number; projectId?: string }
+
+export type AiWriteRequest =
+  | { kind: 'query-templates'; ids: number[] }
+  | AiTemplateMutation
 
 /** 同 validateActionSequence 的 SequenceIssue */
 export type AiSequenceIssue = {
@@ -100,21 +107,19 @@ export type AiWriteErrorCode =
   | 'BUSY'
   /** 结构与工程动作序列不一致 */
   | 'INVALID_SEQUENCE'
+  | 'TEMPLATE_NOT_FOUND'
+  | 'TEMPLATE_IN_USE'
+  | 'VERSION_CONFLICT'
   /** 结构对，但校验不通过（重名、引用不存在的物体、超限等） */
   | 'VALIDATION_FAILED'
   | 'RENDERER_UNAVAILABLE'
   | 'TIMEOUT'
 
 export type AiWriteResult =
-  | {
-      ok: true
-      /** true 新增；false 修改已有序列 */
-      created: boolean
-      /** 与已有序列完全相同时为 false，工程不变 */
-      changed: boolean
-      sequence: unknown
-      warnings: AiSequenceIssue[]
-    }
+  | { ok: true; kind: 'query-templates'; templates: unknown[] }
+  /** 提交版本只在进程间传递，让连续写请求无需等待配置缓存刷新。 */
+  | { ok: true; kind: 'create-templates'; ids: number[]; committedRevision?: number }
+  | { ok: true; kind: 'update-templates' | 'delete-templates'; committedRevision?: number }
   | { ok: false; code: AiWriteErrorCode; message: string; issues?: AiSequenceIssue[] }
 
 export type AiWriteRequestMessage = { type: 'request'; requestId: number; request: AiWriteRequest }

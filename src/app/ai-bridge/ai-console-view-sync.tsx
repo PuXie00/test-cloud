@@ -7,12 +7,31 @@ import { useConsoleMode } from "@/app/pages/console/hooks/use-console-mode";
 import { useConsoleNav } from "@/app/pages/console/hooks/use-console-nav";
 import { useControlLayout } from "@/app/pages/console/hooks/use-control-layout";
 import { useSelection } from "@/app/pages/console/hooks/use-selection";
+import { useExecutorSlots } from "@/app/pages/console/hooks/use-executor-slots";
+import { useExecCards } from "@/app/pages/console/hooks/use-exec-cards";
+import { execCardActionId } from "@/app/pages/console/hooks/exec-card-run-status";
+import { useAiConsoleGuard } from "./use-ai-write-handler";
 import { buildAiConsoleView, buildAiEntityNames } from "./ai-view";
 import { publishAiMessage, useAiPublish } from "./use-ai-publish";
 
 type AiConsoleViewSyncProps = {
   /** 搭建页右侧 Tab 是 ConsoleInner 的本地状态 */
   devicesTab: RightPanelTab;
+};
+
+/** 单独订阅高频任务卡，避免每帧重新构造 AI 的页面快照。 */
+const AiTemplateLockSync = () => {
+  const { mode } = useConsoleMode();
+  const { occupiedSlotForSequence } = useExecutorSlots();
+  const { cards } = useExecCards();
+  useAiConsoleGuard({
+    show: mode === "show",
+    // 空键不排除任何节目条目，覆盖其他章节已准备的槽。
+    occupied: id => occupiedSlotForSequence(id, "") || cards.some(card =>
+      (card.status === "running" || card.status === "paused" || card.status === "stopping") &&
+      execCardActionId(card) === id),
+  });
+  return null;
 };
 
 /** 控制台：把导航、Tab、选中的物体 / 电机 / 动作序列推给本地 AI 服务 */
@@ -69,5 +88,5 @@ export const AiConsoleViewSync = ({ devicesTab }: AiConsoleViewSyncProps) => {
 
   useEffect(() => () => publishAiMessage({ type: "console", data: null }), []);
 
-  return null;
+  return <AiTemplateLockSync />;
 };

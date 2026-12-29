@@ -2,6 +2,7 @@ import http from 'node:http'
 import { AI_WRITE_MAX_BODY_BYTES } from '../../shared/ai-bridge/protocol'
 import type {
   AiStatusKind,
+  AiTemplateMutation,
   AiWriteErrorCode,
   AiWriteRequest,
   AiWriteResult,
@@ -139,12 +140,66 @@ const isAllowedOrigin = (origin: string | undefined, port: number): boolean => {
 const isJsonContentType = (header: string | undefined): boolean =>
   header?.split(';')[0].trim().toLowerCase() === 'application/json'
 
+const TEMPLATE_PATH = '/api/current-project/action-templates'
+const TEMPLATE_ROUTES = new Map<string, AiWriteRequest['kind']>([
+  [TEMPLATE_PATH, 'create-templates'],
+  [`${TEMPLATE_PATH}/query`, 'query-templates'],
+  [`${TEMPLATE_PATH}/update`, 'update-templates'],
+  [`${TEMPLATE_PATH}/delete`, 'delete-templates'],
+])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isTemplateId = (id: unknown): id is number =>
+  typeof id === 'number' && Number.isInteger(id) && id >= 1 && id <= 65535
+
+/** 路径决定操作，只取该操作用到的字段。模板内容及整批冲突由渲染进程按实时工程校验。 */
+const templateRequest = (
+  kind: AiWriteRequest['kind'],
+  body: unknown,
+  base: { projectId?: string; revision?: number },
+): AiWriteRequest | string => {
+  if (!isRecord(body)) return '请求体必须是 JSON 对象'
+  const { ids, templates } = body
+  let mutation: AiTemplateMutation
+  if (kind === 'query-templates' || kind === 'delete-templates') {
+    if (!Array.isArray(ids) || !ids.length || !ids.every(isTemplateId)) {
+      return 'ids 必须是非空数组，动作模板编号须为 1 至 65535 的整数'
+    }
+    if (kind === 'query-templates') return { kind, ids }
+    mutation = { kind, ids }
+  } else {
+    if (!Array.isArray(templates) || !templates.length || !templates.every(isRecord)) {
+      return 'templates 必须是非空对象数组'
+    }
+    if (kind === 'create-templates' && templates.some(item => 'id' in item)) return '新建动作模板不能指定 id'
+    if (kind === 'update-templates' && !templates.every(item => isTemplateId(item.id))) {
+      return '更新时每个动作模板的 id 须为 1 至 65535 的整数'
+    }
+    mutation = { kind, templates }
+  }
+  const { revision = base.revision, projectId = base.projectId } = body
+  if (revision !== undefined && (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)) {
+    return 'revision 必须是非负安全整数'
+  }
+  if (projectId !== undefined && (typeof projectId !== 'string' || !projectId.trim())) {
+    return 'projectId 必须是非空字符串'
+  }
+  if (projectId !== undefined) mutation.projectId = projectId
+  if (revision !== undefined) mutation.revision = revision
+  return mutation
+}
+
 const WRITE_ERROR_STATUS: Record<AiWriteErrorCode, number> = {
   NO_PROJECT: 409,
   SHOW_MODE: 409,
   FORBIDDEN: 403,
   BUSY: 409,
   INVALID_SEQUENCE: 400,
+  TEMPLATE_NOT_FOUND: 404,
+  TEMPLATE_IN_USE: 409,
+  VERSION_CONFLICT: 409,
   VALIDATION_FAILED: 422,
   RENDERER_UNAVAILABLE: 503,
   TIMEOUT: 504,
@@ -192,8 +247,8 @@ const NO_GATEWAY: AiWriteGateway = {
 }
 
 /**
- * JSON 服务。读请求只读子进程内存快照，同一 version + 过滤条件只序列化一次；
- * 写请求（POST /api/sequences）转给渲染进程校验并写入工程。
+ * GET 和 HEAD 读取子进程内存快照，同一 version + 过滤条件只序列化一次。
+ * 动作模板的查询与修改都交给渲染进程处理，使用当前打开的工程。
  * Host 必须是回环或局域网私有地址加实际端口。
  */
 export const createAiHttpServer = (
@@ -201,6 +256,8 @@ export const createAiHttpServer = (
   gateway: AiWriteGateway = NO_GATEWAY,
 ): http.Server => {
   const cache = new Map<string, Buffer>()
+  // 配置快照有防抖。同一快照下，上一批确认提交后才推进默认修订号，显式传入的修订号始终优先。
+  const committed = new WeakMap<NonNullable<AiBridgeStore['config']>, number>()
   let listenPort: number | null = null
 
   const cached = (resource: AiResource, queryKey: string, build: () => unknown) => {
@@ -244,11 +301,11 @@ export const createAiHttpServer = (
   const json = (req: http.IncomingMessage, res: http.ServerResponse, status: number, value: unknown): void =>
     send(req, res, status, Buffer.from(JSON.stringify(value), 'utf8'))
 
-  /** POST /api/sequences：按 id 新增或整条替换动作序列 */
-  const writeSequence = async (
+  const handleTemplates = async (
     req: http.IncomingMessage,
     res: http.ServerResponse,
     port: number,
+    kind: AiWriteRequest['kind'],
   ): Promise<void> => {
     if (!isAllowedOrigin(req.headers.origin, port)) {
       fail(req, res, 403, 'FORBIDDEN_ORIGIN', 'browser pages from other sites may not write')
@@ -262,28 +319,45 @@ export const createAiHttpServer = (
       fail(req, res, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Content-Type must be application/json')
       return
     }
+    // 读取请求体期间可能切换工程，默认版本以接到请求时的快照为准。
+    const config = store.config
+    const base = config ? { projectId: config.document.meta.id, revision: committed.get(config) ?? config.revision } : {}
     const body = await readBody(req, AI_WRITE_MAX_BODY_BYTES)
     if (!body.ok) {
       fail(req, res, body.status, body.code, body.message, { Connection: 'close' })
       return
     }
-    let sequence: unknown
+    let payload: unknown
     try {
-      sequence = JSON.parse(body.text)
+      payload = JSON.parse(body.text)
     } catch (err) {
       fail(req, res, 400, 'INVALID_JSON', err instanceof Error ? err.message : 'invalid JSON')
       return
     }
-    if (store.console?.mode === 'show') {
+    const request = templateRequest(kind, payload, base)
+    if (typeof request === 'string') {
+      fail(req, res, 400, 'INVALID_SEQUENCE', request)
+      return
+    }
+    if (kind !== 'query-templates' && store.console?.mode === 'show') {
       fail(req, res, 409, 'SHOW_MODE', '演出模式下不能修改动作序列，请先切回排练模式')
       return
     }
-    const result = await gateway.request({ kind: 'upsert-sequence', sequence })
-    if (result.ok) {
-      json(req, res, result.created ? 201 : 200, result)
-      return
+    const result = await gateway.request(request)
+    if (config && request.kind !== 'query-templates' && request.projectId === config.document.meta.id &&
+        result.ok && result.kind !== 'query-templates' && result.committedRevision !== undefined) {
+      committed.set(config, result.committedRevision)
     }
-    json(req, res, WRITE_ERROR_STATUS[result.code] ?? 500, result)
+    if (!result.ok) {
+      json(req, res, WRITE_ERROR_STATUS[result.code] ?? 500, result)
+    } else if (result.kind === 'query-templates') {
+      json(req, res, 200, result.templates)
+    } else if (result.kind === 'create-templates') {
+      json(req, res, 201, result.ids)
+    } else {
+      res.writeHead(204)
+      res.end()
+    }
   }
 
   const server = http.createServer((req, res) => {
@@ -296,18 +370,20 @@ export const createAiHttpServer = (
       fail(req, res, 403, 'FORBIDDEN_HOST', 'Host must be loopback or a private LAN address with this port')
       return
     }
-    const url = new URL(req.url ?? '/', 'http://localhost')
-    if (url.pathname === '/api/sequences') {
-      void writeSequence(req, res, listenPort)
+    // 精确匹配原始路径，避免 URL 把 /update/.. 等异常路径归一化为新建接口。
+    const kind = TEMPLATE_ROUTES.get(req.url?.split('?', 1)[0] ?? '')
+    if (kind) {
+      void handleTemplates(req, res, listenPort, kind)
       return
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'use GET (writes only via POST /api/sequences)', {
+      fail(req, res, 405, 'METHOD_NOT_ALLOWED', 'use GET or HEAD', {
         Allow: 'GET, HEAD',
       })
       return
     }
 
+    const url = new URL(req.url ?? '/', 'http://localhost')
     let result: { etag: string; body: Buffer }
     switch (url.pathname) {
       case '/api/health':
