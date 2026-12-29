@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  createPoseEditStore, EMPTY_POSE_EDIT, followersFor, forgetUndone, opsLabel, previousEdited, rememberEdit, repeatableOps,
+  createPoseEditStore, EMPTY_POSE_EDIT, followersFor, forgetUndone, opsLabel, rememberEdit, repeatableOps,
   type BatchOp, type DoneOp, type EditedBatch,
 } from "./pose-edit-store";
 
@@ -41,25 +41,6 @@ describe("照样再改", () => {
     expect(forgetUndone(recent, first)).toBeNull();
     expect(forgetUndone(recent, [])).toBe(recent);
     expect(forgetUndone(null, first)).toBeNull();
-  });
-});
-
-describe("刚才改的", () => {
-  const { edited } = after([batch("a")], [batch("b")], [batch("c")], [batch("b")]);
-  const back = (backAt: number | null, now: string[], exists: (id: string) => boolean = () => true) =>
-    previousEdited({ ...edited, backAt }, 1, now, exists);
-
-  it("回到别的最近一批，接着按接着往前退，退完就没有", () => {
-    expect(edited.batches.map((item) => item.blockIds[0])).toEqual(["a", "c", "b"]);
-    expect(back(null, ["x"])).toMatchObject({ batch: { blockIds: ["b"] }, at: 2 });
-    expect(back(null, ["b"])).toMatchObject({ batch: { blockIds: ["c"] }, at: 1 });
-    expect(back(1, ["c"])).toMatchObject({ batch: { blockIds: ["a"] }, at: 0 });
-    expect(back(0, ["a"])).toBeNull();
-  });
-
-  it("块已经删了、不是这条动作的跳过", () => {
-    expect(back(null, ["x"], (id) => id !== "b")).toMatchObject({ batch: { blockIds: ["c"] } });
-    expect(previousEdited(edited, 2, ["x"], () => true)).toBeNull();
   });
 });
 

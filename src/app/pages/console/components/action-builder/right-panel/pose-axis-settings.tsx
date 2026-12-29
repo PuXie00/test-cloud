@@ -13,7 +13,8 @@ import { roundProjectCoordinate } from "@/app/project/project-quantity";
 import { resolveEnabledAxes } from "../motion-profile/motion-profile-status";
 import { VIRTUAL_AXIS_IDS } from "../timeline/timeline-data";
 import { useActionBuilder } from "../use-action-builder";
-import { getVirtualAxisMeta } from "../virtual-axis-display";
+import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
+import { virtualAxisLabel } from "../virtual-axis-edit";
 
 const JUNCTION_LABEL: Record<PoseJunctionKind, string> = {
   auto: "自动",
@@ -42,7 +43,7 @@ type PassSpeedModes = Partial<Record<VirtualAxisId, PassSpeedMode>>;
 
 /**
  * 只选一台时另外多出来的设置：每根轴设定还是经过、经过速度多少。
- * toggle 放在每根轴的标题旁边，speeds 单独一块
+ * toggle 放在每根轴的右边，speeds 单独一块
  */
 export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlock }: {
   resolved: ResolvedActionSequence;
@@ -56,7 +57,6 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
 
   const { pose } = block;
   const object = getTimelineObject(block.objectId);
-  const labelOf = (axis: VirtualAxisId) => getVirtualAxisMeta(axis, object?.controlType).label;
   const point = resolved.poses.find((item) => item.sourceBlockId === block.id);
   const uncontrolled = uncontrolledAxesOf(resolved, block.objectId);
   const enabledAxes = resolveEnabledAxes(object?.enabledAxes ?? []);
@@ -99,7 +99,7 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
     return (
       <button
         type="button"
-        aria-label={`${labelOf(axis)} ${text}`}
+        aria-label={`${virtualAxisLabel(axis)} ${text}`}
         aria-pressed={passing}
         disabled={onlySet}
         title={
@@ -111,8 +111,8 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
         }
         onClick={() => togglePass(axis)}
         className={cn(
-          "h-6 shrink-0 rounded-sm px-2 text-body-sm focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-40 any-pointer-coarse:h-10",
-          passing ? "bg-primary font-semibold text-primary-foreground" : "bg-input-background text-foreground hover:bg-accent",
+          "h-8 shrink-0 rounded-md px-2 text-body-sm disabled:cursor-not-allowed disabled:opacity-50 any-pointer-coarse:h-10",
+          passing ? "bg-primary font-semibold text-primary-foreground" : "border border-border text-foreground hover:bg-accent",
         )}
       >
         {text}
@@ -142,7 +142,7 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
           {speedAxes.length > 0 ? <p className="text-body-sm text-muted-foreground">经过速度（0 即停在这一帧）</p> : null}
           {speedAxes.map((axis) => {
             const junction = junctions[axis]!;
-            const label = labelOf(axis);
+            const label = virtualAxisLabel(axis);
             // 必须停的（起止、折返、前后不动）不能改；其余可手填，或选自动、跟前段、跟后段
             const editable = !["edge", "reverse", "hold"].includes(junction.kind);
             const status =
@@ -155,7 +155,7 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
                     <UnitAwareNumericInput
                       aria-label={`${label} 经过速度`}
                       value={roundProjectCoordinate(junction.speed)}
-                      unit={`${getVirtualAxisMeta(axis, object?.controlType).unit}/s`}
+                      unit={`${getVirtualAxisCanonicalUnit(axis, object?.controlType)}/s`}
                       min={0}
                       step={1}
                       precision={1}
@@ -198,7 +198,7 @@ export const usePoseAxisSettings = ({ resolved, block, singleFrame, onReplaceBlo
           })}
           {freeAxes.length > 0 ? (
             <p className="text-body-sm text-muted-foreground">
-              {freeAxes.map(labelOf).join("、")} 在所有位姿上都不设定，这条序列不控制它，停在原位
+              {freeAxes.map(virtualAxisLabel).join("、")} 在所有位姿上都不设定，这条序列不控制它，停在原位
             </p>
           ) : null}
         </div>

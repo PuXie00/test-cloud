@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig, ModelPose, TimelineBlock } from "@/app/project/action-sequence/types";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 import { Viz3DEngine } from "@/app/viz3d";
-import { createPoseEditStore, PoseEditStoreContext } from "../components/action-builder/pose-edit-store";
 import { selectionFromBlockIds, type SequenceSelection } from "../components/action-builder/sequence-selection";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import { GoReadyProvider, useGoReady } from "../hooks/go-ready-provider";
@@ -313,14 +312,11 @@ describe("3D pose trial handles", () => {
     expect(go.state.entries).toEqual([]);
   });
 
-  it("整批只出一个手柄；看着已保存的那版时没有手柄", () => {
+  it("整批只出一个手柄", () => {
     prepareTrial([previousPose, nextPose]);
     state.manualPanelVisible = false;
-    const store = createPoseEditStore();
-    render(<PoseEditStoreContext.Provider value={store}>{scene()}</PoseEditStoreContext.Provider>);
+    render(scene());
     expect(setHandles.mock.lastCall).toEqual([[expect.objectContaining({ objectId: "engine-1" })], { shared: true }]);
-    act(() => store.set({ comparing: true }));
-    expect(setHandles.mock.lastCall![0]).toEqual([]);
   });
 
   it.each([

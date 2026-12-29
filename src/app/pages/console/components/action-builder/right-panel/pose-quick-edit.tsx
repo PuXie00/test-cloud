@@ -1,6 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
-import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { resolvePreset } from "@/app/project/action-sequence/preset-registry";
 import { uncontrolledAxesOf, type ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { moveRatesOf } from "@/app/project/action-sequence/single-frame";
@@ -8,24 +7,21 @@ import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape"
 import { transitionDefaultsFor } from "@/app/project/action-sequence/transition-defaults";
 import type { ActionSequenceConfig, DynamicPresetBlock, PoseBlock, StaticPresetBlock, TimelineBlock } from "@/app/project/action-sequence/types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
-import {
-  getDisplayLengthFamilyUnit, resolveDisplayPrecision, toDisplayLengthValue,
-} from "@/app/project/display-length-units";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { RelativeAdjustmentButtons } from "../../relative-adjustment-buttons";
 import { RelativeAxisRow } from "../../relative-axis-row";
 import { blockStartMs } from "../batch-ops";
 import { SPEED_LIMIT_TEXT } from "../batch-result-toast";
-import { formatQuantityValue } from "../motion-profile/quantity-format";
 import { percentLabel } from "../pose-edit-ops";
-import { batchKey, usePoseEdit, usePoseEditStore } from "../pose-edit-store";
+import { batchKey, usePoseEdit, usePoseEditStore, type ValueTab } from "../pose-edit-store";
 import { detectOrder } from "../stage-points";
 import { formatTime } from "../timeline/timeline-data";
 import { blockObjectIds } from "../timeline/timeline-snap";
 import { useActionBuilder } from "../use-action-builder";
 import { useBatchEdit } from "../use-batch-edit";
 import { useProjectSetup } from "../use-project-setup";
-import { intersectAxisRange, virtualAxisStep, type AxisRow } from "../virtual-axis-edit";
+import { axisRowLabel, intersectAxisRange, type AxisRow } from "../virtual-axis-edit";
+import { VirtualAxisRow } from "../virtual-axis-row";
 import { OrderRow } from "./order-row";
 import { ReadoutInput } from "./readout-input";
 import { ShapeGallery } from "./shape-gallery";
@@ -35,11 +31,9 @@ export type EditableBlock = PoseBlock | StaticPresetBlock | DynamicPresetBlock;
 export const isEditableBlock = (block: TimelineBlock): block is EditableBlock =>
   block.kind === "pose" || block.kind === "static-preset" || block.kind === "dynamic-preset";
 
-type Mode = "rel" | "abs" | "amount" | "shape";
-const MODES: readonly { id: Mode; label: string }[] = [
-  { id: "rel", label: "相对" },
+const VALUE_TABS: readonly { id: ValueTab; label: string }[] = [
   { id: "abs", label: "绝对" },
-  { id: "amount", label: "幅度" },
+  { id: "rel", label: "相对" },
   { id: "shape", label: "造型" },
 ];
 
@@ -49,8 +43,6 @@ const LATER_SECONDS = [-1, -0.5, -0.1, 0.1, 0.5, 1] as const;
 type EditRow = AxisRow & {
   /** 选中的块在这根轴上的值；undefined 是不设定（经过） */
   values: (number | undefined)[];
-  /** 升降换成离台多高 */
-  heights: number[];
   /** 有预设：不能设成同一个值 */
   hasPreset: boolean;
 };
@@ -90,12 +82,10 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
   const drawn = usePoseEdit((state) => state.order);
   const edit = useBatchEdit();
   const { ops, context, pointOf, rowsOf, commit } = edit;
+  const valueTab = usePoseEdit((state) => state.valueTab);
 
   const blockIds = blocks.map((block) => block.id);
   const key = batchKey(blockIds);
-  // 换了选中就回到相对：最常用，也不会误把一批设成同一个值
-  const [chosen, setChosen] = useState<{ key: string; mode: Mode } | null>(null);
-  const mode = chosen?.key === key ? chosen.mode : "rel";
 
   const poses = blocks.filter((block): block is PoseBlock => block.kind === "pose");
   const objectIds = useMemo(() => [...new Set(blocks.flatMap(blockObjectIds))], [key, blocks]);
@@ -127,14 +117,10 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
         ...row,
         objectIds: [...new Set(own.map((item) => item.objectId))],
         values: own.map((item) => item.value),
-        heights: row.lifts
-          ? own.flatMap(({ value, objectId }) =>
-              value === undefined ? [] : [context.baseHeight(objectId) + context.liftSign(objectId)! * value])
-          : [],
         hasPreset: own.some((item) => item.preset),
       }];
     });
-  }, [blocks, objectIds, rowsOf, context]);
+  }, [blocks, objectIds, rowsOf]);
 
   const atMsOf = useMemo(
     () => new Map(blocks.flatMap((block) => blockObjectIds(block).map((id) => [id, blockStartMs(block)] as const))),
@@ -145,9 +131,10 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
   const wave = blocks.length === 1 && blocks[0]!.kind === "dynamic-preset" && blocks[0]!.presetId === "dynamic-wave";
   const canOrder = points.length > 2 && ((onePerObject && poses.length === blocks.length) || wave);
   const canShape = poses.length === blocks.length && onePerObject && rows.some((row) => row.lifts);
-  const canTravel =
-    !singleFrame && poses.length === blocks.length && onePerObject &&
-    poses.some((pose) => resolved.posesByObject.get(pose.objectId)?.some((point) => point.atMs < pose.atMs));
+  // 预设各台的值由参数算出来，设不成同一个
+  const tabs = VALUE_TABS.filter(({ id }) =>
+    id === "abs" ? rows.some((row) => !row.hasPreset) : id === "rel" || canShape);
+  const tab = tabs.some(({ id }) => id === valueTab) ? valueTab : tabs[0]!.id;
 
   // 只选一台时，不设定的轴写出这一帧经过哪里；整条动作都不控制的轴没有值
   const lone = blocks.length === 1 && blocks[0]!.kind === "pose" ? blocks[0]! : null;
@@ -156,124 +143,60 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
       ? undefined
       : resolved.poses.find((point) => point.sourceBlockId === lone.id)?.pose[axis];
 
-  const titleOf = (row: AxisRow) =>
-    row.objectIds.length === objectIds.length ? row.label : `${row.label} ${row.objectIds.length} 台`;
-  const unitOf = (row: AxisRow) => getDisplayLengthFamilyUnit(row.unit, display);
-  const valueText = (row: EditRow) => {
-    const set = row.values.filter((value): value is number => value !== undefined);
-    if (set.length === 0) {
-      const through = throughOf(row.axis);
-      if (through !== undefined) set.push(through);
-      else return lone ? "—" : singleFrame ? "不动" : "经过";
-    }
-    return `${rangeText(set, (value) => formatQuantityValue(value, row.unit, display))} ${unitOf(row)}`;
-  };
-  const asideOf = (row: EditRow) => (
-    <span className="flex shrink-0 items-center gap-2">
-      <Readout>{valueText(row)}</Readout>
+  /** 一根轴一行，右边是「经过」开关 */
+  const axisLine = (row: EditRow, align: string, children: ReactNode) => (
+    <div key={`${row.key}:${key}:${display}`} className={`flex gap-2 ${align}`}>
+      <div className="min-w-0 flex-1">{children}</div>
       {axisAside?.(row.axis)}
-    </span>
+    </div>
   );
 
-  const relativeRow = (row: EditRow, index: number) => (
-    <RelativeAxisRow
-      key={`${row.key}:${key}:${display}`}
-      axis={row.axis}
-      unit={row.unit}
-      title={titleOf(row)}
-      aside={asideOf(row)}
-      lifts={row.lifts}
-      leaveOnEnter
-      resetOnCommit
-      disabled={row.values.every((value) => value === undefined)}
-      editRef={index === 0 ? store.quickEdit : undefined}
-      onCommit={(value) => commit(row.lifts ? ops.lift(value) : ops.shift(row, value), blockIds)}
-    />
-  );
+  const relativeRow = (row: EditRow, index: number) =>
+    axisLine(row, "items-start", (
+      <RelativeAxisRow
+        axis={row.axis}
+        label={axisRowLabel(row, rows)}
+        unit={row.unit}
+        lifts={row.lifts}
+        leaveOnEnter
+        resetOnCommit
+        disabled={row.values.every((value) => value === undefined)}
+        editRef={index === 0 ? store.quickEdit : undefined}
+        onCommit={(value) => commit(row.lifts ? ops.lift(value) : ops.shift(row, value), blockIds)}
+      />
+    ));
 
   const absoluteRow = (row: EditRow, index: number) => {
+    const label = axisRowLabel(row, rows);
+    if (row.hasPreset) {
+      return (
+        <div key={row.key} className="flex items-center gap-2 text-body-sm">
+          <span className="w-12 shrink-0 text-foreground">{label}</span>
+          <span className="text-muted-foreground">含预设，不能设成同一个值</span>
+        </div>
+      );
+    }
     const [first] = row.values;
     const mixed = row.values.some((value) => value !== first);
     const range = intersectAxisRange(row.objectIds.flatMap((id) => context.range(id, row.axis) ?? []));
     // 单台不设定的轴要改，先关掉「经过」
     const passing = first === undefined && !mixed;
     const through = throughOf(row.axis);
-    return (
-      <div key={`${row.key}:${key}`} className="space-y-1">
-        <CardHead title={titleOf(row)}>{asideOf(row)}</CardHead>
-        {row.hasPreset ? (
-          <p className="text-body-sm text-muted-foreground">含预设，不能设成同一个值</p>
-        ) : (
-          <UnitAwareNumericInput
-            aria-label={titleOf(row)}
-            value={first ?? through ?? 0}
-            mixed={mixed || (passing && through === undefined)}
-            unit={row.unit}
-            step={virtualAxisStep(row.axis)}
-            precision={1}
-            min={range.min}
-            max={range.max}
-            disabled={passing && lone !== null}
-            onCommit={(value) => commit(ops.set(row, value), blockIds)}
-            editRef={index === 0 ? store.quickEdit : undefined}
-            className="w-full border border-border"
-          />
-        )}
-      </div>
-    );
-  };
-
-  const percentRow = ({ title, label = title, value, unit, digits, disabled, typed = false, onScale }: {
-    title: string;
-    label?: string;
-    value: number;
-    unit: string;
-    digits: number;
-    disabled?: boolean;
-    /** 直接敲数字填进这一行 */
-    typed?: boolean;
-    onScale: (factor: number) => void;
-  }) => (
-    <div key={title} className="space-y-1">
-      <CardHead title={title}>
-        <ReadoutInput
-          label={label}
-          value={value}
-          unit={unit}
-          digits={digits}
-          disabled={disabled}
-          onCommit={(next) => onScale(next / value)}
-          editRef={typed ? store.quickEdit : undefined}
-        />
-      </CardHead>
-      <RelativeAdjustmentButtons
-        label={`${label} 比例`}
-        deltas={PERCENTS}
-        formatDelta={percentLabel}
-        ariaLabelForDelta={(factor) => `${label} ${percentLabel(factor)}`}
-        disabled={disabled}
-        onAdjust={onScale}
+    return axisLine(row, "items-center", (
+      <VirtualAxisRow
+        axis={row.axis}
+        label={label}
+        value={first ?? through ?? 0}
+        mixed={mixed || (passing && through === undefined)}
+        unit={row.unit}
+        min={range.min}
+        max={range.max}
+        disabled={passing && lone !== null}
+        onCommit={(value) => commit(ops.set(row, value), blockIds)}
+        editRef={index === 0 ? store.quickEdit : undefined}
       />
-    </div>
-  );
-
-  const amountRows = rows.flatMap((row) => {
-    if (row.lifts) {
-      if (row.objectIds.length < 2) return [];
-      const spread = Math.max(...row.heights) - Math.min(...row.heights);
-      return [percentRow({
-        title: row.objectIds.length === objectIds.length ? "高低差" : `高低差 ${row.objectIds.length} 台`,
-        value: toDisplayLengthValue(spread, display), unit: unitOf(row), digits: resolveDisplayPrecision(0, display),
-        disabled: !(spread > 0), typed: row === rows[0],
-        onScale: (factor) => commit(ops.spread(factor), blockIds),
-      })];
-    }
-    const largest = Math.max(...row.values.map((value) => Math.abs(value ?? 0)));
-    return [percentRow({
-      title: titleOf(row), value: largest, unit: unitOf(row), digits: 1, disabled: largest === 0, typed: row === rows[0],
-      onScale: (factor) => commit(ops.angles(row, factor), blockIds),
-    })];
-  });
+    ));
+  };
 
   const speeds = !singleFrame || !setup ? [] : poses.flatMap((pose) => {
     const object = setup.controlledObjects.find((item) => item.id === pose.objectId);
@@ -289,24 +212,18 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
       <StageCard sequence={sequence} blocks={blocks} edit={edit} order={order} />
       {rows.length > 0 ? (
         <Card>
-          <TabBar
-            tabs={canShape ? MODES : MODES.filter((item) => item.id !== "shape")}
-            active={mode}
-            onChange={(next) => setChosen({ key, mode: next })}
-            className="mx-auto mb-2 h-7 w-60 border-b-0 bg-transparent"
-          />
-          {mode === "shape" ? (
+          {tabs.length > 1 ? (
+            <TabBar
+              tabs={tabs}
+              active={tab}
+              onChange={(next) => store.set({ valueTab: next })}
+              className={`mx-auto mb-2 h-7 ${tabs.length > 2 ? "w-60" : "w-44"} border-b-0 bg-transparent`}
+            />
+          ) : null}
+          {tab === "shape" ? (
             <ShapeGallery sequence={sequence} blocks={blocks} objectIds={objectIds} edit={edit} />
           ) : (
-            <div className="space-y-3">
-              {mode === "rel" ? rows.map(relativeRow) : mode === "abs" ? rows.map(absoluteRow) : amountRows}
-              {mode === "amount" && canTravel
-                ? percentRow({
-                    title: "离前一下", value: 100, unit: "%", digits: 0,
-                    onScale: (factor) => commit(ops.travel(factor), blockIds),
-                  })
-                : null}
-            </div>
+            <div className="space-y-2">{rows.map(tab === "rel" ? relativeRow : absoluteRow)}</div>
           )}
         </Card>
       ) : null}

@@ -285,29 +285,6 @@ export const sameMomentsFor = (
   return [...new Set(picked)];
 };
 
-/**
- * 看哪一段：选着一下时从前一下放到它；选着前后几下、一段运动、预设或引用时，从头放到尾。
- * 选着的没有时刻可看（只有指令，或什么都没选）时为 null。
- */
-export const reviewSpan = (
-  sequence: MomentSource,
-  objectIds: readonly number[],
-  selectedIds: readonly string[],
-): TimeSpan | null => {
-  const selected = new Set(selectedIds);
-  const blocks = sequence.blocks.filter((block) => selected.has(block.id) && block.kind !== "instruction");
-  if (blocks.length === 0) return null;
-  const spans = blocks.map(blockSpanMs);
-  const startMs = Math.min(...spans.map((span) => span.startMs));
-  const endMs = Math.max(...spans.map((span) => span.endMs));
-  const owners = blocks.flatMap(blockObjectIds);
-  const oneMoment = blocks.every(isPoint) && new Set(owners).size === owners.length;
-  if (!oneMoment) return { startMs, endMs };
-  const moments = poseMoments(sequence, objectIds.length > 0 ? objectIds : owners);
-  const index = moments.findIndex((moment) => moment.blocks.some((block) => selected.has(block.id)));
-  return { startMs: Math.min(startMs, moments[index - 1]?.endMs ?? 0), endMs };
-};
-
 /** 往前（-1）、往后（1）的那一下：选着某一下就从它数，前后重叠的也不跳过；没选着就按游标 */
 export const momentBeside = (
   moments: readonly PoseMoment[],

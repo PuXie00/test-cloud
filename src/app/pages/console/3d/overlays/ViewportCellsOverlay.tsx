@@ -16,7 +16,6 @@ import { useViz3DContext } from "../Viz3DProvider";
 import { useViz3DReadyVersion } from "../use-viz3d-ready-version";
 import { CELL_VIEW_OPTIONS, cellTitle, cellViewValue } from "./viewport-cell-labels";
 import { MENU_CONTENT_CLASS, MENU_ITEM_CLASS } from "./ViewMenu";
-import { usePoseEdit } from "../../components/action-builder/pose-edit-store";
 import { StageOrientationCube } from "./stage-orientation-cube";
 
 /** 顶栏（视图菜单那一条）的高度；顶行格子的格名放在它下面 */
@@ -118,7 +117,6 @@ const CellChip = ({
   onPointerGuard,
 }: CellChipProps) => {
   const engine = useViz3DContext();
-  const comparing = usePoseEdit((state) => state.comparing);
   const following = cell.followTarget != null;
   const topPx = cell.rect.top === 0 ? TOP_BAR_PX + CHIP_GAP_PX : CHIP_GAP_PX;
 
@@ -155,7 +153,6 @@ const CellChip = ({
             )}
           >
             {cellTitle(cell)}
-            {comparing ? <span className="rounded-sm bg-secondary px-1.5 text-secondary-foreground">已保存的</span> : null}
             {following ? <span className="text-primary">· 跟随</span> : null}
             <ChevronDown className="size-3.5 opacity-70" aria-hidden />
           </button>

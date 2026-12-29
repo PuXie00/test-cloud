@@ -59,8 +59,6 @@ export type ActionBuilderContextValue = {
   /** 有未保存草稿的序列 */
   draftSequenceIds: ReadonlySet<number>;
   sequence: ActionSequenceConfig | null;
-  /** 正在编的这条已保存的那版；没有未保存的修改时为 null */
-  savedSequence: ActionSequenceConfig | null;
   selectedSequenceId: number | null;
   selection: SequenceSelection;
   selectedBlockId: string | null;

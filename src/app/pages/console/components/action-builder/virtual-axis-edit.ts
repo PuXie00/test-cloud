@@ -40,6 +40,10 @@ export type AxisRow = {
   lifts: boolean;
 };
 
+/** 行首写虚轴几；升降和旋转都在虚轴 1、分成两行时，写动作名才分得清 */
+export const axisRowLabel = (row: AxisRow, rows: readonly AxisRow[]): string =>
+  rows.some((other) => other !== row && other.axis === row.axis) ? row.label : virtualAxisLabel(row.axis);
+
 type AxisRowParticipant = {
   objectId: number;
   enabledAxes: readonly VirtualAxisId[];

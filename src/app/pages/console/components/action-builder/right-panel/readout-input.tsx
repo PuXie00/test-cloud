@@ -1,25 +1,18 @@
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useRef, useState } from "react";
 import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
 import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { resolveFieldEditKey, selectAllText } from "@/app/components/ui/field-edit";
 
 /** 读数处直接改：点一下填目标值，回车或离开时生效 */
-export const ReadoutInput = ({ label, value, unit, digits, disabled = false, onCommit, editRef }: {
+export const ReadoutInput = ({ label, value, unit, digits, disabled = false, onCommit }: {
   label: string;
   value: number;
   unit: string;
   digits: number;
   disabled?: boolean;
   onCommit: (value: number) => void;
-  /** 给外面直接进入键入；改不了时返回 false */
-  editRef?: Ref<() => boolean>;
 }) => {
   const readOnly = useReadOnlyScope();
-  const inputRef = useRef<HTMLInputElement>(null);
-  useImperativeHandle(editRef, () => () => {
-    inputRef.current?.focus();
-    return !disabled && !readOnly;
-  });
   const [draft, setDraft] = useState<string | null>(null);
   // 回车已经算过，离开输入框时不再算一次
   const settled = useRef(false);
@@ -32,7 +25,6 @@ export const ReadoutInput = ({ label, value, unit, digits, disabled = false, onC
   return (
     <label className="inline-flex items-center gap-1 font-mono text-mono-sm tabular-nums text-muted-foreground">
       <input
-        ref={inputRef}
         aria-label={label}
         inputMode="decimal"
         value={draft ?? shown}

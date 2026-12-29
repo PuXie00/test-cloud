@@ -127,6 +127,22 @@ export const fill = (label: string, value: number | string) => {
   fireEvent.keyDown(field, { key: "Enter" });
 };
 
+/** 换到「相对」页；全是预设时只有这一页，没有页签 */
+export const openRelative = () => {
+  const tab = panel().queryByRole("tab", { name: "相对" });
+  if (tab) tap(tab);
+};
+/** 相对页里填加减，往上为正 */
+export const lift = (up: number, label = "虚轴1") => {
+  openRelative();
+  fill(label, up);
+};
+/** 相对页里点一下“升高” */
+export const raise = (up: 1 | 50 | 100, label = "虚轴1") => {
+  openRelative();
+  press(`${label} 升高 ${up}`);
+};
+
 /** 在时间轴上按着横着拖这么多秒 */
 export const dragBy = (element: Element, seconds: number) => {
   const px = seconds * builder().timelinePxPerSecond;
@@ -187,4 +203,4 @@ export const changedSince = (before: Map<string, PoseLook>): string[] =>
   [...poses()].flatMap(([id, look]) => (JSON.stringify(before.get(id)) === JSON.stringify(look) ? [] : [id])).sort();
 
 export const selectedBlockIds = () => selectionBlockIds(builder().selection);
-export const undo = () => tap(button("撤销"));
+export const undo = () => act(() => void builder().handleUndoEdit());

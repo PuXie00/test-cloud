@@ -42,11 +42,9 @@ import {
   selectedSegmentsOf,
 } from "../sequence-selection";
 import { VIRTUAL_AXIS_IDS, secondsToMs } from "../timeline/timeline-data";
-import { blockObjectIds } from "../timeline/timeline-snap";
 import { uniformDurationWrites } from "../right-panel/segment-retime";
 import { blocksSpanMs } from "../sequence-ops";
-import { blockStartMs } from "../batch-ops";
-import { followersFor, previousEdited, usePoseEdit, usePoseEditStore } from "../pose-edit-store";
+import { followersFor, usePoseEdit, usePoseEditStore } from "../pose-edit-store";
 import { usePosePick } from "../use-pose-pick";
 import { useProjectSetup } from "../use-project-setup";
 import {
@@ -59,10 +57,9 @@ import {
   nextKeyframeMs,
   previousKeyframeMs,
 } from "../timeline/timeline-keyframes";
-import { momentBeside, poseMoments, reviewSpan, type PoseMoment } from "../timeline/pose-moments";
+import { momentBeside, poseMoments, type PoseMoment } from "../timeline/pose-moments";
 import { TimelineEditor } from "../timeline/timeline-editor";
 import type { NamedGroup } from "../timeline/track-groups";
-import { useSegmentReview } from "../timeline/use-segment-review";
 import { useTimingDrag } from "../timeline/use-timing-drag";
 import { SequenceVideoExport } from "./sequence-video-export";
 import { SequenceMotionReportDialog } from "./sequence-motion-report-dialog";
@@ -115,7 +112,6 @@ const SequenceEditor = () => {
     setLiveMode,
     handleTimelinePlayingChange,
     handleTimelineScrubbingChange,
-    savedSequence,
     handleScaleTimelineBlocks,
     handleScaleTimelineBlocksEnd,
     handleInsertSpeedPoints,
@@ -243,25 +239,7 @@ const SequenceEditor = () => {
   const namedGroups = useProjectSetup()?.scene?.groups ?? NO_GROUPS;
   const poseEdit = usePoseEditStore();
   const moveFollowers = usePoseEdit((state) => state.followers);
-  const comparing = usePoseEdit((state) => state.comparing) && savedSequence !== null;
-  const edited = usePoseEdit((state) => state.edited);
-  // 离开动作页就不再看已保存的那版
-  useEffect(() => () => poseEdit.set({ comparing: false }), [poseEdit]);
-
   const timingDrag = useTimingDrag(sequence);
-
-  // 刚才改的那一批：人和时刻一起回去
-  const lastEdited = sequence && !channel
-    ? previousEdited(edited, sequence.id, selectionBlockIds(selection), (id) => sequence.blocks.some((block) => block.id === id))
-    : null;
-  const backToEdited = () => {
-    if (!lastEdited || !sequence) return;
-    const { batch, at } = lastEdited;
-    const times = sequence.blocks.filter((block) => batch.blockIds.includes(block.id)).map(blockStartMs);
-    pickPoses({ ...batch, cursorMs: Math.max(...times), focusIds: null });
-    poseEdit.set({ edited: { ...edited, backAt: at } });
-    setRevealCursorRequestId((id) => id + 1);
-  };
   const rootRef = useRef<HTMLDivElement>(null);
   const exportVideo = useRef<(() => void) | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -393,27 +371,11 @@ const SequenceEditor = () => {
     handleSelectionChange({ kind: "markers", markerIds: [marker.id] });
     jumpTo(marker.atMs);
   };
-  const { isPlaying, pause, toggle, playFrom } = useTimelinePlayback({
+  const { isPlaying, pause, toggle } = useTimelinePlayback({
     cursorMs,
     totalMs,
     onCursorMs: handlePlaybackCursorChange ?? (() => {}),
     pauseKey: interval?.sequence ?? sequence,
-  });
-  // 看这一段。单帧的时刻是出发，放到选中的最后一台到位
-  const reviewed = useMemo(() => {
-    if (!sequence || channel) return null;
-    const ids = selectionBlockIds(selection);
-    const span = reviewSpan(sequence, multiSelectedIds, ids);
-    if (!span || !estimatedRun) return span;
-    const blocks = sequence.blocks.filter((block) => ids.includes(block.id));
-    const owners = new Set(blocks.flatMap(blockObjectIds));
-    const arrivals = estimatedRun.sequence.blocks.flatMap((block) =>
-      block.kind === "pose" && owners.has(block.objectId) ? [block.atMs] : [],
-    );
-    return { startMs: Math.min(...blocks.map(blockStartMs)), endMs: Math.max(span.endMs, ...arrivals) };
-  }, [sequence, channel, selection, multiSelectedIds, estimatedRun]);
-  const review = useSegmentReview({
-    span: reviewed, cursorMs, totalMs, isPlaying, playFrom, pause, onReturn: handleCursorChange,
   });
   const handlePlayToggle = useCallback(() => {
     if (channel && liveMode) setLiveMode(false);
@@ -542,8 +504,7 @@ const SequenceEditor = () => {
       if (event.key === " " || event.code === "Space") {
         if (!canPlay && !isPlaying) return;
         event.preventDefault();
-        if (event.shiftKey && !isPlaying) review.start();
-        else handlePlayToggle();
+        handlePlayToggle();
         return;
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
@@ -611,7 +572,6 @@ const SequenceEditor = () => {
     addPoseAtPlayhead,
     canType,
     startTyping,
-    review.start,
     jumperMoments,
     cursorMs,
     pickPoses,
@@ -799,8 +759,6 @@ const SequenceEditor = () => {
         isPlaying={isPlaying}
         atEnd={totalMs > 0 && cursorMs >= totalMs}
         onPlayToggle={handlePlayToggle}
-        onReview={channel ? undefined : review.start}
-        canReview={canPlay && !isPlaying && review.available}
         onSave={handleSave}
         canSave={!transitionDraft && sequence !== null && draftSequenceIds.has(sequence.id)}
         onUndo={canEditInterval ? handleUndoEdit : undefined}
@@ -822,11 +780,6 @@ const SequenceEditor = () => {
         onSnapToggle={handleSnapToggle}
         moveFollowers={moveFollowers}
         onMoveFollowersToggle={canEdit ? () => poseEdit.set({ followers: !moveFollowers }) : undefined}
-        onBackToEdited={channel ? undefined : backToEdited}
-        canBackToEdited={lastEdited !== null}
-        comparing={comparing}
-        canCompare={savedSequence !== null}
-        onCompare={channel ? undefined : (on) => poseEdit.set({ comparing: on })}
         markers={markers}
         onAddMarker={canEdit ? addMarkerAtPlayhead : undefined}
         onAddPose={canEdit ? addPoseAtPlayhead : undefined}

@@ -592,17 +592,22 @@ describe("editor dock sequence editor", () => {
     expect(handleResolveTransitionLeave).toHaveBeenCalledWith("save");
   });
 
-  it("撤销、重做常驻在工具条上，有得退、有得重做才能点", () => {
+  it("puts 撤销 / 重做 in the 视图 menu, enabled only when the editor history has steps", () => {
     const handleUndoEdit = vi.fn(() => true);
     const handleRedoEdit = vi.fn(() => true);
     mockBuilder({ handleUndoEdit, handleRedoEdit, canUndoEdit: true, canRedoEdit: false });
     render(<EditorDock />);
-    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
-    fireEvent.click(screen.getByRole("button", { name: "重做" }));
+    expect(screen.queryByRole("button", { name: "撤销" })).toBeNull();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "视图" }), { button: 0, ctrlKey: false });
+    const undoItem = screen.getByRole("menuitem", { name: /撤销/ });
+    const redoItem = screen.getByRole("menuitem", { name: /重做/ });
+    expect(undoItem.getAttribute("aria-disabled")).toBeNull();
+    expect(redoItem.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(undoItem);
     expect(handleUndoEdit).toHaveBeenCalledTimes(1);
     expect(handleRedoEdit).not.toHaveBeenCalled();
-    fireEvent.pointerDown(screen.getByRole("button", { name: "视图" }), { button: 0, ctrlKey: false });
-    expect(screen.queryByRole("menuitem", { name: /撤销/ })).toBeNull();
+    // 菜单不关，可以接着撤销
+    expect(screen.getByRole("menuitem", { name: /撤销/ })).toBeTruthy();
   });
 
   it("toggles trajectory mode from the sequence editor header", () => {
@@ -640,7 +645,7 @@ describe("editor dock sequence editor", () => {
         before: screen.getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent).slice(0, 3),
       };
     };
-    const before = ["整体校验", "视图", "加位姿"];
+    const before = ["视图", "加位姿", "标记"];
     expect(show([])).toEqual({ badge: false, loop: true, before });
     expect(show([pose("a", 7, 0), pose("b", 8, 4000)])).toEqual({ badge: true, loop: false, before });
     expect(screen.queryByRole("switch", { name: "单帧" })).toBeNull();

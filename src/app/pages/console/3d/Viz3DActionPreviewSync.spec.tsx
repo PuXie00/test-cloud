@@ -20,7 +20,6 @@ const { state, applyVirtualAxisPose } = vi.hoisted(() => ({
     posePreview: null as { atMs: number; values: ReadonlyMap<number, VirtualAxisValues> } | null,
     selection: null as SequenceSelection,
     draft: null as ActionSequenceConfig | null,
-    savedSequence: null as ActionSequenceConfig | null,
     timelinePlaying: false,
     single: null as { sequence: ActionSequenceConfig; estimate: SingleFramePlan } | null,
   },
@@ -77,7 +76,6 @@ beforeEach(() => {
   state.posePreview = null;
   state.selection = null;
   state.draft = null;
-  state.savedSequence = null;
   state.timelinePlaying = false;
   state.single = null;
   store = createPoseEditStore();
@@ -214,17 +212,4 @@ it("拖着小图、指着造型时先画试出来的样子，撤掉就回去", (
   expect(applyVirtualAxisPose).toHaveBeenLastCalledWith("7", { v1: 222, v2: 5, v3: 0 });
   act(() => store.set({ trial: null }));
   expect(applyVirtualAxisPose).toHaveBeenLastCalledWith("7", { v1: 100, v2: 5, v3: 0 });
-});
-
-it("看已保存的那版：整条动作换过去；没有未保存的修改时不换", () => {
-  state.draft = { ...sequence, blocks: [{ id: "begin", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 500, v2: 5, v3: 0 } }] };
-  state.savedSequence = sequence;
-  state.selection = { kind: "block", blockId: "begin" };
-  const view = render(inStore());
-  expect(shown("7")).toBe(500);
-  act(() => store.set({ comparing: true }));
-  expect(shown("7")).toBe(100);
-  state.savedSequence = null;
-  view.rerender(inStore());
-  expect(shown("7")).toBe(500);
 });

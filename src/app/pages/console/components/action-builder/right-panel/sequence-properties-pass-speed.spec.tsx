@@ -61,12 +61,12 @@ afterEach(cleanup);
 describe("pass speed on a pose", () => {
   it("shows the automatic pass speed and turns an edit into a hand-entered one", () => {
     const { onReplaceBlock } = renderPanel(slowFast(), { kind: "block", blockId: "p1" });
-    const v1 = speedRow("升降");
-    expect(within(v1).getByLabelText("升降 经过速度").textContent).toContain("150.0");
+    const v1 = speedRow("虚轴1");
+    expect(within(v1).getByLabelText("虚轴1 经过速度").textContent).toContain("150.0");
     expect(within(v1).getByText("自动")).not.toBeNull();
     // 摆动 X 前后都不动，固定为 0，不能改
-    expect(within(speedRow("摆动 X")).getByText("停留")).not.toBeNull();
-    expect(within(speedRow("摆动 X")).queryByRole("button", { name: "增加" })).toBeNull();
+    expect(within(speedRow("虚轴2")).getByText("停留")).not.toBeNull();
+    expect(within(speedRow("虚轴2")).queryByRole("button", { name: "增加" })).toBeNull();
 
     fireEvent.mouseDown(within(v1).getByRole("button", { name: "增加" }));
     expect(onReplaceBlock).toHaveBeenCalledWith(
@@ -76,7 +76,7 @@ describe("pass speed on a pose", () => {
 
   it("follows the drag pixel by pixel and writes the value it showed", () => {
     const { onReplaceBlock } = renderPanel(slowFast(), { kind: "block", blockId: "p1" });
-    const readout = within(speedRow("升降")).getByLabelText("升降 经过速度");
+    const readout = within(speedRow("虚轴1")).getByLabelText("虚轴1 经过速度");
     fireEvent.pointerDown(readout, { pointerId: 1, button: 0, clientX: 100 });
     const shown: string[] = [];
     for (const x of [104, 105, 106, 120]) {
@@ -96,9 +96,9 @@ describe("pass speed on a pose", () => {
       kind: "block",
       blockId: "p1",
     });
-    const v1 = speedRow("升降");
+    const v1 = speedRow("虚轴1");
     expect(within(v1).getByText("停")).not.toBeNull();
-    fireEvent.click(within(v1).getByRole("button", { name: "升降 经过速度改回自动" }));
+    fireEvent.click(within(v1).getByRole("button", { name: "虚轴1 经过速度改回自动" }));
     const replaced = onReplaceBlock.mock.calls[0]?.[0];
     expect(replaced).not.toHaveProperty("passSpeeds");
   });
@@ -108,7 +108,7 @@ describe("pass speed on a pose", () => {
       kind: "block",
       blockId: "p1",
     });
-    fireEvent.click(screen.getByRole("button", { name: "升降 经过" }));
+    fireEvent.click(screen.getByRole("button", { name: "虚轴1 经过" }));
     const replaced = onReplaceBlock.mock.calls[0]?.[0];
     expect(replaced.pose).toEqual({ v2: 0 });
     expect(replaced).not.toHaveProperty("passSpeeds");
@@ -124,7 +124,7 @@ describe("pass speed on a pose", () => {
       ],
     };
     renderPanel(turnBack, { kind: "block", blockId: "p1" });
-    const v1 = speedRow("升降");
+    const v1 = speedRow("虚轴1");
     expect(within(v1).getByText("折返停")).not.toBeNull();
     expect(within(v1).queryByRole("button", { name: "增加" })).toBeNull();
   });

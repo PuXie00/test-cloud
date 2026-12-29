@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { resolvePreset } from "@/app/project/action-sequence/preset-registry";
 import type { ActionSequenceConfig, KeyframePose, PoseBlock, StaticPresetBlock, TimelineBlock } from "@/app/project/action-sequence/types";
 import {
-  alignBlocks, applyPoseValues, bendShape, blocksToMove, liftBlocks, mirrorPoses, moveBlocks, orderBlocks, orderSpanMs, scaleAngles,
-  scaleSpread, scaleTravel, shapeHandlesOf, shapeWeight, stretchBlocks, type BatchContext, type BatchResult,
+  alignBlocks, applyPoseValues, bendShape, blocksToMove, liftBlocks, mirrorPoses, moveBlocks, orderBlocks, orderSpanMs,
+  scaleSpread, shapeHandlesOf, shapeWeight, stretchBlocks, type BatchContext, type BatchResult,
 } from "./batch-ops";
 
 /** 4 台：4 号升降方向相反（虚轴 1 变大是升高），安装位在台面 1 米；其余下放绳长，安装位 7 米 */
@@ -79,7 +79,7 @@ describe("升降", () => {
   });
 });
 
-describe("幅度", () => {
+describe("高低差", () => {
   it("高低差以平均高度为中心，方向相反的混在一起也对；0 拉平，−1 上下翻", () => {
     expect(heightsOf(ok(scaleSpread(bloom(), [B], 0.5, context)).sequence)).toEqual([4150, 4250, 4350, 4450]);
     expect(heightsOf(ok(scaleSpread(bloom(), [B], 0, context)).sequence)).toEqual([4300, 4300, 4300, 4300]);
@@ -100,18 +100,6 @@ describe("幅度", () => {
     const { sequence: after } = ok(scaleSpread(sequence([arc()]), [["arc"]], 0.5, context));
     expect((after.blocks[0] as StaticPresetBlock).params.amplitude).toBe(-450);
     expect(average(after.blocks[0]!)).toBeCloseTo(average(arc()), 1);
-  });
-
-  it("角度以 0° 为中心", () => {
-    const blocks = [pose("x", 1, 0, { v1: 0, v2: 10, v3: -8 })];
-    expect((ok(scaleAngles(sequence(blocks), ["x"], "v3", 0.5, context)).sequence.blocks[0] as PoseBlock).pose).toEqual({ v1: 0, v2: 10, v3: -4 });
-  });
-
-  it("离前一下走到七成", () => {
-    const before = bloom();
-    const previous = (block: PoseBlock) => (before.blocks.find((item) => item.id === `a${block.objectId}`) as PoseBlock).pose;
-    // 1 号从 1000 走到 3000，七成是 2400
-    expect(v1Of(ok(scaleTravel(before, B, 0.7, previous, context)).sequence, ["b1", "b4"])).toEqual([2400, 2820]);
   });
 });
 

@@ -200,17 +200,6 @@ describe("一批位姿一起改", () => {
       // 建序列、放位姿、第一次拖
       expect(steps()).toBe(3);
     });
-
-    it("有没保存的修改时能拿到已保存的那版", async () => {
-      await openWithSequence();
-      expect(builder().savedSequence).toBeNull();
-      insert(pose("a", 7, 1000, 100));
-      expect(builder().savedSequence).toMatchObject({ id: builder().sequence!.id, blocks: [] });
-      act(() => void builder().handleSave());
-      expect(builder().savedSequence).toBeNull();
-      act(() => void builder().handleBatchEdit(raise(["a"], 5)));
-      expect((builder().savedSequence!.blocks[0] as PoseBlock).pose.v1).toBe(100);
-    });
   });
 
   it("选着的位姿错峰时，手柄调完写回各自那一个，不在游标处多出位姿", async () => {
@@ -269,17 +258,15 @@ describe("一批位姿一起改", () => {
     expect(poseEdit().pending).toBeNull();
   });
 
-  it("换一条动作：指着的、画着的作废，“刚才改的”留着；内容一改就不再对比", async () => {
+  it("换一条动作：指着的、画着的作废，照样改的留着", async () => {
     await openWithSequence();
     insert(pose("a", 7, 1000));
     const recent = { batch: { blockIds: ["a"], objectIds: [7], startMs: 1000, endMs: 1000, name: null }, ops: [], repeated: false };
     act(() =>
       handles.current!.store.set({
-        comparing: true, recent: recent as unknown as PoseEditState["recent"], trial: { sequence: builder().sequence! } as unknown as PoseEditState["trial"],
+        recent: recent as unknown as PoseEditState["recent"], trial: { sequence: builder().sequence! } as unknown as PoseEditState["trial"],
       }),
     );
-    act(() => void builder().handleBatchEdit(raise(["a"], 5)));
-    expect(poseEdit().comparing).toBe(false);
     act(() => builder().handleCreateSequence([]));
     expect(poseEdit().trial).toBeNull();
     expect(poseEdit().recent).not.toBeNull();

@@ -30,11 +30,14 @@ export type DoneOp = BatchOp & { before: ActionSequenceConfig["blocks"] };
 
 /** 改过的一批：人和时刻 */
 export type EditedBatch = { sequenceId: number; objectIds: number[]; blockIds: string[] };
+export type ValueTab = "abs" | "rel" | "shape";
 export type StageView = "top" | "front" | "side";
 
 export type PoseEditState = {
   /** 挪时间时后面的跟着挪 */
   followers: boolean;
+  /** 数值看哪一页；换了选中还停在这一页 */
+  valueTab: ValueTab;
   /** 小图看哪面 */
   stageView: StageView;
   /** 正在调的一组：3D 里其余的变淡、点不中 */
@@ -47,10 +50,8 @@ export type PoseEditState = {
   alternate: { base: number[]; step: number; result: string } | null;
   /** 在一批上做过的改动；repeated 是已经照样做过的几批 */
   recent: { batch: EditedBatch; ops: DoneOp[]; repeated: string[] } | null;
-  /** 改过的几批，后改的在后面；backAt 是“刚才改的”退到了第几批，再改就从头数 */
-  edited: { batches: EditedBatch[]; backAt: number | null };
-  /** 3D 里看已保存的那版 */
-  comparing: boolean;
+  /** 改过的几批，后改的在后面 */
+  edited: EditedBatch[];
   /** 拖小图、指着造型还没定下来：只有小图和 3D 跟着动 */
   trial: ReadonlyMap<number, VirtualAxisValues> | null;
 };
@@ -58,8 +59,8 @@ export type PoseEditState = {
 const EDITED_LIMIT = 12;
 
 export const EMPTY_POSE_EDIT: PoseEditState = {
-  followers: false, stageView: "top", focusIds: null, shared: null, pending: null, order: null, alternate: null,
-  recent: null, edited: { batches: [], backAt: null }, comparing: false, trial: null,
+  followers: false, valueTab: "abs", stageView: "top", focusIds: null, shared: null, pending: null, order: null, alternate: null,
+  recent: null, edited: [], trial: null,
 };
 
 export type PoseEditStore = {
@@ -122,7 +123,7 @@ export const followersFor = (
 /** 一批块的键：和先后无关 */
 export const batchKey = (blockIds: readonly string[]): string => [...blockIds].sort().join("|");
 
-/** 改了一批：记进“刚才改的”，这处改动留着照样再做 */
+/** 改了一批：这处改动留着照样再做 */
 export const rememberEdit = (
   state: PoseEditState,
   batch: EditedBatch,
@@ -132,7 +133,7 @@ export const rememberEdit = (
   const same = (item: EditedBatch) => item.sequenceId === batch.sequenceId && batchKey(item.blockIds) === key;
   const { recent } = state;
   return {
-    edited: { batches: [...state.edited.batches.filter((item) => !same(item)), batch].slice(-EDITED_LIMIT), backAt: null },
+    edited: [...state.edited.filter((item) => !same(item)), batch].slice(-EDITED_LIMIT),
     recent: !op ? recent
       : recent && same(recent.batch) ? { ...recent, ops: [...recent.ops, op] }
       : { batch, ops: [op], repeated: [] },
@@ -158,24 +159,8 @@ export const repeatableOps = (
   if (!recent || blockIds.length === 0) return [];
   const key = batchKey(blockIds);
   if (recent.repeated.includes(key) || blockIds.some((id) => recent.batch.blockIds.includes(id))) return [];
-  if (edited.batches.some((batch) => batchKey(batch.blockIds) === key)) return [];
+  if (edited.some((batch) => batchKey(batch.blockIds) === key)) return [];
   return recent.ops.filter(({ least = 1 }) => least !== "never" && objectCount >= least);
-};
-
-/** “刚才改的”回到哪一批：接着按接着往前退；块已经没了的跳过 */
-export const previousEdited = (
-  edited: PoseEditState["edited"],
-  sequenceId: number | undefined,
-  blockIds: readonly string[],
-  exists: (blockId: string) => boolean,
-): { batch: EditedBatch; at: number } | null => {
-  const key = batchKey(blockIds);
-  for (let at = (edited.backAt ?? edited.batches.length) - 1; at >= 0; at -= 1) {
-    const batch = edited.batches[at]!;
-    if (batch.sequenceId !== sequenceId || batchKey(batch.blockIds) === key) continue;
-    if (batch.blockIds.every(exists)) return { batch, at };
-  }
-  return null;
 };
 
 /** 几处改动写成一句：连着的同样加减合成一个数，加加减减抵消了的不写 */

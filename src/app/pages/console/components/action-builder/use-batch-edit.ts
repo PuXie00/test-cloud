@@ -46,7 +46,7 @@ export type BatchEdit = {
   context: BatchContext;
   pointOf: (objectId: number) => StagePoint | undefined;
   rowsOf: (objectIds: readonly number[]) => AxisRow[];
-  /** 改一处，记一步撤销，也记进“刚才改的”。返回改没改 */
+  /** 改一处，记一步撤销，留着照样再做。返回改没改 */
   commit: (op: BatchOp, blockIds: readonly string[], limitText?: string) => boolean;
   /** 拖动中：每次都从开始那一刻算，松手调 endLive */
   live: (op: BatchOp, blockIds: readonly string[]) => void;
@@ -55,7 +55,7 @@ export type BatchEdit = {
   repeat: (blockIds: readonly string[]) => void;
 };
 
-/** 一批位姿一起改：时间轴拖动、右侧面板、小图都从这里改，“刚才改的”“照样改”才记得全 */
+/** 一批位姿一起改：时间轴拖动、右侧面板、小图都从这里改，“照样改”才记得全 */
 export const useBatchEdit = (): BatchEdit => {
   const { sequence, selectedObjectIds, getTimelineObject, handleBatchEdit, handleBatchEditEnd } = useActionBuilder();
   const setup = useProjectSetup();

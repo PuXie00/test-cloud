@@ -32,12 +32,9 @@ const withValues = (
 };
 
 export const useActionPreviewFrame = () => {
-  const { dockMode, sequence: draft, savedSequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision,
+  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision,
     posePreview, selection, timelinePlaying } = useActionBuilder();
   const trial = usePoseEdit((state) => state.trial);
-  // 看已保存的那版：整条动作换过去，游标、播放照旧
-  const comparing = usePoseEdit((state) => state.comparing) && Boolean(savedSequence);
-  const sequence = comparing ? savedSequence : draft;
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
   const { uncoupledIds } = useSceneCoupling();
@@ -122,9 +119,9 @@ export const useActionPreviewFrame = () => {
       ? merged
       : withValues(merged, pickedPoses.map((block) => [block.objectId, block.pose] as const), livePoses);
   }, [sequencePoses, livePoses, showLivePose, pickedPoses]);
-  const previewValues = showLivePose || comparing ? undefined : posePreview?.values;
+  const previewValues = showLivePose ? undefined : posePreview?.values;
   // 拖着小图、指着造型时，3D 先画试出来的样子
-  const tried = showLivePose || comparing ? null : trial;
+  const tried = showLivePose ? null : trial;
   const poses = useMemo(
     () => (tried ? withValues(basePoses, tried, livePoses) : previewValues?.size ? withValues(basePoses, previewValues, livePoses) : basePoses),
     [basePoses, livePoses, previewValues, tried],

@@ -1,16 +1,13 @@
 import { useState } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
-import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { RelativeAxisRow } from "../../relative-axis-row";
 import { resolveEnabledAxes } from "../motion-profile/motion-profile-status";
-import { formatQuantity } from "../motion-profile/quantity-format";
 import type { PoseAxisWrite } from "../sequence-ops";
 import type { ControlledObject } from "../timeline/timeline-data";
-import {
-  AXIS_MODE_TABS, axisRowsOf, intersectAxisRange, virtualAxisStep, type AxisEditMode,
-} from "../virtual-axis-edit";
+import { AXIS_MODE_TABS, axisRowLabel, axisRowsOf, intersectAxisRange, type AxisEditMode } from "../virtual-axis-edit";
+import { VirtualAxisRow } from "../virtual-axis-row";
 
 /** 在 3D 里拖着手柄试调的值：按动作种类分行，填绝对值或加减，确认以后才写成位姿 */
 export const PreviewAxesEditor = ({ values, getTimelineObject, onWrite }: {
@@ -31,7 +28,7 @@ export const PreviewAxesEditor = ({ values, getTimelineObject, onWrite }: {
   );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <TabBar
         tabs={AXIS_MODE_TABS}
         active={mode}
@@ -43,44 +40,34 @@ export const PreviewAxesEditor = ({ values, getTimelineObject, onWrite }: {
         const shown = own.map(({ axes }) => axes[row.axis]!);
         const first = shown[0]!;
         const mixed = shown.some((value) => value !== first);
-        const title = own.length === targets.length ? row.label : `${row.label} ${own.length} 台`;
-        const range = intersectAxisRange(own.flatMap(({ object }) => object?.rangeByAxis?.[row.axis] ?? []));
+        const label = axisRowLabel(row, rows);
         const write = { axis: row.axis, objectIds: row.objectIds };
-        const readout = (
-          <span aria-label={`${title} 预览值`} className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
-            {mixed ? "—" : formatQuantity(first, row.unit, display)}
-          </span>
-        );
         if (mode === "rel") {
           return (
             <RelativeAxisRow
               key={`${row.key}:${display}`}
               axis={row.axis}
+              label={label}
               unit={row.unit}
-              title={title}
-              aside={readout}
               lifts={row.lifts}
               resetOnCommit
               onCommit={(value) => onWrite({ ...write, mode: row.lifts ? "lift" : "rel", value })}
             />
           );
         }
+        const range = intersectAxisRange(own.flatMap(({ object }) => object?.rangeByAxis?.[row.axis] ?? []));
         return (
-          <div key={row.key} className="space-y-1">
-            <p className="text-body-sm text-foreground">{title}</p>
-            <UnitAwareNumericInput
-              aria-label={title}
-              value={mixed ? 0 : first}
-              mixed={mixed}
-              unit={row.unit}
-              step={virtualAxisStep(row.axis)}
-              precision={1}
-              min={range.min}
-              max={range.max}
-              onChange={(value) => onWrite({ ...write, mode: "abs", value })}
-              className="w-full border border-border"
-            />
-          </div>
+          <VirtualAxisRow
+            key={row.key}
+            axis={row.axis}
+            label={label}
+            value={mixed ? 0 : first}
+            mixed={mixed}
+            unit={row.unit}
+            min={range.min}
+            max={range.max}
+            onChange={(value) => onWrite({ ...write, mode: "abs", value })}
+          />
         );
       })}
     </div>

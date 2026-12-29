@@ -1,9 +1,9 @@
-import { useRef, type ButtonHTMLAttributes, type ElementType } from "react";
+import type { ButtonHTMLAttributes, ElementType } from "react";
 import {
   ArrowRightFromLine,
   ChevronDown,
+  ClipboardCheck,
   Film,
-  History,
   Magnet,
   Maximize2,
   Minus,
@@ -82,9 +82,6 @@ type TimelineToolbarProps = {
   isPlaying?: boolean;
   atEnd?: boolean;
   onPlayToggle?: () => void;
-  /** 看这一段：从前一下放到选中的这一下，放完回到原处（Shift+空格） */
-  onReview?: () => void;
-  canReview?: boolean;
   onSave?: () => void;
   /** 有未保存的草稿才能保存 */
   canSave?: boolean;
@@ -107,13 +104,6 @@ type TimelineToolbarProps = {
   /** 挪时间时后面的跟着挪 */
   moveFollowers?: boolean;
   onMoveFollowersToggle?: () => void;
-  /** 回到刚才改的那一批，接着按接着往前退 */
-  onBackToEdited?: () => void;
-  canBackToEdited?: boolean;
-  /** 3D 里看已保存的那版 */
-  comparing?: boolean;
-  canCompare?: boolean;
-  onCompare?: (on: boolean) => void;
   /** 在游标处给选中的物体加位姿（K） */
   onAddPose?: () => void;
   panelRecord?: "ready" | "active";
@@ -141,7 +131,7 @@ type TimelineToolbarProps = {
 /** 触屏上按钮加高到手指按得准 */
 const touchHeightClass = "any-pointer-coarse:h-10";
 const toolIconClass = cn(
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 any-pointer-coarse:w-9 any-pointer-coarse:@max-[945px]:w-8",
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 any-pointer-coarse:w-9",
   touchHeightClass,
 );
 const toolOnClass = "bg-accent text-primary hover:text-primary";
@@ -160,65 +150,14 @@ const ToolbarIcon = ({
   </button>
 );
 
-/** 按住超过这么久算按住看一眼，松开就回来 */
-const HOLD_MS = 350;
-
-/** 看已保存的那版：按住时换过去，松开回来；点一下停在那版，再点回来 */
-const CompareButton = ({ on, disabled, onChange }: { on: boolean; disabled: boolean; onChange: (on: boolean) => void }) => {
-  const press = useRef<{ at: number; was: boolean } | null>(null);
-  const release = (at: number) => {
-    const pressed = press.current;
-    press.current = null;
-    if (pressed && at - pressed.at > HOLD_MS) onChange(pressed.was);
-  };
-  return (
-    <button
-      type="button"
-      aria-label="看已保存的那版"
-      aria-pressed={on}
-      title="按住看已保存的那版；点一下切过去，再点切回来"
-      disabled={disabled}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        press.current = { at: event.timeStamp, was: on };
-        onChange(!on);
-      }}
-      onPointerUp={(event) => release(event.timeStamp)}
-      onPointerCancel={() => release(Infinity)}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        event.stopPropagation();
-        onChange(!on);
-      }}
-      className={cn(toolIconClass, "touch-none", on && toolOnClass)}
-    >
-      <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden>
-        <rect x="1.7" y="2.7" width="12.6" height="10.6" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M8 2.7v10.6H3.2a1.5 1.5 0 0 1-1.5-1.5V4.2a1.5 1.5 0 0 1 1.5-1.5Z" fill="currentColor" />
-      </svg>
-    </button>
-  );
-};
-
-/** 放到选中的这一下为止 */
-const ReviewIcon = () => (
-  <svg viewBox="0 0 20 14" className="h-3.5 w-5" aria-hidden>
-    <path d="M1 2v10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity=".6" />
-    <path d="M5 2.2v9.6L13 7Z" fill="currentColor" />
-    <path d="M15.2 7 18 4.2 20 7l-2 2.8Z" fill="currentColor" />
-  </svg>
-);
-
 const menuButtonClass = cn(
   "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-2 text-body-sm transition-colors hover:bg-accent hover:text-foreground",
   touchHeightClass,
 );
-/** 工具条放不下时依次收：开关的文字、缩放滑条、触屏按钮的宽度。触屏按钮宽，收得早 */
+/** 工具条放不下时依次收：开关的文字、缩放滑条。触屏按钮宽，收得早 */
 const switchLabelClass =
-  "whitespace-nowrap text-body-sm text-muted-foreground @max-[1000px]:hidden any-pointer-coarse:@max-[1125px]:hidden";
-const zoomSliderClass = "@max-[925px]:hidden any-pointer-coarse:@max-[1050px]:hidden";
+  "whitespace-nowrap text-body-sm text-muted-foreground @max-[830px]:hidden any-pointer-coarse:@max-[910px]:hidden";
+const zoomSliderClass = "@max-[755px]:hidden any-pointer-coarse:@max-[835px]:hidden";
 
 /** 视图菜单里的选项触屏时加高 */
 const viewMenuItemClass = "[@media(pointer:coarse)]:py-2.5";
@@ -248,8 +187,6 @@ export const TimelineToolbar = ({
   isPlaying = false,
   atEnd = false,
   onPlayToggle,
-  onReview,
-  canReview = false,
   onSave,
   canSave = true,
   onUndo,
@@ -266,11 +203,6 @@ export const TimelineToolbar = ({
   onSnapToggle,
   moveFollowers = false,
   onMoveFollowersToggle,
-  onBackToEdited,
-  canBackToEdited = false,
-  comparing = false,
-  canCompare = false,
-  onCompare,
   markers = [],
   onAddMarker,
   onAddPose,
@@ -305,11 +237,6 @@ export const TimelineToolbar = ({
         <ToolbarIcon icon={Redo2} label="重做" disabled={!onRedo || !canRedo} onClick={onRedo} />
       </>
     )}
-
-    {onOpenMotionReport && <button type="button" data-panel-command="Check" data-panel-state={motionReportWarning ? "warning" : undefined}
-      className={menuButtonClass} onClick={onOpenMotionReport}>
-      整体校验
-    </button>}
 
     {viewMode !== undefined && onViewModeChange ? (
       <DropdownMenu modal={false}>
@@ -421,6 +348,39 @@ export const TimelineToolbar = ({
               导出视频
             </DropdownMenuItem>
           )}
+          {onUndo || onRedo ? (
+            <>
+              <DropdownMenuSeparator />
+              {onUndo ? (
+                <DropdownMenuItem
+                  disabled={!canUndo}
+                  onSelect={(event) => {
+                    keepMenuOpen(event);
+                    onUndo();
+                  }}
+                  className={viewMenuItemClass}
+                >
+                  <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                  撤销
+                  <DropdownMenuShortcut>{formatProjectHistoryShortcutHint("undo")}</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              ) : null}
+              {onRedo ? (
+                <DropdownMenuItem
+                  disabled={!canRedo}
+                  onSelect={(event) => {
+                    keepMenuOpen(event);
+                    onRedo();
+                  }}
+                  className={viewMenuItemClass}
+                >
+                  <Redo2 className="h-3.5 w-3.5" aria-hidden />
+                  重做
+                  <DropdownMenuShortcut>{formatProjectHistoryShortcutHint("redo")}</DropdownMenuShortcut>
+                </DropdownMenuItem>
+              ) : null}
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     ) : null}
@@ -496,18 +456,6 @@ export const TimelineToolbar = ({
           disabled={!canPlay && !isPlaying}
           className="text-primary hover:text-primary"
         />
-        {onReview ? (
-          <button
-            type="button"
-            aria-label="看这一段"
-            title="从前一下放到选中的这一下，放完回到这里（Shift+空格）"
-            onClick={onReview}
-            disabled={!canReview}
-            className={cn(toolIconClass, "text-primary hover:text-primary")}
-          >
-            <ReviewIcon />
-          </button>
-        ) : null}
         {onNextKeyframe ? (
           <ToolbarIcon
             icon={SkipForward}
@@ -560,34 +508,20 @@ export const TimelineToolbar = ({
     ) : null}
 
     <div className="ml-auto flex items-center gap-1">
+      {onOpenMotionReport ? (
+        <ToolbarIcon
+          icon={ClipboardCheck}
+          label="整体校验"
+          title="整体校验"
+          data-panel-command="Check"
+          data-panel-state={motionReportWarning ? "warning" : undefined}
+          onClick={onOpenMotionReport}
+        />
+      ) : null}
       {channelTitle ? null : readOnly ? (
         <span className="px-2 text-body-sm text-muted-foreground">只读</span>
       ) : (
         <>
-          <ToolbarIcon
-            icon={Undo2}
-            label="撤销"
-            title={`撤销（${formatProjectHistoryShortcutHint("undo")}）`}
-            onClick={onUndo}
-            disabled={!onUndo || !canUndo}
-          />
-          <ToolbarIcon
-            icon={Redo2}
-            label="重做"
-            title={`重做（${formatProjectHistoryShortcutHint("redo")}）`}
-            onClick={onRedo}
-            disabled={!onRedo || !canRedo}
-          />
-          {onBackToEdited ? (
-            <ToolbarIcon
-              icon={History}
-              label="刚才改的"
-              title="回到刚才改的那一批；接着按接着往前退"
-              onClick={onBackToEdited}
-              disabled={!canBackToEdited}
-            />
-          ) : null}
-          {onCompare ? <CompareButton on={comparing} disabled={!canCompare} onChange={onCompare} /> : null}
           <ToolbarIcon data-guide="console-action-template-delete" icon={Trash2} label="删除序列" onClick={onDelete} disabled={!canDelete} />
           <button
             type="button"

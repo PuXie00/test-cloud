@@ -1,9 +1,8 @@
-import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import type { ActionSequenceConfig, KeyframePose, PoseBlock } from "@/app/project/action-sequence/types";
+import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import type { ProjectSetup, VirtualAxisId } from "@/app/project/project-document-types";
 import {
   alignBlocks, applyPoseValues, batchTimes, bendShape, liftBlocks, mirrorPoses, moveBlocks, orderBlocks, orderSpanMs,
-  orderWave, scaleAngles, scaleRates, scaleSpread, scaleTravel, setAxis, shiftAxis, stretchBlocks,
+  orderWave, scaleRates, scaleSpread, setAxis, shiftAxis, stretchBlocks,
   type BatchContext, type Followers, type ShapeHandle,
 } from "./batch-ops";
 import type { BatchOp } from "./pose-edit-store";
@@ -105,25 +104,10 @@ export const createPoseEditOps = ({ context, pointOf, rowKeyOf, mirrored, follow
       run: (sequence, ids) => setAxis(sequence, inRow(sequence, ids, row), row.axis, value, context),
     }),
     /** 高低差按比例：0 是拉平，−1 是上下翻 */
-    spread: (factor: number): BatchOp => ({
-      label: factor === 0 ? "拉平" : factor === -1 ? "上下翻" : `高低差 ${percentLabel(factor)}`,
+    spread: (factor: 0 | -1): BatchOp => ({
+      label: factor === 0 ? "拉平" : "上下翻",
       least: 2,
       run: (sequence, ids) => scaleSpread(sequence, momentsIn(sequence, lifting(sequence, ids)), factor, context),
-    }),
-    /** 旋转、摆动按比例 */
-    angles: (row: Pick<AxisRow, "axis" | "key" | "label">, factor: number): BatchOp => ({
-      label: `${row.label} ${percentLabel(factor)}`,
-      run: (sequence, ids) => scaleAngles(sequence, inRow(sequence, ids, row), row.axis, factor, context),
-    }),
-    /** 从前一下走到原来的几成 */
-    travel: (factor: number): BatchOp => ({
-      label: `离前一下 ${percentLabel(factor)}`,
-      run: (sequence, ids) => {
-        const { posesByObject } = resolveActionSequence(sequence);
-        const previousOf = (block: PoseBlock) =>
-          posesByObject.get(block.objectId)?.filter((point) => point.atMs < block.atMs).at(-1)?.pose;
-        return scaleTravel(sequence, ids, factor, previousOf, context);
-      },
     }),
     /** 拉造型 */
     bend: (handle: ShapeHandle, upMm: number, axis: StageAxis, peak = 0.5): BatchOp => ({

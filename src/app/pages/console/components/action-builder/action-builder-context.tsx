@@ -841,13 +841,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     () => transition?.sequence ?? sequences.find((item) => item.id === librarySequenceId) ?? null,
     [sequences, librarySequenceId, transition],
   );
-  const savedSequence = useMemo(
-    () =>
-      transition || librarySequenceId === null || !drafts.has(librarySequenceId)
-        ? null
-        : appliedSequences.find((item) => item.id === librarySequenceId) ?? null,
-    [appliedSequences, drafts, librarySequenceId, transition],
-  );
 
   useEffect(() => {
     if (isDraggingTimeline) return;
@@ -3195,7 +3188,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     };
   }, [stepEditorHistory, transitionRef]);
 
-  // 换了一条动作：上一条里指着的、画着的都作废；“刚才改的”和“照样改”带到别的动作里也能用
+  // 换了一条动作：上一条里指着的、画着的都作废；“照样改”带到别的动作里也能用
   useEffect(() => {
     poseEdit.set({ shared: null, order: null, alternate: null, trial: null });
   }, [poseEdit, sequence?.id]);
@@ -3206,9 +3199,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     const inside = selectedObjectIds.length > 0 && selectedObjectIds.every((id) => focusIds.includes(id));
     if (!inside) poseEdit.set({ focusIds: null });
   }, [poseEdit, selectedObjectIds]);
-  // 撤销退回去的改动不再提；内容一变，对比就回到现在这版
+  // 撤销退回去的改动不再提
   useEffect(() => {
-    poseEdit.set({ recent: forgetUndone(poseEdit.get().recent, sequence?.blocks), comparing: false });
+    poseEdit.set({ recent: forgetUndone(poseEdit.get().recent, sequence?.blocks) });
   }, [poseEdit, sequence]);
   // 拆开、或打开被引用的动作以后，接着选中同一批模型的同一下
   const pendingPick = useSyncExternalStore(poseEdit.subscribe, () => poseEdit.get().pending);
@@ -3227,7 +3220,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       sequences,
       draftSequenceIds,
       sequence,
-      savedSequence,
       selectedSequenceId: transition ? null : selectedSequenceId,
       transitionDraft: transition?.channel?.pair ?? null,
       channelTransitionDraft: transition?.channel ?? null,
@@ -3370,7 +3362,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       sequences,
       draftSequenceIds,
       sequence,
-      savedSequence,
       transition,
       selectedSequenceId,
       selection,

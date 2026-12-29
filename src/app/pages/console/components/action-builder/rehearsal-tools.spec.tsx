@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolvePanelEditorCommand } from "@/app/panel/panel-editor-commands";
 import { BACK_ROW, BALLS, LEDS, SWINGS } from "./rehearsal-stage.fixture";
 import {
-  builder, button, cell, changedSince, closeStage, fill, openSequence, openStage, openTab, panel, pickNobody, poseAt, poses, press,
-  selectedBlockIds, selection, store, tap, undo,
+  builder, button, cell, changedSince, closeStage, fill, lift, openRelative, openSequence, openStage, panel, pickNobody, poseAt, poses, press, raise,
+  selectedBlockIds, selection, tap, undo,
 } from "./rehearsal-stage.harness";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -21,48 +21,6 @@ afterEach(() => {
 });
 
 describe("工具条", () => {
-  it("刚才改的：回到上一批的人和时刻，接着按接着往前退", async () => {
-    await openStage({ sequence: "花开" });
-    const back = () => button("刚才改的") as HTMLButtonElement;
-    expect(back().disabled).toBe(true);
-    for (const name of ["球阵 · 花开", "LED屏 · 转身", "飘摆架 · 收拢"]) {
-      tap(cell(name));
-      press("升降 升高 1");
-    }
-    expect(selectedBlockIds().sort()).toEqual(ids("s36", SWINGS));
-    tap(back());
-    expect(selectedBlockIds().sort()).toEqual(ids("s26", LEDS));
-    tap(back());
-    expect(selectedBlockIds().sort()).toEqual(ids("s16", BALLS));
-    expect([...selection().multiSelectedIds].sort()).toEqual(BALLS);
-    expect(builder().cursorMs).toBe(17500);
-    expect(back().disabled).toBe(true);
-  });
-
-  it("看已保存的那版：按住看一眼松开就回来，点一下停在那版；一改内容就回到现在这版", async () => {
-    await openStage({ sequence: "花开" });
-    const compare = () => button("看已保存的那版") as HTMLButtonElement;
-    expect(compare().disabled).toBe(true);
-    tap(cell("球阵 · 花开"));
-    press("升降 升高 100");
-    expect(compare().disabled).toBe(false);
-    const hold = (ms: number) => {
-      const at = performance.now();
-      const down = new Event("pointerdown", { bubbles: true });
-      const up = new Event("pointerup", { bubbles: true });
-      Object.defineProperties(down, { timeStamp: { value: at }, button: { value: 0 }, pointerId: { value: 1 } });
-      Object.defineProperties(up, { timeStamp: { value: at + ms }, button: { value: 0 }, pointerId: { value: 1 } });
-      act(() => void compare().dispatchEvent(down));
-      const during = store().get().comparing;
-      act(() => void compare().dispatchEvent(up));
-      return [during, store().get().comparing];
-    };
-    expect(hold(800)).toEqual([true, false]);
-    expect(hold(80)).toEqual([true, true]);
-    press("升降 升高 1");
-    expect(store().get().comparing).toBe(false);
-  });
-
   it("⏮ ⏭：选着整组时有的时刻只有其中几台，过了那一下又回到原来那批", async () => {
     await openStage({ sequence: "花开" });
     act(() => selection().replaceSelection([...LEDS, ...SWINGS]));
@@ -80,25 +38,24 @@ describe("工具条", () => {
     await openStage({ sequence: "花开" });
     const before = poses();
     tap(cell("球阵后排 · 花开"));
+    openRelative();
     fireEvent.keyDown(window, { key: "3" });
     const field = document.activeElement as HTMLInputElement;
-    expect(field.getAttribute("aria-label")).toBe("升降");
+    expect(field.getAttribute("aria-label")).toBe("虚轴1");
     fireEvent.change(field, { target: { value: "300" } });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(changedSince(before)).toEqual(ids("s16", BACK_ROW));
     expect(document.activeElement).not.toBe(field);
-    // 切到绝对、幅度，进的是那一页的第一行；按键板走的是同一处
-    openTab("绝对");
+    undo();
+    expect(changedSince(before)).toEqual([]);
+    // 在绝对页，进的是那一页的第一行；按键板走的是同一处
+    tap(panel().getByRole("tab", { name: "绝对" }));
     act(() => resolvePanelEditorCommand("Type", document)?.run());
     const absolute = document.activeElement as HTMLInputElement;
-    expect(absolute.getAttribute("aria-label")).toBe("升降");
+    expect(absolute.getAttribute("aria-label")).toBe("虚轴1");
     fireEvent.change(absolute, { target: { value: "3000" } });
     fireEvent.keyDown(absolute, { key: "Enter" });
     expect(BACK_ROW.map((id) => poseAt("s16", id).pose.v1)).toEqual(BACK_ROW.map(() => 3000));
-    undo();
-    openTab("幅度");
-    fireEvent.keyDown(window, { key: "5" });
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("高低差");
     // 没选着位姿时数字不管
     pickNobody();
     fireEvent.keyDown(window, { key: "3" });
@@ -106,11 +63,27 @@ describe("工具条", () => {
   });
 });
 
+describe("绝对、相对", () => {
+  it("先开绝对；换到相对以后，换一批选中仍停在相对；全是预设时只有相对，不出页签", async () => {
+    await openStage({ sequence: "花开" });
+    const picked = () => panel().getAllByRole("tab").filter((tab) => ["绝对", "相对", "造型"].includes(tab.textContent!));
+    tap(cell("球阵 · 花开"));
+    expect(picked().map((tab) => [tab.textContent, tab.getAttribute("aria-selected")])).toEqual([["绝对", "true"], ["相对", "false"], ["造型", "false"]]);
+    openRelative();
+    tap(cell("飘摆架 · 转身"));
+    expect(panel().getByRole("tab", { name: "相对", selected: true })).toBeTruthy();
+    openSequence("浪起");
+    tap(cell("球阵 · 8.0 s"));
+    expect(picked()).toEqual([]);
+    expect(panel().getByRole("group", { name: "虚轴1 相对控制" })).toBeTruthy();
+  });
+});
+
 describe("照样改", () => {
   it("换一条动作也能照样改；撤销掉的不再列；几台不够的不列", async () => {
     await openStage({ sequence: "花开" });
     tap(cell("球阵 · 花开"));
-    press("升降 升高 100");
+    raise(100);
     press("从后往前");
     tap(cell("LED屏 · 转身"));
     expect(screen.getByTitle("这里也照样改：↑100、从后往前")).toBeTruthy();
@@ -126,7 +99,7 @@ describe("照样改", () => {
   it("只选其中几台、或刚改过的一批不提", async () => {
     await openStage({ sequence: "花开" });
     tap(cell("球阵 · 花开"));
-    press("升降 升高 100");
+    raise(100);
     tap(cell("球阵后排 · 花开"));
     expect(panel().queryByRole("button", { name: /照样改/ })).toBeNull();
   });
@@ -136,7 +109,7 @@ describe("改不成、停在头上才提示", () => {
   it("超出行程停在头上，写是哪几台；排不下时说原因，动作不变", async () => {
     await openStage({ sequence: "花开" });
     tap(cell("球阵 · 花开"));
-    fill("升降", 9000);
+    lift(9000);
     expect(BALLS.every((id) => poseAt("s16", id).pose.v1 === 0)).toBe(true);
     expect(toast.warning).toHaveBeenLastCalledWith("球-01、球-02、球-03 等 24 台 行程不够，停在行程头上", expect.anything());
     undo();
@@ -149,7 +122,7 @@ describe("改不成、停在头上才提示", () => {
   it("改成了不提示", async () => {
     await openStage({ sequence: "花开" });
     tap(cell("球阵 · 花开"));
-    press("升降 升高 100");
+    raise(100);
     press("中间往两边");
     expect(toast.warning).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
@@ -171,7 +144,7 @@ describe("升降方向相反的混在一起", () => {
     const heightOf = (id: number) => (reversed.includes(id) ? 1000 + poseAt("s16", id).pose.v1! : 7600 - poseAt("s16", id).pose.v1!);
     const before = BALLS.map(heightOf);
     tap(cell("球阵 · 花开"));
-    press("升降 升高 100");
+    raise(100);
     expect(BALLS.map(heightOf)).toEqual(before.map((height) => height + 100));
     tap(panel().getByRole("tab", { name: "前" }));
     press("拉平");

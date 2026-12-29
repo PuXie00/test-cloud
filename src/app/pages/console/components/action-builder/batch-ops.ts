@@ -172,15 +172,6 @@ export const setAxis = (
   return done(edited, clamped);
 };
 
-/** 角度按比例：以 0° 为中心 */
-export const scaleAngles = (
-  sequence: ActionSequenceConfig,
-  blockIds: readonly string[],
-  axis: VirtualAxisId,
-  factor: number,
-  context: BatchContext,
-): BatchResult => writeAxis(sequence, blockIds, axis, context, (_block, value) => value * factor);
-
 const mean = (values: readonly number[]): number =>
   values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
 
@@ -264,33 +255,6 @@ export const bendShape = (
       return mapParams(mapParams(block, ["baseV1"], (value) => value + amount), ["stepV1"], (value) => value - step);
     },
   );
-
-/** 离前一下的距离按比例：0.7 是只走到七成，1.1 是多走一成。previousOf 给出这台前一个位姿 */
-export const scaleTravel = (
-  sequence: ActionSequenceConfig,
-  blockIds: readonly string[],
-  factor: number,
-  previousOf: (block: PoseBlock) => KeyframePose | undefined,
-  context: BatchContext,
-): BatchResult => {
-  const from = new Map(
-    sequence.blocks.flatMap((block) =>
-      block.kind === "pose" && blockIds.includes(block.id) ? [[block.id, previousOf(block)] as const] : [],
-    ),
-  );
-  let next = sequence;
-  const clamped: number[] = [];
-  for (const axis of VIRTUAL_AXIS_IDS) {
-    const result = writeAxis(next, blockIds, axis, context, (block, value) => {
-      const start = from.get(block.id)?.[axis];
-      return start === undefined ? value : start + (value - start) * factor;
-    });
-    if (!result.ok) return result;
-    next = result.sequence;
-    clamped.push(...result.clamped);
-  }
-  return done(next, clamped);
-};
 
 /** 照另一批值改：每台换成 valuesOf 给的那几根轴，原来不设定（经过）的轴仍不设定，时刻不变 */
 export const applyPoseValues = (

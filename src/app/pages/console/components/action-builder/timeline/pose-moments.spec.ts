@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ActionSequenceConfig, TimelineBlock } from "@/app/project/action-sequence/types";
 import {
-  blockIdsInSpan, currentSpan, momentBeside, momentLanes, poseMoments, rulerMoments, reviewSpan, sameMomentsFor, wholeRunOf, type PoseMoment,
+  blockIdsInSpan, currentSpan, momentBeside, momentLanes, poseMoments, rulerMoments, sameMomentsFor, wholeRunOf, type PoseMoment,
 } from "./pose-moments";
 
 /** 每台一行到达时刻（秒），块 id 是「台-第几个」 */
@@ -146,7 +146,7 @@ describe("换人不换时刻", () => {
   });
 });
 
-describe("往前往后的一下、看这一段", () => {
+describe("往前往后的一下", () => {
   /** 前排两台 0、16、36 秒，后排两台晚 1 秒到 */
   const sequence = sequenceOf([[0, 16, 36], [0, 16, 36], [0, 17, 36], [0, 17, 36]]);
   const all = [1, 2, 3, 4];
@@ -159,21 +159,5 @@ describe("往前往后的一下、看这一段", () => {
     expect(at(momentBeside(moments, [], 16500, 1))).toEqual([36000, 36000]);
     expect(at(momentBeside(moments, [], 20000, -1))).toEqual([16000, 17000]);
     expect(momentBeside(moments, ["4-3"], 0, 1)).toBeUndefined();
-  });
-
-  it("选着一下时从前一下放到它；第一下从头放", () => {
-    expect(reviewSpan(sequence, all, ["1-2", "2-2", "3-2", "4-2"])).toEqual({ startMs: 0, endMs: 17000 });
-    expect(reviewSpan(sequence, [3, 4], ["3-3", "4-3"])).toEqual({ startMs: 17000, endMs: 36000 });
-    expect(reviewSpan(sequence, all, ["1-1", "2-1"])).toEqual({ startMs: 0, endMs: 0 });
-  });
-
-  it("选着前后几下、一段运动、预设时从头放到尾；没有可看的为 null", () => {
-    expect(reviewSpan(sequence, [1], ["1-2", "1-3"])).toEqual({ startMs: 16000, endMs: 36000 });
-    const wave = { id: "wave", kind: "dynamic-preset", startMs: 5000, endMs: 9000, orderedObjectIds: all } as unknown as TimelineBlock;
-    const enable = { id: "on", kind: "instruction", objectId: 1, atMs: 0 } as unknown as TimelineBlock;
-    const mixed = { blocks: [...sequence.blocks, wave, enable] };
-    expect(reviewSpan(mixed, all, ["wave"])).toEqual({ startMs: 5000, endMs: 9000 });
-    expect(reviewSpan(mixed, all, ["on"])).toBeNull();
-    expect(reviewSpan(mixed, all, [])).toBeNull();
   });
 });

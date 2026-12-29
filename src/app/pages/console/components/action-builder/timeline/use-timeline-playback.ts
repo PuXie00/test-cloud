@@ -37,14 +37,6 @@ export const useTimelinePlayback = ({
     setIsPlaying(true);
   }, []);
 
-  /** 从这一刻开始放 */
-  const playFrom = useCallback((ms: number) => {
-    if (totalMsRef.current <= 0) return;
-    cursorMsRef.current = ms;
-    onCursorMsRef.current(ms);
-    setIsPlaying(true);
-  }, []);
-
   const toggle = useCallback(() => {
     if (isPlaying) pause();
     else play();
@@ -86,5 +78,5 @@ export const useTimelinePlayback = ({
     };
   }, [isPlaying, view]);
 
-  return { isPlaying, play, playFrom, pause, toggle };
+  return { isPlaying, play, pause, toggle };
 };

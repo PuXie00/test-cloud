@@ -166,7 +166,7 @@ describe("action builder right sidebar", () => {
     expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.getByText("2.3 s")).toBeTruthy();
-    expect(preview.getByLabelText("升降").textContent).toContain("125");
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("125");
     expect(preview.queryByText("多选")).toBeNull();
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenCalledWith([8]);
@@ -198,7 +198,7 @@ describe("action builder right sidebar", () => {
     });
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
-    expect(preview.getByLabelText("升降").textContent).toContain("--");
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("--");
     // 一起调的模型不列名字（3D 视图和时间轴上看得到），只标多选和个数
     expect(preview.getByText("多选").textContent).toBe("多选2");
     expect(preview.queryByText(/模型 8/)).toBeNull();
@@ -210,14 +210,13 @@ describe("action builder right sidebar", () => {
     });
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     const singlePreview = within(screen.getByRole("region", { name: "新位姿" }));
-    const numeric = singlePreview.getByLabelText("升降").closest("[data-history-interaction='numeric']") as HTMLElement;
+    const numeric = singlePreview.getByLabelText("虚轴1").closest("[data-history-interaction='numeric']") as HTMLElement;
     fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101, objectIds: [8] });
 
     fireEvent.click(singlePreview.getByRole("tab", { name: "相对" }));
-    expect(singlePreview.getByLabelText("升降 预览值").textContent).toContain("100 mm");
     // 升降往上为正，方向由写入时逐台换算
-    fireEvent.click(singlePreview.getByRole("button", { name: "升降 升高 1" }));
+    fireEvent.click(singlePreview.getByRole("button", { name: "虚轴1 升高 1" }));
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "lift", axis: "v1", value: 1, objectIds: [8] });
   });
 
@@ -247,14 +246,14 @@ describe("action builder right sidebar", () => {
 
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "模型 8" : "模型 2 台" })).toBeTruthy();
-    const absolute = screen.getByLabelText("升降");
+    const absolute = screen.getByLabelText("虚轴1");
     expect(absolute.textContent).toContain("125");
     const numeric = absolute.closest("[data-history-interaction='numeric']") as HTMLElement;
     fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126, objectIds });
 
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    fireEvent.click(screen.getByRole("button", { name: "升降 升高 50" }));
+    fireEvent.click(screen.getByRole("button", { name: "虚轴1 升高 50" }));
     expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "lift", axis: "v1", value: 50, objectIds });
     expect(handleReplaceTimelineBlock).not.toHaveBeenCalled();
     expect(handleBatchEdit).not.toHaveBeenCalled();
@@ -287,14 +286,14 @@ describe("action builder right sidebar", () => {
     showPreview(new Map([[8, { v1: 125 }]]), [8]);
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
     expect(screen.getByRole("heading", { name: "模型 8" })).toBeTruthy();
-    expect(screen.getByLabelText("升降").textContent).toContain("125");
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
 
     const pending = new Map([[8, { v1: 125 }], [9, { v1: 240 }]]);
     showPreview(pending, [9]);
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.queryByText("多选")).toBeNull();
-    expect(preview.getByLabelText("升降").textContent).toContain("240");
+    expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
 
@@ -302,7 +301,7 @@ describe("action builder right sidebar", () => {
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("heading", { name: "模型 8" })).toBeTruthy();
-    expect(screen.getByLabelText("升降").textContent).toContain("125");
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
     fireEvent.click(screen.getByRole("button", { name: "更新 1 个位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
   });
@@ -320,6 +319,6 @@ describe("action builder right sidebar", () => {
     render(<ActionBuilderRightSidebar propertiesOnly />);
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("button", { name: "更新 2 个位姿" })).toBeTruthy();
-    expect(screen.getAllByLabelText("升降")[0]!.textContent).toContain("90");
+    expect(screen.getAllByLabelText("虚轴1")[0]!.textContent).toContain("90");
   });
 });

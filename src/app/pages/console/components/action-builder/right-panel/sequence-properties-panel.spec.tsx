@@ -19,6 +19,7 @@ import type {
 
 } from "@/app/project/action-sequence/types";
 
+import { createPoseEditStore, PoseEditStoreContext } from "../pose-edit-store";
 import type { SequenceSelection } from "../sequence-selection";
 import type { BatchResult } from "../batch-ops";
 
@@ -236,7 +237,11 @@ const renderPanel = (overrides: Partial<SequencePropertiesPanelProps> = {}, unit
 
     <DisplayLengthUnitProvider initialUnit={unit}>
 
-      <SequencePropertiesPanel {...props} />
+      <PoseEditStoreContext.Provider value={createPoseEditStore()}>
+
+        <SequencePropertiesPanel {...props} />
+
+      </PoseEditStoreContext.Provider>
 
     </DisplayLengthUnitProvider>,
 
@@ -260,6 +265,8 @@ const stepUp = (ariaLabel: string) => {
 
 const relativeControls = (axisLabel: string) =>
   within(screen.getByRole("group", { name: `${axisLabel} 相对控制` }));
+
+const openRelative = () => fireEvent.click(screen.getByRole("tab", { name: "相对" }));
 
 const applyRelativePreset = (axisLabel: string, preset: string) =>
   fireEvent.click(relativeControls(axisLabel).getByRole("button", { name: preset }));
@@ -419,13 +426,11 @@ describe("SequencePropertiesPanel states", () => {
 
 describe("SequencePropertiesPanel edits", () => {
 
-  const openAbsolute = () => fireEvent.click(screen.getByRole("tab", { name: "绝对" }));
-
-  it("单台和多选用同一套：默认是相对，改一根轴不碰别的", () => {
+  it("单台和多选用同一套：先开绝对，改一根轴不碰别的", () => {
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-    expect(screen.getByRole("tab", { name: "相对" }).getAttribute("aria-selected")).toBe("true");
-    openAbsolute();
-    stepUp("升降");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["绝对", "相对"]);
+    expect(screen.getByRole("tab", { name: "绝对" }).getAttribute("aria-selected")).toBe("true");
+    stepUp("虚轴1");
     expect(editedPose()).toEqual({ v1: 2, v2: 2, v3: 3 });
     expect(handlers.onReplaceBlock).not.toHaveBeenCalled();
   });
@@ -435,27 +440,28 @@ describe("SequencePropertiesPanel edits", () => {
       rangeByAxis: { v1: { min: 0, max: 1 }, v2: { min: -20, max: 20 }, v3: { min: -20, max: 20 } },
     });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-    openAbsolute();
-    stepUp("升降");
+    stepUp("虚轴1");
     expect(edited.current).toBeNull();
-    stepUp("摆动 X");
+    stepUp("虚轴2");
     expect(editedPose()).toEqual({ v1: 1, v2: 2.1, v3: 3 });
   });
 
   it("升降的加减往上为正，写上下箭头；停在行程头上", () => {
     builderState.current.getTimelineObject = () => ({ liftSign: -1, rangeByAxis: { v1: { min: 0, max: 1.3 } } });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-    expectRelativePresets("升降", ["↑ 100", "↑ 50", "↑ 1", "↓ 1", "↓ 50", "↓ 100"]);
-    applyRelativePreset("升降", "升降 降低 1");
+    openRelative();
+    expectRelativePresets("虚轴1", ["↑ 100", "↑ 50", "↑ 1", "↓ 1", "↓ 50", "↓ 100"]);
+    applyRelativePreset("虚轴1", "虚轴1 降低 1");
     expect(editedPose()).toEqual({ v1: 1.3, v2: 2, v3: 3 });
-    applyRelativePreset("升降", "升降 升高 1");
+    applyRelativePreset("虚轴1", "虚轴1 升高 1");
     expect(editedPose()).toEqual({ v1: 0.3, v2: 2, v3: 3 });
-    expectRelativePresets("摆动 X", ["−5", "−1", "−0.1", "+0.1", "+1", "+5"]);
+    expectRelativePresets("虚轴2", ["−5", "−1", "−0.1", "+0.1", "+1", "+5"]);
   });
 
   it("填的加减回车才算，算完回到 0", () => {
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-    const input = relativeControls("升降").getByRole<HTMLInputElement>("spinbutton");
+    openRelative();
+    const input = relativeControls("虚轴1").getByRole<HTMLInputElement>("spinbutton");
     fireEvent.change(input, { target: { value: "0.5" } });
     expect(edited.current).toBeNull();
     fireEvent.keyDown(input, { key: "Enter" });
@@ -675,26 +681,23 @@ describe("SequencePropertiesPanel edits", () => {
   it("does not render generic swing fields on preset properties", () => {
     renderPanel({ selection: { kind: "block", blockId: "static" } });
 
-    openAbsolute();
-    expect(screen.queryByLabelText("摆动 X")).toBeNull();
-    expect(screen.queryByLabelText("摆动 Y")).toBeNull();
-    expect(screen.queryByText("摆动 X")).toBeNull();
-    expect(screen.queryByText("摆动 Y")).toBeNull();
-    expect(screen.getByLabelText("升降")).not.toBeNull();
+    expect(screen.queryByLabelText("虚轴2")).toBeNull();
+    expect(screen.queryByLabelText("虚轴3")).toBeNull();
+    expect(screen.queryByText("虚轴2")).toBeNull();
+    expect(screen.queryByText("虚轴3")).toBeNull();
+    expect(screen.getByLabelText("虚轴1")).not.toBeNull();
 
     cleanup();
     renderPanel({ selection: { kind: "block", blockId: "dynamic" } });
-    expect(screen.queryByLabelText("摆动 X")).toBeNull();
-    expect(screen.queryByLabelText("摆动 Y")).toBeNull();
-    expect(screen.queryByText("摆动 X")).toBeNull();
-    expect(screen.queryByText("摆动 Y")).toBeNull();
+    expect(screen.queryByLabelText("虚轴2")).toBeNull();
+    expect(screen.queryByLabelText("虚轴3")).toBeNull();
+    expect(screen.queryByText("虚轴2")).toBeNull();
+    expect(screen.queryByText("虚轴3")).toBeNull();
   });
 
   it("edits static preset registry params without participant reorder or pose table", () => {
 
     renderPanel({ selection: { kind: "block", blockId: "static" } });
-
-    openAbsolute();
 
     stepUp("升降");
 
@@ -821,8 +824,8 @@ describe("SequencePropertiesPanel edits", () => {
   it("lists only enabledAxes on a single pose", () => {
     builderState.current.getTimelineObject = () => ({ enabledAxes: ["v1"] });
     renderPanel({ selection: { kind: "block", blockId: "pose" } });
-    expect(screen.getByLabelText("升降")).not.toBeNull();
-    expect(screen.queryByLabelText("摆动 X")).toBeNull();
+    expect(screen.getByLabelText("虚轴1")).not.toBeNull();
+    expect(screen.queryByLabelText("虚轴2")).toBeNull();
     expect(screen.queryByLabelText("偏转")).toBeNull();
   });
 });
@@ -835,24 +838,23 @@ describe("SequencePropertiesPanel multi-pose", () => {
     renderPanel({ sequence: withOther, selection: pickBoth() });
     expect(screen.getByRole("heading", { name: "模型 2 台" })).not.toBeNull();
     expect(screen.queryByLabelText("到达时间")).toBeNull();
-    expect(screen.queryByRole("button", { name: "升降 经过" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "虚轴1 经过" })).toBeNull();
   });
 
   it("edits the poses of a mixed selection and only counts the other kinds", () => {
     renderPanel({ selection: { kind: "multi-block", blockIds: ["pose", "enable"] } });
-    expect(screen.getByLabelText("升降")).not.toBeNull();
+    expect(screen.getByLabelText("虚轴1")).not.toBeNull();
     expect(screen.getByText("另有 指令 1 个，多选时不能修改")).not.toBeNull();
   });
 
   it("位姿和预设一起选中时一起改：升降往上为正，预设整体平移；不能设成同一个绝对值", () => {
     builderState.current.getTimelineObject = () => ({ enabledAxes: ["v1"], liftSign: -1 });
     renderPanel({ selection: { kind: "multi-block", blockIds: ["pose", "static"] } });
-    applyRelativePreset("升降", "升降 降低 50");
+    expect(screen.queryByRole("tab", { name: "绝对" })).toBeNull();
+    applyRelativePreset("虚轴1", "虚轴1 降低 50");
     expect(editedPose()).toMatchObject({ v1: 51 });
     expect(edited.current!.blocks.find((block) => block.id === "static")).toMatchObject({ params: { v1: 50 } });
     expect(edited.current!.blocks.find((block) => block.id === "later")).toMatchObject({ pose: { v1: 4 } });
-    fireEvent.click(screen.getByRole("tab", { name: "绝对" }));
-    expect(screen.getByText("含预设，不能设成同一个值")).toBeTruthy();
   });
 
   it("keeps the count-only panel when nothing selected can be edited together", () => {
@@ -875,16 +877,16 @@ describe("SequencePropertiesPanel multi-pose", () => {
     builderState.current.getTimelineObject = (objectId?: number) =>
       objectId === 7 ? { enabledAxes: ["v1"], liftSign: -1 } : { enabledAxes: ["v1"], controlType: "continuousRotation" };
     renderPanel({ sequence: withOther, selection: pickBoth() });
-    applyRelativePreset("升降 1 台", "升降 1 台 升高 1");
+    openRelative();
+    applyRelativePreset("升降", "升降 升高 1");
     expect([editedPose("pose")!.v1, editedPose("other")!.v1]).toEqual([0, 4]);
-    applyRelativePreset("旋转 1 台", "+1");
+    applyRelativePreset("旋转", "+1");
     expect([editedPose("pose")!.v1, editedPose("other")!.v1]).toEqual([0, 5]);
   });
 
   it("shows a mixed absolute value as --", () => {
     renderPanel({ sequence: withOther, selection: pickBoth() });
-    fireEvent.click(screen.getByRole("tab", { name: "绝对" }));
-    expect(screen.getByLabelText("升降").textContent).toContain("--");
+    expect(screen.getByLabelText("虚轴1").textContent).toContain("--");
   });
 
   it("applies signed increments to selected poses without setting a pass-through axis", () => {
@@ -899,9 +901,10 @@ describe("SequencePropertiesPanel multi-pose", () => {
       },
       selection: pickBoth(),
     });
-    applyRelativePreset("升降", "+1");
+    openRelative();
+    applyRelativePreset("虚轴1", "+1");
     expect([editedPose("pose"), editedPose("other")]).toEqual([{ v1: 2, v2: 2 }, { v2: 5 }]);
-    applyRelativePreset("摆动 X", "+0.1");
+    applyRelativePreset("虚轴2", "+0.1");
     expect([editedPose("pose"), editedPose("other")]).toEqual([{ v1: 2, v2: 2.1 }, { v2: 5.1 }]);
   });
 
