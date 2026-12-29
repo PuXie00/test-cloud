@@ -1,21 +1,21 @@
 # 本地 AI 接口说明
 
-舞台控制软件运行时，会在本机启动一个 HTTP 服务，供本地 AI 获取三类信息：
+舞台控制软件运行时会在本机启动 HTTP 服务。AI 可以查看控制台状态和当前工程，也可以在排练模式下编辑动作模板。接口不会准备或执行动作。
 
-1. 用户正在看什么、选了什么 → `GET /api/view`
-2. 当前工程配置 → `GET /api/config`
-3. 设备和动作的实时状态 → `GET /api/status`
-
-以及唯一的写入接口：
-
-4. 新增或修改动作序列 → `POST /api/sequences`（只改工程里的序列，不会让设备动作）
+| 用途 | 接口 |
+|---|---|
+| 检查服务 | `GET /api/health` |
+| 查看用户所在页面和选择 | `GET /api/view` |
+| 读取当前工程配置 | `GET /api/config` |
+| 读取设备和动作实时状态 | `GET /api/status` |
+| 查询、创建、更新、删除动作模板 | 见[动作模板接口](#动作模板接口) |
 
 ## 基本约定
 
 | 项 | 说明 |
 |---|---|
 | 地址 | `http://127.0.0.1:17890`（启动软件时可用环境变量 `YZ_AI_HTTP_PORT` 改端口） |
-| 方法 | 读接口只支持 `GET` / `HEAD`；写接口只有 `POST /api/sequences`。没有任何控制接口，AI 不能通过它操作设备 |
+| 方法 | 状态与配置接口支持 `GET` / `HEAD`。四个动作模板接口都使用 `POST` |
 | 格式 | JSON，UTF-8 编码 |
 | Host | 必须是 `127.0.0.1:<端口>`、`localhost:<端口>`、`[::1]:<端口>` 或局域网私有地址（`10.x`、`172.16~31.x`、`192.168.x`、`169.254.x`）加端口，否则返回 403。正常的 HTTP 客户端会自动带上，不用额外设置。服务监听所有网卡，同一局域网的机器也能访问（包括写接口），没有令牌 |
 | 跨域 | 不支持，浏览器网页无法直接读取 |
@@ -24,7 +24,7 @@
 
 ### 公共字段
 
-除 `/api/health` 外，每个响应都带：
+`GET /api/view`、`GET /api/config` 和 `GET /api/status` 的成功响应包含以下公共字段。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -33,13 +33,13 @@
 
 ### 缓存与轮询
 
-每个响应都带 `ETag` 头。轮询时把上次的 ETag 放进 `If-None-Match`，数据没变就返回 `304`，响应体为空：
+上述三个 GET 接口支持 `ETag`。轮询时把上次的 ETag 放进 `If-None-Match`，数据没变就返回 `304`，响应体为空。
 
 ```bash
 curl -s -i -H 'If-None-Match: "s5-1he80nc"' http://127.0.0.1:17890/api/status
 ```
 
-数据是软件推给服务的内存快照，请求不会打扰界面和控制逻辑。延迟大致为：界面状态约 50ms，配置在修改停止约 300ms 后更新，设备状态约 100ms。
+这三个接口读取服务缓存。界面状态约 50 ms 更新，配置在修改停止约 300 ms 后更新，设备状态约 100 ms 更新。需要立即确认已提交的动作模板时，用模板查询接口。
 
 ### 错误
 
@@ -49,11 +49,11 @@ curl -s -i -H 'If-None-Match: "s5-1he80nc"' http://127.0.0.1:17890/api/status
 
 | HTTP 状态 | code | 原因 |
 |---|---|---|
-| 403 | `FORBIDDEN_HOST` | Host 不是本机地址 |
+| 403 | `FORBIDDEN_HOST` | Host 地址或端口不符合上面的约定 |
 | 404 | `NOT_FOUND` | 路径不存在 |
-| 405 | `METHOD_NOT_ALLOWED` | 读接口用了 GET / HEAD 以外的方法，或写接口没用 POST |
+| 405 | `METHOD_NOT_ALLOWED` | 状态与配置接口要求 GET / HEAD，动作模板接口要求 POST |
 
-写接口另有自己的错误码，见 `POST /api/sequences` 一节。
+模板操作的其他错误码见[动作模板接口](#动作模板接口)。
 
 ---
 
@@ -137,7 +137,7 @@ curl -s -i -H 'If-None-Match: "s5-1he80nc"' http://127.0.0.1:17890/api/status
 
 ## GET /api/config：当前工程配置
 
-返回软件内存里的配置，**包含尚未保存的修改**。没有打开工程时 `config` 为 `null`。
+返回当前工程的配置，包含已提交到内存但尚未保存到磁盘的修改。动作编辑器中未提交的草稿不在其中。没有打开工程时 `config` 为 `null`。
 
 ### 参数
 
@@ -170,7 +170,7 @@ curl -s -i -H 'If-None-Match: "s5-1he80nc"' http://127.0.0.1:17890/api/status
 
 | 路径 | 说明 |
 |---|---|
-| `revision` | 软件内部的文档修订号 |
+| `revision` | 当前工程的文档修订号，写入模板时与 `config.meta.id` 配合使用 |
 | `dirty` | `true` 表示有未保存的修改 |
 | `setup.plcs[]` | 主控 PLC：`id`、`ip`、`masterTypeId` |
 | `setup.motors[]` | 电机：`id`、`plcId`（所属 PLC）、`controlledObjectId`（绑定的物体，可为 `null`）、`productModel`（型号）、`busNo`（0=C 口，1=D 口）、`params` |
@@ -300,108 +300,102 @@ PLC、物体、电机的 `id` 在同一个工程里互不重复，和 `/api/stat
 
 ---
 
-## POST /api/sequences：新增或修改动作序列
+## 动作模板接口
 
-请求体就是**一条**动作序列，结构和工程文件里 `motion.actionSequences[]` 的元素完全一致（可以先用 `GET /api/config?sections=motion` 看现有序列）。`id` 由调用方给定：
+一个模板对应当前工程的一个动作序列。请求和查询结果使用工程原生的 `motion.actionSequences[]` 结构，时间和时长均用**毫秒**。即使只操作一条，也要放入数组。
 
-- 工程里已有这个 `id` → **整条替换**该序列（位置不变）；
-- 没有 → 追加为新序列。
+| 操作 | 路径 | 请求体 | 成功响应 |
+|---|---|---|---|
+| 查询 | `POST /api/current-project/action-templates/query` | `{"ids":[5,8,5]}` | `200`，按请求顺序返回完整模板数组，重复的 ID 也重复返回 |
+| 创建 | `POST /api/current-project/action-templates` | `{"templates":[…]}`，每项都不带 `id` | `201`，按提交顺序返回新 ID 数组，如 `[9,10]` |
+| 更新 | `POST /api/current-project/action-templates/update` | `{"templates":[…]}`，每项都带现有 `id` | `204`，无响应体 |
+| 删除 | `POST /api/current-project/action-templates/delete` | `{"ids":[5,8]}` | `204`，无响应体 |
 
-软件用和界面编辑完全相同的规则校验，**全部通过才写入**，否则工程不变。写入后是"未保存的修改"（`/api/config` 里 `dirty: true`），和用户在界面上编辑一样，需要用户在软件里保存工程才会写盘；动作页和节目面板会自动刷新显示。
+`ids` 和 `templates` 必须是非空数组。模板 ID 是 1 到 65535 的整数，如 `5`。查询和创建成功时，响应体就是数组。更新和删除成功后不要再解析 JSON。
 
-### 请求
+### 查询与写入规则
+
+- **查询**直接读取软件当前工程中的序列，包含已提交到工程但尚未写盘的修改，不含编辑器草稿。允许在演出模式下查询，无需动作编辑权限。任一 ID 不存在时返回 `404 TEMPLATE_NOT_FOUND`。
+- **创建、更新、删除**要求当前登录用户拥有「编辑动作序列」权限。演出模式下拒绝写入。每个写请求整批提交，任何一项失败都会使整批不生效。更新或删除的同一批内不能重复指定 ID。
+- **更新**按 ID 完整替换指定模板。先查询原模板，保留要继续使用的可选字段、块 ID 和区间关联。修改错峰单帧时，引用它的序列也会同步更新相应内容。
+- **删除**时，只要有一个模板仍被节目章节使用，整批就会被拒绝。其他序列中的 `sequence-ref` 引用保留已保存的内容，来源删除后不再随来源更新。
+- **写入生效后**，工程标记为有未保存的修改。接口不保存工程文件，也不准备或运行设备。可以立即用模板查询接口回查，`GET /api/config` 的缓存约 300 ms 后更新。
+
+### 并发修改保护
+
+创建、更新、删除都可以在请求体顶层传 `projectId`（非空字符串）和 `revision`（非负安全整数）。建议先读 `GET /api/config?sections=meta,motion`，把 `config.meta.id` 填入 `projectId`，把顶层 `revision` 原样传回。顶层 `version` 用于区分缓存内容，不能代替 `revision`。
+
+省略的字段默认取服务收到请求时缓存的工程 ID 和修订号。上一批写入已确认、配置缓存尚未刷新时，连续请求默认使用刚提交的修订号。要防止覆盖读取之后的其他修改，请显式传入读取时的 `projectId` 和 `revision`。工程已切换或修订号不匹配时，返回 `409 VERSION_CONFLICT`。重新读取配置，核对工程和最新内容后再提交。
+
+### 示例
+
+创建一个错峰单帧动作。假设 21 和 22 是工程中已有的两台升降模型，第一台在 GO 时出发，第二台在 100 秒后出发。
 
 ```bash
-curl -s -X POST http://127.0.0.1:17890/api/sequences \
+curl -s http://127.0.0.1:17890/api/current-project/action-templates \
   -H 'Content-Type: application/json' \
   -d '{
-    "id": 9,
-    "name": "上升",
-    "trajectoryMode": false,
-    "blocks": [
-      { "id": "p0", "kind": "pose", "objectId": 21, "atMs": 0,    "pose": { "v1": 0 } },
-      { "id": "p1", "kind": "pose", "objectId": 21, "atMs": 4000, "pose": { "v1": 100 } }
-    ],
-    "segments": []
+    "projectId": "gz-2025",
+    "revision": 1,
+    "templates": [{
+      "name": "错峰升降",
+      "trajectoryMode": false,
+      "blocks": [
+        { "id": "a", "kind": "pose", "objectId": 21, "atMs": 0, "pose": { "v1": 100 } },
+        { "id": "b", "kind": "pose", "objectId": 22, "atMs": 100000, "pose": { "v1": 300 } }
+      ],
+      "segments": []
+    }]
   }'
 ```
 
-| 要求 | 说明 |
-|---|---|
-| `Content-Type` | 必须是 `application/json`，否则 415 |
-| 请求体大小 | 不超过 2 MB，否则 413 |
-| `Origin` 头 | 普通 HTTP 客户端不会带；带了且不是本服务地址时返回 403（防止网页跨站写入） |
-| 演出模式 | 软件在演出模式时拒绝（409 `SHOW_MODE`），和界面一致 |
-| 登录用户权限 | 按软件当前登录用户的权限：没有「编辑动作序列」或没人登录时拒绝（403 `FORBIDDEN`），和界面一致 |
+若创建返回 `[9]`，向 `POST /api/current-project/action-templates/query` 提交 `{"ids":[9]}`，即可读回包含 `"id": 9` 的完整模板。要修改它，把查询返回的数组作为 `templates`，修改相应字段后提交给更新接口。
 
-### 序列结构要点
+### 序列结构与运动语义
 
 | 字段 | 说明 |
 |---|---|
-| `id` | 整数 1~65535 |
-| `name` | 去掉首尾空格后 1~15 个字符，不能和其他序列重名 |
-| `note` | 可选，备注 |
-| `trajectoryMode` | 布尔 |
-| `loop` | 可选。`true` 时每个物体的起点和终点位姿必须一致（升降 1 mm、角度 0.1° 以内），否则拒绝 |
-| `blocks[]` | 时间轴块，`id` 在本序列内不能重复。`kind` 为 `pose`（位姿）/ `instruction`（使能指令）/ `static-preset` / `dynamic-preset`，字段同工程文件 |
-| `blocks[].pose` | 位姿值 `{ v1, v2, v3 }`，缺少的轴表示这一帧"经过"、不停；单位见"单位"一节 |
-| `blocks[].passSpeeds` | 可选，各轴经过速度（绝对值），`0` 表示停在这一帧 |
-| `segments[]` | 运动区间的加减速设置 `{ fromRef, toRef, settings: { profiles: { v1, v2, v3 } } }`；可以给空数组，缺少的区间按默认加减速 |
+| `name`、`note` | 名称去掉首尾空格后为 1 至 15 个字符，在工程内唯一。备注可选 |
+| `trajectoryMode` | 布尔值，`true` 为强制轨迹，`false` 为非强制轨迹 |
+| `loop` | 可选。多帧启用循环要求每个物体的起点、终点位姿闭合。单帧只运行一次 |
+| `blocks[]` | 块 ID 是序列内唯一的字符串。支持 `pose`、`instruction`、`static-preset`、`dynamic-preset`、`sequence-ref` |
+| `blocks[].pose` | 由 `v1`、`v2`、`v3` 中需要设定的轴组成。多帧中间点未设定的轴按前后设定值之间的曲线经过，全程未设定的轴不受该序列控制 |
+| `blocks[].passSpeeds`、`passSpeedModes` | 多帧经过速度可以手填绝对值，`0` 表示停下。也可以用 `prev` 或 `next` 跟随前一段或后一段的匀速 |
+| `segments[]` | `fromRef` 和 `toRef` 关联运动端点。`settings.profiles` 按轴设置 `idle` 或 `trapezoid`，梯形曲线用 `params.accelMs` 和 `params.decelMs` 指定加减速时长。可传空数组使用默认设置 |
+| `transitionDefaultsByObject`、`blocks[].moveRates` | 单帧可按对象设置虚轴 1 的速度和加速度，多轴可在位姿块上按轴设置 `{speed, acceleration}`，未指定时使用搭建设定 |
+| `sequence-ref` 引用块 | `sequenceId` 指向来源序列，`atMs` 为引用起点。保留 `durationMs`、`orderedObjectIds` 和 `content`，包括嵌套引用及速度设置 |
 
-`objectId` 必须是工程里存在的受控物体，位姿不能超出物体的行程，速度、加速度不能超过物体的限制。
+**单帧**由块内容自动识别。序列只含位姿或静态预设，且每个物体只有一个目标时，`atMs` 表示该物体从 GO 起算的**出发时刻**。准备时根据实际位置、目标位置和速度参数计算到位时间。单帧从头正向运行，不支持就近、反向或推子调速。
 
-### 成功
+**多帧**的位姿块按 `atMs` 指定该时刻的姿态。例如同一物体的两个位姿块分别在 `0` 和 `4000`，表示在 4 秒内从前一个位姿走到后一个位姿。含引用的父序列按多帧处理，引用中的错峰单帧保留各自的出发时间偏移。
 
-新增返回 `201`，修改返回 `200`：
+### 错误处理
 
-```json
-{
-  "ok": true,
-  "created": true,
-  "changed": true,
-  "sequence": { "id": 9, "name": "上升", "trajectoryMode": false, "blocks": [], "segments": [] },
-  "warnings": []
-}
-```
-
-| 字段 | 说明 |
-|---|---|
-| `created` | `true` 新增，`false` 修改已有序列 |
-| `changed` | 提交的内容和已有序列完全相同时为 `false`，工程不变 |
-| `sequence` | 实际写入的序列（`name` 已去掉首尾空格） |
-| `warnings` | 不阻止写入的提醒（如长时间静止），格式同下方 `issues` |
-
-`/api/config` 在写入后约 300ms 反映新内容。
-
-### 失败
+四个 POST 接口都要求 `Content-Type: application/json`，请求体不超过 2 MB。普通 HTTP 客户端可省略 `Origin`，带上时需符合服务的来源检查。以下是失败时返回的错误对象示例。
 
 ```json
-{
-  "ok": false,
-  "code": "VALIDATION_FAILED",
-  "message": "动作序列校验未通过：…",
-  "issues": [
-    { "severity": "error", "code": "limit-exceeded", "message": "…", "blockId": "p1", "objectId": 21, "atMs": 4000 }
-  ]
-}
+{ "ok": false, "code": "TEMPLATE_NOT_FOUND", "message": "动作模板不存在" }
 ```
 
 | HTTP 状态 | code | 原因 |
 |---|---|---|
 | 400 | `INVALID_JSON` | 请求体不是合法 JSON |
-| 400 | `INVALID_SEQUENCE` | 结构和工程动作序列不一致；`message` 指出具体字段，如 `sequence.blocks[0].atMs` |
-| 403 | `FORBIDDEN_ORIGIN` | 来自其他网站的浏览器请求 |
-| 403 | `FORBIDDEN` | 软件当前登录用户没有「编辑动作序列」权限，或没人登录 |
-| 409 | `NO_PROJECT` | 软件没有打开工程 |
-| 409 | `SHOW_MODE` | 软件处于演出模式 |
-| 409 | `BUSY` | 用户正在界面上编辑（如属性面板）或正在恢复版本，稍后重试 |
+| 400 | `INVALID_SEQUENCE` | 请求结构、ID 或模板字段不合法 |
+| 403 | `FORBIDDEN_ORIGIN` | 请求来源不符合约定 |
+| 403 | `FORBIDDEN` | 写入时未登录或没有「编辑动作序列」权限 |
+| 404 | `TEMPLATE_NOT_FOUND` | 查询、更新或删除的模板不存在 |
+| 409 | `NO_PROJECT` | 没有打开工程 |
+| 409 | `SHOW_MODE` | 演出模式下拒绝写入 |
+| 409 | `BUSY` | 目标正在准备或运行、有未保存的草稿，或工程正处于编辑事务、版本恢复中 |
+| 409 | `TEMPLATE_IN_USE` | 要删除的模板仍被节目章节引用 |
+| 409 | `VERSION_CONFLICT` | 当前工程或修订号与写入依据不符 |
 | 413 | `PAYLOAD_TOO_LARGE` | 请求体超过 2 MB |
-| 415 | `UNSUPPORTED_MEDIA_TYPE` | `Content-Type` 不是 `application/json` |
-| 422 | `VALIDATION_FAILED` | 结构对但校验不通过：重名、名称超长、块 id 重复、引用不存在的物体、循环首尾不闭合，或 `issues` 里有 `severity: "error"` 的问题 |
-| 503 | `RENDERER_UNAVAILABLE` | 软件界面没连上（刚启动或正在刷新） |
-| 504 | `TIMEOUT` | 界面 5 秒内没有应答 |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | 需要 `application/json` |
+| 422 | `VALIDATION_FAILED` | 名称冲突、引用的物体不存在、位姿或速度超限、循环不闭合等 |
+| 503 | `RENDERER_UNAVAILABLE` | 软件界面尚未连接或正在刷新 |
+| 504 | `TIMEOUT` | 界面 5 秒内没有应答。先回查工程状态，再决定是否重试，避免重复创建 |
 
-`issues[]` 每项：`severity`（`error` 阻止写入 / `warning` 仅提醒）、`code`、`message`，以及可选的 `blockId`、`objectId`、`segmentKey`、`atMs`、`suggestedDurationMs`（建议的区间时长，毫秒）。常见 `code`：`missing-object`、`limit-exceeded`、`acceleration-exceeded`、`duplicate-pose-time`、`motion-overlap`、`invalid-preset`、`invalid-motion-profile`、`motor-overspeed`、`angle-protection`、`pass-speed-infeasible`。
+运动校验失败时可通过 `issues[]` 定位问题。每项包含 `severity`、`code`、`message`，还可能带有 `blockId`、`objectId`、`segmentKey`、`atMs` 或 `suggestedDurationMs`。
 
 ---
 
@@ -412,7 +406,9 @@ curl -s -X POST http://127.0.0.1:17890/api/sequences \
 | 量 | 单位 |
 |---|---|
 | 长度、位置（配置里的 `position`、`dimensions`，物体升降位置，电机位置） | mm |
-| 速度 / 加速度 | mm/s / mm/s² |
+| 直线轴速度 / 加速度 | mm/s / mm/s² |
+| 旋转、摆动、偏转轴速度 / 加速度 | °/s / °/s² |
+| 动作模板时间与时长 | ms |
 | 角度（物体旋转、摆动、偏转，配置里的 `rotation`） | ° |
 | 电机负载率 / 温度 | % / °C |
 
@@ -438,5 +434,5 @@ curl -s -X POST http://127.0.0.1:17890/api/sequences \
 - **判断实时数据是否可信**：先看 `connection` 和每个设备的 `live`。`live: false` 时只能说明配置，不能说明现场状态。
 - **持续关注时**：用 `If-None-Match` 轮询，1 秒左右一次就够了。
 - **报数值时带上单位**：长度默认是 mm，角度是 °。旋转类物体的升降位置其实是角度，见"单位"一节。
-- **编写动作序列**：先 `GET /api/config?sections=setup,motion` 拿物体 id、行程和现有序列，再 `POST /api/sequences`。被 422 拒绝时按 `issues` 修改后重试；写入成功后提醒用户在软件里保存工程。
+- **编写动作序列**时先用 `GET /api/config?sections=meta,setup,motion` 读取工程 ID、修订号、物体行程和已有序列，再调用[动作模板接口](#动作模板接口)。写入成功后提醒用户在软件里保存工程。
 - **涉及控制操作**：本服务不能让设备动作，执行动作需要用户在软件界面里自己操作。

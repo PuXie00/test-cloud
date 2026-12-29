@@ -77,8 +77,9 @@ describe("ai-server HTTP", () => {
       req.end(options.body);
     });
 
-  const postSequence = (body: unknown, headers: http.OutgoingHttpHeaders = {}) =>
-    request("/api/sequences", {
+  const templatesPath = "/api/current-project/action-templates";
+  const post = (path: string, body: unknown, headers: http.OutgoingHttpHeaders = {}) =>
+    request(path, {
       method: "POST",
       headers: { "Content-Type": "application/json; charset=utf-8", ...headers },
       body: typeof body === "string" ? body : JSON.stringify(body),
@@ -133,54 +134,127 @@ describe("ai-server HTTP", () => {
     expect((await request("/api/nope")).status).toBe(404);
   });
 
-  it("forwards a sequence write to the renderer and maps the outcome", async () => {
-    const sequence = { id: 9, name: "上升", trajectoryMode: false, blocks: [], segments: [] };
-    writeResult = { ok: true, created: true, changed: true, sequence, warnings: [] };
-    const created = await postSequence(sequence);
+  it("queries live templates in request order, without forwarding write fields", async () => {
+    store.applyRenderer({ type: "config", data: config });
+    const ids = [65535, 1, 65535];
+    const templates = ids.map((id) => ({ id, name: "实时工程" }));
+    writeResult = { ok: true, kind: "query-templates", templates };
+    const reply = await post(templatesPath + "/query", { kind: "delete-templates", ids, revision: 4, projectId: "p2" });
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual(templates);
+    expect(writes).toEqual([{ kind: "query-templates", ids }]);
+  });
+
+  it("creates a batch and returns only allocated ids, with no synthetic version before the first snapshot", async () => {
+    const templates = [{ name: "开场" }, { name: "上升" }];
+    writeResult = { ok: true, kind: "create-templates", ids: [9, 10] };
+    const created = await post(templatesPath, { templates });
     expect(created.status).toBe(201);
-    expect(JSON.parse(created.body)).toEqual(writeResult);
-    expect(writes).toEqual([{ kind: "upsert-sequence", sequence }]);
+    expect(JSON.parse(created.body)).toEqual([9, 10]);
+    expect(writes).toStrictEqual([{ kind: "create-templates", templates }]);
+  });
 
-    writeResult = { ...writeResult, created: false };
-    expect((await postSequence(sequence)).status).toBe(200);
+  it("uses the operation in the path and fills only missing project and revision fields", async () => {
+    store.applyRenderer({ type: "config", data: config });
+    const templates = [{ id: 5, name: "上升" }];
+    writeResult = { ok: true, kind: "update-templates" };
+    const updated = await post(templatesPath + "/update", { templates, kind: "create-templates", revision: 0 });
+    expect(updated).toMatchObject({ status: 204, body: "" });
+    writeResult = { ok: true, kind: "delete-templates" };
+    const deleted = await post(templatesPath + "/delete", { ids: [5, 6], projectId: "p2" });
+    expect(deleted).toMatchObject({ status: 204, body: "" });
+    writeResult = { ok: true, kind: "create-templates", ids: [7] };
+    await post(templatesPath, { templates: [{ name: "落幕" }] });
+    expect(writes).toStrictEqual([
+      { kind: "update-templates", templates, projectId: "p1", revision: 0 },
+      { kind: "delete-templates", ids: [5, 6], projectId: "p2", revision: 7 },
+      { kind: "create-templates", templates: [{ name: "落幕" }], projectId: "p1", revision: 7 },
+    ]);
+  });
 
+  it("returns validation issues without wrapping the renderer error", async () => {
     writeResult = {
       ok: false,
       code: "VALIDATION_FAILED",
       message: "动作序列校验未通过",
       issues: [{ severity: "error", code: "limit-exceeded", message: "超限" }],
     };
-    const rejected = await postSequence(sequence);
+    const rejected = await post(templatesPath, { templates: [{ name: "上升" }] });
     expect(rejected.status).toBe(422);
     expect(JSON.parse(rejected.body)).toEqual(writeResult);
-
-    writeResult = { ok: false, code: "RENDERER_UNAVAILABLE", message: "x" };
-    expect((await postSequence(sequence)).status).toBe(503);
   });
 
-  it("rejects malformed sequence writes before reaching the renderer", async () => {
-    const wrongMethod = await request("/api/sequences");
-    expect(wrongMethod.status).toBe(405);
-    expect(wrongMethod.headers.allow).toBe("POST");
+  it.each([
+    ["TEMPLATE_NOT_FOUND", 404], ["TEMPLATE_IN_USE", 409], ["VERSION_CONFLICT", 409],
+    ["INVALID_SEQUENCE", 400], ["FORBIDDEN", 403], ["NO_PROJECT", 409], ["BUSY", 409],
+    ["RENDERER_UNAVAILABLE", 503], ["TIMEOUT", 504],
+  ] as const)("maps %s to HTTP %i", async (code, status) => {
+    writeResult = { ok: false, code, message: "无法删除" };
+    const reply = await post(templatesPath + "/delete", { ids: [5] });
+    expect(reply.status).toBe(status);
+    expect(JSON.parse(reply.body)).toEqual(writeResult);
+  });
 
-    const plainText = await postSequence("{}", { "Content-Type": "text/plain" });
+  it("accepts only POST on the four exact paths and never falls back to creation", async () => {
+    for (const path of ["/api/sequences", templatesPath + "/", templatesPath + "/upsert",
+      templatesPath + "/update/..", templatesPath + "/%2e", "/other/.." + templatesPath]) {
+      expect((await post(path, { templates: [{ name: "开场" }] })).status, path).toBeGreaterThanOrEqual(400);
+    }
+    for (const suffix of ["", "/query", "/update", "/delete"]) {
+      const wrongMethod = await request(templatesPath + suffix);
+      expect(wrongMethod.status).toBe(405);
+      expect(wrongMethod.headers.allow).toBe("POST");
+    }
+    expect(writes).toEqual([]);
+  });
+
+  it("rejects invalid batches, ids and version fields before contacting the renderer", async () => {
+    for (const body of [null, [], {}, { templates: [] }, { templates: [null] }, { templates: [[]] },
+      { templates: [{ id: 5 }] }, { templates: [{ id: null }] }]) {
+      expect((await post(templatesPath, body)).status).toBe(400);
+    }
+    for (const id of [0, -1, 65536, 2.5, "5", null, true]) {
+      expect((await post(templatesPath + "/update", { templates: [{ id }] })).status).toBe(400);
+      for (const suffix of ["/query", "/delete"]) {
+        expect((await post(templatesPath + suffix, { ids: [1, id] })).status).toBe(400);
+      }
+    }
+    for (const suffix of ["/query", "/delete"]) {
+      expect((await post(templatesPath + suffix, { ids: [] })).status).toBe(400);
+      expect((await post(templatesPath + suffix, { ids: 5 })).status).toBe(400);
+    }
+    expect((await post(templatesPath + "/update", { templates: [{ name: "没有编号" }] })).status).toBe(400);
+    expect((await post(templatesPath + "/update", { templates: [] })).status).toBe(400);
+    for (const revision of [-1, 1.5, "7", null, Number.MAX_SAFE_INTEGER + 1]) {
+      expect((await post(templatesPath + "/delete", { ids: [5], revision })).status).toBe(400);
+    }
+    for (const projectId of ["", "   ", null, 1]) {
+      expect((await post(templatesPath + "/delete", { ids: [5], projectId })).status).toBe(400);
+    }
+    expect(writes).toEqual([]);
+  });
+
+  it("protects template requests with Host, Origin, content type and body limits", async () => {
+    const plainText = await post(templatesPath, "{}", { "Content-Type": "text/plain" });
     expect(plainText.status).toBe(415);
 
-    const badJson = await postSequence("{oops");
+    const badJson = await post(templatesPath, "{oops");
     expect(badJson.status).toBe(400);
     expect(JSON.parse(badJson.body).code).toBe("INVALID_JSON");
 
-    const foreign = await postSequence({}, { Origin: "https://evil.example" });
+    const badHost = await post(templatesPath + "/delete", { ids: [5] }, { Host: `evil.example:${port}` });
+    expect(badHost.status).toBe(403);
+    const foreign = await post(templatesPath + "/query", { ids: [5] }, { Origin: "https://evil.example" });
     expect(foreign.status).toBe(403);
     expect(JSON.parse(foreign.body).code).toBe("FORBIDDEN_ORIGIN");
 
-    const tooLarge = await postSequence(JSON.stringify({ pad: "x".repeat(2 * 1024 * 1024) }));
+    const tooLarge = await post(templatesPath, { pad: "x".repeat(2 * 1024 * 1024) });
     expect(tooLarge.status).toBe(413);
 
     expect(writes).toEqual([]);
   });
 
-  it("refuses sequence writes in show mode", async () => {
+  it("allows live queries in show mode but blocks all mutations", async () => {
     store.applyRenderer({
       type: "console",
       data: {
@@ -190,10 +264,18 @@ describe("ai-server HTTP", () => {
         selection: { objects: [], primaryObjectId: null, motors: [], treeFocus: null, sequence: null },
       },
     });
-    const reply = await postSequence({ id: 9 });
-    expect(reply.status).toBe(409);
-    expect(JSON.parse(reply.body).code).toBe("SHOW_MODE");
-    expect(writes).toEqual([]);
+    for (const [suffix, body] of [
+      ["", { templates: [{ name: "开场" }] }],
+      ["/update", { templates: [{ id: 9 }] }],
+      ["/delete", { ids: [9], kind: "query-templates" }],
+    ] as const) {
+      const reply = await post(templatesPath + suffix, body);
+      expect(reply.status).toBe(409);
+      expect(JSON.parse(reply.body).code).toBe("SHOW_MODE");
+    }
+    writeResult = { ok: true, kind: "query-templates", templates: [{ id: 9 }] };
+    expect((await post(templatesPath + "/query", { ids: [9] })).status).toBe(200);
+    expect(writes).toEqual([{ kind: "query-templates", ids: [9] }]);
   });
 
   it("serves the view pushed by the renderer", async () => {
