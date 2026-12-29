@@ -12,6 +12,7 @@ import type { ResolvedActionSequence } from "@/app/project/action-sequence/resol
 import type { SequenceIssue } from "@/app/project/action-sequence/validate-sequence";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import type { CapturedPoseRequest } from "@/app/project/capture-pose-sequence";
+import type { BatchResult } from "./batch-ops";
 import type { CollisionPreview, CollisionSource } from "./collision-preview";
 import type { ContextSelection } from "./context-bar/selection-context-bar";
 import type { PhaseInputMode } from "./motion-profile/phase-rates";
@@ -58,6 +59,8 @@ export type ActionBuilderContextValue = {
   /** 有未保存草稿的序列 */
   draftSequenceIds: ReadonlySet<number>;
   sequence: ActionSequenceConfig | null;
+  /** 正在编的这条已保存的那版；没有未保存的修改时为 null */
+  savedSequence: ActionSequenceConfig | null;
   selectedSequenceId: number | null;
   selection: SequenceSelection;
   selectedBlockId: string | null;
@@ -125,14 +128,20 @@ export type ActionBuilderContextValue = {
   handleInsertTimelineBlock: (block: TimelineBlock) => boolean;
   handleReplaceTimelineBlock: (block: TimelineBlock) => boolean;
   handleApplyPoseAxisWrite: (blockIds: readonly string[], write: PoseAxisWrite) => boolean;
+  /**
+   * 一批位姿一起改，一次记一步撤销；没改成时说明原因。
+   * live：拖动中连续调用，每次都从拖动开始时的序列算，松手调 handleBatchEditEnd
+   */
+  handleBatchEdit: (
+    edit: (current: ActionSequenceConfig) => BatchResult,
+    options?: { live?: boolean },
+  ) => BatchResult;
+  handleBatchEditEnd: () => void;
   /** 取当前：把物体的实时位置写进这些位姿里设定了值的轴 */
   handleUpdatePosesFromLive: (
     blockIds: readonly string[],
     liveFor: (objectId: number) => VirtualAxisValues | null,
   ) => void;
-  handleMoveTimelineBlock: (blockId: string, atMs: number) => void;
-  handleShiftTimelineBlocks: (blockIds: string[], deltaMs: number) => void;
-  handleShiftTimelineBlocksEnd: () => void;
   /**
    * 整体缩放：选中的块从最早到最晚按新总时长等比伸缩，后面的块跟着挪；改不了时提示是哪台哪段。
    * live 为时间轴上拖动中（相对拖动开始），松手调 handleScaleTimelineBlocksEnd
@@ -194,8 +203,6 @@ export type ActionBuilderContextValue = {
     edge: SegmentAlignEdge,
     target: "cursor" | "extreme",
   ) => boolean;
-  /** 位姿对齐（每个物体一个位姿）：选中的位姿挪到同一时刻（游标或其中最早 / 最晚），后面的块跟着移 */
-  handleAlignPoses: (blockIds: readonly string[], target: "cursor" | "earliest" | "latest") => boolean;
   handleBlockDelete: (blockIds?: string | string[]) => void;
   /** 拆解预设：换成各物体的关键点位姿；不传时拆选中的预设 */
   handleExplodePresets: (blockIds?: readonly string[]) => void;

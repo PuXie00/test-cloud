@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from
 import { cn } from "@/app/components/ui/utils";
 import { formatTime } from "./timeline-data";
 import { viewPxFromMs } from "./timeline-view-extent";
-import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, useDragClickGuard } from "./suppress-click";
+import { dragThresholdOf, isAdditiveClick, useDragClickGuard } from "./suppress-click";
 import { useTimelineEdgeScroll } from "./timeline-edge-scroll";
 
 export type PoseMarkerProps = {
@@ -77,7 +77,7 @@ export const PoseMarker = ({
     const handleMove = (moveEvent: Pick<globalThis.PointerEvent, "clientX">) => {
       lastClientX = moveEvent.clientX;
       const dx = moveEvent.clientX - startX;
-      if (!moved && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX) return;
+      if (!moved && Math.abs(dx) < dragThresholdOf(event)) return;
       moved = true;
       // 拖到边上视图自己滚：滚过的时间也算进去，块跟着指针
       const deltaMs = Math.round((dx / pxPerSecond) * 1000) + edgeScroll.shiftMs();

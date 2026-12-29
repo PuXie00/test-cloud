@@ -88,6 +88,10 @@ export const setupObjectToTimelineObject = (
     defaultSpeedByAxis,
     defaultAccelByAxis,
     controlType: decodeControlType(object.controlType),
+    // 方向 1 的虚轴 1 是下放绳长，数值变小才升高
+    ...(motionAxesFor(object.controlType).includes("move")
+      ? { liftSign: object.modelRunDirection === 2 ? 1 : -1 }
+      : {}),
   };
 };
 

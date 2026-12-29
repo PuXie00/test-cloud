@@ -30,6 +30,8 @@ export type ControlledObject = {
   defaultSpeedByAxis?: Partial<Record<VirtualAxisId, number>>;
   defaultAccelByAxis?: Partial<Record<VirtualAxisId, number>>;
   controlType?: ControlType;
+  /** 虚轴 1 是升降时，升高一毫米它变多少：1 或 −1（按模型运行方向）。只会转的没有 */
+  liftSign?: 1 | -1;
 };
 
 export type ProgramNode = (

@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
@@ -121,6 +122,7 @@ import {
 } from "./action-clipboard";
 import {
   applyPoseAxisWrite,
+  axisWriteTarget,
   changedPoseIds,
   copyTimelineBlocks,
   deleteTimelineBlocks,
@@ -130,7 +132,6 @@ import {
   type PoseAxisWrite,
   type SequenceEditError,
   type SequenceEditOptions,
-  moveTimelineBlock,
   pasteTimelineBlocks,
   timelineClipboardObjectIds,
   upsertPoseBlock,
@@ -140,13 +141,12 @@ import {
   type PoseValueWrite,
   replaceTimelineBlock,
   resizeDynamicPreset,
-  shiftTimelineBlocks,
   updatePosesFromLive,
   updateSegmentSettings,
   writeSegmentProfiles,
   retimeSegmentCurves,
   alignMotionSegments,
-  alignPoseBlocks,
+  finalizeSequenceSegments,
   type AlignSegmentsResult,
   type EditResult,
   type SegmentAlignEdge,
@@ -180,7 +180,10 @@ import {
   shiftMarkers,
 } from "./marker-ops";
 import { clampCursorMs } from "./timeline/timeline-view-extent";
-import { nearestPoseBlock, poseBlocksAtCursor, poseHandleCommitBlockReason } from "./pose-handle-targets";
+import { nearestPoseBlock, poseBlocksAtCursor, poseHandleCommitBlockReason, previewPoseTargets } from "./pose-handle-targets";
+import { applyPoseValues, type BatchResult } from "./batch-ops";
+import { createPoseEditStore, EMPTY_POSE_EDIT, forgetUndone, PoseEditStoreContext } from "./pose-edit-store";
+import { blockIdsInSpan, sameMomentsFor } from "./timeline/pose-moments";
 import {
   clampTimelinePxPerSecond,
   reconcileProgramTransitions,
@@ -379,6 +382,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     edit: editTransition, stepHistory: stepTransitionHistory,
   } = useTransitionDraft(EDITOR_HISTORY_LIMIT);
   const selectedSequenceId = transition?.sequence.id ?? librarySequenceId;
+  const [poseEdit] = useState(createPoseEditStore);
   const [selection, setSelection] = useState<SequenceSelection>(null);
   const [selectedObjectIds, setSelectedObjectIds] = useState<number[]>([]);
   const [cursorMs, setCursorMs] = useState(0);
@@ -406,7 +410,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const [isDraggingTimeline, setIsDraggingTimeline] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [sequenceIssues, setSequenceIssues] = useState<SequenceIssue[]>([]);
-  const shiftOriginRef = useRef<ActionSequenceConfig | null>(null);
   const poseDragOriginRef = useRef<ActionSequenceConfig | null>(null);
   const markerShiftOriginRef = useRef<ActionSequenceConfig | null>(null);
   const selectedBlockIds = selectionBlockIds(selection);
@@ -703,6 +706,8 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setAppliedSequences(bundle.sequences);
     // 换工程清空草稿；同一工程里序列被删（撤销、删物体等）时丢掉它的草稿
     if (projectChanged) {
+      const { followers, stageView } = poseEdit.get();
+      poseEdit.set({ ...EMPTY_POSE_EDIT, followers, stageView });
       setSavedBatch(null);
       replaceDrafts(NO_DRAFTS);
       replaceTransition(null);
@@ -836,6 +841,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     () => transition?.sequence ?? sequences.find((item) => item.id === librarySequenceId) ?? null,
     [sequences, librarySequenceId, transition],
   );
+  const savedSequence = useMemo(
+    () =>
+      transition || librarySequenceId === null || !drafts.has(librarySequenceId)
+        ? null
+        : appliedSequences.find((item) => item.id === librarySequenceId) ?? null,
+    [appliedSequences, drafts, librarySequenceId, transition],
+  );
 
   useEffect(() => {
     if (isDraggingTimeline) return;
@@ -968,6 +980,14 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     setSelectedObjectIds(objectIds);
   }, []);
 
+  // 换人时位姿选中会先清一下：记住最近一次选中的块，时刻才不会丢
+  const lastBlockIdsRef = useRef<string[]>([]);
+  if (selection !== null) lastBlockIdsRef.current = selectionBlockIds(selection);
+  const blockIdsForRef = useRef<(objectIds: readonly number[]) => string[]>(() => []);
+  /** 换人不换时刻：原来选着哪几下，这几台就选哪几下；没有就按游标 */
+  blockIdsForRef.current = (objectIds) =>
+    sequence && !transition ? sameMomentsFor(sequence, lastBlockIdsRef.current, cursorMs, objectIds) : [];
+
   const handleObjectsSelect = useCallback((objectIds: number[]) => {
     const followed = followedObjectsKeyRef.current === objectFollowKey(objectIds);
     followedObjectsKeyRef.current = null;
@@ -978,7 +998,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       }
       return objectIds;
     });
-    setSelection(null);
+    setSelection(selectionFromBlockIds(blockIdsForRef.current(objectIds)));
     setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
     setSequenceMissingHint(false);
   }, []);
@@ -1040,7 +1060,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   const updatePosePreview = useCallback((
     updatesFor: (preview: PosePreviewSession) => readonly PoseHandleDragUpdate[],
-    mode: PoseAxisWrite["mode"],
   ) => {
     setPosePreview((current) => {
       if (!current || !isCurrentPosePreview(current)) return current;
@@ -1054,7 +1073,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         for (const axis of object.enabledAxes ?? VIRTUAL_AXIS_IDS) {
           const value = update.values[axis];
           if (value === undefined || !Number.isFinite(value)) continue;
-          const target = roundProjectCoordinate(mode === "rel" ? (previous[axis] ?? 0) + value : value);
+          const target = roundProjectCoordinate(value);
           const range = object.rangeByAxis?.[axis];
           const clamped = clampNumeric(target, range?.min, range?.max);
           if (!Number.isFinite(clamped) || clamped === previous[axis]) continue;
@@ -1071,7 +1090,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     if (previewDrag.current) {
       updatePosePreview(
         (preview) => updates.filter(({ objectId }) => preview.activeObjectIds.includes(objectId)),
-        "abs",
       );
     }
   }, [updatePosePreview]);
@@ -1084,11 +1102,13 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     }
   }, [isCurrentPosePreview]);
 
-  const handlePreviewPoseAxisWrite = useCallback(({ mode, axis, value }: PoseAxisWrite) => {
-    updatePosePreview((preview) => preview.activeObjectIds.map((objectId) => ({
-      objectId, values: { [axis]: value },
-    })), mode);
-  }, [updatePosePreview]);
+  const handlePreviewPoseAxisWrite = useCallback((write: PoseAxisWrite) => {
+    updatePosePreview((preview) => preview.activeObjectIds.flatMap((objectId) => {
+      const current = preview.values.get(objectId)?.[write.axis] ?? 0;
+      const target = axisWriteTarget(write, objectId, current, getTimelineObject(objectId)?.liftSign);
+      return target === null ? [] : [{ objectId, values: { [write.axis]: target } }];
+    }));
+  }, [updatePosePreview, getTimelineObject]);
 
   const setup = currentProject?.document?.setup;
   const projectKey = currentProject?.id;
@@ -1151,6 +1171,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       return {
         enabledAxes: object.enabledAxes,
         rangeByAxis: object.rangeByAxis,
+        liftSign: object.liftSign,
       };
     },
     [getTimelineObject],
@@ -1166,6 +1187,27 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       ),
     [applySequenceEdit, poseObjectInfo, sequenceEditOptions],
   );
+
+  const batchOriginRef = useRef<ActionSequenceConfig | null>(null);
+  const handleBatchEdit = useCallback(
+    (edit: (current: ActionSequenceConfig) => BatchResult, { live = false }: { live?: boolean } = {}): BatchResult => {
+      let outcome: BatchResult = { ok: false, reason: "missing-block" };
+      if (live) beginDragStep();
+      updateSelectedSequence((current) => {
+        const origin = live ? (batchOriginRef.current ??= current) : current;
+        outcome = edit(origin);
+        if (!outcome.ok) return null;
+        // 拖回原样就还是原来那一份，不留撤销步
+        return sameSequence(outcome.sequence, origin) ? origin : finalizeSequenceSegments(outcome.sequence, sequenceEditOptions);
+      });
+      return outcome;
+    },
+    [updateSelectedSequence, sequenceEditOptions, beginDragStep],
+  );
+  const handleBatchEditEnd = useCallback(() => {
+    batchOriginRef.current = null;
+    endDragStep();
+  }, [endDragStep]);
 
   /** 曲线上拖位姿的值：所选位姿这根轴都加同样的增量，增量相对拖动开始，松手前不跑校验 */
   const handleDragPoseAxis = useCallback(
@@ -1221,35 +1263,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [applySequenceEdit, poseObjectInfo, sequenceEditOptions],
   );
 
-  /** 拖单个块时连续调用；松手由 handleShiftTimelineBlocksEnd 结束，整次拖动记一步 */
-  const handleMoveTimelineBlock = useCallback(
-    (blockId: string, atMs: number) => {
-      beginDragStep();
-      updateSelectedSequence((current) =>
-        moveTimelineBlock(current, blockId, atMs, sequenceEditOptions),
-      );
-    },
-    [updateSelectedSequence, sequenceEditOptions, beginDragStep],
-  );
-
-  const handleShiftTimelineBlocks = useCallback(
-    (blockIds: string[], deltaMs: number) => {
-      beginDragStep();
-      updateSelectedSequence((current) => {
-        const origin = shiftOriginRef.current ?? current;
-        if (shiftOriginRef.current === null) shiftOriginRef.current = current;
-        return shiftTimelineBlocks(origin, blockIds, deltaMs, sequenceEditOptions);
-      });
-    },
-    [updateSelectedSequence, sequenceEditOptions, beginDragStep],
-  );
-
-  const handleShiftTimelineBlocksEnd = useCallback(() => {
-    shiftOriginRef.current = null;
-    endDragStep();
-  }, [endDragStep]);
-
-  /** 拖动态预设边缘时连续调用；松手由 handleShiftTimelineBlocksEnd 结束，整次拖动记一步 */
+  /** 拖动态预设边缘时连续调用；松手由 handleBatchEditEnd 结束，整次拖动记一步 */
   const handleResizeDynamicPreset = useCallback(
     (blockId: string, startMs: number, endMs: number): boolean => {
       beginDragStep();
@@ -1469,21 +1483,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
             sequenceEditOptions,
           ),
         edge === "start" ? "已经是同时启动" : "已经是同时到达",
-      ),
-    [runAlignEdit, cursorMs, sequenceEditOptions],
-  );
-
-  const handleAlignPoses = useCallback(
-    (blockIds: readonly string[], target: "cursor" | "earliest" | "latest"): boolean =>
-      runAlignEdit(
-        (current) =>
-          alignPoseBlocks(
-            current,
-            blockIds,
-            target === "cursor" ? { kind: "time", atMs: cursorMs } : { kind: target },
-            sequenceEditOptions,
-          ),
-        "选中的位姿已经在同一时刻",
       ),
     [runAlignEdit, cursorMs, sequenceEditOptions],
   );
@@ -1787,6 +1786,27 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         return;
       }
       const at = snapTimeMs(atMs ?? cursorMs);
+      // 选着的位姿不在游标上（错峰）：各写回自己那一个，不在游标处另加
+      const targets = preview ? previewPoseTargets(sequence, selection, ids, at) : null;
+      if (preview && targets?.some((pose) => pose.atMs !== at)) {
+        const writes = targets.map((pose): PoseValueWrite => {
+          const values = preview.values.get(pose.objectId);
+          const original = preview.startingValues.get(pose.objectId);
+          return {
+            blockId: pose.id,
+            values: Object.fromEntries(
+              VIRTUAL_AXIS_IDS.flatMap((axis) =>
+                values?.[axis] !== undefined && values[axis] !== original?.[axis] ? [[axis, values[axis]]] : [],
+              ),
+            ),
+          };
+        });
+        const written = applySequenceEdit((current) =>
+          writePoseValues(current, writes, { ...sequenceEditOptions, objectInfo: poseObjectInfo }),
+        );
+        if (written) clearPosePreview();
+        return;
+      }
       const blocked = new Map<string, string[]>();
       const editableIds = ids.filter((id) => {
         const reason = poseHandleCommitBlockReason(sequence, id, at);
@@ -1823,25 +1843,25 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       reportUpsert(outcome, "位姿", at);
       if (preview && outcome.committed) clearPosePreview();
     },
-    [selectedSequenceId, sequence, cursorMs, posePreview, getTimelineObject,
+    [selectedSequenceId, sequence, selection, cursorMs, posePreview, getTimelineObject, applySequenceEdit, poseObjectInfo,
       defaultPosesAtCursor, upsertForObjects, reportUpsert, sequenceEditOptions, clearPosePreview],
   );
 
   /**
-   * 3D 里点选 / 框选物体：游标处有这些物体的位姿就选中这些位姿（右侧显示位姿属性），没有就只选物体。
+   * 3D 里点选 / 框选物体：这些物体在当前这一下有位姿就选中（右侧显示位姿属性），没有就只选物体。
    * selectionChanged：这次点选改了全局选中，随后同步回 handleObjectsSelect 时要认出是这一次、不清位姿。
    */
   const handleViewportObjectsPick = useCallback(
     (objectIds: number[], selectionChanged: boolean) => {
       if (!sequence) return;
-      const poses = poseBlocksAtCursor(sequence, objectIds, cursorMs);
-      if (poses.length === 0) return;
+      const blockIds = blockIdsForRef.current(objectIds);
+      if (blockIds.length === 0) return;
       if (selectionChanged) handleObjectsFollow(objectIds);
-      setSelection(selectionFromBlockIds(poses.map((block) => block.id)));
+      setSelection(selectionFromBlockIds(blockIds));
       setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
       setSequenceMissingHint(false);
     },
-    [sequence, cursorMs, handleObjectsFollow],
+    [sequence, handleObjectsFollow],
   );
 
   /** 3D 里双击物体：游标跳到它最近的位姿并选中 */
@@ -1951,7 +1971,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       if (drag && !commit) updateSelectedSequence(() => drag.origin);
       endDragStep();
       if (!drag || !commit) return;
-      setSelection(selectionFromBlockIds([...drag.blockIds.values()]));
+      const edited = [...drag.blockIds.values()];
+      setSelection((current) => {
+        // 对齐到某一台时那台自己不动：选着的一批照旧，不少一台
+        const selected = current?.kind === "multi-block" && current.focus !== "segments" ? current.blockIds : [];
+        return edited.every((id) => selected.includes(id)) ? current : selectionFromBlockIds(edited);
+      });
       setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
       setSequenceMissingHint(false);
     },
@@ -2654,6 +2679,35 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       }
     }
 
+    // 正选着这几台的另一下：只把数值换过去，时刻和错峰不变。游标已经挪开就照旧贴到游标处
+    const poses = copied.blocks.filter((block): block is PoseBlock => block.kind === "pose");
+    const single = poses.length === copied.blocks.length && new Set(poses.map((block) => block.objectId)).size === poses.length;
+    const valuesFor = new Map(
+      retargeted.maps.flatMap((objectMap) =>
+        poses.flatMap((block) => {
+          const objectId = objectMap.get(block.objectId);
+          return objectId === undefined ? [] : [[objectId, block.pose] as const];
+        }),
+      ),
+    );
+    const chosen = sequence?.blocks.filter((block) => selectedBlockIds.includes(block.id)) ?? [];
+    const chosenMs = chosen.flatMap((block) => (block.kind === "pose" ? [block.atMs] : []));
+    const here = cursorMs >= Math.min(...chosenMs) && cursorMs <= Math.max(...chosenMs);
+    if (
+      single && here && chosen.length > 0 &&
+      chosen.every((block) => block.kind === "pose" && valuesFor.has(block.objectId) && !poses.some((pose) => pose.id === block.id))
+    ) {
+      const ids = chosen.map((block) => block.id);
+      handleBatchEdit((current) =>
+        applyPoseValues(current, ids, (block) => valuesFor.get(block.objectId), {
+          range: (objectId, axis) => getTimelineObject(objectId)?.rangeByAxis?.[axis],
+          liftSign: (objectId) => getTimelineObject(objectId)?.liftSign,
+          baseHeight: () => 0,
+        }),
+      );
+      return;
+    }
+
     let result: PasteResult | null = null;
     updateSelectedSequence((current) => {
       const pasted = pasteTimelineBlocks(
@@ -2685,6 +2739,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     cursorMs,
     sequenceEditOptions,
     warnPresetObjectCondition,
+    sequence,
+    selectedBlockIds,
+    handleBatchEdit,
+    getTimelineObject,
   ]);
 
   const handleSequenceCopy = useCallback(
@@ -3137,11 +3195,39 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     };
   }, [stepEditorHistory, transitionRef]);
 
+  // 换了一条动作：上一条里指着的、画着的都作废；“刚才改的”和“照样改”带到别的动作里也能用
+  useEffect(() => {
+    poseEdit.set({ shared: null, order: null, alternate: null, trial: null });
+  }, [poseEdit, sequence?.id]);
+  // 谁也没选、或选到了这一组以外：3D 不再只露这一组
+  useEffect(() => {
+    const { focusIds } = poseEdit.get();
+    if (!focusIds) return;
+    const inside = selectedObjectIds.length > 0 && selectedObjectIds.every((id) => focusIds.includes(id));
+    if (!inside) poseEdit.set({ focusIds: null });
+  }, [poseEdit, selectedObjectIds]);
+  // 撤销退回去的改动不再提；内容一变，对比就回到现在这版
+  useEffect(() => {
+    poseEdit.set({ recent: forgetUndone(poseEdit.get().recent, sequence?.blocks), comparing: false });
+  }, [poseEdit, sequence]);
+  // 拆开、或打开被引用的动作以后，接着选中同一批模型的同一下
+  const pendingPick = useSyncExternalStore(poseEdit.subscribe, () => poseEdit.get().pending);
+  useEffect(() => {
+    if (!pendingPick || !sequence || pendingPick.sequenceId !== sequence.id) return;
+    poseEdit.set({ pending: null });
+    const blockIds = blockIdsInSpan(sequence, pendingPick.objectIds, pendingPick);
+    if (blockIds.length === 0) return;
+    setSelection(selectionFromBlockIds(blockIds));
+    setCursorMs(clampCursorMs(pendingPick.endMs));
+    setCursorRevealRequestId((id) => id + 1);
+  }, [pendingPick, sequence, poseEdit]);
+
   const value = useMemo(
     (): ActionBuilderContextValue => ({
       sequences,
       draftSequenceIds,
       sequence,
+      savedSequence,
       selectedSequenceId: transition ? null : selectedSequenceId,
       transitionDraft: transition?.channel?.pair ?? null,
       channelTransitionDraft: transition?.channel ?? null,
@@ -3195,10 +3281,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleInsertTimelineBlock,
       handleReplaceTimelineBlock,
       handleApplyPoseAxisWrite,
+      handleBatchEdit,
+      handleBatchEditEnd,
       handleUpdatePosesFromLive,
-      handleMoveTimelineBlock,
-      handleShiftTimelineBlocks,
-      handleShiftTimelineBlocksEnd,
       handleScaleTimelineBlocks,
       handleScaleTimelineBlocksEnd,
       handleSetPassSpeedMode,
@@ -3225,7 +3310,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleWriteSegmentProfiles,
       handleRetimeSegmentCurves,
       handleAlignSegments,
-      handleAlignPoses,
       handleBlockDelete,
       handleExplodePresets,
       handleRelayoutPreset,
@@ -3286,6 +3370,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       sequences,
       draftSequenceIds,
       sequence,
+      savedSequence,
       transition,
       selectedSequenceId,
       selection,
@@ -3330,10 +3415,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleInsertTimelineBlock,
       handleReplaceTimelineBlock,
       handleApplyPoseAxisWrite,
+      handleBatchEdit,
+      handleBatchEditEnd,
       handleUpdatePosesFromLive,
-      handleMoveTimelineBlock,
-      handleShiftTimelineBlocks,
-      handleShiftTimelineBlocksEnd,
       handleScaleTimelineBlocks,
       handleScaleTimelineBlocksEnd,
       handleSetPassSpeedMode,
@@ -3360,7 +3444,6 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       handleWriteSegmentProfiles,
       handleRetimeSegmentCurves,
       handleAlignSegments,
-      handleAlignPoses,
       handleBlockDelete,
       handleExplodePresets,
       handleRelayoutPreset,
@@ -3417,8 +3500,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
 
   return (
     <ActionBuilderContext.Provider value={value}>
-      <LivePoseBridge lookupRef={livePoseRef} collisionPosesRef={collisionPosesRef} />
-      <CollisionMenuProvider>{children}</CollisionMenuProvider>
+      <PoseEditStoreContext.Provider value={poseEdit}>
+        <LivePoseBridge lookupRef={livePoseRef} collisionPosesRef={collisionPosesRef} />
+        <CollisionMenuProvider>{children}</CollisionMenuProvider>
+      </PoseEditStoreContext.Provider>
     </ActionBuilderContext.Provider>
   );
 };

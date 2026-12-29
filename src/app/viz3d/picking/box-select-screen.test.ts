@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPointInScreenRect, selectIdsInScreenRect } from "./box-select-screen";
+import { isPointInScreenRect, mergeBoxSelection, selectIdsInScreenRect } from "./box-select-screen";
 import type { ScreenRect } from "../types";
 
 const rect: ScreenRect = { left: 10, top: 20, width: 100, height: 80 };
@@ -91,5 +91,16 @@ describe("selectIdsInScreenRect", () => {
     ]);
 
     expect(ids).toEqual(["a", "c"]);
+  });
+});
+
+describe("mergeBoxSelection", () => {
+  it("replaces, adds, and with toggle removes only when everything boxed was already selected", () => {
+    expect(mergeBoxSelection(["a"], ["b"], "replace")).toEqual(["b"]);
+    expect(mergeBoxSelection(["a", "b"], ["b", "c"], "additive")).toEqual(["a", "b", "c"]);
+    expect(mergeBoxSelection(["a", "b"], ["b", "c"], "toggle")).toEqual(["a", "b", "c"]);
+    expect(mergeBoxSelection(["a", "b", "c"], ["b", "c"], "toggle")).toEqual(["a"]);
+    expect(mergeBoxSelection(["a", "b"], ["b"], "additive")).toEqual(["a", "b"]);
+    expect(mergeBoxSelection(["a"], [], "toggle")).toEqual(["a"]);
   });
 });

@@ -50,6 +50,38 @@ export const poseBlocksAtCursor = (
   );
 };
 
+/**
+ * 选着的是不是眼前这一下：每台只选了一个位姿，游标在它们到达的这段时间里（错峰的，前排到了、后排还没到也算）。
+ * 是的话 3D 就画这些位姿、手柄和队形写回它们；游标挪开了为空，按游标那一刻来。
+ */
+export const selectedPosesInView = (
+  sequence: Pick<ActionSequenceConfig, "blocks">,
+  selection: SequenceSelection,
+  cursorMs: number,
+): PoseBlock[] => {
+  const selectedIds = new Set(selectionBlockIds(selection));
+  const poses = sequence.blocks.filter((block): block is PoseBlock => block.kind === "pose" && selectedIds.has(block.id));
+  const at = snapTimeMs(cursorMs);
+  const times = poses.map((block) => block.atMs);
+  const onePerObject = new Set(poses.map((block) => block.objectId)).size === poses.length;
+  return onePerObject && at >= Math.min(...times) && at <= Math.max(...times) ? poses : [];
+};
+
+/** 试调写回哪些位姿：选着的就是眼前这一下就写回它们，否则看游标处的。有一台哪边都没有就是 null，要新加 */
+export const previewPoseTargets = (
+  sequence: Pick<ActionSequenceConfig, "blocks">,
+  selection: SequenceSelection,
+  objectIds: readonly number[],
+  atMs: number,
+): PoseBlock[] | null => {
+  const covers = (poses: readonly PoseBlock[]) =>
+    poses.length === objectIds.length && objectIds.every((id) => poses.some((pose) => pose.objectId === id));
+  const selected = selectedPosesInView(sequence, selection, atMs).filter((block) => objectIds.includes(block.objectId));
+  if (covers(selected)) return selected;
+  const atCursor = poseBlocksAtCursor(sequence, objectIds, atMs);
+  return covers(atCursor) ? atCursor : null;
+};
+
 /** 物体离游标最近的位姿（一样近取前面那个）；没有位姿时 undefined */
 export const nearestPoseBlock = (
   sequence: Pick<ActionSequenceConfig, "blocks">,
@@ -116,7 +148,7 @@ export type PoseHandleTargetInput = {
 };
 
 /**
- * 已选物体和选中位姿对应的物体都出手柄。普通编程时始终试调游标帧；
+ * 已选物体和选中位姿对应的物体都出手柄。普通编程时试调眼前这一下：选着的位姿，或游标帧；
  * 联机时已选位姿的手柄仍挂在该位姿的 GO 影子上。
  */
 export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): PoseHandleEditTarget[] => {
@@ -129,6 +161,7 @@ export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): Pose
     selectedPoses.set(block.objectId, [...(selectedPoses.get(block.objectId) ?? []), block]);
   }
   const objectIds = [...new Set([...selectedObjectIds, ...selectedPoses.keys()])];
+  const inView = new Map(selectedPosesInView(sequence, selection, cursorMs).map((block) => [block.objectId, block]));
   return objectIds.flatMap((objectId): PoseHandleEditTarget[] => {
     const info = objectInfo(objectId);
     if (!info?.controlType) return [];
@@ -136,7 +169,8 @@ export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): Pose
     if (kinds.length === 0) return [];
     const atCursor = poseBlockAt(sequence, objectId, at);
     if (!liveMode) {
-      return [{ objectId, blockId: atCursor?.id ?? null, atMs: at, kinds, blockedReason: null }];
+      const pose = inView.get(objectId) ?? atCursor;
+      return [{ objectId, blockId: pose?.id ?? null, atMs: pose?.atMs ?? at, kinds, blockedReason: null }];
     }
     const poses = selectedPoses.get(objectId) ?? [];
     if (poses.length > 1) {

@@ -3,12 +3,15 @@ import {
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
+  type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { useFieldEdit } from "@/app/components/ui/field-edit";
@@ -51,6 +54,8 @@ export type NumericInputProps = {
   disabled?: boolean;
   readOnly?: boolean;
   className?: string;
+  /** 给外面直接进入键入，如选中位姿后直接敲数字；改不了时返回 false */
+  editRef?: Ref<() => boolean>;
   "aria-label"?: string;
 };
 
@@ -74,6 +79,7 @@ export const NumericInput = ({
   disabled = false,
   readOnly = false,
   className,
+  editRef,
   "aria-label": ariaLabel,
 }: NumericInputProps) => {
   const inputId = useId();
@@ -133,6 +139,11 @@ export const NumericInput = ({
     setDraftText(mixed ? "" : formatNumericDisplay(value, resolvedPrecision));
     setEditing(true);
   };
+  useImperativeHandle(editRef, () => () => {
+    // 马上换成输入框、拿到焦点，正在按的这个键才落得进去
+    flushSync(startEditing);
+    return isInteractive;
+  });
 
   const finishEditing = (submit: boolean) => {
     if (!editing) {

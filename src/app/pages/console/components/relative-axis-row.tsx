@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { parseNumericInput } from "@/app/components/ics/numeric-input-utils";
 import { useReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { resolveFieldEditKey, setInputValueAsUser } from "@/app/components/ui/field-edit";
@@ -18,19 +18,35 @@ import {
 
 const AXIS_PRECISION = 1;
 
+const liftText = (delta: number): string => `${delta > 0 ? "↑" : "↓"} ${Math.abs(delta)}`;
+
 /** 一行虚轴的相对输入：手动控制「维度控制」和动作页位姿编辑共用 */
-export function RelativeAxisRow({ axis, unit, disabled, resetOnCommit = false, onCommit }: {
+export function RelativeAxisRow({
+  axis, unit, disabled, resetOnCommit = false, onCommit, title, aside, lifts = false, leaveOnEnter = false, editRef,
+}: {
   axis: VirtualAxisId;
   unit?: string;
   disabled?: boolean;
   resetOnCommit?: boolean;
   onCommit: (offset: number) => void;
+  /** 这一行叫什么；写了就单独占一行，输入框占满整宽。不写时叫虚轴几 */
+  title?: string;
+  /** 标题右边：现在的值 */
+  aside?: ReactNode;
+  /** 升降：正数是升高，按钮写上下箭头 */
+  lifts?: boolean;
+  /** 回车后离开输入框，接着按撤销退的是刚才的修改，不是输入框里的字 */
+  leaveOnEnter?: boolean;
+  /** 给外面直接进入键入；改不了时返回 false */
+  editRef?: Ref<() => boolean>;
 }) {
-  const label = virtualAxisLabel(axis);
+  const label = title ?? virtualAxisLabel(axis);
   const step = virtualAxisStep(axis);
   const display = useSessionDisplayLengthUnit();
   const readOnly = useReadOnlyScope();
   const inputRef = useRef<HTMLInputElement>(null);
+  // 回车已经提交过，离开时不再提交一次
+  const settled = useRef(false);
   const [offset, setOffset] = useState(0);
   const [draft, setDraft] = useState<string | null>(null);
   const length = unit !== undefined && isLengthFamilyUnit(unit);
@@ -38,6 +54,11 @@ export function RelativeAxisRow({ axis, unit, disabled, resetOnCommit = false, o
   const displayOffset = length ? toDisplayLengthValue(offset, display) : offset;
   const displayStep = length ? toDisplayLengthValue(step, display) : step;
   const toCanonical = (value: number) => length ? toCanonicalLengthValue(value, display) : value;
+
+  useImperativeHandle(editRef, () => () => {
+    inputRef.current?.focus();
+    return !disabled && !readOnly;
+  });
 
   const adjustDraft = (direction: number) => {
     const input = inputRef.current;
@@ -47,6 +68,10 @@ export function RelativeAxisRow({ axis, unit, disabled, resetOnCommit = false, o
     input.focus();
     setInputValueAsUser(input, String(next));
   };
+
+  const unitText = length ? getDisplayLengthFamilyUnit(unit, display) : unit;
+  const typing = lifts && draft !== null ? parseNumericInput(draft) ?? 0 : 0;
+  const adjustments = virtualAxisAdjustments(axis);
 
   const commit = () => {
     const typed = draft === null ? displayOffset : parseNumericInput(draft);
@@ -71,36 +96,52 @@ export function RelativeAxisRow({ axis, unit, disabled, resetOnCommit = false, o
         }
       }}
     >
-      <span className="w-12 shrink-0 text-body-sm text-foreground">{label}</span>
-      <Input
-        ref={inputRef}
-        type="number"
-        showStepper
-        aria-label={label}
-        unit={length ? getDisplayLengthFamilyUnit(unit, display) : unit}
-        precision={precision}
-        step={displayStep}
-        value={draft ?? displayOffset.toFixed(precision)}
-        disabled={disabled}
-        readOnly={readOnly}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onBlur={() => {
-          if (draft !== null) commit();
-        }}
-        onStep={adjustDraft}
-        onKeyDown={(event) => {
-          const key = resolveFieldEditKey(event);
-          if (key === "commit") {
-            event.preventDefault();
-            commit();
-          } else if (key === "cancel") {
-            setDraft(null);
-          }
-        }}
-        className="font-mono text-mono-sm tabular-nums"
-      />
+      {title === undefined ? (
+        <span className="w-12 shrink-0 text-body-sm text-foreground">{label}</span>
+      ) : (
+        <div className="col-span-2 flex min-h-5 items-center justify-between gap-2 text-body-sm">
+          <span className="truncate text-foreground">{title}</span>
+          {aside}
+        </div>
+      )}
+      <div className={title === undefined ? "contents" : "col-span-2"}>
+        <Input
+          ref={inputRef}
+          type="number"
+          showStepper
+          aria-label={label}
+          unit={typing === 0 ? unitText : `${typing > 0 ? "↑" : "↓"} ${unitText ?? ""}`}
+          precision={precision}
+          step={displayStep}
+          value={draft ?? displayOffset.toFixed(precision)}
+          disabled={disabled}
+          readOnly={readOnly}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => {
+            if (!settled.current && draft !== null) commit();
+          }}
+          onStep={adjustDraft}
+          onKeyDown={(event) => {
+            const key = resolveFieldEditKey(event);
+            if (key === "commit") {
+              event.preventDefault();
+              commit();
+              if (leaveOnEnter) {
+                settled.current = true;
+                event.currentTarget.blur();
+                settled.current = false;
+              }
+            } else if (key === "cancel") {
+              setDraft(null);
+            }
+          }}
+          className="font-mono text-mono-sm tabular-nums"
+        />
+      </div>
       <RelativeAdjustmentButtons
-        deltas={virtualAxisAdjustments(axis)}
+        deltas={lifts ? [...adjustments].reverse() : adjustments}
+        formatDelta={lifts ? liftText : undefined}
+        ariaLabelForDelta={lifts ? (delta) => `${label} ${delta > 0 ? "升高" : "降低"} ${Math.abs(delta)}` : undefined}
         label={`${label} 微调`}
         disabled={disabled || readOnly}
         onAdjust={(value) => onCommit(toCanonical(value))}

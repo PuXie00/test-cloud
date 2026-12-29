@@ -101,9 +101,9 @@ afterEach(cleanup);
 describe("pass speed choices on a pose", () => {
   it("follows the previous segment and drops a hand-entered speed", () => {
     const { onReplaceBlock } = renderPanel(slowFast({ passSpeeds: { v1: 90 } }), { kind: "block", blockId: "p1" });
-    const row = screen.getByRole("group", { name: "虚轴1 经过速度设置" });
+    const row = screen.getByRole("group", { name: "升降 经过速度设置" });
     expect(within(row).getByText("手填")).not.toBeNull();
-    fireEvent.click(within(row).getByRole("button", { name: "虚轴1 经过速度跟前段" }));
+    fireEvent.click(within(row).getByRole("button", { name: "升降 经过速度跟前段" }));
     const replaced = onReplaceBlock.mock.calls[0]?.[0] as PoseBlock;
     expect(replaced.passSpeedModes).toEqual({ v1: "prev" });
     expect(replaced).not.toHaveProperty("passSpeeds");
@@ -114,8 +114,8 @@ describe("pass speed choices on a pose", () => {
       kind: "block",
       blockId: "p1",
     });
-    const row = screen.getByRole("group", { name: "虚轴1 经过速度设置" });
-    expect(within(row).getByRole("button", { name: "虚轴1 经过速度跟后段" }).getAttribute("aria-pressed")).toBe("true");
+    const row = screen.getByRole("group", { name: "升降 经过速度设置" });
+    expect(within(row).getByRole("button", { name: "升降 经过速度跟后段" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.mouseDown(within(row).getByRole("button", { name: "增加" }));
     const replaced = onReplaceBlock.mock.calls[0]?.[0] as PoseBlock;
     expect(replaced.passSpeeds?.v1).toBeGreaterThan(0);

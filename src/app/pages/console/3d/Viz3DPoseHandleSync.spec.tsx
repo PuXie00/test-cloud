@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionSequenceConfig, ModelPose, TimelineBlock } from "@/app/project/action-sequence/types";
 import { DisplayLengthUnitProvider } from "@/app/project/display-length-unit-provider";
 import { Viz3DEngine } from "@/app/viz3d";
+import { createPoseEditStore, PoseEditStoreContext } from "../components/action-builder/pose-edit-store";
 import { selectionFromBlockIds, type SequenceSelection } from "../components/action-builder/sequence-selection";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import { GoReadyProvider, useGoReady } from "../hooks/go-ready-provider";
@@ -143,13 +144,13 @@ describe("3D manual GO axis handles", () => {
   it("only shows handles on selected objects with a target, including a target of zero", () => {
     state.multiSelectedIds = [1, 2];
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
     start();
     move(150);
     finish(false);
     expect(go.state.entries).toEqual([]);
     setTarget(0);
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({
+    expect(setHandles.mock.lastCall![0]).toEqual([expect.objectContaining({
       objectId: "engine-1", values: { v1: 0 }, kinds: ["lift"], onShadow: true,
     })]);
     start();
@@ -161,20 +162,20 @@ describe("3D manual GO axis handles", () => {
     expect(go.state.phase).toBe("armed");
     expect(setShadows).toHaveBeenLastCalledWith(shadow(200));
     act(() => go.cancel(["1"]));
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
   });
 
   it("选中的有未耦合的就不出手柄，耦合后再出来", () => {
     state.multiSelectedIds = [1, 2];
     const view = render(scene());
     setTarget(150);
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+    expect(setHandles.mock.lastCall![0]).toEqual([expect.objectContaining({ objectId: "engine-1" })]);
     state.snapshots = [snapshot(1), { ...snapshot(2), modelStatus: 2 }];
     view.rerender(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
     state.snapshots = [snapshot(1), { ...snapshot(2), modelStatus: 16 }];
     view.rerender(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1" })]);
+    expect(setHandles.mock.lastCall![0]).toEqual([expect.objectContaining({ objectId: "engine-1" })]);
   });
 
   it("restores the earlier target when a drag is cancelled", () => {
@@ -206,7 +207,7 @@ describe("3D manual GO axis handles", () => {
     start();
     move(180);
     act(() => go.cancel(["1"]));
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
     finish(false);
     expect(go.state.entries).toEqual([]);
   });
@@ -216,7 +217,7 @@ describe("3D manual GO axis handles", () => {
     state.liveMode = true;
     state.sequence = { blocks: [], segments: [] } as unknown as ActionSequenceConfig;
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
     setTarget(130);
     start();
     move(170);
@@ -234,11 +235,11 @@ describe("3D manual GO axis handles", () => {
     } as unknown as ActionSequenceConfig;
     state.selection = selectionFromBlockIds(["selected"]);
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
     start();
     expect(state.poseStart).not.toHaveBeenCalled();
     act(() => go.bind(new Map([["1", { current: { v1: 100 }, target: { v1: 115 } }]])));
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1", onShadow: true })]);
+    expect(setHandles.mock.lastCall![0]).toEqual([expect.objectContaining({ objectId: "engine-1", onShadow: true })]);
     start();
     move(190);
     finish(false);
@@ -258,7 +259,7 @@ describe("3D manual GO axis handles", () => {
     block();
     render(scene());
     setTarget(130);
-    expect(setHandles).toHaveBeenLastCalledWith([]);
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
   });
 
   it("离线编程时手柄照样拖影子，设的目标标成离线", () => {
@@ -266,7 +267,7 @@ describe("3D manual GO axis handles", () => {
     state.snapshots[0]!.descriptor.status = "offline";
     render(scene());
     setTarget(130);
-    expect(setHandles).toHaveBeenLastCalledWith([expect.objectContaining({ objectId: "engine-1", values: { v1: 130 } })]);
+    expect(setHandles.mock.lastCall![0]).toEqual([expect.objectContaining({ objectId: "engine-1", values: { v1: 130 } })]);
     start();
     move(170);
     finish(false);
@@ -294,7 +295,7 @@ describe("3D pose trial handles", () => {
     prepareTrial([previousPose, nextPose], ["previous", "later"]);
     state.snapshots[0]!.descriptor.status = "offline";
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([
+    expect(setHandles.mock.lastCall![0]).toEqual([
       expect.objectContaining({
         objectId: "engine-1", onShadow: false, values: { v1: 137.5, v2: 3, v3: 0 }, blockedReason: null,
       }),
@@ -312,6 +313,16 @@ describe("3D pose trial handles", () => {
     expect(go.state.entries).toEqual([]);
   });
 
+  it("整批只出一个手柄；看着已保存的那版时没有手柄", () => {
+    prepareTrial([previousPose, nextPose]);
+    state.manualPanelVisible = false;
+    const store = createPoseEditStore();
+    render(<PoseEditStoreContext.Provider value={store}>{scene()}</PoseEditStoreContext.Provider>);
+    expect(setHandles.mock.lastCall).toEqual([[expect.objectContaining({ objectId: "engine-1" })], { shared: true }]);
+    act(() => store.set({ comparing: true }));
+    expect(setHandles.mock.lastCall![0]).toEqual([]);
+  });
+
   it.each([
     ["preset", {
       id: "preset", kind: "static-preset", presetId: "fixture", orderedObjectIds: [1], params: {}, atMs: 1000,
@@ -323,7 +334,7 @@ describe("3D pose trial handles", () => {
   ] satisfies [string, TimelineBlock][])("allows a trial on a frame controlled by a %s", (_source, block) => {
     prepareTrial([block]);
     render(scene());
-    expect(setHandles).toHaveBeenLastCalledWith([
+    expect(setHandles.mock.lastCall![0]).toEqual([
       expect.objectContaining({ objectId: "engine-1", values: { v1: 137.5, v2: 3, v3: 0 }, blockedReason: null }),
     ]);
     start();
@@ -346,7 +357,7 @@ describe("3D pose trial handles", () => {
     state.shown = new Map([[1, { v1: 180, v2: 0, v3: 0 }]]);
     rerender(scene());
     expect(cancelDrag).toHaveBeenCalled();
-    expect(setHandles).toHaveBeenLastCalledWith([
+    expect(setHandles.mock.lastCall![0]).toEqual([
       expect.objectContaining({ objectId: "engine-1", values: { v1: 180, v2: 0, v3: 0 } }),
     ]);
   });

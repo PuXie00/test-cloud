@@ -20,6 +20,7 @@ import {
   resolvePoseHandleEditTargets,
   type PoseHandleEditTarget,
 } from "../components/action-builder/pose-handle-targets";
+import { usePoseEdit } from "../components/action-builder/pose-edit-store";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { getVirtualAxisMeta } from "../components/action-builder/virtual-axis-display";
 import { useGoReady } from "../hooks/go-ready-provider";
@@ -67,6 +68,8 @@ export const Viz3DPoseHandleSync = () => {
     posePreview,
     clearPosePreview,
   } = builder;
+  // 看着已保存的那版时不能改
+  const comparing = usePoseEdit((state) => state.comparing);
   const { can } = usePermissions();
   const canEdit = can("action.edit");
   const shown = useActionPreviewPoses();
@@ -94,7 +97,7 @@ export const Viz3DPoseHandleSync = () => {
 
   // 3D 里点选在动作页、打开了序列、不在预览节目时都管；手柄还要能编辑、时间轴没在播放
   const pickActive = activeNav === "sequences" && programPreviewId === null && sequence !== null;
-  const handlesActive = pickActive && canEdit && !timelinePlaying &&
+  const handlesActive = pickActive && canEdit && !timelinePlaying && !comparing &&
     (!manualPanel || (liveSelection.kind === "poses" && manual.available));
 
   const shadowEntryFor = useMemo(() => {
@@ -176,9 +179,11 @@ export const Viz3DPoseHandleSync = () => {
   }, [editTargets, sequence, resolved, liveMode, shadowEntryFor, shown, getLivePose, getTimelineObject, engine]);
 
   const visibleTargets = manualGoRoute ? manual.targets : engineTargets;
+  // 编排时选了好几台，整批只出一个手柄；手动控制的影子手柄照旧一台一个
+  const shared = !manualPanel;
   useEffect(() => {
-    engine.setPoseHandles(visibleTargets);
-  }, [engine, visibleTargets]);
+    engine.setPoseHandles(visibleTargets, { shared });
+  }, [engine, visibleTargets, shared]);
 
   useEffect(() => () => engine.setPoseHandles([]), [engine]);
 

@@ -1,42 +1,35 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
+import { useEffect, useState, type ReactNode } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
 import { cn } from "@/app/components/ui/utils";
 import { instructionBlockTitle } from "@/app/project/action-sequence/instruction-registry";
-import { isAxisSet, withoutAxis } from "@/app/project/action-sequence/keyframe-pose";
 import { formatRepairItems } from "@/app/project/action-sequence/preset-repair";
-import {
-  uncontrolledAxesOf,
-  type PoseJunction,
-  type PoseJunctionKind,
-  type ResolvedActionSequence,
-  type ResolvedMotionSegment,
-} from "@/app/project/action-sequence/resolve-sequence";
+import type { ResolvedActionSequence, ResolvedMotionSegment } from "@/app/project/action-sequence/resolve-sequence";
 import type {
   ActionSequenceConfig,
-  KeyframePose,
-  ModelPose,
   MotionSegmentSettings,
-  PassSpeedMode,
-  PoseBlock,
   TimelineBlock,
   TimelineMarker,
 } from "@/app/project/action-sequence/types";
-import { roundProjectCoordinate } from "@/app/project/project-quantity";
-import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
-import { RelativeAxisRow } from "../../relative-axis-row";
-import { resolveEnabledAxes } from "../motion-profile/motion-profile-status";
+import type { VirtualAxisValues } from "@/app/project/project-document-types";
+import { sameIdList } from "../../../3d/viz3d-selection-sync";
 import { EmptySelectionState } from "./empty-selection-state";
 import { MultiSegmentEditor } from "./multi-segment-editor";
-import { PoseAlignTools, SegmentAlignTools } from "./segment-align-tools";
+import { SegmentAlignTools } from "./segment-align-tools";
 import { PresetBlockFields, presetBlockTitle } from "./preset-block-panel";
 import { RepairBand } from "./repair-band";
 import { SegmentStatusBadge, segmentStatusOf } from "./segment-editor";
 import { SegmentPanel } from "./segment-panel";
 import { PanelBackButton } from "./panel-back-button";
 import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
+import { usePoseAxisSettings } from "./pose-axis-settings";
+import { isEditableBlock, PoseQuickEdit, type EditableBlock } from "./pose-quick-edit";
+import { PreviewAxesEditor } from "./preview-axes-editor";
+import { RepeatButton } from "./repeat-button";
+import { SharedPickPanel } from "./shared-pick-panel";
 import { SingleFrameRates } from "./single-frame-rates";
+import { pickedObjectIds } from "./stage-card";
+import { spanText, useWho, whenText } from "./use-pose-names";
 import { TransitionDefaultsFields } from "./transition-defaults-fields";
 import {
   lookupSequenceSelection,
@@ -44,26 +37,11 @@ import {
   type SelectionFocus,
   type SequenceSelection,
 } from "../sequence-selection";
-import type { PoseAxisWrite } from "../sequence-ops";
 import type { PosePreview } from "../action-builder-context-types";
-import {
-  VIRTUAL_AXIS_IDS,
-  formatTime,
-  msToSeconds,
-  secondsToMs,
-  snapTimeMs,
-} from "../timeline/timeline-data";
+import { usePoseEdit } from "../pose-edit-store";
+import { formatTime, msToSeconds, secondsToMs } from "../timeline/timeline-data";
 import { clampMarkerName } from "../marker-ops";
 import { useActionBuilder } from "../use-action-builder";
-import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
-import {
-  AXIS_MODE_TABS,
-  intersectAxisRange,
-  virtualAxisLabel,
-  type AxisEditMode,
-} from "../virtual-axis-edit";
-import { VirtualAxisRow } from "../virtual-axis-row";
-import type { VirtualAxisId } from "@/app/project/project-document-types";
 
 export type SequencePropertiesPanelProps = {
   sequence: ActionSequenceConfig;
@@ -124,24 +102,30 @@ export const PropertiesShell = ({
     >
       <div className={cn(!plain && "rounded-md bg-muted p-4")}>
         {children}
-        {actions || onDelete ? (
-          <div className="mt-4 flex flex-col gap-2">
-            {actions}
-            {onDelete ? (
-              <button
-                data-guide="console-action-block-delete"
-                type="button"
-                onClick={onDelete}
-                className="inline-flex h-9 w-full items-center justify-center rounded-md bg-destructive text-body-sm font-semibold text-destructive-foreground hover:bg-destructive/90"
-              >
-                删除
-              </button>
-            ) : null}
-          </div>
-        ) : null}
       </div>
     </div>
+    {/* 固定在底部：面板再长也够得着，换选中时位置不变 */}
+    {actions || onDelete ? (
+      <div className="flex shrink-0 flex-col gap-2 bg-background px-2 pb-2 pt-1.5 empty:hidden">
+        {actions}
+        {onDelete ? (
+          <button
+            data-guide="console-action-block-delete"
+            type="button"
+            onClick={onDelete}
+            className="inline-flex h-9 w-full items-center justify-center rounded-md bg-destructive text-body-sm font-semibold text-destructive-foreground hover:bg-destructive/90 any-pointer-coarse:h-10"
+          >
+            删除
+          </button>
+        ) : null}
+      </div>
+    ) : null}
   </div>
+);
+
+/** 标题右边写什么时候 */
+const When = ({ children }: { children: string }) => (
+  <span className="shrink-0 font-mono text-mono-sm tabular-nums text-primary">{children}</span>
 );
 
 /** 拆解预设：换成各物体的关键点位姿 */
@@ -162,527 +146,82 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-const poseSelectionKey = (poses: readonly PoseBlock[]): string =>
-  poses.map((block) => `${block.id}:${block.pose.v1},${block.pose.v2},${block.pose.v3}`).join("|");
-
-const AxisToggle = ({
-  label,
-  pressed,
-  disabled,
-  title,
-  children,
-  onClick,
-}: {
-  label: string;
-  pressed: boolean;
-  disabled?: boolean;
-  title: string;
-  children: ReactNode;
-  onClick: () => void;
-}) => (
-  <button
-    type="button"
-    aria-label={label}
-    aria-pressed={pressed}
-    disabled={disabled}
-    title={title}
-    onClick={onClick}
-    className={cn(
-      "h-8 shrink-0 rounded-md px-2 text-body-sm disabled:cursor-not-allowed disabled:opacity-50",
-      pressed
-        ? "bg-primary font-semibold text-primary-foreground"
-        : "border border-border text-foreground hover:bg-accent",
-    )}
-  >
-    {children}
-  </button>
-);
-
-type PassSpeeds = Partial<Record<VirtualAxisId, number>>;
-type PassSpeedModes = Partial<Record<VirtualAxisId, PassSpeedMode>>;
-
-type PoseAxesChange = { pose: KeyframePose; passSpeeds: PassSpeeds; passSpeedModes: PassSpeedModes };
-
-const JUNCTION_LABEL: Record<PoseJunctionKind, string> = {
-  auto: "自动",
-  manual: "手填",
-  edge: "起止停",
-  reverse: "折返停",
-  hold: "停留",
-  "follow-prev": "跟前段",
-  "follow-next": "跟后段",
+/** 3D 手柄正在试调的就是选着的这几个位姿：右侧改的是还没写进动作的值 */
+const trialValuesFor = (preview: PosePreview | null | undefined, blocks: readonly TimelineBlock[]) => {
+  const activeIds = preview?.activeObjectIds ?? [...(preview?.values.keys() ?? [])];
+  const covered = blocks.length > 0 && blocks.every((block) => block.kind === "pose" && activeIds.includes(block.objectId));
+  if (!preview || !covered) return null;
+  return new Map(activeIds.flatMap((id) => {
+    const values = preview.values.get(id);
+    return values ? [[id, values] as const] : [];
+  }));
 };
 
-/** 经过速度怎么定：自动、跟前段（前段末尾不变速，加加速用）、跟后段（后段开头不变速，减减速用） */
-const PASS_SPEED_CHOICES: ReadonlyArray<{
-  kind: PoseJunctionKind;
-  mode: PassSpeedMode | null;
-  text: string;
-  title: string;
-}> = [
-  { kind: "auto", mode: null, text: "自动", title: "前后两段平均速度的调和平均" },
-  { kind: "follow-prev", mode: "prev", text: "跟前段", title: "等于前一段的匀速：前段末尾不变速，后段从这个速度接着加速（加加速）" },
-  { kind: "follow-next", mode: "next", text: "跟后段", title: "等于后一段的匀速：后段开头不变速，前段末尾减到这个速度（减减速）" },
-];
-
-const previewValuesForPose = (preview: PosePreview | null | undefined, block: PoseBlock) =>
-  preview && snapTimeMs(preview.atMs) === block.atMs &&
-  (preview.activeObjectIds === undefined || preview.activeObjectIds.includes(block.objectId))
-    ? preview.values.get(block.objectId)
-    : undefined;
-
-const PoseAxesEditor = ({
-  pose,
-  previewValues,
-  passSpeeds,
-  passSpeedModes,
-  passThrough,
-  junctions,
-  uncontrolledAxes,
-  objectId,
-  singleFrame = false,
-  onChange,
-}: {
-  pose: KeyframePose;
-  previewValues?: KeyframePose;
-  passSpeeds: PassSpeeds;
-  passSpeedModes: PassSpeedModes;
-  /** 解析后的位姿：不设定的轴取这一帧的经过值 */
-  passThrough: ModelPose | undefined;
-  /** 各设定轴在这一帧的经过速度及原因 */
-  junctions: Partial<Record<VirtualAxisId, PoseJunction>>;
-  /** 该物体在所有位姿上都不设定的轴：序列不控制，没有经过值 */
-  uncontrolledAxes: readonly VirtualAxisId[];
-  objectId: number;
-  /** 单帧：前后没有别的位姿，不设定的轴停在原位 */
-  singleFrame?: boolean;
-  onChange: (change: PoseAxesChange) => void;
-}) => {
-  const { getTimelineObject, getLivePose, handlePreviewPoseAxisWrite } = useActionBuilder();
-  const display = useSessionDisplayLengthUnit();
-  const object = getTimelineObject(objectId);
-  const [mode, setMode] = useState<AxisEditMode>("abs");
-  const editingPreview = Boolean(previewValues);
-  const shown: ModelPose = {
-    v1: previewValues?.v1 ?? pose.v1 ?? passThrough?.v1 ?? 0,
-    v2: previewValues?.v2 ?? pose.v2 ?? passThrough?.v2 ?? 0,
-    v3: previewValues?.v3 ?? pose.v3 ?? passThrough?.v3 ?? 0,
-  };
-  const [drafts, setDrafts] = useState<ModelPose>(shown);
-
-  useEffect(() => {
-    if (mode === "abs" && !editingPreview) setDrafts({ v1: shown.v1, v2: shown.v2, v3: shown.v3 });
-  }, [editingPreview, mode, shown.v1, shown.v2, shown.v3]);
-
-  const handleModeChange = (next: AxisEditMode) => {
-    setMode(next);
-  };
-
-  const enabledAxes = resolveEnabledAxes(object?.enabledAxes ?? []);
-  const setCount = enabledAxes.filter((axis) => isAxisSet(pose, axis)).length;
-  const emit = (
-    nextPose: KeyframePose,
-    nextSpeeds: PassSpeeds = passSpeeds,
-    nextModes: PassSpeedModes = passSpeedModes,
-  ) => {
-    const kept: PassSpeeds = {};
-    const keptModes: PassSpeedModes = {};
-    for (const axis of VIRTUAL_AXIS_IDS) {
-      if (!isAxisSet(nextPose, axis)) continue;
-      const speed = nextSpeeds[axis];
-      const mode = nextModes[axis];
-      if (mode !== undefined) keptModes[axis] = mode;
-      else if (speed !== undefined) kept[axis] = speed;
-    }
-    onChange({ pose: nextPose, passSpeeds: kept, passSpeedModes: keptModes });
-  };
-
-  const handleDraftChange = (axis: VirtualAxisId, value: number) => {
-    if (previewValues) {
-      handlePreviewPoseAxisWrite({ mode: "abs", axis, value });
-      return;
-    }
-    setDrafts((current) => ({ ...current, [axis]: value }));
-  };
-
-  const handleCommit = (axis: VirtualAxisId, value: number) => {
-    if (previewValues) {
-      handlePreviewPoseAxisWrite({ mode, axis, value });
-      return;
-    }
-    const current = pose[axis];
-    if (current === undefined) return;
-    const range = object?.rangeByAxis?.[axis];
-    const nextValue = mode === "rel" ? roundProjectCoordinate(current + value) : value;
-    const clamped = clampNumeric(nextValue, range?.min, range?.max);
-    if (mode === "abs") setDrafts((drafts) => ({ ...drafts, [axis]: clamped }));
-    if (clamped === current) return;
-    emit({ ...pose, [axis]: clamped });
-  };
-
-  const handleTogglePassThrough = (axis: VirtualAxisId) => {
-    if (isAxisSet(pose, axis)) {
-      if (setCount <= 1) return;
-      emit(withoutAxis(pose, axis));
-      return;
-    }
-    // 重新设定时取这一帧的经过值，轨迹位置不跳；序列原本不控制的轴取实时位置
-    const value = uncontrolledAxes.includes(axis)
-      ? (getLivePose?.(objectId)?.[axis] ?? shown[axis])
-      : shown[axis];
-    emit({ ...pose, [axis]: roundProjectCoordinate(value) });
-  };
-
-  /** 填了数值就是手填（跟前段 / 跟后段去掉） */
-  const handlePassSpeedCommit = (axis: VirtualAxisId, value: number) => {
-    const modes = { ...passSpeedModes };
-    delete modes[axis];
-    emit(pose, { ...passSpeeds, [axis]: roundProjectCoordinate(Math.max(0, value)) }, modes);
-  };
-
-  /** 自动（mode 为 null）、跟前段、跟后段：手填的数值去掉 */
-  const handlePassSpeedChoice = (axis: VirtualAxisId, mode: PassSpeedMode | null) => {
-    const speeds = { ...passSpeeds };
-    delete speeds[axis];
-    const modes = { ...passSpeedModes };
-    if (mode === null) delete modes[axis];
-    else modes[axis] = mode;
-    emit(pose, speeds, modes);
-  };
-
-  const passingAxes = enabledAxes.filter(
-    (axis) => !isAxisSet(pose, axis) && !uncontrolledAxes.includes(axis),
-  );
-  const freeAxes = enabledAxes.filter((axis) => uncontrolledAxes.includes(axis));
-  const speedAxes = enabledAxes.filter((axis) => isAxisSet(pose, axis) && junctions[axis]);
-
-  return (
-    <div className="mb-3 space-y-2">
-      <div className="flex justify-center">
-        <TabBar
-          tabs={AXIS_MODE_TABS}
-          active={mode}
-          onChange={handleModeChange}
-          className="h-7 w-44 border-b-0 bg-transparent"
-        />
-      </div>
-      {enabledAxes.map((axis) => {
-        const range = object?.rangeByAxis?.[axis];
-        const passing = !isAxisSet(pose, axis);
-        const hasPreview = previewValues?.[axis] !== undefined;
-        const onlySet = !passing && setCount <= 1;
-        const label = virtualAxisLabel(axis);
-        const unit = getVirtualAxisCanonicalUnit(axis, object?.controlType);
-        return (
-          <div key={axis} className={cn("flex gap-2", mode === "rel" ? "items-start" : "items-center")}>
-            <div className="min-w-0 flex-1">
-              {mode === "rel" ? (
-                <RelativeAxisRow
-                  key={display}
-                  axis={axis}
-                  unit={unit}
-                  disabled={passing && !hasPreview}
-                  resetOnCommit
-                  onCommit={(value) => handleCommit(axis, value)}
-                />
-              ) : (
-                <VirtualAxisRow
-                  axis={axis}
-                  value={previewValues ? shown[axis] : drafts[axis]}
-                  mixed={uncontrolledAxes.includes(axis) && !hasPreview}
-                  unit={unit}
-                  min={range?.min}
-                  max={range?.max}
-                  disabled={passing && !hasPreview}
-                  onChange={(value) => handleDraftChange(axis, value)}
-                  onCommit={previewValues ? undefined : (value) => handleCommit(axis, value)}
-                />
-              )}
-            </div>
-            <AxisToggle
-              label={`${label} ${singleFrame ? "不动" : "经过"}`}
-              pressed={passing}
-              disabled={onlySet}
-              title={onlySet ? "至少设定一个轴"
-                : singleFrame ? "不设定：这根轴停在原位" : "不设定：这一帧不停，按前后设定值之间的曲线经过"}
-              onClick={() => handleTogglePassThrough(axis)}
-            >
-              {singleFrame ? "不动" : "经过"}
-            </AxisToggle>
-          </div>
-        );
-      })}
-      {passingAxes.length > 0 ? (
-        <p className="text-body-sm text-muted-foreground">
-          经过的轴这一帧不停，显示的是按前后设定值算出的位置
-        </p>
-      ) : null}
-      {freeAxes.length > 0 && !singleFrame ? (
-        <p className="text-body-sm text-muted-foreground">
-          {freeAxes.map(virtualAxisLabel).join("、")} 在所有位姿上都不设定，这条序列不控制它，停在原位
-        </p>
-      ) : null}
-      {speedAxes.length > 0 ? (
-        <div className="space-y-1.5 pt-1">
-          <p className="text-body-sm text-muted-foreground">经过速度（0 即停在这一帧）</p>
-          {speedAxes.map((axis) => {
-            const junction = junctions[axis]!;
-            const label = virtualAxisLabel(axis);
-            // 必须停的（起止、折返、前后不动）不能改；其余可手填，或选自动、跟前段、跟后段
-            const editable = !["edge", "reverse", "hold"].includes(junction.kind);
-            const status =
-              junction.kind === "manual"
-                ? junction.speed === 0
-                  ? "停"
-                  : "手填"
-                : editable
-                  ? null
-                  : JUNCTION_LABEL[junction.kind];
-            return (
-              <div key={axis} role="group" aria-label={`${label} 经过速度设置`} className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="w-12 shrink-0 text-body-sm text-foreground">{label}</span>
-                  <div className="min-w-0 flex-1">
-                    <UnitAwareNumericInput
-                      aria-label={`${label} 经过速度`}
-                      value={roundProjectCoordinate(junction.speed)}
-                      unit={`${getVirtualAxisCanonicalUnit(axis, object?.controlType)}/s`}
-                      min={0}
-                      step={1}
-                      precision={1}
-                      disabled={!editable}
-                      onCommit={(value) => handlePassSpeedCommit(axis, value)}
-                      className="w-full border-border border"
-                    />
-                  </div>
-                  {status ? (
-                    <span className="w-12 shrink-0 text-body-sm text-muted-foreground">{status}</span>
-                  ) : null}
-                </div>
-                {editable ? (
-                  <div role="group" aria-label={`${label} 经过速度怎么定`} className="ml-14 flex gap-1">
-                    {PASS_SPEED_CHOICES.map((choice) => {
-                      const pressed = junction.kind === choice.kind;
-                      return (
-                        <button
-                          key={choice.kind}
-                          type="button"
-                          aria-pressed={pressed}
-                          aria-label={choice.mode === null ? `${label} 经过速度改回自动` : `${label} 经过速度${choice.text}`}
-                          title={choice.title}
-                          onClick={() => {
-                            if (!pressed) handlePassSpeedChoice(axis, choice.mode);
-                          }}
-                          className={cn(
-                            "h-7 flex-1 rounded-md px-1.5 text-body-sm",
-                            pressed
-                              ? "bg-accent font-semibold text-primary"
-                              : "border border-border text-foreground hover:bg-accent",
-                          )}
-                        >
-                          {choice.text}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
-};
-
-/** 一个位姿的编辑：待修复提示、各轴（绝对 / 相对、经过、经过速度）和到达时间；单帧是出发时间和走到这里的速度 */
-const PoseBlockFields = ({
-  sequence,
-  block,
-  resolved,
-  onReplaceBlock,
-}: {
+/** 选中的位姿、预设：谁、什么时候写在标题上，下面直接改；照样改和删除固定在底部 */
+const PoseSelectionProperties = ({ sequence, resolved, blocks, trial, onReplaceBlock, onDelete, before, after, actions }: {
   sequence: ActionSequenceConfig;
-  block: PoseBlock;
   resolved: ResolvedActionSequence;
+  blocks: readonly EditableBlock[];
+  trial: ReadonlyMap<number, VirtualAxisValues> | null;
   onReplaceBlock: (block: TimelineBlock) => void;
+  onDelete: () => void;
+  before?: ReactNode;
+  after?: ReactNode;
+  actions?: ReactNode;
 }) => {
-  const { getTimelineObject, sequenceIssues, posePreview } = useActionBuilder();
-  const resolvedPoint = resolved.poses.find((point) => point.sourceBlockId === block.id);
+  const { getTimelineObject, selectedObjectIds, sequenceIssues, handlePreviewPoseAxisWrite } = useActionBuilder();
+  const who = useWho(sequence);
   const singleFrame = isSingleFrame(sequence);
+  const [first] = blocks;
+  const lone = blocks.length === 1 && first?.kind === "pose" ? first : null;
+  const axisSettings = usePoseAxisSettings({ resolved, block: lone, singleFrame, onReplaceBlock });
+  const objectIds = pickedObjectIds(blocks, selectedObjectIds ?? []);
   return (
-    <>
-      <RepairBand
-        items={formatRepairItems(sequenceIssues ?? [], { blockId: block.id }, {
-          objectName: (id) => getTimelineObject(id)?.name,
-        })}
-      />
-      <PoseAxesEditor
-        key={block.id}
-        pose={block.pose}
-        previewValues={previewValuesForPose(posePreview, block)}
-        passSpeeds={block.passSpeeds ?? {}}
-        passSpeedModes={block.passSpeedModes ?? {}}
-        passThrough={resolvedPoint?.pose}
-        junctions={singleFrame ? {} : resolvedPoint?.junctions ?? {}}
-        uncontrolledAxes={uncontrolledAxesOf(resolved, block.objectId)}
-        objectId={block.objectId}
-        singleFrame={singleFrame}
-        onChange={({ pose, passSpeeds, passSpeedModes }) => {
-          const { passSpeeds: _previous, passSpeedModes: _previousModes, ...rest } = block;
-          onReplaceBlock({
-            ...rest,
-            pose,
-            ...(Object.keys(passSpeeds).length > 0 ? { passSpeeds } : {}),
-            ...(Object.keys(passSpeedModes).length > 0 ? { passSpeedModes } : {}),
-          });
-        }}
-      />
-      <Field label={singleFrame ? "出发时间" : "时刻"}>
-        <UnitAwareNumericInput
-          aria-label={singleFrame ? "出发时间" : "到达时间"}
-          value={msToSeconds(block.atMs)}
-          unit="s"
-          step={0.1}
-          precision={1}
-          min={0}
-          onChange={(seconds) => onReplaceBlock({ ...block, atMs: secondsToMs(seconds) })}
-        />
-      </Field>
-      {singleFrame ? <SingleFrameRates sequence={sequence} block={block} /> : null}
-    </>
-  );
-};
-
-const MultiPoseAxesEditor = ({ poses }: { poses: PoseBlock[] }) => {
-  const { getTimelineObject, handleApplyPoseAxisWrite, posePreview, handlePreviewPoseAxisWrite } = useActionBuilder();
-  const display = useSessionDisplayLengthUnit();
-  const [mode, setMode] = useState<AxisEditMode>("abs");
-  const [absDrafts, setAbsDrafts] = useState<Partial<ModelPose>>({});
-
-  const participants = poses.map((block) => {
-    const object = getTimelineObject(block.objectId);
-    return {
-      block,
-      object,
-      previewValues: previewValuesForPose(posePreview, block),
-      enabledAxes: resolveEnabledAxes(object?.enabledAxes ?? []),
-    };
-  });
-  const editingPreview = participants.every(({ previewValues }) => previewValues !== undefined);
-  const unionAxes = VIRTUAL_AXIS_IDS.filter((axis) =>
-    participants.some((item) => item.enabledAxes.includes(axis)),
-  );
-  const blockIds = poses.map((block) => block.id);
-  const relativeInputKey = `${blockIds.join(",")}:${display}`;
-  const selectionKey = poseSelectionKey(poses);
-  const posesRef = useRef(poses);
-  posesRef.current = poses;
-
-  useEffect(() => {
-    if (mode === "rel") return;
-    const currentPoses = posesRef.current;
-    const next: Partial<ModelPose> = {};
-    for (const axis of VIRTUAL_AXIS_IDS) {
-      const values = currentPoses
-        .filter((block) => {
-          const object = getTimelineObject(block.objectId);
-          return resolveEnabledAxes(object?.enabledAxes ?? []).includes(axis);
-        })
-        .map((block) => block.pose[axis]);
-      const shared = values[0];
-      if (shared !== undefined && values.every((value) => value === shared)) {
-        next[axis] = shared;
+    <PropertiesShell
+      title={who(objectIds)}
+      headerStatus={<When>{whenText(sequence, objectIds, blocks)}</When>}
+      plain
+      // 试调时底部是“更新位姿”，删除不挨着它
+      onDelete={trial ? undefined : onDelete}
+      actions={
+        <>
+          {trial ? null : <RepeatButton blockIds={blocks.map((block) => block.id)} objectCount={objectIds.length} />}
+          {actions}
+        </>
       }
-    }
-    setAbsDrafts(next);
-  }, [getTimelineObject, mode, selectionKey]);
-
-  const handleModeChange = (next: AxisEditMode) => {
-    setMode(next);
-  };
-
-  const handleApply = (axis: VirtualAxisId, value: number) => {
-    const write: PoseAxisWrite = { mode, axis, value };
-    if (editingPreview) {
-      handlePreviewPoseAxisWrite(write);
-      return;
-    }
-    if (mode === "abs") {
-      setAbsDrafts((current) => ({ ...current, [axis]: value }));
-    }
-    handleApplyPoseAxisWrite(blockIds, write);
-  };
-
-  return (
-    <div className="mb-3 space-y-2">
-      <div className="flex justify-center">
-        <TabBar
-          tabs={AXIS_MODE_TABS}
-          active={mode}
-          onChange={handleModeChange}
-          className="h-7 w-44 border-b-0 bg-transparent"
+    >
+      {before}
+      {lone ? (
+        <RepairBand
+          items={formatRepairItems(sequenceIssues ?? [], { blockId: lone.id }, {
+            objectName: (id) => getTimelineObject(id)?.name,
+          })}
         />
-      </div>
-      {unionAxes.map((axis) => {
-        const writable = participants.filter((item) => item.enabledAxes.includes(axis));
-        const values = writable.map((item) => editingPreview
-          ? item.previewValues?.[axis] ?? item.block.pose[axis]
-          : item.block.pose[axis]);
-        const units = writable.map((item) =>
-          getVirtualAxisCanonicalUnit(axis, item.object?.controlType),
-        );
-        const unit =
-          units[0] !== undefined && units.every((item) => item === units[0]) ? units[0] : undefined;
-        if (mode === "rel") {
-          return (
-            <RelativeAxisRow
-              key={`${axis}:${relativeInputKey}`}
-              axis={axis}
-              unit={unit}
-              disabled={values.every((value) => value === undefined)}
-              resetOnCommit
-              onCommit={(next) => handleApply(axis, next)}
-            />
-          );
-        }
-        const shared = values[0];
-        const draft = editingPreview ? undefined : absDrafts[axis];
-        const mixed =
-          (shared === undefined || values.some((value) => value !== shared)) &&
-          draft === undefined;
-        const range = intersectAxisRange(
-          writable.flatMap((item) => {
-            const next = item.object?.rangeByAxis?.[axis];
-            return next === undefined ? [] : [next];
-          }),
-        );
-        return (
-          <VirtualAxisRow
-            key={axis}
-            axis={axis}
-            value={draft ?? shared ?? 0}
-            mixed={mixed}
-            unit={unit}
-            min={range.min}
-            max={range.max}
-            onChange={editingPreview
-              ? (next) => handleApply(axis, next)
-              : (next) => setAbsDrafts((current) => ({ ...current, [axis]: next }))}
-            onCommit={editingPreview ? undefined : (next) => handleApply(axis, next)}
+      ) : null}
+      {trial ? (
+        <div className="rounded-md bg-muted p-3">
+          <PreviewAxesEditor values={trial} getTimelineObject={getTimelineObject} onWrite={handlePreviewPoseAxisWrite} />
+        </div>
+      ) : (
+        <>
+          <PoseQuickEdit
+            sequence={sequence}
+            resolved={resolved}
+            blocks={blocks}
+            axisAside={lone ? axisSettings.toggle : undefined}
           />
-        );
-      })}
-    </div>
+          {axisSettings.speeds}
+          {after}
+        </>
+      )}
+    </PropertiesShell>
   );
 };
 
 type MultiTab = "segments" | "poses";
 
-const OTHER_KIND_LABEL: Record<Exclude<TimelineBlock["kind"], "pose">, string> = {
+const OTHER_KIND_LABEL: Record<Exclude<TimelineBlock["kind"], EditableBlock["kind"]>, string> = {
   instruction: "指令",
-  "static-preset": "静态预设",
-  "dynamic-preset": "动态预设",
   "sequence-ref": "引用序列",
 };
 
@@ -690,7 +229,7 @@ const OTHER_KIND_LABEL: Record<Exclude<TimelineBlock["kind"], "pose">, string> =
 const otherKindsSummary = (blocks: readonly TimelineBlock[]): string | null => {
   const counts = new Map<string, number>();
   for (const block of blocks) {
-    if (block.kind === "pose") continue;
+    if (isEditableBlock(block)) continue;
     const label = OTHER_KIND_LABEL[block.kind];
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
@@ -722,11 +261,8 @@ const MultiSelectionProperties = ({
   onUpdateSegment: SequencePropertiesPanelProps["onUpdateSegment"];
   onDeleteBlock: (blockId: string | string[]) => void;
 }) => {
-  const { getTimelineObject, handleExplodePresets } = useActionBuilder();
-  const poseBlocks = blocks.filter((block): block is PoseBlock => block.kind === "pose");
-  const onePosePerObject =
-    poseBlocks.length > 0 &&
-    new Set(poseBlocks.map((block) => block.objectId)).size === poseBlocks.length;
+  const { getTimelineObject, handleExplodePresets, posePreview } = useActionBuilder();
+  const editable = blocks.filter(isEditableBlock);
   const presetIds = blocks
     .filter((block) => block.kind === "static-preset" || block.kind === "dynamic-preset")
     .map((block) => block.id);
@@ -741,12 +277,12 @@ const MultiSelectionProperties = ({
     ...(segments.length > 0
       ? [{ id: "segments" as const, label: `运动区间（${segments.length}）` }]
       : []),
-    ...(poseBlocks.length > 0 ? [{ id: "poses" as const, label: `位姿（${poseBlocks.length}）` }] : []),
+    ...(editable.length > 0 ? [{ id: "poses" as const, label: `位姿（${editable.length}）` }] : []),
   ];
   const defaultTab: MultiTab | undefined =
     focus === "segments" && segments.length > 0
       ? "segments"
-      : poseBlocks.length > 0
+      : editable.length > 0
         ? "poses"
         : tabs[0]?.id;
   // 手动切的页签只对这一次选中有效；换了选中回到默认（点区间进来是运动区间，框选是位姿）
@@ -847,25 +383,17 @@ const MultiSelectionProperties = ({
   }
 
   return (
-    <PropertiesShell
-      title="多选位姿"
-      plain
+    <PoseSelectionProperties
+      sequence={sequence}
+      resolved={resolved}
+      blocks={editable}
+      trial={trialValuesFor(posePreview, blocks)}
+      onReplaceBlock={onReplaceBlock}
       onDelete={handleDeleteSelected}
+      before={tabBar}
+      after={othersNote}
       actions={explodeAction}
-    >
-      {tabBar}
-      {/* 每个物体只选了一个位姿：挪位姿到同一时刻；否则有区间时按区间同时启动 / 到达 */}
-      {onePosePerObject ? (
-        <PoseAlignTools poses={poseBlocks} />
-      ) : segments.length > 0 ? (
-        <SegmentAlignTools segments={segments} />
-      ) : null}
-      <div className="rounded-md bg-muted p-4">
-        <p className="mb-3 text-body-sm text-muted-foreground">已选 {blocks.length} 项</p>
-        <MultiPoseAxesEditor poses={poseBlocks} />
-      </div>
-      {othersNote}
-    </PropertiesShell>
+    />
   );
 };
 
@@ -1011,7 +539,11 @@ export const SequencePropertiesPanel = ({
   onUpdateSegment,
   onDeleteBlock,
 }: SequencePropertiesPanelProps) => {
-  const { handleExplodePresets, handleExplodeSequenceRefs } = useActionBuilder();
+  const { handleExplodePresets, handleExplodeSequenceRefs, posePreview, selectedObjectIds } = useActionBuilder();
+  const lastShared = usePoseEdit((state) => state.shared);
+  // 之后又从别处换了人，就不再是那一次点选
+  const shared = lastShared && sameIdList(lastShared.objectIds, selectedObjectIds ?? []) ? lastShared : null;
+  const who = useWho(sequence);
   if (selection === null) {
     return <EmptyProperties />;
   }
@@ -1045,12 +577,33 @@ export const SequencePropertiesPanel = ({
   const transitionDefaults = <TransitionDefaultsFields sequence={sequence} resolved={resolved} blockId={block.id} />;
 
   if (block.kind === "pose") {
-    const poseBlock: PoseBlock = block;
     return (
-      <PropertiesShell title="位姿" onDelete={() => onDeleteBlock(poseBlock.id)}>
-        <PoseBlockFields sequence={sequence} block={poseBlock} resolved={resolved} onReplaceBlock={onReplaceBlock} />
-        {/* 单帧的速度就是默认过渡那个设置，已经列在上面 */}
-        {isSingleFrame(sequence) ? null : transitionDefaults}
+      <PoseSelectionProperties
+        sequence={sequence}
+        resolved={resolved}
+        blocks={[block]}
+        trial={trialValuesFor(posePreview, [block])}
+        onReplaceBlock={onReplaceBlock}
+        onDelete={() => onDeleteBlock(block.id)}
+        after={
+          <div className="rounded-md bg-muted p-3 empty:hidden">
+            {/* 单帧的速度就是默认过渡那个设置 */}
+            {isSingleFrame(sequence) ? <SingleFrameRates sequence={sequence} block={block} /> : transitionDefaults}
+          </div>
+        }
+      />
+    );
+  }
+
+  // 只点了共用的预设里的几台、或引用里的一下
+  if (shared?.blockId === block.id && block.kind !== "instruction") {
+    return (
+      <PropertiesShell
+        title={who(shared.objectIds)}
+        headerStatus={<When>{spanText(shared.startMs, shared.endMs)}</When>}
+        plain
+      >
+        <SharedPickPanel sequence={sequence} shared={shared} block={block} />
       </PropertiesShell>
     );
   }
@@ -1108,23 +661,22 @@ export const SequencePropertiesPanel = ({
 
   if (block.kind === "static-preset" || block.kind === "dynamic-preset") {
     return (
-      <PropertiesShell
-        title={presetBlockTitle(block)}
+      <PoseSelectionProperties
+        sequence={sequence}
+        resolved={resolved}
+        blocks={[block]}
+        trial={null}
+        onReplaceBlock={onReplaceBlock}
         onDelete={() => onDeleteBlock(block.id)}
-        actions={
-          <ExplodePresetsButton
-            label="拆解为位姿"
-            onClick={() => handleExplodePresets([block.id])}
-          />
+        after={
+          <div className="rounded-md bg-muted p-3">
+            <p className="mb-3 text-body-sm text-foreground">{presetBlockTitle(block)}</p>
+            <PresetBlockFields block={block} resolved={resolved} onReplaceBlock={onReplaceBlock} />
+            {transitionDefaults}
+          </div>
         }
-      >
-        <PresetBlockFields
-          block={block}
-          resolved={resolved}
-          onReplaceBlock={onReplaceBlock}
-        />
-        {transitionDefaults}
-      </PropertiesShell>
+        actions={<ExplodePresetsButton label="拆解为位姿" onClick={() => handleExplodePresets([block.id])} />}
+      />
     );
   }
 

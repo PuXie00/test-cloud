@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { TimelineBlock } from "@/app/project/action-sequence/types";
-import { poseBlocksAtCursor } from "./pose-handle-targets";
+import { previewPoseTargets } from "./pose-handle-targets";
 import { ActionRightPanel, type ActionRightTab } from "./right-panel/action-right-panel";
 import { AddPreviewPoseButton, PosePreviewPanel } from "./right-panel/pose-preview-panel";
 import { selectionFromBlockIds } from "./sequence-selection";
@@ -52,12 +52,11 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
     }),
   );
   const previewObjectIds = [...activePreviewValues.keys()];
-  const previewBlocks = posePreview && sequence
-    ? poseBlocksAtCursor(sequence, previewObjectIds, posePreview.atMs)
-    : [];
-  const previewSelection = previewBlocks.length === previewObjectIds.length
-    ? selectionFromBlockIds(previewBlocks.map(({ id }) => id))
+  // 选着位姿时拖手柄，改的就是这些位姿；没选着就看游标处有没有
+  const previewTargets = posePreview && sequence && previewObjectIds.length > 0
+    ? previewPoseTargets(sequence, selection, previewObjectIds, posePreview.atMs)
     : null;
+  const previewSelection = previewTargets ? selectionFromBlockIds(previewTargets.map(({ id }) => id)) : null;
   const addPreviewPose = () => handleCreatePose(pendingPoseIds);
 
   const handleTabChange = (tab: ActionRightTab) => {
@@ -67,7 +66,7 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
   };
 
   const posePreviewContent = posePreview && activePreviewValues.size > 0 && (previewSelection ? (
-    <AddPreviewPoseButton onAddPose={addPreviewPose} />
+    <AddPreviewPoseButton updateCount={previewTargets?.length} onAddPose={addPreviewPose} />
   ) : (
     <PosePreviewPanel
       key={previewObjectIds.join(",")}

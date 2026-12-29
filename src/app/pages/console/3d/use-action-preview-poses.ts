@@ -4,7 +4,10 @@ import { resolveActionSequence } from "@/app/project/action-sequence/resolve-seq
 import { singleFrameTargets } from "@/app/project/action-sequence/single-frame";
 import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import type { ActionSequenceConfig, ModelPose } from "@/app/project/action-sequence/types";
+import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { collisionPreviewPoses } from "../components/action-builder/collision-preview";
+import { usePoseEdit } from "../components/action-builder/pose-edit-store";
+import { selectedPosesInView } from "../components/action-builder/pose-handle-targets";
 import { selectionBlockIds } from "../components/action-builder/sequence-selection";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
@@ -14,9 +17,27 @@ import { livePoseSources, mergeHoldPoses, pinLiveAxes, resolveLivePoses } from "
 import { resolvePreviewPoses } from "./resolve-preview-poses";
 import { useSceneCoupling } from "./use-scene-coupling";
 
+/** 这几台换成给的值，没给的轴照旧 */
+const withValues = (
+  poses: ReadonlyMap<number, ModelPose>,
+  values: Iterable<readonly [number, VirtualAxisValues]>,
+  livePoses: ReadonlyMap<number, ModelPose>,
+): Map<number, ModelPose> => {
+  const next = new Map(poses);
+  for (const [id, { v1, v2, v3 }] of values) {
+    const base = poses.get(id) ?? livePoses.get(id) ?? { v1: 0, v2: 0, v3: 0 };
+    next.set(id, { v1: v1 ?? base.v1, v2: v2 ?? base.v2, v3: v3 ?? base.v3 });
+  }
+  return next;
+};
+
 export const useActionPreviewFrame = () => {
-  const { dockMode, sequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision, posePreview,
-    selection, timelinePlaying } = useActionBuilder();
+  const { dockMode, sequence: draft, savedSequence, cursorMs, liveMode, collisionPreview, collisionObjectIds, inspectingCollision,
+    posePreview, selection, timelinePlaying } = useActionBuilder();
+  const trial = usePoseEdit((state) => state.trial);
+  // 看已保存的那版：整条动作换过去，游标、播放照旧
+  const comparing = usePoseEdit((state) => state.comparing) && Boolean(savedSequence);
+  const sequence = comparing ? savedSequence : draft;
   const { snapshots } = useControlledObjects();
   const { objects } = useProjectStore();
   const { uncoupledIds } = useSceneCoupling();
@@ -90,24 +111,24 @@ export const useActionPreviewFrame = () => {
     return restored;
   }, [previewPoses, uncontrolledByObject, livePoses, inspectionBase, sequence, collisionPreview]);
 
-  const basePoses = useMemo(
-    () => mergeHoldPoses(sequencePoses, livePoses, showLivePose),
-    [sequencePoses, livePoses, showLivePose],
+  // 错峰的一下按选着的位姿画：后排刚到时前排已经往下一处走了，看不出这一下摆成什么样
+  const pickedPoses = useMemo(
+    () => (sequence && !replaying && !showLivePose ? selectedPosesInView(sequence, selection, cursorMs) : []),
+    [sequence, selection, cursorMs, replaying, showLivePose],
   );
-  const previewValues = showLivePose ? undefined : posePreview?.values;
-  const poses = useMemo(() => {
-    if (!previewValues?.size) return basePoses;
-    const combined = new Map(basePoses);
-    for (const [id, values] of previewValues) {
-      const base = basePoses.get(id) ?? livePoses.get(id) ?? { v1: 0, v2: 0, v3: 0 };
-      combined.set(id, {
-        v1: values.v1 ?? base.v1,
-        v2: values.v2 ?? base.v2,
-        v3: values.v3 ?? base.v3,
-      });
-    }
-    return combined;
-  }, [basePoses, livePoses, previewValues]);
+  const basePoses = useMemo(() => {
+    const merged = mergeHoldPoses(sequencePoses, livePoses, showLivePose);
+    return pickedPoses.length === 0
+      ? merged
+      : withValues(merged, pickedPoses.map((block) => [block.objectId, block.pose] as const), livePoses);
+  }, [sequencePoses, livePoses, showLivePose, pickedPoses]);
+  const previewValues = showLivePose || comparing ? undefined : posePreview?.values;
+  // 拖着小图、指着造型时，3D 先画试出来的样子
+  const tried = showLivePose || comparing ? null : trial;
+  const poses = useMemo(
+    () => (tried ? withValues(basePoses, tried, livePoses) : previewValues?.size ? withValues(basePoses, previewValues, livePoses) : basePoses),
+    [basePoses, livePoses, previewValues, tried],
+  );
 
   return { poses, basePoses, livePoses, previewValues };
 };

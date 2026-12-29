@@ -11,12 +11,11 @@ vi.mock("../use-action-builder", () => ({
   useActionBuilder: () => ({
     getTimelineObject: () => ({ enabledAxes: ["v1", "v2"] }),
     getLivePose: () => ({ v1: 0, v2: 12, v3: 0 }),
-    handleApplyPoseAxisWrite: vi.fn(),
     sequenceIssues: [],
   }),
 }));
 
-// 虚轴1 在 p1 经过、虚轴2 在 p2 经过
+// 升降在 p1 经过、摆动 X 在 p2 经过
 const wave: ActionSequenceConfig = {
   id: 1,
   name: "wave",
@@ -53,12 +52,13 @@ afterEach(cleanup);
 describe("pose axes passing through", () => {
   it("shows the pass-through value read-only and sets the axis back at that value", () => {
     const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "p1" });
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("500.0");
-    const toggle = screen.getByRole("button", { name: "虚轴1 经过" });
-    const v2Row = screen.getByRole("button", { name: "虚轴2 经过" }).parentElement!;
+    fireEvent.click(screen.getByRole("tab", { name: "绝对" }));
+    const field = (name: string) => screen.getByLabelText(name).closest<HTMLElement>("[data-history-interaction='numeric']")!;
+    expect(field("升降").textContent).toContain("500.0");
     // 经过的轴不能直接改值，没有步进按钮
-    expect(within(toggle.parentElement!).queryByRole("button", { name: "减少" })).toBeNull();
-    expect(within(v2Row).queryByRole("button", { name: "减少" })).not.toBeNull();
+    expect(within(field("升降")).queryByRole("button", { name: "减少" })).toBeNull();
+    expect(within(field("摆动 X")).queryByRole("button", { name: "减少" })).not.toBeNull();
+    const toggle = screen.getByRole("button", { name: "升降 经过" });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
 
     fireEvent.click(toggle);
@@ -69,20 +69,19 @@ describe("pose axes passing through", () => {
 
   it("unsets an axis but keeps at least one enabled axis set", () => {
     const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "p0" });
-    fireEvent.click(screen.getByRole("button", { name: "虚轴1 经过" }));
+    fireEvent.click(screen.getByRole("button", { name: "升降 经过" }));
     expect(onReplaceBlock).toHaveBeenCalledWith(
       expect.objectContaining({ id: "p0", pose: { v2: 0, v3: 0 } }),
     );
     cleanup();
 
     renderPanel({ kind: "block", blockId: "p3" });
-    expect((screen.getByRole("button", { name: "虚轴2 经过" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "摆动 X 经过" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables signed adjustments for an axis passing through the selected pose", () => {
     const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "p1" });
-    fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    const v1 = within(screen.getByRole("group", { name: "虚轴1 相对控制" }));
+    const v1 = within(screen.getByRole("group", { name: "升降 相对控制" }));
     const adjustment = v1.getByRole<HTMLButtonElement>("button", { name: "+1" });
     expect(adjustment.disabled).toBe(true);
     fireEvent.click(adjustment);
@@ -107,11 +106,11 @@ describe("pose axes passing through", () => {
       ],
     };
     const { onReplaceBlock } = renderPanel({ kind: "block", blockId: "b" }, liftOnly);
-    expect(screen.getByLabelText("虚轴2").textContent).toContain("--");
-    expect(screen.getByText("虚轴2 在所有位姿上都不设定，这条序列不控制它，停在原位")).not.toBeNull();
-    expect(screen.queryByText(/经过的轴这一帧不停/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "绝对" }));
+    expect(screen.getByLabelText("摆动 X").textContent).toContain("--");
+    expect(screen.getByText("摆动 X 在所有位姿上都不设定，这条序列不控制它，停在原位")).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "虚轴2 经过" }));
+    fireEvent.click(screen.getByRole("button", { name: "摆动 X 经过" }));
     expect(onReplaceBlock).toHaveBeenCalledWith(
       expect.objectContaining({ id: "b", pose: { v1: 500, v2: 12 } }),
     );

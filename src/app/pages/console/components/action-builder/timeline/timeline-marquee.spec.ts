@@ -33,23 +33,32 @@ const sequence: ActionSequenceConfig = {
   segments: [],
 };
 
+const rowIndexOf = new Map([[7, 0], [8, 1]]);
+
 describe("timeline marquee hits", () => {
   it("selects point blocks whose hit box intersects the box", () => {
     expect(
-      collectMarqueeBlockIds(sequence, [7, 8], { startMs: 1500, endMs: 4200, startRow: 0, endRow: 0 }, 100),
+      collectMarqueeBlockIds(sequence, rowIndexOf, { startMs: 1500, endMs: 4200, startRow: 0, endRow: 0 }, 100),
     ).toEqual(["first", "later"]);
   });
 
   it("selects a dynamic preset when the box overlaps its range on a participant row", () => {
     expect(
-      collectMarqueeBlockIds(sequence, [7, 8], { startMs: 6000, endMs: 6500, startRow: 1, endRow: 1 }, 100),
+      collectMarqueeBlockIds(sequence, rowIndexOf, { startMs: 6000, endMs: 6500, startRow: 1, endRow: 1 }, 100),
     ).toEqual(["dynamic-1"]);
   });
 
   it("does not select a command on another row", () => {
     expect(
-      collectMarqueeBlockIds(sequence, [7, 8], { startMs: 2400, endMs: 2600, startRow: 0, endRow: 0 }, 100),
+      collectMarqueeBlockIds(sequence, rowIndexOf, { startMs: 2400, endMs: 2600, startRow: 0, endRow: 0 }, 100),
     ).toEqual([]);
+  });
+
+  it("组收起时框住组那一行，就是框住组里的每一台", () => {
+    const collapsed = new Map([[7, 0], [8, 0]]);
+    expect(
+      collectMarqueeBlockIds(sequence, collapsed, { startMs: 1500, endMs: 2600, startRow: 0, endRow: 0 }, 100),
+    ).toEqual(["first", "enable"]);
   });
 });
 

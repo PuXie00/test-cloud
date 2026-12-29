@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { SingleFramePlan } from "@/app/project/action-sequence/single-frame";
 import type { ActionSequenceConfig, TimelineBlock } from "@/app/project/action-sequence/types";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { buildPreviewTimeline } from "../hooks/sequence-preview-timeline";
+import { createPoseEditStore, PoseEditStoreContext, type PoseEditStore } from "../components/action-builder/pose-edit-store";
+import type { SequenceSelection } from "../components/action-builder/sequence-selection";
 import { Viz3DActionPreviewSync } from "./Viz3DActionPreviewSync";
+
+let store: PoseEditStore;
 
 const { state, applyVirtualAxisPose } = vi.hoisted(() => ({
   state: {
@@ -14,7 +18,9 @@ const { state, applyVirtualAxisPose } = vi.hoisted(() => ({
     liveMode: false,
     programPreview: false,
     posePreview: null as { atMs: number; values: ReadonlyMap<number, VirtualAxisValues> } | null,
-    selection: null as { kind: "block"; blockId: string } | null,
+    selection: null as SequenceSelection,
+    draft: null as ActionSequenceConfig | null,
+    savedSequence: null as ActionSequenceConfig | null,
     timelinePlaying: false,
     single: null as { sequence: ActionSequenceConfig; estimate: SingleFramePlan } | null,
   },
@@ -57,7 +63,7 @@ vi.mock("../hooks/use-project-store", () => ({ useProjectStore: () => ({ objects
 vi.mock("../components/action-builder/use-action-builder", () => ({
   useActionBuilder: () => ({
     ...state,
-    sequence: state.single?.sequence ?? sequence,
+    sequence: state.single?.sequence ?? state.draft ?? sequence,
     dockMode: "sequence",
     collisionPreview: null,
     collisionObjectIds: [],
@@ -70,8 +76,11 @@ beforeEach(() => {
   state.programPreview = false;
   state.posePreview = null;
   state.selection = null;
+  state.draft = null;
+  state.savedSequence = null;
   state.timelinePlaying = false;
   state.single = null;
+  store = createPoseEditStore();
   applyVirtualAxisPose.mockClear();
 });
 afterEach(cleanup);
@@ -177,4 +186,45 @@ it("restores a trial model outside the program without overwriting program parti
   state.posePreview = null;
   view.rerender(<Viz3DActionPreviewSync />);
   expect(applyVirtualAxisPose.mock.calls).toEqual([["8", { v1: 420, v2: 7, v3: 0 }]]);
+});
+
+const inStore = () => (
+  <PoseEditStoreContext.Provider value={store}>
+    <Viz3DActionPreviewSync />
+  </PoseEditStoreContext.Provider>
+);
+
+it("选着错峰的一批时画它们摆成的样子，后排刚到、前排已经往下走也一样；挪开游标就按游标那一刻", () => {
+  state.draft = { id: 3, name: "错峰", trajectoryMode: false, segments: [], blocks: [
+    pose("a1", 7, 1000, 300), pose("a2", 7, 5000, 700), pose("b1", 8, 2000, 900), pose("b2", 8, 5000, 100),
+  ] };
+  state.selection = { kind: "multi-block", blockIds: ["a1", "b1"] };
+  state.cursorMs = 2000;
+  const view = render(inStore());
+  expect([shown("7"), shown("8")]).toEqual([300, 900]);
+  state.cursorMs = 3000;
+  view.rerender(inStore());
+  expect(shown("7")).toBeGreaterThan(300);
+});
+
+it("拖着小图、指着造型时先画试出来的样子，撤掉就回去", () => {
+  state.selection = { kind: "block", blockId: "begin" };
+  render(inStore());
+  act(() => store.set({ trial: new Map([[7, { v1: 222 }]]) }));
+  expect(applyVirtualAxisPose).toHaveBeenLastCalledWith("7", { v1: 222, v2: 5, v3: 0 });
+  act(() => store.set({ trial: null }));
+  expect(applyVirtualAxisPose).toHaveBeenLastCalledWith("7", { v1: 100, v2: 5, v3: 0 });
+});
+
+it("看已保存的那版：整条动作换过去；没有未保存的修改时不换", () => {
+  state.draft = { ...sequence, blocks: [{ id: "begin", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 500, v2: 5, v3: 0 } }] };
+  state.savedSequence = sequence;
+  state.selection = { kind: "block", blockId: "begin" };
+  const view = render(inStore());
+  expect(shown("7")).toBe(500);
+  act(() => store.set({ comparing: true }));
+  expect(shown("7")).toBe(100);
+  state.savedSequence = null;
+  view.rerender(inStore());
+  expect(shown("7")).toBe(500);
 });

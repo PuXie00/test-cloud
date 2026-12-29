@@ -14,6 +14,7 @@ import { useProject } from "@/app/project/use-project";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
 import { ProjectStoreProvider } from "@/app/pages/console/hooks/use-project-store";
 import { ActionBuilderProvider } from "./action-builder-context";
+import { moveBlocks } from "./batch-ops";
 import { useActionBuilder } from "./use-action-builder";
 
 vi.mock("sonner", () => ({
@@ -136,10 +137,12 @@ describe("action editor undo / redo", () => {
     await openFixtureProject(result);
     createSequence(result);
     insert(result, pose("a", 1000, 0));
-    act(() => result.current.builder.handleShiftTimelineBlocks(["a"], 500));
-    act(() => result.current.builder.handleShiftTimelineBlocks(["a"], 1000));
-    act(() => result.current.builder.handleShiftTimelineBlocks(["a"], 1500));
-    act(() => result.current.builder.handleShiftTimelineBlocksEnd());
+    const drag = (deltaMs: number) =>
+      void result.current.builder.handleBatchEdit((current) => moveBlocks(current, ["a"], deltaMs), { live: true });
+    act(() => drag(500));
+    act(() => drag(1000));
+    act(() => drag(1500));
+    act(() => result.current.builder.handleBatchEditEnd());
     expect(result.current.builder.sequence!.blocks[0]!.atMs).toBe(2500);
 
     undo(result);

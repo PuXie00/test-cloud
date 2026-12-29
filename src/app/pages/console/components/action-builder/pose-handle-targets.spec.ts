@@ -12,6 +12,8 @@ import {
   poseHandleCommitBlockReason,
   poseHandleStartValues,
   resolvePoseHandleEditTargets,
+  previewPoseTargets,
+  selectedPosesInView,
 } from "./pose-handle-targets";
 
 const pose = (id: string, objectId: number, atMs: number, values: Record<string, number> = { v1: 100 }): TimelineBlock => ({
@@ -68,6 +70,28 @@ describe("nearestPoseBlock", () => {
     expect(nearestPoseBlock(sequence, 1, 2000)?.id).toBe("a");
     expect(nearestPoseBlock(sequence, 1, 2600)?.id).toBe("b");
     expect(nearestPoseBlock(sequence, 5, 2000)).toBeUndefined();
+  });
+});
+
+describe("选着的是不是眼前这一下", () => {
+  const staggered = sequenceOf([pose("a", 1, 1000), pose("b", 2, 1600), pose("c", 1, 4000)]);
+  const both = { kind: "multi-block" as const, blockIds: ["a", "b"] };
+
+  it("错峰的一批，游标在它们到达的这段时间里就是；挪开了、同一台选了两个就不是", () => {
+    expect(selectedPosesInView(staggered, both, 1600).map((block) => block.id)).toEqual(["a", "b"]);
+    expect(selectedPosesInView(staggered, both, 1000)).toHaveLength(2);
+    expect(selectedPosesInView(staggered, both, 3000)).toEqual([]);
+    expect(selectedPosesInView(staggered, { kind: "multi-block", blockIds: ["a", "c"] }, 2000)).toEqual([]);
+    expect(selectedPosesInView(staggered, null, 1000)).toEqual([]);
+  });
+
+  it("手柄写回各自那一个，不在游标处另加", () => {
+    const targets = resolvePoseHandleEditTargets({
+      sequence: staggered, selection: both, selectedObjectIds: [1, 2], cursorMs: 1600, liveMode: false, objectInfo: info,
+    });
+    expect(targets.map(({ objectId, blockId, atMs }) => [objectId, blockId, atMs])).toEqual([[1, "a", 1000], [2, "b", 1600]]);
+    expect(previewPoseTargets(staggered, both, [1, 2], 1600)?.map((block) => block.id)).toEqual(["a", "b"]);
+    expect(previewPoseTargets(staggered, both, [1, 2], 3000)).toBeNull();
   });
 });
 

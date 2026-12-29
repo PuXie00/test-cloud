@@ -1,17 +1,12 @@
-import { TabBar } from "@/app/components/ics/tab-bar";
-import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
-import { useState } from "react";
-import { RelativeAxisRow } from "../../relative-axis-row";
-import { formatQuantity } from "../motion-profile/quantity-format";
 import type { PoseAxisWrite } from "../sequence-ops";
-import { formatDurationSeconds, VIRTUAL_AXIS_IDS, type ControlledObject } from "../timeline/timeline-data";
-import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
-import { AXIS_MODE_TABS, intersectAxisRange, virtualAxisLabel, type AxisEditMode } from "../virtual-axis-edit";
-import { VirtualAxisRow } from "../virtual-axis-row";
+import { formatDurationSeconds, type ControlledObject } from "../timeline/timeline-data";
 import { PanelBackButton } from "./panel-back-button";
+import { PreviewAxesEditor } from "./preview-axes-editor";
 
-export const AddPreviewPoseButton = ({ onAddPose, disabled }: {
+export const AddPreviewPoseButton = ({ updateCount = 0, onAddPose, disabled }: {
+  /** 选着的位姿直接写回去：有几个。没选位姿是 0，在游标处加新的 */
+  updateCount?: number;
   onAddPose: () => void;
   disabled?: boolean;
 }) => (
@@ -22,7 +17,7 @@ export const AddPreviewPoseButton = ({ onAddPose, disabled }: {
       disabled={disabled}
       onClick={onAddPose}
     >
-      添加位姿
+      {updateCount > 0 ? `更新 ${updateCount} 个位姿` : "添加位姿"}
     </button>
   </div>
 );
@@ -56,75 +51,20 @@ export const PosePreviewPanel = ({
   onAddPose: () => void;
   onBack: () => void;
 }) => {
-  const [mode, setMode] = useState<AxisEditMode>("abs");
-  const display = useSessionDisplayLengthUnit();
-  const targets = [...values].map(([id, axes]) => ({ id, axes, object: getTimelineObject(id) }));
-
   return (
     <section aria-label="新位姿" className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 bg-muted px-3">
         <div className="flex min-w-0 items-center gap-1">
           <PanelBackButton title="放弃调整" onClick={onBack} />
           <h2 className="truncate text-label-caps text-foreground">新位姿</h2>
-          {targets.length > 1 ? <MultiSelectBadge count={targets.length} /> : null}
+          {values.size > 1 ? <MultiSelectBadge count={values.size} /> : null}
         </div>
         <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">
           {formatDurationSeconds(atMs)}
         </span>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-background p-3">
-        <TabBar
-          tabs={AXIS_MODE_TABS}
-          active={mode}
-          onChange={setMode}
-          className="mx-auto h-7 w-44 border-b-0 bg-transparent"
-        />
-        {VIRTUAL_AXIS_IDS.map((axis) => {
-          const participants = targets.flatMap(({ axes, object }) => {
-            const value = axes[axis];
-            if (value === undefined || (object?.enabledAxes && !object.enabledAxes.includes(axis))) return [];
-            return [{ value, unit: getVirtualAxisCanonicalUnit(axis, object?.controlType), range: object?.rangeByAxis?.[axis] }];
-          });
-          const first = participants[0];
-          if (!first) return null;
-          const sameValue = participants.every(({ value }) => value === first.value);
-          const unit = participants.every((item) => item.unit === first.unit) ? first.unit : undefined;
-          const range = intersectAxisRange(participants.flatMap(({ range }) => range ? [range] : []));
-          const label = virtualAxisLabel(axis);
-
-          if (mode === "abs") {
-            return (
-              <VirtualAxisRow
-                key={axis}
-                axis={axis}
-                value={sameValue ? first.value : 0}
-                mixed={!sameValue}
-                unit={unit}
-                min={range.min}
-                max={range.max}
-                onChange={(value) => onWrite({ mode, axis, value })}
-              />
-            );
-          }
-
-          return (
-            <div key={axis} className="space-y-1">
-              <p aria-label={`${label} 预览值`} className="pl-14 text-body-sm text-muted-foreground">
-                预览值{" "}
-                <span className="font-mono tabular-nums">
-                  {sameValue && unit ? formatQuantity(first.value, unit, display) : "—"}
-                </span>
-              </p>
-              <RelativeAxisRow
-                key={display}
-                axis={axis}
-                unit={unit}
-                resetOnCommit
-                onCommit={(value) => onWrite({ mode, axis, value })}
-              />
-            </div>
-          );
-        })}
+        <PreviewAxesEditor values={values} getTimelineObject={getTimelineObject} onWrite={onWrite} />
       </div>
       <AddPreviewPoseButton disabled={values.size === 0} onAddPose={onAddPose} />
     </section>

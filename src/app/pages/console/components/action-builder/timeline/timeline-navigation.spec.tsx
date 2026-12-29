@@ -5,7 +5,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { TIMELINE_PAD_LEFT, msToPx } from "./timeline-data";
 import { edgeScrollStepPx, EDGE_SCROLL_ZONE_PX } from "./timeline-edge-scroll";
 import { TimelineEditor } from "./timeline-editor";
-import { collectTimeRangeBlockIds, columnBlockIds, columnTimesMs } from "./timeline-marquee";
+import { collectTimeRangeBlockIds, columnBlockIds } from "./timeline-marquee";
 import { createTimelineProps, installTimelinePaneWidth } from "./timeline-test-helpers";
 import { TimelineToolbar } from "./timeline-toolbar";
 import {
@@ -218,71 +218,74 @@ describe("edge auto-scroll", () => {
   });
 });
 
-describe("column selection", () => {
-  it("lists the times that have poses and the poses at a time", () => {
-    expect(columnTimesMs(sequence)).toEqual([0, 2000, 4000, 5000]);
+describe("标尺上的时刻", () => {
+  it("lists the poses at a time and in a range", () => {
     expect(columnBlockIds(sequence, 2000)).toEqual(["a2", "b2"]);
     expect(collectTimeRangeBlockIds(sequence, { startMs: 4500, endMs: 1500 })).toEqual(["a2", "a4", "b2"]);
   });
 
-  it("selects a whole column from the ruler diamond and moves the playhead there", () => {
-    const onSelectionChange = vi.fn();
-    const onCursorChange = vi.fn();
-    render(
-      <TimelineEditor
-        {...createTimelineProps(sequence, onSelectionChange)}
-        onCursorChange={onCursorChange}
-      />,
-    );
-    const diamond = screen.getByRole("button", { name: "整列 2.0 s" });
-    fireEvent.pointerDown(diamond, { clientX: 208, button: 0 });
-    fireEvent.pointerUp(window);
-    expect(onSelectionChange).toHaveBeenCalledWith({ kind: "multi-block", blockIds: ["a2", "b2"] }, "replace");
-    expect(onCursorChange).toHaveBeenCalledWith(2000);
-  });
+  const moment = (name: string) => screen.getByRole("button", { name: `时刻 ${name}` });
+  const renderPicking = (props: Partial<Parameters<typeof TimelineEditor>[0]> = {}) => {
+    const onPick = vi.fn();
+    render(<TimelineEditor {...createTimelineProps(sequence)} onPick={onPick} snapEnabled={false} {...props} />);
+    return onPick;
+  };
 
-  it("adds a column with Ctrl and highlights a fully selected column", () => {
-    const onSelectionChange = vi.fn();
-    render(
-      <TimelineEditor
-        {...createTimelineProps(sequence, onSelectionChange)}
-        selection={{ kind: "multi-block", blockIds: ["a2", "b2"] }}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "整列 2.0 s" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "整列 4.0 s" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.pointerDown(screen.getByRole("button", { name: "整列 4.0 s" }), {
-      clientX: 408,
-      button: 0,
-      ctrlKey: true,
+  it("没选模型时点一下是这一下的全部，游标停在最后一台到的时候；相隔一秒内的算一下", () => {
+    const onPick = renderPicking();
+    fireEvent.click(moment("2.0 s"));
+    expect(onPick).toHaveBeenLastCalledWith({
+      objectIds: [7, 8], blockIds: ["a2", "b2"], cursorMs: 2000, focusIds: null, shared: null,
     });
-    fireEvent.pointerUp(window);
-    expect(onSelectionChange).toHaveBeenCalledWith(
-      { kind: "multi-block", blockIds: ["a2", "b2", "a4"] },
-      "add",
-    );
+    fireEvent.click(moment("4.0–5.0 s"));
+    expect(onPick).toHaveBeenLastCalledWith(expect.objectContaining({ blockIds: ["a4", "b5"], cursorMs: 5000 }));
   });
 
-  it("drags a whole column by its diamond", () => {
-    const onSelectionChange = vi.fn();
+  it("选着模型时只画它们的时刻，点了也只换时刻", () => {
+    const onPick = renderPicking({ selectedObjectIds: [8] });
+    expect(screen.getAllByTestId("timeline-ruler-moment").map((item) => item.getAttribute("data-at-ms"))).toEqual(["2000", "5000"]);
+    fireEvent.click(moment("5.0 s"));
+    expect(onPick).toHaveBeenLastCalledWith({ objectIds: [8], blockIds: ["b5"], cursorMs: 5000, shared: null });
+  });
+
+  it("选着的亮起来；Ctrl 点加上，已经选着的再点去掉", () => {
+    const onPick = renderPicking({ selection: { kind: "multi-block", blockIds: ["a2", "b2"] } });
+    expect(moment("2.0 s").getAttribute("aria-pressed")).toBe("true");
+    expect(moment("0.0 s").getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(moment("0.0 s"), { ctrlKey: true });
+    expect(onPick).toHaveBeenLastCalledWith({ objectIds: [7, 8], blockIds: ["a2", "b2", "a0"] });
+    fireEvent.click(moment("2.0 s"), { ctrlKey: true });
+    expect(onPick).toHaveBeenLastCalledWith({ objectIds: [], blockIds: [] });
+  });
+
+  it("拖一下整批挪：没选着的先选中，拖完补的 click 不算点", () => {
     const onBlocksShift = vi.fn();
     const onBlocksShiftEnd = vi.fn();
-    render(
-      <TimelineEditor
-        {...createTimelineProps(sequence, onSelectionChange)}
-        onBlocksShift={onBlocksShift}
-        onBlocksShiftEnd={onBlocksShiftEnd}
-        snapEnabled={false}
-      />,
-    );
-    fireEvent.pointerDown(screen.getByRole("button", { name: "整列 2.0 s" }), { clientX: 208, button: 0 });
+    const onPick = renderPicking({ onBlocksShift, onBlocksShiftEnd });
+    fireEvent.pointerDown(moment("2.0 s"), { clientX: 208, button: 0 });
     fireEvent.pointerMove(window, { clientX: 258 });
     fireEvent.pointerUp(window);
-    expect(onSelectionChange).toHaveBeenCalledWith({ kind: "multi-block", blockIds: ["a2", "b2"] }, "replace");
+    fireEvent.click(moment("2.0 s"));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ blockIds: ["a2", "b2"] }));
     expect(onBlocksShift).toHaveBeenLastCalledWith(["a2", "b2"], 500);
-    expect(onBlocksShiftEnd).toHaveBeenCalled();
+    expect(onBlocksShiftEnd).toHaveBeenCalledTimes(1);
   });
 
+  it("全程：选着的模型从头到尾，没选就是全部", () => {
+    const onPick = renderPicking({ selectedObjectIds: [7] });
+    fireEvent.click(screen.getByRole("button", { name: "全程" }));
+    expect(onPick).toHaveBeenLastCalledWith({ objectIds: [7], blockIds: ["a0", "a2", "a4"] });
+    cleanup();
+    const pickAll = renderPicking({ selection: { kind: "multi-block", blockIds: ["a0", "a2", "a4", "b2", "b5"] } });
+    const whole = screen.getByRole("button", { name: "全程" });
+    expect(whole.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(whole);
+    expect(pickAll).toHaveBeenLastCalledWith({ objectIds: [7, 8], blockIds: ["a0", "a2", "a4", "b2", "b5"] });
+  });
+});
+
+describe("column selection", () => {
   it("selects the column of a double-clicked pose", () => {
     const onSelectionChange = vi.fn();
     render(<TimelineEditor {...createTimelineProps(sequence, onSelectionChange)} />);

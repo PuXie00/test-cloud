@@ -1,3 +1,4 @@
+import type { DimLevel } from "./scene-object-dim";
 import { Scene } from "@babylonjs/core/scene";
 import type { TransformNode } from "@babylonjs/core/Meshes/transformNode";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -34,7 +35,7 @@ export type SceneObjectHandle = {
   setCenterOffset: (offset: Vec3) => void;
   getTransform: () => { position: Vec3; rotation: Vec3; scale: Vec3 };
   applyColors: (colors: Viz3DColorMap) => void;
-  setDimmed: (dimmed: boolean) => void;
+  setDimmed: (level: DimLevel | null) => void;
   /** 吊点和位置线线头的世界坐标（m），给电机牌子定位 */
   getHoistTravelEnds: (motorId: string) => { hoist: Vec3; end: Vec3 } | undefined;
   /** 可见且已绑定电机的吊点（电机框选用） */

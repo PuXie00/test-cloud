@@ -1,5 +1,7 @@
+import type { ControlType } from "@/app/project/configuration-types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { VIRTUAL_AXIS_IDS } from "./timeline/timeline-data";
+import { getVirtualAxisMeta } from "./virtual-axis-display";
 
 /**
  * 虚轴编辑的共用规则：动作页「多选位姿」和手动控制页「维度控制」用同一套标签、
@@ -25,6 +27,43 @@ export const virtualAxisAdjustments = (axis: VirtualAxisId): readonly number[] =
 
 export const virtualAxisLabel = (axis: VirtualAxisId): string =>
   `虚轴${VIRTUAL_AXIS_IDS.indexOf(axis) + 1}`;
+
+/** 面板上的一行：同一根虚轴、同一种动作。升降和旋转都在虚轴 1，各占一行，互不影响 */
+export type AxisRow = {
+  key: string;
+  axis: VirtualAxisId;
+  /** 升降、旋转、摆动 X… */
+  label: string;
+  unit: string;
+  objectIds: number[];
+  /** 每台都知道往哪边是升高：相对值往上为正 */
+  lifts: boolean;
+};
+
+type AxisRowParticipant = {
+  objectId: number;
+  enabledAxes: readonly VirtualAxisId[];
+  controlType?: ControlType;
+  liftSign?: 1 | -1;
+};
+
+export const axisRowsOf = (participants: readonly AxisRowParticipant[]): AxisRow[] =>
+  VIRTUAL_AXIS_IDS.flatMap((axis) => {
+    const rows = new Map<string, AxisRow>();
+    for (const { objectId, enabledAxes, controlType, liftSign } of participants) {
+      if (!enabledAxes.includes(axis)) continue;
+      const { label, unit } = getVirtualAxisMeta(axis, controlType);
+      const lifts = axis === "v1" && liftSign !== undefined;
+      const row = rows.get(label);
+      if (!row) {
+        rows.set(label, { key: `${axis}:${label}`, axis, label, unit, objectIds: [objectId], lifts });
+        continue;
+      }
+      if (!row.objectIds.includes(objectId)) row.objectIds.push(objectId);
+      row.lifts &&= lifts;
+    }
+    return [...rows.values()];
+  });
 
 /** 多个物体的行程交集；没有交集或没有行程时不设上下限（写入时仍按各物体自己的行程截断） */
 export const intersectAxisRange = (

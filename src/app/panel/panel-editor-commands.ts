@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
-type EditorControl = "Copy" | "Paste" | "Delete" | "Focus" | "Escape";
+/** Type：没在输入框里时直接按数字，先进这个编辑器约定的输入框 */
+type EditorControl = "Copy" | "Paste" | "Delete" | "Focus" | "Escape" | "Type";
 type EditorCommand = { run: () => void; state?: "active" | "pending" | "warning" };
 type Binding = { scope: HTMLElement; control: EditorControl; focusOnly: boolean; command: EditorCommand };
 const bindings = new Set<Binding>();

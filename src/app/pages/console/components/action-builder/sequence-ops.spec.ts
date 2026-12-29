@@ -8,7 +8,6 @@ import type {
 } from "@/app/project/action-sequence/types";
 import {
   alignMotionSegments,
-  alignPoseBlocks,
   applyPoseAxisWrite,
   copyTimelineBlocks,
   deleteTimelineBlocks,
@@ -19,7 +18,6 @@ import {
   replaceTimelineBlock,
   resizeDynamicPreset,
   retimeSegmentCurves,
-  shiftTimelineBlocks,
   updatePosesFromLive,
   updateSegmentSettings,
   writeSegmentProfiles,
@@ -210,7 +208,7 @@ describe("sequence-ops", () => {
         },
       ],
     };
-    const shifted = shiftTimelineBlocks(authored, ["pose-b"], 1000);
+    const shifted = moveTimelineBlock(authored, "pose-b", 6000);
     const resolved = resolveActionSequence(shifted);
     expect(resolved.segments[0]?.durationMs).toBe(5000);
     expect(resolved.segments[0]?.settings.profiles).toEqual(movingV1IdleOthers(1000, 1000));
@@ -333,38 +331,6 @@ describe("sequence-ops", () => {
     expect(sequenceWithStaticPreset).toEqual(snapshot);
   });
 
-  it("shifts selected blocks by the same delta and clamps so none go below 0", () => {
-    const authored: ActionSequenceConfig = {
-      id: 1,
-      name: "Seq",
-      trajectoryMode: false,
-      blocks: [
-        { id: "pose-a", kind: "pose", objectId: 7, atMs: 1000, pose: origin },
-        { id: "pose-b", kind: "pose", objectId: 7, atMs: 3000, pose: { v1: 1, v2: 0, v3: 0 } },
-      ],
-      segments: [],
-    };
-    const shifted = shiftTimelineBlocks(authored, ["pose-a", "pose-b"], 500);
-    expect(shifted.blocks.find((block) => block.id === "pose-a")).toMatchObject({ atMs: 1500 });
-    expect(shifted.blocks.find((block) => block.id === "pose-b")).toMatchObject({ atMs: 3500 });
-
-    const clamped = shiftTimelineBlocks(authored, ["pose-a", "pose-b"], -4000);
-    expect(clamped.blocks.find((block) => block.id === "pose-a")).toMatchObject({ atMs: 0 });
-    expect(clamped.blocks.find((block) => block.id === "pose-b")).toMatchObject({ atMs: 2000 });
-  });
-
-  it("does not apply a group shift that would overlap a dynamic range", () => {
-    const withPose: ActionSequenceConfig = {
-      ...sequenceWithDynamicPreset,
-      blocks: [
-        ...sequenceWithDynamicPreset.blocks,
-        { id: "pose-out", kind: "pose", objectId: 7, atMs: 4000, pose: { v1: 1, v2: 0, v3: 0 } },
-      ],
-    };
-    const next = shiftTimelineBlocks(withPose, ["pose-out"], -2500);
-    expect(next).toBe(withPose);
-  });
-
   it("snaps negative atMs to 0 on insert", () => {
     const empty: ActionSequenceConfig = {
       id: 1,
@@ -452,6 +418,32 @@ const poseOf = (sequence: ActionSequenceConfig, id: string) => {
 };
 
 describe("applyPoseAxisWrite", () => {
+  it("lifts each object by its own direction, and leaves rotating objects in the same axis alone", () => {
+    const sequence: ActionSequenceConfig = {
+      id: 1, name: "Lift", trajectoryMode: false, segments: [],
+      blocks: [
+        { id: "rope", kind: "pose", objectId: 1, atMs: 0, pose: { v1: 1000 } },
+        { id: "rise", kind: "pose", objectId: 2, atMs: 0, pose: { v1: 1000 } },
+        { id: "table", kind: "pose", objectId: 3, atMs: 0, pose: { v1: 150 } },
+      ],
+    };
+    const options = {
+      objectInfo: (objectId: number) => ({
+        enabledAxes: ["v1"] as const,
+        rangeByAxis: { v1: { min: 0, max: 6000 } },
+        ...(objectId === 3 ? {} : { liftSign: objectId === 1 ? (-1 as const) : (1 as const) }),
+      }),
+    };
+    const valuesAfter = (write: Parameters<typeof applyPoseAxisWrite>[2]) => {
+      const result = applyPoseAxisWrite(sequence, ["rope", "rise", "table"], write, options);
+      return result.ok ? result.sequence.blocks.map((block) => (block.kind === "pose" ? block.pose.v1 : null)) : result.reason;
+    };
+    expect(valuesAfter({ mode: "lift", axis: "v1", value: 300 })).toEqual([700, 1300, 150]);
+    // 一行只写这一行的几台
+    expect(valuesAfter({ mode: "rel", axis: "v1", value: 30, objectIds: [3] })).toEqual([1000, 1000, 180]);
+    expect(valuesAfter({ mode: "abs", axis: "v1", value: 500, objectIds: [1, 2] })).toEqual([500, 500, 150]);
+  });
+
   it("sets the same absolute value on selected poses that have the axis", () => {
     const result = applyPoseAxisWrite(
       multiPoseSequence,
@@ -1325,30 +1317,6 @@ describe("alignMotionSegments", () => {
   it("refuses to move a segment back onto the object's previous block", () => {
     const result = alignMotionSegments(twoObjects, keys, "start", { kind: "time", atMs: 0 });
     expect(result).toEqual({ ok: false, reason: "crosses-previous", objectId: 1 });
-  });
-
-  it("aligns single poses to the same time, moving later blocks and changing the move into them", () => {
-    const earliest = alignPoseBlocks(twoObjects, ["a3", "b3"], { kind: "earliest" });
-    expect(earliest.ok && timesOf(earliest.sequence)).toMatchObject({
-      a2: 2000, a3: 5000, a4: 7000, b2: 3000, b3: 5000,
-    });
-
-    const latest = alignPoseBlocks(twoObjects, ["a3", "b3"], { kind: "latest" });
-    expect(latest.ok && timesOf(latest.sequence)).toMatchObject({ a3: 6000, a4: 8000, b3: 6000 });
-
-    const atCursor = alignPoseBlocks(twoObjects, ["a2", "b3"], { kind: "time", atMs: 4000 });
-    expect(atCursor.ok && timesOf(atCursor.sequence)).toMatchObject({
-      a2: 4000, a3: 7000, a4: 9000, b2: 3000, b3: 4000,
-    });
-  });
-
-  it("refuses a pose moved onto the object's previous block or two poses of one object", () => {
-    expect(alignPoseBlocks(twoObjects, ["a3", "b3"], { kind: "time", atMs: 2000 })).toEqual({
-      ok: false,
-      reason: "crosses-previous",
-      objectId: 1,
-    });
-    expect(alignPoseBlocks(twoObjects, ["a2", "a3"], { kind: "latest" }).ok).toBe(false);
   });
 
   it("treats several selected segments of one object as one span", () => {

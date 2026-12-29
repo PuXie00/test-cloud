@@ -1,19 +1,32 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
-import { useState, type MouseEvent, type PointerEvent } from "react";
+import { useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
-import { formatTime, msToPx } from "./timeline-data";
+import { formatTime, msToPx, VIRTUAL_AXIS_IDS } from "./timeline-data";
 import { viewPxFromMs } from "./timeline-view-extent";
-import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, useDragClickGuard } from "./suppress-click";
+import { dragThresholdOf, isAdditiveClick, useDragClickGuard } from "./suppress-click";
 import { useTimelineEdgeScroll } from "./timeline-edge-scroll";
+import type { ResolvedMotionSegment } from "@/app/project/action-sequence/resolve-sequence";
 
 /** 运动的区间用多浓的物体颜色，停着的多淡 */
 const MOVING_PERCENT = 62;
 const HOLDING_PERCENT = 18;
 
 /** 有问题的区间在告警色上加斜纹：物体颜色可能就是橙色，不能只靠颜色认 */
-const INVALID_STRIPES =
+export const INVALID_STRIPES =
   "repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--background) 45%, transparent) 4px 8px)";
+
+/** 各轴两端一样、也没有带着速度经过，就是停着 */
+export const isHolding = ({ fromPose, toPose, axes }: ResolvedMotionSegment): boolean =>
+  VIRTUAL_AXIS_IDS.every(
+    (axis) => fromPose[axis] === toPose[axis] && !axes?.[axis].startSpeed && !axes?.[axis].endSpeed,
+  );
+
+/** 运动按物体颜色着色，停着的画淡 */
+export const segmentTint = (color: string | undefined, holding: boolean): CSSProperties =>
+  color
+    ? { backgroundColor: `color-mix(in srgb, ${color} ${holding ? HOLDING_PERCENT : MOVING_PERCENT}%, transparent)` }
+    : {};
 
 export type SegmentBandProps = {
   objectId: number;
@@ -80,7 +93,7 @@ export const SegmentBand = ({
     const handleMove = (moveEvent: Pick<globalThis.PointerEvent, "clientX">) => {
       lastClientX = moveEvent.clientX;
       const dx = moveEvent.clientX - startX;
-      if (!moved && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX) return;
+      if (!moved && Math.abs(dx) < dragThresholdOf(event)) return;
       moved = true;
       setDragging(true);
       onMove(
@@ -131,11 +144,7 @@ export const SegmentBand = ({
       style={{
         left: viewPxFromMs(startMs, viewStartMs, pxPerSecond),
         width: Math.max(msToPx(durationMs, pxPerSecond), 1),
-        ...(invalid
-          ? { backgroundImage: INVALID_STRIPES }
-          : color && !selected
-            ? { backgroundColor: `color-mix(in srgb, ${color} ${holding ? HOLDING_PERCENT : MOVING_PERCENT}%, transparent)` }
-            : {}),
+        ...(invalid ? { backgroundImage: INVALID_STRIPES } : selected ? {} : segmentTint(color, holding)),
       }}
     >
       {dragging && (

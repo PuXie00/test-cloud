@@ -7,11 +7,16 @@ import { decodeControlType } from "@/app/project/control-type-code";
 import { useProject } from "@/app/project/use-project";
 import type { ControlledObjectConfig, SceneGroupConfig } from "@/app/project/project-document-types";
 import { objectColorInk } from "../../hooks/object-color";
+import { usePoseEditStore } from "../../components/action-builder/pose-edit-store";
 import { useSelection } from "../../hooks/use-selection";
 import { useViz3DContext } from "../Viz3DProvider";
 import { resolveMonitorObjectIds, sameIdList } from "../viz3d-selection-sync";
 
-type QuickGroupProps = { canEdit: boolean };
+type QuickGroupProps = {
+  canEdit: boolean;
+  /** 动作页：选了一组，3D 里只露出这一组 */
+  focusPicked?: boolean;
+};
 
 /** 配了同一种颜色的物体算一组，按工程里的顺序；占位物体不能动，不算 */
 const groupByColor = (objects: readonly Pick<ControlledObjectConfig, "id" | "color" | "controlType">[]) => {
@@ -24,10 +29,11 @@ const groupByColor = (objects: readonly Pick<ControlledObjectConfig, "id" | "col
   return [...byColor].map(([color, objectIds]) => ({ color, objectIds }));
 };
 
-const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean }) => {
+const QuickGroups = ({ canEdit, focusPicked = false, inline }: QuickGroupProps & { inline: boolean }) => {
   const { currentProject, runTrackedDocumentUpdate } = useProject();
   const { selectedId, multiSelectedIds, replaceSelection, setTreeFocus } = useSelection();
   const engine = useViz3DContext();
+  const poseEdit = usePoseEditStore();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
@@ -43,6 +49,7 @@ const QuickGroups = ({ canEdit, inline }: QuickGroupProps & { inline: boolean })
     engine.clearMotorSelection();
     setTreeFocus(null);
     replaceSelection(objectIds);
+    if (focusPicked) poseEdit.set({ focusIds: objectIds });
     setError("");
     if (!inline) setOpen(false);
   };

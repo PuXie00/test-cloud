@@ -74,14 +74,33 @@ export type SequenceEditOptions = ReconcileSegmentOptions & {
 };
 
 export type PoseAxisWrite = {
-  mode: "abs" | "rel";
+  /** lift：升高多少（往上为正），方向逐台换算；没有升降的物体不动 */
+  mode: "abs" | "rel" | "lift";
   axis: VirtualAxisId;
   value: number;
+  /** 只改这几台；不给就是有这根轴的全部。升降和旋转都在虚轴 1，要分开写 */
+  objectIds?: readonly number[];
 };
 
 export type PoseAxisObjectInfo = {
   enabledAxes?: readonly VirtualAxisId[];
   rangeByAxis?: Partial<Record<VirtualAxisId, { min: number; max: number }>>;
+  liftSign?: 1 | -1;
+};
+
+/** 写入以后的值（还没按行程截断）；这台写不了时为 null */
+export const axisWriteTarget = (
+  write: PoseAxisWrite,
+  objectId: number,
+  current: number | undefined,
+  liftSign: 1 | -1 | undefined,
+): number | null => {
+  if (write.objectIds && !write.objectIds.includes(objectId)) return null;
+  if (write.mode === "abs") return write.value;
+  // 相对写入跳过不设定的轴，让它继续经过；取到工程精度，免得浮点误差
+  if (current === undefined) return null;
+  if (write.mode === "rel") return roundProjectCoordinate(current + write.value);
+  return liftSign === undefined ? null : roundProjectCoordinate(current + liftSign * write.value);
 };
 
 export type PoseAxisWriteOptions = SequenceEditOptions & {
@@ -319,14 +338,22 @@ const introducesSameTimeConflict = (
   return false;
 };
 
+/** 改完时刻以后放不放得下：不能和已有的动作重叠，同一时刻不能有两个 */
+export const timelineConflict = (
+  previous: ActionSequenceConfig,
+  sequence: ActionSequenceConfig,
+): SequenceEditError | null => {
+  if (hasMotionOverlap(sequence)) return "motion-overlap";
+  return introducesSameTimeConflict(previous, sequence) ? "time-conflict" : null;
+};
+
 const commitBlocks = (
   previous: ActionSequenceConfig,
   sequence: ActionSequenceConfig,
   options?: SequenceEditOptions,
 ): EditResult => {
-  if (hasMotionOverlap(sequence)) return { ok: false, reason: "motion-overlap" };
-  if (introducesSameTimeConflict(previous, sequence)) return { ok: false, reason: "time-conflict" };
-  return tryFinalize(sequence, options);
+  const reason = timelineConflict(previous, sequence);
+  return reason ? { ok: false, reason } : tryFinalize(sequence, options);
 };
 
 export const insertTimelineBlock = (
@@ -420,12 +447,9 @@ export const applyPoseAxisWrite = (
     if (!resolveWriteAxes(info?.enabledAxes).includes(write.axis)) continue;
     const range = info?.rangeByAxis?.[write.axis];
     const current = block.pose[write.axis];
-    // 相对写入跳过不设定的轴，让它继续经过；绝对写入会设定该轴
-    if (write.mode === "rel" && current === undefined) continue;
-    // 相对写入取到工程精度，免得浮点误差（曲线上拖值时每次都是相对拖动开始加增量）
-    const nextValue =
-      write.mode === "rel" ? roundProjectCoordinate((current ?? 0) + write.value) : write.value;
-    const clamped = clampNumeric(nextValue, range?.min, range?.max);
+    const target = axisWriteTarget(write, block.objectId, current, info?.liftSign);
+    if (target === null) continue;
+    const clamped = clampNumeric(target, range?.min, range?.max);
     if (clamped === current) continue;
     block.pose = { ...block.pose, [write.axis]: clamped };
     changed = true;
@@ -554,28 +578,6 @@ export const moveTimelineBlock = (
   if (timeRangeError(moved)) return sequence;
   const next = cloneSequence(sequence);
   next.blocks[index] = moved;
-  const committed = commitBlocks(sequence, next, options);
-  if (!committed.ok) return sequence;
-  return committed.sequence;
-};
-
-export const shiftTimelineBlocks = (
-  sequence: ActionSequenceConfig,
-  blockIds: readonly string[],
-  deltaMs: number,
-  options?: SequenceEditOptions,
-): ActionSequenceConfig => {
-  const ids = new Set(blockIds);
-  if (ids.size === 0) return sequence;
-  const selected = sequence.blocks.filter((block) => ids.has(block.id));
-  if (selected.length === 0) return sequence;
-  const minTime = Math.min(...selected.map(blockTimeMs));
-  const clampedDelta = Math.max(deltaMs, -minTime);
-  if (clampedDelta === 0) return sequence;
-  const next = cloneSequence(sequence);
-  next.blocks = next.blocks.map((block) =>
-    ids.has(block.id) ? snapBlockTimes(shiftBlock(block, clampedDelta)) : block,
-  );
   const committed = commitBlocks(sequence, next, options);
   if (!committed.ok) return sequence;
   return committed.sequence;
@@ -1049,45 +1051,6 @@ export const alignMotionSegments = (
     shifts.set(objectId, { fromMs, deltaMs: targetMs - edgeMs(span) });
   }
   return shiftObjectsFrom(sequence, shifts, options);
-};
-
-/** 单个位姿对齐到哪：播放游标的时刻，或选中位姿里最早 / 最晚的 */
-export type PoseAlignTarget =
-  | { kind: "time"; atMs: number }
-  | { kind: "earliest" }
-  | { kind: "latest" };
-
-/**
- * 位姿对齐（只选了位姿、每个物体一个）：选中的位姿挪到同一时刻，这个物体后面的块一起平移，
- * 到达这个位姿的那段时长跟着变。往前移不能碰到这个物体前一个动作块。
- */
-export const alignPoseBlocks = (
-  sequence: ActionSequenceConfig,
-  blockIds: readonly string[],
-  target: PoseAlignTarget,
-  options?: SequenceEditOptions,
-): AlignSegmentsResult => {
-  const ids = new Set(blockIds);
-  const poses = sequence.blocks.filter(
-    (block): block is PoseBlock => block.kind === "pose" && ids.has(block.id),
-  );
-  if (poses.length === 0) return { ok: false, reason: "missing-block" };
-  if (new Set(poses.map((pose) => pose.objectId)).size !== poses.length) {
-    return { ok: false, reason: "time-conflict" };
-  }
-  const times = poses.map((pose) => pose.atMs);
-  const targetMs = snapTimeMs(
-    target.kind === "time"
-      ? target.atMs
-      : target.kind === "earliest"
-        ? Math.min(...times)
-        : Math.max(...times),
-  );
-  return shiftObjectsFrom(
-    sequence,
-    new Map(poses.map((pose) => [pose.objectId, { fromMs: pose.atMs, deltaMs: targetMs - pose.atMs }])),
-    options,
-  );
 };
 
 export type ExplodeResult =

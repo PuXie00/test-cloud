@@ -13,6 +13,7 @@ import { useProject } from "@/app/project/use-project";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
 import { ProjectStoreProvider } from "@/app/pages/console/hooks/use-project-store";
 import { ActionBuilderProvider } from "./action-builder-context";
+import { moveBlocks } from "./batch-ops";
 import { useActionBuilder } from "./use-action-builder";
 
 const toast = vi.hoisted(() => ({
@@ -129,12 +130,12 @@ describe("action builder drafts", () => {
     expect(before[0]).toMatchObject({ sequenceId: id, base: { blocks: [] } });
 
     notifySequenceDraftChange.mockClear();
-    act(() => result.current.builder.handleMoveTimelineBlock("a", 2000));
+    act(() => void result.current.builder.handleBatchEdit((current) => moveBlocks(current, ["a"], 1000), { live: true }));
     expect(result.current.builder.sequence!.blocks[0]).toMatchObject({ id: "a", atMs: 2000 });
     expect(bridge().capture()).toEqual(before);
     expect(notifySequenceDraftChange).not.toHaveBeenCalled();
 
-    act(() => result.current.builder.handleShiftTimelineBlocksEnd());
+    act(() => result.current.builder.handleBatchEditEnd());
     expect(bridge().capture()[0]!.draft).toMatchObject({ blocks: [{ atMs: 2000 }, { atMs: 11_000 }] });
     expect(notifySequenceDraftChange).toHaveBeenCalledTimes(1);
 

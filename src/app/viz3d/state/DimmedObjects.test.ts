@@ -10,8 +10,18 @@ describe("DimmedObjects", () => {
     const b = handle("b");
     state.set(["a"]);
     state.apply([a, b]);
-    expect(a.setDimmed).toHaveBeenCalledWith(true);
-    expect(b.setDimmed).toHaveBeenCalledWith(false);
+    expect(a.setDimmed).toHaveBeenCalledWith("dimmed");
+    expect(b.setDimmed).toHaveBeenCalledWith(null);
+  });
+
+  it("当背景的更淡，和变淡的重复时按背景", () => {
+    const state = new DimmedObjects();
+    const a = handle("a");
+    const b = handle("b");
+    state.set(["a", "b"], ["b"]);
+    state.apply([a, b]);
+    expect(a.setDimmed).toHaveBeenCalledWith("dimmed");
+    expect(b.setDimmed).toHaveBeenCalledWith("faint");
   });
 
   it("re-applies to handles created after set()", () => {
@@ -19,7 +29,7 @@ describe("DimmedObjects", () => {
     state.set(["late"]);
     const late = handle("late");
     state.apply([late]);
-    expect(late.setDimmed).toHaveBeenCalledWith(true);
+    expect(late.setDimmed).toHaveBeenCalledWith("dimmed");
   });
 
   it("clear() un-dims everything", () => {
@@ -28,6 +38,6 @@ describe("DimmedObjects", () => {
     state.set(["a"]);
     state.clear();
     state.apply([a]);
-    expect(a.setDimmed).toHaveBeenCalledWith(false);
+    expect(a.setDimmed).toHaveBeenCalledWith(null);
   });
 });

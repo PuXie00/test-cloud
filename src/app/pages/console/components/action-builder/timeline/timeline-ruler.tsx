@@ -4,9 +4,14 @@ import { cn } from "@/app/components/ui/utils";
 import { TIME_STEP_MS, TIMELINE_PAD_LEFT, formatTime, msToPx, pxToMs } from "./timeline-data";
 import { computeNiceTimeTicks, type TimelineTick } from "./timeline-ticks";
 import { clampCursorMs, usedBandScreenRect, viewPxFromMs } from "./timeline-view-extent";
+import { momentLanes, type PoseMoment } from "./pose-moments";
+import { isAdditiveClick } from "./suppress-click";
+import { useTimeDrag } from "./use-time-drag";
 
-/** 标尺上的一列：这一时刻有位姿（或静态预设）；selected 为这一列全都选中了 */
-export type RulerColumn = { atMs: number; selected: boolean };
+/** 前后两下离得不到这么近，上下错开画 */
+const LANE_GAP_PX = 4;
+const MOMENT_PAD_PX = 9;
+const NO_IDS: ReadonlySet<string> = new Set();
 
 type TimelineRulerProps = {
   occupiedEndMs: number;
@@ -20,11 +25,17 @@ type TimelineRulerProps = {
   onScrub?: (ms: number) => void;
   /** 按下标尺交给时间轴处理（跳游标并拖、贴边自动滚、Shift 拖选时间段）；不传时标尺自己拖游标 */
   onScrubStart?: (event: React.PointerEvent<HTMLDivElement>) => void;
-  /** 有位姿的时刻画成小菱形：点它选整列，拖它挪整列 */
-  columns?: readonly RulerColumn[];
-  onColumnPointerDown?: (column: RulerColumn, event: React.PointerEvent<HTMLButtonElement>) => void;
+  /** 一下一下的位姿：错峰到的并成一条。点它选中，拖它整批挪 */
+  moments?: readonly PoseMoment[];
+  selectedIds?: ReadonlySet<string>;
+  onMomentPick?: (moment: PoseMoment, additive: boolean) => void;
+  /** 不传时不能拖 */
+  onMomentMove?: (moment: PoseMoment, deltaMs: number) => void;
+  onMomentMoveEnd?: () => void;
   /** Shift 拖出来的时间段 */
   rangeMs?: { startMs: number; endMs: number } | null;
+  /** 标尺外框，时间轴用它判断按下的位置是不是真在标尺里 */
+  containerRef?: React.Ref<HTMLDivElement>;
 };
 
 const tickHeight = (kind: TimelineTick["kind"]): string => {
@@ -42,12 +53,31 @@ const tickColor = (kind: TimelineTick["kind"]): string => {
 export const TimelineRulerReadout = ({
   cursorMs,
   occupiedEndMs,
+  whole,
 }: {
   cursorMs: number;
   /** 不传时只写游标时刻：单帧几时到位要准备时才知道 */
   occupiedEndMs?: number;
+  /** 选中的模型从头到尾的全部动作块 */
+  whole?: { selected: boolean; onSelect: () => void };
 }) => (
   <div className="flex h-8 shrink-0 items-center justify-end bg-muted px-2 any-pointer-coarse:h-10">
+    {whole ? (
+      <button
+        type="button"
+        aria-pressed={whole.selected}
+        title="选中的模型从头到尾的全部动作"
+        onClick={whole.onSelect}
+        className={cn(
+          "relative mr-auto h-6 rounded-sm px-2 text-body-sm any-pointer-coarse:before:absolute any-pointer-coarse:before:-inset-2",
+          whole.selected
+            ? "bg-primary font-semibold text-primary-foreground"
+            : "bg-accent text-foreground hover:text-primary",
+        )}
+      >
+        全程
+      </button>
+    ) : null}
     <span className="font-mono text-mono-sm tabular-nums text-muted-foreground">
       {formatTime(cursorMs)}
       {occupiedEndMs === undefined ? null : (
@@ -70,10 +100,16 @@ export const TimelineRuler = ({
   onCursorChange,
   onScrub = onCursorChange,
   onScrubStart,
-  columns = [],
-  onColumnPointerDown,
+  moments = [],
+  selectedIds = NO_IDS,
+  onMomentPick,
+  onMomentMove,
+  onMomentMoveEnd,
   rangeMs = null,
+  containerRef,
 }: TimelineRulerProps) => {
+  const timeDrag = useTimeDrag(pxPerSecond);
+  const lanes = momentLanes(moments, pxToMs(LANE_GAP_PX, pxPerSecond));
   const { ticks } = computeNiceTimeTicks(pxPerSecond, viewEndMs, viewStartMs);
   const used = usedBandScreenRect(occupiedEndMs, viewStartMs, pxPerSecond);
 
@@ -112,8 +148,11 @@ export const TimelineRuler = ({
   };
 
   return (
+    // 往下滚时轨道从标尺底下过：标尺要盖住轨道里的位姿（z-10）和区间外框（z-20），只在游标头（z-30）下面
     <div
-      className="sticky top-0 z-10 h-8 shrink-0 touch-none any-pointer-coarse:h-10 bg-muted"
+      ref={containerRef}
+      data-testid="timeline-ruler"
+      className="sticky top-0 z-[25] h-8 shrink-0 touch-none any-pointer-coarse:h-10 bg-muted"
       style={{ width: TIMELINE_PAD_LEFT + contentWidth }}
     >
       {used ? (
@@ -191,34 +230,66 @@ export const TimelineRuler = ({
               />
             </div>
           ))}
-          {columns
-            .filter((column) => column.atMs >= viewStartMs && column.atMs <= viewEndMs)
-            .map((column) => (
+          {moments.map((moment, index) => {
+            if (moment.endMs < viewStartMs || moment.startMs > viewEndMs) return null;
+            const lane = lanes[index]!;
+            const active = moment.blocks.some((block) => selectedIds.has(block.id));
+            const at =
+              moment.startMs === moment.endMs
+                ? formatTime(moment.startMs)
+                : `${formatTime(moment.startMs)}–${formatTime(moment.endMs)}`;
+            const label = `${moment.name ? `${moment.name} ` : ""}${at} s`;
+            return (
               <button
-                key={column.atMs}
+                key={moment.blocks[0]!.id}
                 type="button"
                 tabIndex={-1}
-                data-testid="timeline-ruler-column"
-                data-at-ms={String(column.atMs)}
-                aria-label={`整列 ${formatTime(column.atMs)} s`}
-                aria-pressed={column.selected}
-                title={`${formatTime(column.atMs)} s：点选这一列的全部位姿（Ctrl 加选），拖动整列一起挪`}
-                onPointerDown={(event) => {
+                data-testid="timeline-ruler-moment"
+                data-at-ms={String(moment.startMs)}
+                aria-label={`时刻 ${label}`}
+                aria-pressed={active}
+                title={label}
+                onPointerDown={(event) =>
+                  timeDrag.start(
+                    event,
+                    onMomentMove && {
+                      onMove: (deltaMs) => onMomentMove(moment, deltaMs),
+                      onEnd: () => onMomentMoveEnd?.(),
+                    },
+                  )
+                }
+                onClick={(event) => {
                   event.stopPropagation();
-                  onColumnPointerDown?.(column, event);
+                  if (!timeDrag.consumeDragClick()) onMomentPick?.(moment, isAdditiveClick(event));
                 }}
-                className="absolute bottom-0 z-[1] flex h-3 w-3 -translate-x-1/2 cursor-grab items-center justify-center active:cursor-grabbing"
-                style={{ left: viewPxFromMs(column.atMs, viewStartMs, pxPerSecond) }}
+                onContextMenu={() => {
+                  if (!active) onMomentPick?.(moment, false);
+                }}
+                className={cn(
+                  "group absolute z-[1] flex items-center px-1 any-pointer-coarse:before:absolute any-pointer-coarse:before:-inset-x-2 any-pointer-coarse:before:inset-y-0",
+                  onMomentMove && "cursor-grab active:cursor-grabbing",
+                  lane === null
+                    ? "bottom-0 h-4 any-pointer-coarse:h-6"
+                    : lane === 0
+                      ? "bottom-2 h-2 any-pointer-coarse:bottom-3 any-pointer-coarse:h-3"
+                      : "bottom-0 h-2 any-pointer-coarse:h-3",
+                )}
+                style={{
+                  left: viewPxFromMs(moment.startMs, viewStartMs, pxPerSecond) - MOMENT_PAD_PX,
+                  width: msToPx(moment.endMs - moment.startMs, pxPerSecond) + MOMENT_PAD_PX * 2,
+                }}
               >
                 <span
-                  className={cn(
-                    "size-[7px] rotate-45",
-                    column.selected ? "bg-primary" : "bg-muted-foreground/60 hover:bg-foreground",
-                  )}
                   aria-hidden
+                  className={cn(
+                    "w-full [clip-path:polygon(5px_0,calc(100%-5px)_0,100%_50%,calc(100%-5px)_100%,5px_100%,0_50%)]",
+                    lane === null ? "h-[9px]" : "h-[7px]",
+                    active ? "bg-primary" : "bg-muted-foreground/80 group-hover:bg-foreground",
+                  )}
                 />
               </button>
-            ))}
+            );
+          })}
         </div>
       </div>
     </div>

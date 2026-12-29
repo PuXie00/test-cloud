@@ -166,7 +166,7 @@ describe("action builder right sidebar", () => {
     expect(screen.getByRole("tab", { name: "属性", selected: true })).toBeTruthy();
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.getByText("2.3 s")).toBeTruthy();
-    expect(preview.getByLabelText("虚轴1").textContent).toContain("125");
+    expect(preview.getByLabelText("升降").textContent).toContain("125");
     expect(preview.queryByText("多选")).toBeNull();
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenCalledWith([8]);
@@ -189,6 +189,7 @@ describe("action builder right sidebar", () => {
       enabledAxes: ["v1"],
       rangeByAxis: { v1: { min: 0, max: 101 } },
       controlType: "singlePointMove",
+      liftSign: -1,
     });
     mockBuilder({
       getTimelineObject,
@@ -197,7 +198,7 @@ describe("action builder right sidebar", () => {
     });
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
-    expect(preview.getByLabelText("虚轴1").textContent).toContain("--");
+    expect(preview.getByLabelText("升降").textContent).toContain("--");
     // 一起调的模型不列名字（3D 视图和时间轴上看得到），只标多选和个数
     expect(preview.getByText("多选").textContent).toBe("多选2");
     expect(preview.queryByText(/模型 8/)).toBeNull();
@@ -209,21 +210,22 @@ describe("action builder right sidebar", () => {
     });
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     const singlePreview = within(screen.getByRole("region", { name: "新位姿" }));
-    const numeric = singlePreview.getByLabelText("虚轴1").closest("[data-history-interaction='numeric']") as HTMLElement;
+    const numeric = singlePreview.getByLabelText("升降").closest("[data-history-interaction='numeric']") as HTMLElement;
     fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101 });
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 101, objectIds: [8] });
 
     fireEvent.click(singlePreview.getByRole("tab", { name: "相对" }));
-    expect(singlePreview.getByLabelText("虚轴1 预览值").textContent).toContain("100 mm");
-    fireEvent.click(singlePreview.getByRole("button", { name: "−1" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: -1 });
+    expect(singlePreview.getByLabelText("升降 预览值").textContent).toContain("100 mm");
+    // 升降往上为正，方向由写入时逐台换算
+    fireEvent.click(singlePreview.getByRole("button", { name: "升降 升高 1" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "lift", axis: "v1", value: 1, objectIds: [8] });
   });
 
   it.each([{ objectIds: [8] }, { objectIds: [8, 9] }])("uses ordinary pose properties for $objectIds", ({ objectIds }) => {
     const handleCreatePose = vi.fn();
     const handlePreviewPoseAxisWrite = vi.fn();
     const handleReplaceTimelineBlock = vi.fn();
-    const handleApplyPoseAxisWrite = vi.fn();
+    const handleBatchEdit = vi.fn();
     mockBuilder({
       sequence: {
         id: 1, name: "Seq", trajectoryMode: false, segments: [],
@@ -233,30 +235,31 @@ describe("action builder right sidebar", () => {
       },
       selection: null,
       getTimelineObject: (id: number) => ({
-        name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove",
+        name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove", liftSign: -1,
       }),
       posePreview: { atMs: 2300, values: new Map(objectIds.map((id) => [id, { v1: 125 }])) },
       handleCreatePose,
       handlePreviewPoseAxisWrite,
       handleReplaceTimelineBlock,
-      handleApplyPoseAxisWrite,
+      handleBatchEdit,
     });
     render(<ActionBuilderRightSidebar propertiesOnly />);
 
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
-    expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "位姿" : "多选位姿" })).toBeTruthy();
-    const absolute = screen.getByLabelText("虚轴1");
+    expect(screen.getByRole("heading", { name: objectIds.length === 1 ? "模型 8" : "模型 2 台" })).toBeTruthy();
+    const absolute = screen.getByLabelText("升降");
     expect(absolute.textContent).toContain("125");
     const numeric = absolute.closest("[data-history-interaction='numeric']") as HTMLElement;
     fireEvent.mouseDown(within(numeric).getByRole("button", { name: "增加" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126 });
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "abs", axis: "v1", value: 126, objectIds });
 
     fireEvent.click(screen.getByRole("tab", { name: "相对" }));
-    fireEvent.click(screen.getByRole("button", { name: "+50" }));
-    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "rel", axis: "v1", value: 50 });
+    fireEvent.click(screen.getByRole("button", { name: "升降 升高 50" }));
+    expect(handlePreviewPoseAxisWrite).toHaveBeenLastCalledWith({ mode: "lift", axis: "v1", value: 50, objectIds });
     expect(handleReplaceTimelineBlock).not.toHaveBeenCalled();
-    expect(handleApplyPoseAxisWrite).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(handleBatchEdit).not.toHaveBeenCalled();
+    // 已经有位姿，写回它们
+    fireEvent.click(screen.getByRole("button", { name: `更新 ${objectIds.length} 个位姿` }));
     expect(handleCreatePose).toHaveBeenCalledWith(objectIds);
   });
 
@@ -283,24 +286,40 @@ describe("action builder right sidebar", () => {
 
     showPreview(new Map([[8, { v1: 125 }]]), [8]);
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
-    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
+    expect(screen.getByRole("heading", { name: "模型 8" })).toBeTruthy();
+    expect(screen.getByLabelText("升降").textContent).toContain("125");
 
     const pending = new Map([[8, { v1: 125 }], [9, { v1: 240 }]]);
     showPreview(pending, [9]);
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.queryByText("多选")).toBeNull();
-    expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
+    expect(preview.getByLabelText("升降").textContent).toContain("240");
     fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
 
     showPreview(pending, [8]);
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "位姿" })).toBeTruthy();
-    expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
-    fireEvent.click(screen.getByRole("button", { name: "添加位姿" }));
+    expect(screen.getByRole("heading", { name: "模型 8" })).toBeTruthy();
+    expect(screen.getByLabelText("升降").textContent).toContain("125");
+    fireEvent.click(screen.getByRole("button", { name: "更新 1 个位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
+  });
+
+  it("选着错峰的位姿时拖手柄，右侧改的就是它们，不看游标在哪", () => {
+    mockBuilder({
+      sequence: {
+        id: 1, name: "Seq", trajectoryMode: false, segments: [],
+        blocks: [8, 9].map((objectId, i) => ({ id: String(objectId), kind: "pose", objectId, atMs: 2000 + i * 500, pose: { v1: 100 } })),
+      },
+      selection: { kind: "multi-block", blockIds: ["8", "9"] },
+      getTimelineObject: (id: number) => ({ name: `模型 ${id}`, enabledAxes: ["v1"], liftSign: -1 }),
+      posePreview: { atMs: 2500, values: new Map([[8, { v1: 90 }], [9, { v1: 90 }]]) },
+    });
+    render(<ActionBuilderRightSidebar propertiesOnly />);
+    expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
+    expect(screen.getByRole("button", { name: "更新 2 个位姿" })).toBeTruthy();
+    expect(screen.getAllByLabelText("升降")[0]!.textContent).toContain("90");
   });
 });

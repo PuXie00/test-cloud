@@ -1,6 +1,6 @@
 import type { ActionSequenceConfig, TimelineBlock } from "@/app/project/action-sequence/types";
 import { pxToMs } from "./timeline-data";
-import { blockSpanMs } from "./timeline-snap";
+import { blockObjectIds, blockSpanMs } from "./timeline-snap";
 import { POINT_BLOCK_HIT_MIN_PX } from "./timeline-view-extent";
 
 export type MarqueeRange = {
@@ -10,17 +10,11 @@ export type MarqueeRange = {
   endRow: number;
 };
 
-const uniqueIds = (ids: number[]): number[] => [...new Set(ids)];
-
 const rangesOverlap = (a0: number, a1: number, b0: number, b1: number): boolean =>
   Math.max(a0, b0) <= Math.min(a1, b1);
 
-const blockRowIndices = (block: TimelineBlock, objectIdsInRowOrder: readonly number[]): number[] => {
-  const objectIds = "objectId" in block ? [block.objectId] : uniqueIds(block.orderedObjectIds);
-  return objectIds
-    .map((objectId) => objectIdsInRowOrder.indexOf(objectId))
-    .filter((index) => index >= 0);
-};
+const blockRowIndices = (block: TimelineBlock, rowIndexOf: ReadonlyMap<number, number>): number[] =>
+  [...new Set(blockObjectIds(block).flatMap((objectId) => rowIndexOf.get(objectId) ?? []))];
 
 const blockTimeRange = (
   block: TimelineBlock,
@@ -34,7 +28,8 @@ const blockTimeRange = (
 
 export const collectMarqueeBlockIds = (
   sequence: ActionSequenceConfig,
-  objectIdsInRowOrder: readonly number[],
+  /** 每台在第几行：组收起时是组那一行 */
+  rowIndexOf: ReadonlyMap<number, number>,
   marquee: MarqueeRange,
   pxPerSecond: number,
 ): string[] => {
@@ -44,7 +39,7 @@ export const collectMarqueeBlockIds = (
   const timeEnd = Math.max(marquee.startMs, marquee.endMs);
   const hits: string[] = [];
   for (const block of sequence.blocks) {
-    const rows = blockRowIndices(block, objectIdsInRowOrder);
+    const rows = blockRowIndices(block, rowIndexOf);
     if (rows.length === 0) continue;
     if (!rows.some((row) => rangesOverlap(row, row, rowStart, rowEnd))) continue;
     const range = blockTimeRange(block, pxPerSecond);
@@ -57,10 +52,6 @@ export const collectMarqueeBlockIds = (
 /** 算「一列」的块：位姿和静态预设（指令、动态预设不算） */
 const isColumnBlock = (block: TimelineBlock): block is Extract<TimelineBlock, { atMs: number }> =>
   block.kind === "pose" || block.kind === "static-preset";
-
-/** 标尺上画菱形的时刻：有位姿（或静态预设）的时刻，从早到晚 */
-export const columnTimesMs = (sequence: Pick<ActionSequenceConfig, "blocks">): number[] =>
-  [...new Set(sequence.blocks.filter(isColumnBlock).map((block) => block.atMs))].sort((a, b) => a - b);
 
 /** 这一时刻所有物体的位姿（和静态预设），不看选中了哪些物体 */
 export const columnBlockIds = (sequence: Pick<ActionSequenceConfig, "blocks">, atMs: number): string[] =>

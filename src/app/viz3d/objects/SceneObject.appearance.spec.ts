@@ -179,10 +179,10 @@ describe("SceneObject 未耦合、离线外观", () => {
   ])("%s的不在当前动作里而变淡时，棱线也压暗", (_, config, line) => {
     const object = new SceneObject(config, scene, THEME_FALLBACK);
     const { r, g, b } = (outline()!.material as GreasedLineSimpleMaterial).color!;
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     const dimmed = (outline()!.material as GreasedLineSimpleMaterial).color!;
     expect([dimmed.r, dimmed.g, dimmed.b]).toEqual([r, g, b].map((value) => value * DIMMED_VISIBILITY));
-    object.setDimmed(false);
+    object.setDimmed(null);
     expect(outlineColor()).toBe(line);
   });
 

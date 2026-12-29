@@ -1,7 +1,10 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
+import { TOUCH_AVAILABLE_QUERY, useMediaQuery } from "@/app/display/use-media-query";
 import { panel } from "@/app/panel/panel-events";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
 import { cn } from "@/app/components/ui/utils";
 import type {
   ActionSequenceConfig,
@@ -15,14 +18,19 @@ import type {
 } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { objectLineColor } from "../../../hooks/object-color";
+import { resolveSelectionMode } from "../../../hooks/selection-range";
 import { ObjectColorBar } from "../../object-color-marks";
+import { blocksToMove, type Followers } from "../batch-ops";
 import { sortedMarkers } from "../marker-ops";
+import type { SharedPick } from "../pose-edit-store";
+import type { PosePick } from "../use-pose-pick";
 import { unsetAxesOf } from "@/app/project/action-sequence/keyframe-pose";
 import {
   uncontrolledAxesOf,
   type ResolvedActionSequence,
   type ResolvedMotionSegment,
 } from "@/app/project/action-sequence/resolve-sequence";
+import { presetLabelOf } from "@/app/project/action-sequence/preset-registry";
 import { isSingleFrame } from "@/app/project/action-sequence/single-frame-shape";
 import type { InvalidTimelineTargets } from "@/app/project/action-sequence/validate-sequence";
 import {
@@ -39,7 +47,7 @@ import {
   type SequenceSelection,
 } from "../sequence-selection";
 import { MARKER_LANE_HEIGHT_PX, TimelineMarkerLane } from "./timeline-markers";
-import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, suppressNextClick } from "./suppress-click";
+import { dragThresholdOf, isAdditiveClick, suppressNextClick, useDoublePress } from "./suppress-click";
 import {
   formatTime,
   msToPx,
@@ -54,14 +62,20 @@ import { TimelineEdgeScrollContext, useEdgeScrollController } from "./timeline-e
 import { TimelineHScroll } from "./timeline-h-scroll";
 import { blockObjectIds, blockSpanMs, snapSpanStart, snapTargetTimes, snapToTargets } from "./timeline-snap";
 import { isSequenceRefDrag, readSequenceRefDrag } from "../content-library/library-dnd";
-import {
-  collectMarqueeBlockIds,
-  collectTimeRangeBlockIds,
-  columnBlockIds,
-  columnTimesMs,
-} from "./timeline-marquee";
+import { GroupTrack } from "./group-track";
+import { poseMoments, rulerMoments, sameMomentsFor, wholeRunOf, type PoseMoment, type TimeSpan } from "./pose-moments";
+import { collectMarqueeBlockIds, collectTimeRangeBlockIds, columnBlockIds } from "./timeline-marquee";
 import { computeNiceTimeTicks } from "./timeline-ticks";
-import { TimelineRuler, TimelineRulerReadout, type RulerColumn } from "./timeline-ruler";
+import { TimelineRuler, TimelineRulerReadout } from "./timeline-ruler";
+import {
+  COLLAPSE_TRACK_COUNT,
+  trackGroups,
+  trackRowIndexOf,
+  trackRows,
+  type NamedGroup,
+  type TrackGroup,
+  type TrackRow,
+} from "./track-groups";
 import type { ReportLocation } from "../editor-dock/sequence-motion-report";
 import { visibleGeneratedAtMs } from "./preset-ticks";
 import { TimelineTrack } from "./timeline-track";
@@ -114,8 +128,13 @@ export type TimelineEditorProps = {
   onScrubbingChange?: (scrubbing: boolean) => void;
   onPoseMove: (blockId: string, atMs: number) => void;
   onPresetMove: (blockId: string, atMs: number) => void;
+  /** 挪一批：deltaMs 相对拖动开始；松手 onBlocksShiftEnd */
   onBlocksShift?: (blockIds: string[], deltaMs: number) => void;
+  /** 拉开或收拢错峰的一批：第一批不动，总共错开 spanMs */
+  onBlocksStretch?: (blockIds: string[], spanMs: number) => void;
   onBlocksShiftEnd?: () => void;
+  /** 挪这些块时后面的跟不跟：跟着走的不当吸附目标 */
+  followersOf?: (blockIds: readonly string[]) => Followers;
   onDynamicPresetResize: (blockId: string, startMs: number, endMs: number) => void;
   onTimelinePxPerSecondChange: (pxPerSecond: number) => void;
   invalidTargets?: InvalidTimelineTargets;
@@ -127,6 +146,10 @@ export type TimelineEditorProps = {
     event: Pick<React.MouseEvent<HTMLElement>, "ctrlKey" | "metaKey" | "shiftKey">,
     rowObjectIds: readonly number[],
   ) => void;
+  /** 点一格、点时刻、点组名、点全程：模型、位姿、游标一起定；不传时不分组，标尺上也不画时刻 */
+  onPick?: (pick: PosePick) => void;
+  /** 存过的快捷分组：成员一样时用它的名字，只含一组里的几台时在那组下面占一行 */
+  namedGroups?: readonly NamedGroup[];
   /** 拖动块和指针时吸附到指针、其它行的块、序列起止和整秒；拖的时候按住 Alt 临时不吸 */
   snapEnabled?: boolean;
   /** 变化时缩放到全部 */
@@ -152,8 +175,8 @@ export type TimelineEditorProps = {
   /** 曲线上拖位姿的值：这些位姿的这根轴加 deltaValue（相对拖动开始） */
   onPoseAxisDrag?: (blockIds: string[], axis: VirtualAxisId, deltaValue: number) => void;
   onPoseAxisDragEnd?: () => void;
-  /** 双击轨道空白处：在那个时刻给这一行的物体加位姿（吸附开着时对齐） */
-  onCreatePoseAt?: (objectId: number, atMs: number) => void;
+  /** 双击轨道上没有位姿的地方：在那个时刻给这一行的模型加位姿（吸附开着时对齐） */
+  onCreatePoseAt?: (objectIds: readonly number[], atMs: number) => void;
   /**
    * 整体缩放：选中两段以上运动区间时选区有外框，拖右边改总时长（durationMs 相对拖动开始的选区）；
    * 松手调 onScaleSelectionEnd。不传时没有拖柄
@@ -171,8 +194,14 @@ export type TimelineEditorProps = {
 };
 
 const NO_OBJECT_IDS: readonly number[] = [];
+const NO_GROUPS: readonly NamedGroup[] = [];
 
+/** 一行多高；和轨道、名字的 h-9 any-pointer-coarse:h-10 对应 */
 const TRACK_ROW_HEIGHT = 36;
+const TOUCH_TRACK_ROW_HEIGHT = 40;
+/** 同时选着的时刻不多时，在轨道里标出它们在哪 */
+const SHOWN_MOMENT_LIMIT = 3;
+const SHARED_SKIPPED_TOAST_ID = "whole-run-shared";
 
 const collectSequenceObjectIds = (sequence: ActionSequenceConfig): number[] => {
   const objectIds = new Set<number>();
@@ -244,12 +273,16 @@ export const TimelineEditor = ({
   onPoseMove,
   onPresetMove,
   onBlocksShift: shiftBlocks,
+  onBlocksStretch,
   onBlocksShiftEnd,
+  followersOf,
   onDynamicPresetResize,
   onTimelinePxPerSecondChange,
   invalidTargets,
   selectedObjectIds = NO_OBJECT_IDS,
   onObjectClick,
+  onPick,
+  namedGroups = NO_GROUPS,
   snapEnabled = true,
   fitRequestId = 0,
   focusRange,
@@ -278,11 +311,15 @@ export const TimelineEditor = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   const labelNamesRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const doublePress = useDoublePress();
   const groupDragOriginRef = useRef<ActionSequenceConfig | null>(null);
   // 一次拖动里只在开始时改一次选中；拖区间时记下这次拖的块和区间原来的起点
   const dragSelectedRef = useRef(false);
   const segmentDragRef = useRef<{ blockIds: string[]; originStartMs: number } | null>(null);
   const markerDragRef = useRef<{ markerIds: string[]; originAtMs: number } | null>(null);
+  const momentDragRef = useRef<{ blockIds: string[]; targets: number[] } | null>(null);
+  const rowHeight = useMediaQuery(TOUCH_AVAILABLE_QUERY) ? TOUCH_TRACK_ROW_HEIGHT : TRACK_ROW_HEIGHT;
   const curvesRef = useRef<HTMLDivElement>(null);
   // 曲线上拖值：这次拖的位姿和被拖关键帧原来的值
   const curveDragRef = useRef<{ blockIds: string[]; originValue: number } | null>(null);
@@ -553,6 +590,55 @@ export const TimelineEditor = ({
     return new Set(segments.map((segment) => segment.key));
   }, [resolved, selection]);
 
+  // 一屏放不下时按组收起，点组名左边的箭头展开
+  const rowByObjectId = useMemo(() => new Map(rows.map((row) => [row.objectId, row])), [rows]);
+  const groups = useMemo(
+    () => trackGroups(objectIdsInRowOrder, objectsById, namedGroups),
+    [objectIdsInRowOrder, objectsById, namedGroups],
+  );
+  const [toggledGroups, setToggledGroups] = useState<ReadonlySet<string>>(new Set());
+  const collapsed = onPick !== undefined && !readOnlyRefs && objectIdsInRowOrder.length > COLLAPSE_TRACK_COUNT;
+  const displayRows = useMemo(
+    (): TrackRow[] =>
+      collapsed
+        ? trackRows(groups, namedGroups, toggledGroups)
+        : objectIdsInRowOrder.map((objectId) => ({ kind: "object", objectId, nested: false })),
+    [collapsed, groups, namedGroups, toggledGroups, objectIdsInRowOrder],
+  );
+  const rowIndexOf = useMemo(() => trackRowIndexOf(displayRows), [displayRows]);
+  const rowObjectIds = useMemo(
+    () => displayRows.flatMap((row) => (row.kind === "object" ? [row.objectId] : [])),
+    [displayRows],
+  );
+  const groupMoments = useMemo(
+    () =>
+      new Map(
+        displayRows.flatMap((row) =>
+          row.kind === "group" ? [[row.group.key, poseMoments(sequence, row.group.objectIds)] as const] : [],
+        ),
+      ),
+    [displayRows, sequence],
+  );
+  const blockIdByRef = useMemo(
+    () => new Map(resolved.poses.map((point) => [point.sourceRef, point.sourceBlockId ?? null])),
+    [resolved],
+  );
+  const selectedIds = useMemo(() => new Set(selectionBlockIds(selection)), [selection]);
+  // 标尺上的时刻：选着模型时是它们的，没选就是全部。只按时间归，依次出场的才能单独点其中一批
+  const moments = useMemo(() => {
+    if (!onPick || readOnlyRefs) return [];
+    const own = selectedObjectIds.length > 0 ? poseMoments(sequence, selectedObjectIds, { byTime: true }) : [];
+    return own.length > 0 ? own : rulerMoments(sequence);
+  }, [onPick, readOnlyRefs, sequence, selectedObjectIds]);
+  const activeMoments = useMemo(
+    () => moments.filter((moment) => moment.blocks.some((block) => selectedIds.has(block.id))),
+    [moments, selectedIds],
+  );
+  const wholeRun = useMemo(
+    () => wholeRunOf(sequence, selectedObjectIds.length > 0 ? selectedObjectIds : objectIdsInRowOrder),
+    [sequence, selectedObjectIds, objectIdsInRowOrder],
+  );
+
   // 选中两段以上运动区间：选区外框（最早到最晚、选中物体所在的行），右边拖柄整体缩放
   const scaleFrame = useMemo(() => {
     if (readOnlyRefs || curveMode || !onScaleSelection || selectedSegmentKeys.size < 2) return null;
@@ -563,11 +649,10 @@ export const TimelineEditor = ({
     const endMs = Math.max(...blocks.map((block) => blockSpanMs(block).endMs));
     const rowIndices = blocks
       .flatMap(blockObjectIds)
-      .map((objectId) => objectIdsInRowOrder.indexOf(objectId))
-      .filter((index) => index >= 0);
+      .flatMap((objectId) => rowIndexOf.get(objectId) ?? []);
     if (endMs <= startMs || rowIndices.length === 0) return null;
     return { startMs, endMs, firstRow: Math.min(...rowIndices), lastRow: Math.max(...rowIndices) };
-  }, [readOnlyRefs, curveMode, onScaleSelection, selectedSegmentKeys, selection, sequence, objectIdsInRowOrder]);
+  }, [readOnlyRefs, curveMode, onScaleSelection, selectedSegmentKeys, selection, sequence, rowIndexOf]);
   const [scaleDrag, setScaleDrag] = useState<{ originDurationMs: number } | null>(null);
 
   /** follow 为 null 时只改块的选中，物体不跟 */
@@ -630,12 +715,9 @@ export const TimelineEditor = ({
   });
 
   const clientToRow = (clientY: number): number => {
-    const tracksEl = tracksRef.current;
-    const scrollEl = scrollRef.current;
-    if (!tracksEl || !scrollEl) return 0;
-    const rect = tracksEl.getBoundingClientRect();
-    const y = clientY - rect.top + scrollEl.scrollTop;
-    return Math.max(0, Math.floor(y / TRACK_ROW_HEIGHT));
+    // 轨道区跟着滚动区走，取到的上沿已经带着滚动量
+    const top = tracksRef.current?.getBoundingClientRect().top;
+    return top === undefined ? 0 : Math.max(0, Math.floor((clientY - top) / rowHeight));
   };
 
   /** 磁吸：关掉或按住 Alt 时原样返回；indicate 为 true 时在吸附处画竖线 */
@@ -653,13 +735,39 @@ export const TimelineEditor = ({
   const snapCursor = (ms: number, indicate = true): number =>
     applySnap(ms, snapTargetTimes({ sequence, totalMs: occupiedEndMs }), indicate);
 
-  /** 双击轨道空白处加位姿；双击在块、区间上不管 */
-  const handleTracksDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (!onCreatePoseAt) return;
-    if ((event.target as HTMLElement).closest("button, [role='button']")) return;
-    const row = rows[clientToRow(event.clientY)];
-    if (!row) return;
-    onCreatePoseAt(row.objectId, snapCursor(clientToMs(event.clientX), false));
+  /** 双击轨道上没有位姿的地方加位姿：空白处、两下之间的运动都算。第二下多半按在游标上，所以在捕获阶段认 */
+  const handleTracksDoublePress = (event: React.PointerEvent<HTMLDivElement>): boolean => {
+    if (event.button !== 0 || !onCreatePoseAt || curveMode || readOnlyRefs) return false;
+    if (event.shiftKey || isAdditiveClick(event) || !(event.target instanceof view.Element)) return false;
+    const onTracks = tracksRef.current?.contains(event.target) || event.target.closest("[data-playhead-grab]");
+    const button = event.target.closest("button, [role='button']");
+    if (!onTracks || (button && !button.hasAttribute("data-marquee-start"))) {
+      doublePress.cancel();
+      return false;
+    }
+    if (!doublePress.press(event.nativeEvent)) return false;
+    const row = displayRows[clientToRow(event.clientY)];
+    if (!row) return false;
+    onCreatePoseAt(
+      row.kind === "group" ? row.group.objectIds : [row.objectId],
+      snapCursor(clientToMs(event.clientX), false),
+    );
+    // 松手补的那次 click 会改选脚下的运动区间，新加的位姿就白选了
+    if (button) followDragPointer(view, event.pointerId, () => {}, () => suppressNextClick(view));
+    return true;
+  };
+
+  const handleScrollPointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    const ruler = rulerRef.current;
+    const rulerRect = ruler?.getBoundingClientRect();
+    // 手指按在标尺下沿几像素内时，浏览器会把它吸到标尺上；按下的位置在轨道里，就交给轨道
+    const pulledToRuler =
+      !curveMode && ruler && rulerRect && rulerRect.height > 0 && event.clientY > rulerRect.bottom &&
+      event.target instanceof view.Node && ruler.contains(event.target);
+    if (!pulledToRuler && !handleTracksDoublePress(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pulledToRuler) handleTracksPointerDown(event);
   };
 
   /** 拖块时不吸这些块所在行的块，吸指针 */
@@ -765,15 +873,6 @@ export const TimelineEditor = ({
     startPlayheadDrag(event, frame);
   };
 
-  // 有位姿的时刻：标尺上的小菱形，整列都选中了的高亮
-  const columns = useMemo((): RulerColumn[] => {
-    const selected = new Set(selectionBlockIds(selection));
-    return columnTimesMs(sequence).map((atMs) => ({
-      atMs,
-      selected: columnBlockIds(sequence, atMs).every((id) => selected.has(id)),
-    }));
-  }, [sequence, selection]);
-
   /** 选中这一时刻所有物体的位姿（整列）；additive 时加选，已经整列选中的再点去掉 */
   const handleColumnSelect = (atMs: number, additive: boolean) => {
     const ids = columnBlockIds(sequence, atMs);
@@ -790,41 +889,187 @@ export const TimelineEditor = ({
     );
   };
 
-  /** 标尺上的菱形：单击选整列并把游标移过去，拖动整列一起挪（整列在选中里时选中的一起走） */
-  const handleColumnPointerDown = (column: RulerColumn, event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const additive = isAdditiveClick(event);
-    const startX = event.clientX;
-    const ids = columnBlockIds(sequence, column.atMs);
-    let lastClientX = startX;
-    let dragIds: string[] | null = null;
-    const handleMove = (moveEvent: Pick<PointerEvent, "clientX">) => {
-      lastClientX = moveEvent.clientX;
-      const dx = moveEvent.clientX - startX;
-      if (!onBlocksShift || (dragIds === null && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX)) return;
-      if (dragIds === null) {
-        const selected = selectionBlockIds(selection);
-        const grouped = ids.every((id) => selected.includes(id));
-        if (!grouped) onSelectionChange(selectionFromBlockIds(ids), "replace");
-        dragIds = grouped ? selected : ids;
+  const momentIds = (moment: PoseMoment): string[] => moment.blocks.map((block) => block.id);
+  const ownersOf = (blockIds: readonly string[]): number[] => {
+    const ids = new Set(blockIds);
+    return [...new Set(sequence.blocks.filter((block) => ids.has(block.id)).flatMap(blockObjectIds))];
+  };
+  /** 只点到共用预设里的几台：右侧先问一起改还是拆开 */
+  const sharedPresetOf = (blockIds: readonly string[], objectIds: readonly number[], span: TimeSpan): SharedPick | null => {
+    const ids = new Set(blockIds);
+    const block = sequence.blocks.find(
+      (item) =>
+        ids.has(item.id) && (item.kind === "static-preset" || item.kind === "dynamic-preset") &&
+        item.orderedObjectIds.some((id) => !objectIds.includes(id)),
+    );
+    if (block?.kind !== "static-preset" && block?.kind !== "dynamic-preset") return null;
+    const label = block.label ?? presetLabelOf(block.presetId);
+    return { blockId: block.id, objectIds: [...objectIds], startMs: span.startMs, endMs: span.endMs, label };
+  };
+
+  /** 加选：没全选上就加，全选上了就去掉；模型跟着选中的块走。focus 是这一格所在的组，3D 里和原来选的一起露出来 */
+  const togglePick = (blockIds: readonly string[], objectIds: readonly number[], focus?: readonly number[]) => {
+    const whole = blockIds.every((id) => selectedIds.has(id));
+    const next = whole
+      ? [...selectedIds].filter((id) => !blockIds.includes(id))
+      : [...new Set([...selectedIds, ...blockIds])];
+    const candidates = new Set([...selectedObjectIds, ...objectIds]);
+    const picked = new Set(next);
+    const owners = [
+      ...new Set(
+        sequence.blocks.flatMap((block) => {
+          if (!picked.has(block.id)) return [];
+          // 共用的预设只算选着的那几台
+          const own = blockObjectIds(block).filter((id) => candidates.has(id));
+          return own.length > 0 ? own : blockObjectIds(block);
+        }),
+      ),
+    ];
+    onPick?.({
+      objectIds: owners, blockIds: next,
+      ...(focus && { focusIds: owners.length > 0 ? [...new Set([...selectedObjectIds, ...focus])] : null }),
+    });
+  };
+
+  /** 点一格：这一行的这一下 */
+  const pickGroupMoment = (group: TrackGroup, moment: PoseMoment, additive: boolean) => {
+    const blockIds = momentIds(moment);
+    const owners = new Set(moment.blocks.flatMap((block) => block.objectIds));
+    const objectIds = group.objectIds.filter((id) => owners.has(id));
+    if (additive) {
+      togglePick(blockIds, objectIds, group.objectIds);
+      return;
+    }
+    onPick?.({
+      objectIds, blockIds, cursorMs: moment.endMs, focusIds: group.objectIds,
+      shared: sharedPresetOf(blockIds, group.objectIds, moment),
+    });
+  };
+
+  /** 点两下之间的运动：这一行的这一段 */
+  const pickGroupSegments = (
+    group: TrackGroup,
+    segments: readonly ResolvedMotionSegment[],
+    additive: boolean,
+  ) => {
+    const whole = segments.every((segment) => selectedSegmentKeys.has(segment.key));
+    const changed =
+      additive && !whole ? segments.filter((segment) => !selectedSegmentKeys.has(segment.key)) : segments;
+    const next = changed.reduce<SequenceSelection>(
+      (current, segment) => toggleSegmentSelection(resolved, current, segment),
+      additive ? selection : null,
+    );
+    const kept = additive ? selectedObjectIds : [];
+    const objectIds = [...new Set([...kept, ...segments.map((segment) => segment.objectId)])];
+    onPick?.({ objectIds, blockIds: [], selection: next, focusIds: [...new Set([...kept, ...group.objectIds])] });
+  };
+
+  /** 点动态预设、引用、指令 */
+  const pickGroupBlocks = (group: TrackGroup, blockIds: readonly string[], additive: boolean) => {
+    const owners = new Set(ownersOf(blockIds));
+    const objectIds = group.objectIds.filter((id) => owners.has(id));
+    if (additive) {
+      togglePick(blockIds, objectIds, group.objectIds);
+      return;
+    }
+    const block = sequence.blocks.find((item) => item.id === blockIds[0]);
+    onPick?.({
+      objectIds, blockIds, focusIds: group.objectIds,
+      shared: block ? sharedPresetOf(blockIds, group.objectIds, blockSpanMs(block)) : null,
+    });
+  };
+
+  /** 点引用里的一下：它改不了，右侧先问改原动作还是拆开 */
+  const pickRefMoment = (group: TrackGroup, ref: SequenceRefBlock, moment: PoseMoment) => {
+    const startMs = ref.atMs + moment.startMs;
+    const endMs = ref.atMs + moment.endMs;
+    const owners = new Set(moment.blocks.flatMap((block) => block.objectIds));
+    const objectIds = group.objectIds.filter((id) => owners.has(id));
+    const label = ref.label ?? sequenceNames?.get(ref.sequenceId) ?? ref.content.name;
+    onPick?.({
+      objectIds, blockIds: [ref.id], cursorMs: endMs, focusIds: group.objectIds,
+      shared: { blockId: ref.id, objectIds, startMs, endMs, label },
+    });
+  };
+
+  /** 点标尺上的时刻：选着的模型换到这一下，没选模型就是这一下的全部 */
+  const pickRulerMoment = (moment: PoseMoment, additive: boolean) => {
+    const blockIds = momentIds(moment);
+    const owners = ownersOf(blockIds);
+    const own = owners.filter((id) => selectedObjectIds.includes(id));
+    const objectIds = own.length > 0 ? own : owners;
+    if (additive) {
+      togglePick(blockIds, objectIds);
+      return;
+    }
+    onPick?.({
+      objectIds, blockIds, cursorMs: moment.endMs,
+      ...(own.length === 0 && { focusIds: null }),
+      shared: sharedPresetOf(blockIds, objectIds, moment),
+    });
+  };
+
+  /** 点组名：换成这一组，时刻不变；Ctrl 点加上或去掉，Shift 点连着选几组 */
+  const pickGroup = (group: TrackGroup, event: Pick<React.MouseEvent, "ctrlKey" | "metaKey" | "shiftKey">) => {
+    const mode = resolveSelectionMode(event);
+    let objectIds = group.objectIds;
+    if (mode === "toggle") {
+      objectIds = group.objectIds.every((id) => selectedObjectIds.includes(id))
+        ? selectedObjectIds.filter((id) => !group.objectIds.includes(id))
+        : [...new Set([...selectedObjectIds, ...group.objectIds])];
+    } else if (mode === "range") {
+      const last = selectedObjectIds.at(-1);
+      const from = groups.findIndex((item) => last !== undefined && item.objectIds.includes(last));
+      const to = groups.findIndex((item) => group.objectIds.every((id) => item.objectIds.includes(id)));
+      if (from >= 0 && to >= 0 && from !== to) {
+        objectIds = groups.slice(Math.min(from, to), Math.max(from, to) + 1).flatMap((item) => item.objectIds);
       }
-      const proposedMs = Math.max(0, column.atMs + pxToMs(dx, pxPerSecond) + edgeScroll.shiftMs());
-      const atMs = applySnap(proposedMs, blockSnapTargets(new Set(dragIds)));
-      onBlocksShift(dragIds, atMs - column.atMs);
+    }
+    onPick?.({
+      objectIds, blockIds: sameMomentsFor(sequence, [...selectedIds], cursorMs, objectIds),
+      focusIds: objectIds.length > 0 ? objectIds : null,
+    });
+  };
+
+  /** 全程：选着的模型从头到尾，没选就是全部 */
+  const pickWholeRun = () => {
+    const objectIds = selectedObjectIds.length > 0 ? selectedObjectIds : objectIdsInRowOrder;
+    onPick?.({ objectIds, blockIds: wholeRun.blockIds });
+    if (wholeRun.sharedCount > 0) {
+      toast.info(`${wholeRun.sharedCount} 个预设或引用和别的模型共用，没有选上`, { id: SHARED_SKIPPED_TOAST_ID });
+    }
+  };
+
+  /** 拖一格、拖标尺上的一下：选着的一起走，没选着的先选中它。跟着走的块不当吸附目标 */
+  const momentDrag = (moment: PoseMoment, blockIds: readonly string[], pickFirst: () => void) => {
+    if (momentDragRef.current) return momentDragRef.current;
+    const grouped = momentIds(moment).some((id) => selectedIds.has(id));
+    if (!grouped) pickFirst();
+    const dragged = grouped ? [...selectedIds] : [...blockIds];
+    const moving = blocksToMove(sequence, dragged, followersOf?.(dragged) ?? "none");
+    momentDragRef.current = {
+      blockIds: dragged,
+      targets: snapTargetTimes({
+        sequence, totalMs: occupiedEndMs, cursorMs,
+        excludeObjectIds: new Set(ownersOf(moving.blockIds)), excludeMarkerIds: new Set(moving.markerIds),
+      }),
     };
-    const finish = (released: boolean) => {
-      edgeScroll.end();
-      if (dragIds === null) {
-        if (!released) return;
-        handleColumnSelect(column.atMs, additive);
-        if (!additive) onCursorChange(column.atMs);
-        return;
-      }
-      handleBlockMoveEnd();
-    };
-    followDragPointer(view, event.pointerId, handleMove, () => finish(true), () => finish(false));
-    const edgeScroll = beginEdgeScroll(event.pointerId, () => handleMove({ clientX: lastClientX }));
+    return momentDragRef.current;
+  };
+  const handleMomentMove = (moment: PoseMoment, deltaMs: number, pickFirst: () => void) => {
+    if (!onBlocksShift) return;
+    const { blockIds, targets } = momentDrag(moment, momentIds(moment), pickFirst);
+    const proposedMs = Math.max(0, moment.startMs + deltaMs);
+    const startMs = moment.endMs > moment.startMs
+      ? snapSpan(proposedMs, moment.endMs - moment.startMs, targets)
+      : applySnap(proposedMs, targets);
+    onBlocksShift(blockIds, startMs - moment.startMs);
+  };
+  /** 拖错峰的一格的右端：第一批不动，最后一批到指针这里 */
+  const handleMomentStretch = (moment: PoseMoment, deltaMs: number) => {
+    const { targets } = momentDrag(moment, momentIds(moment), () => {});
+    const endMs = applySnap(Math.max(moment.startMs, moment.endMs + deltaMs), targets);
+    onBlocksStretch?.(momentIds(moment), Math.max(0, endMs - moment.startMs));
   };
 
   // 滚轮上下滚轨道（浏览器自己滚）；Shift+滚轮、触控板横滑左右平移时间；滚轮不缩放
@@ -907,29 +1152,29 @@ export const TimelineEditor = ({
     const scrollEl = scrollRef.current;
     const labelsEl = labelNamesRef.current;
     if (!scrollEl || !labelsEl || labelsEl.clientHeight <= 0) return;
-    const indices = rows.flatMap((row, index) => (selectedObjectIds.includes(row.objectId) ? [index] : []));
+    const indices = [...new Set(selectedObjectIds.flatMap((id) => rowIndexOf.get(id) ?? []))].sort((a, b) => a - b);
     if (indices.length === 0) return;
     const top = scrollEl.scrollTop;
     const bottom = top + labelsEl.clientHeight;
     const visible = indices.some(
-      (index) => index * TRACK_ROW_HEIGHT >= top - 1 && (index + 1) * TRACK_ROW_HEIGHT <= bottom + 1,
+      (index) => index * rowHeight >= top - 1 && (index + 1) * rowHeight <= bottom + 1,
     );
     if (visible) return;
-    scrollEl.scrollTop = Math.max(0, (indices[0]! - 1) * TRACK_ROW_HEIGHT);
+    scrollEl.scrollTop = Math.max(0, (indices[0]! - 1) * rowHeight);
     syncLabelScroll(scrollEl);
   }, [selectedObjectsKey, curveMode]);
 
-  const reportRow = reportLocation ? rows.findIndex(row => row.objectId === reportLocation.objectId) : -1;
+  const reportRow = reportLocation ? rowIndexOf.get(reportLocation.objectId) ?? -1 : -1;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const labels = labelNamesRef.current;
     if (!reportLocation || reportRow < 0 || !scroll || !labels || labels.clientHeight <= 0) return;
-    const top = reportRow * TRACK_ROW_HEIGHT;
-    if (top < scroll.scrollTop || top + TRACK_ROW_HEIGHT > scroll.scrollTop + labels.clientHeight) {
-      scroll.scrollTop = Math.max(0, top - TRACK_ROW_HEIGHT);
+    const top = reportRow * rowHeight;
+    if (top < scroll.scrollTop || top + rowHeight > scroll.scrollTop + labels.clientHeight) {
+      scroll.scrollTop = Math.max(0, top - rowHeight);
       labels.scrollTop = scroll.scrollTop;
     }
-  }, [reportLocation, reportRow, curveMode]);
+  }, [reportLocation, reportRow, rowHeight, curveMode]);
 
   const handleScroll = () => {
     const scrollEl = scrollRef.current;
@@ -994,6 +1239,7 @@ export const TimelineEditor = ({
       const dx = moveEvent.clientX - start.startClientX;
       const dy = moveEvent.clientY - start.startClientY;
       const boxing = Math.hypot(dx, dy) >= MARQUEE_THRESHOLD_PX;
+      if (boxing) doublePress.cancel();
       setMarquee({
         startClientX: start.startClientX,
         startClientY: start.startClientY,
@@ -1018,7 +1264,7 @@ export const TimelineEditor = ({
       if (startedOnBand) suppressNextClick(view);
       const hits = collectMarqueeBlockIds(
         sequence,
-        objectIdsInRowOrder,
+        rowIndexOf,
         {
           startMs: clientToMs(start.startClientX),
           endMs: clientToMs(upEvent.clientX),
@@ -1049,7 +1295,7 @@ export const TimelineEditor = ({
     const handleMove = (moveEvent: Pick<PointerEvent, "clientX">) => {
       lastClientX = moveEvent.clientX;
       const dx = moveEvent.clientX - startX;
-      if (!moved && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX) return;
+      if (!moved && Math.abs(dx) < dragThresholdOf(event)) return;
       if (!moved) setScaleDrag({ originDurationMs: endMs - startMs });
       moved = true;
       const proposedEndMs = endMs + pxToMs(dx, pxPerSecond) + edgeScroll.shiftMs();
@@ -1196,6 +1442,7 @@ export const TimelineEditor = ({
     groupDragOriginRef.current = null;
     dragSelectedRef.current = false;
     segmentDragRef.current = null;
+    momentDragRef.current = null;
     setSnapIndicatorMs(null);
     onBlocksShiftEnd?.();
   };
@@ -1258,7 +1505,7 @@ export const TimelineEditor = ({
   })();
 
   const playheadLeft = TIMELINE_PAD_LEFT + viewPxFromMs(cursorMs, viewStartMs, pxPerSecond);
-  const reportedSegment = reportLocation && rows[reportRow]?.segments.find(item => item.key === reportLocation.sourceId);
+  const reportedSegment = reportLocation && rowByObjectId.get(reportLocation.objectId)?.segments.find(item => item.key === reportLocation.sourceId);
   const reportedBlock = reportLocation && sequence.blocks.find(item => item.id === reportLocation.sourceId);
   const sourceStart = reportedBlock?.kind === "dynamic-preset" ? reportedBlock.startMs :
     reportedBlock?.atMs ?? reportedSegment?.startMs ?? cursorMs;
@@ -1282,6 +1529,16 @@ export const TimelineEditor = ({
         <TimelineRulerReadout
           cursorMs={cursorMs}
           occupiedEndMs={singleFrame ? undefined : occupiedEndMs}
+          whole={
+            onPick && !readOnlyRefs && !curveMode
+              ? {
+                  selected:
+                    activeMoments.length > 1 && wholeRun.blockIds.length > 1 &&
+                    wholeRun.blockIds.every((id) => selectedIds.has(id)),
+                  onSelect: pickWholeRun,
+                }
+              : undefined
+          }
         />
         {curveMode ? (
           <div className="flex min-h-0 flex-1 overflow-hidden bg-card">
@@ -1314,24 +1571,80 @@ export const TimelineEditor = ({
               if (scroll && scroll.scrollTop !== event.currentTarget.scrollTop) scroll.scrollTop = event.currentTarget.scrollTop;
             }}
           >
-            {rows.map((row) => {
+            {displayRows.map((row) => {
+              if (row.kind === "group") {
+                const { group, expanded, saved } = row;
+                const count = group.objectIds.filter((id) => selectedObjectIds.includes(id)).length;
+                const partial = count > 0 && count < group.objectIds.length;
+                const Chevron = expanded ? ChevronDown : ChevronRight;
+                return (
+                  <div
+                    key={`group-${group.key}`}
+                    data-group-label={group.name}
+                    className={cn(
+                      "flex h-9 w-full shrink-0 items-center border-l-2 text-body-sm any-pointer-coarse:h-10",
+                      count > 0
+                        ? "border-l-primary bg-accent text-primary"
+                        : "border-l-transparent bg-card text-foreground/80 hover:bg-muted/40",
+                    )}
+                  >
+                    {saved ? (
+                      <span className="w-9 shrink-0" aria-hidden />
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`${expanded ? "收起" : "展开"} ${group.name}`}
+                        aria-expanded={expanded}
+                        onClick={() =>
+                          setToggledGroups((current) => {
+                            const next = new Set(current);
+                            if (!next.delete(group.key)) next.add(group.key);
+                            return next;
+                          })
+                        }
+                        className="flex h-full w-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground any-pointer-coarse:w-9"
+                      >
+                        <Chevron className="size-3.5" aria-hidden />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={count > 0}
+                      title={group.name}
+                      onClick={(event) => pickGroup(group, event)}
+                      className="flex h-full min-w-0 flex-1 items-center gap-2 pr-3 text-left"
+                    >
+                      <ObjectColorBar color={group.color} />
+                      <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                      <span className="shrink-0 font-mono text-mono-sm tabular-nums">
+                        {partial ? count : null}
+                        <span className="text-muted-foreground">
+                          {partial ? "/" : ""}{group.objectIds.length}
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                );
+              }
               const objectSelected = selectedObjectIds.includes(row.objectId);
+              const name = rowByObjectId.get(row.objectId)?.objectName;
               return (
                 <button
                   key={row.objectId}
                   type="button"
                   aria-pressed={objectSelected}
-                  onClick={(event) => onObjectClick?.(row.objectId, event, objectIdsInRowOrder)}
+                  onClick={(event) => onObjectClick?.(row.objectId, event, rowObjectIds)}
                   className={cn(
-                    "flex h-9 w-full shrink-0 items-center gap-2 border-l-2 px-3 text-left text-body-sm",
+                    "flex h-9 w-full shrink-0 items-center gap-2 border-l-2 px-3 text-left text-body-sm any-pointer-coarse:h-10",
+                    row.nested && "pl-9",
                     objectSelected
                       ? "border-l-primary bg-accent text-primary"
                       : "border-l-transparent bg-card text-foreground/80 hover:bg-muted/40",
                   )}
-                  title={row.objectName}
+                  title={name}
                 >
                   <ObjectColorBar color={objectsById.get(row.objectId)?.color} />
-                  <span className="truncate">{row.objectName}</span>
+                  <span className="truncate">{name}</span>
                 </button>
               );
             })}
@@ -1359,6 +1672,7 @@ export const TimelineEditor = ({
           data-testid="timeline-scroll"
           className="custom-scrollbar flex min-h-0 min-w-0 flex-1 touch-pan-y flex-col overflow-x-clip overflow-y-auto"
           onScroll={handleScroll}
+          onPointerDownCapture={handleScrollPointerDownCapture}
           onPointerDown={handleMiddlePanStart}
         >
           <div
@@ -1401,9 +1715,17 @@ export const TimelineEditor = ({
               onCursorChange={onCursorChange}
               onScrub={(ms) => onCursorChange(snapCursor(ms))}
               onScrubStart={handleRulerPointerDown}
-              columns={columns}
-              onColumnPointerDown={handleColumnPointerDown}
+              moments={moments}
+              selectedIds={selectedIds}
+              onMomentPick={pickRulerMoment}
+              onMomentMove={
+                onBlocksShift
+                  ? (moment, deltaMs) => handleMomentMove(moment, deltaMs, () => pickRulerMoment(moment, false))
+                  : undefined
+              }
+              onMomentMoveEnd={handleBlockMoveEnd}
               rangeMs={rangeSelectMs}
+              containerRef={rulerRef}
             />
 
             {curveMode ? (
@@ -1446,10 +1768,15 @@ export const TimelineEditor = ({
               <div
                 ref={tracksRef}
                 data-testid="timeline-tracks"
-                className={cn("relative min-h-0 flex-1 [&_button]:touch-none", !readOnlyRefs && (marqueeKeyDown || panelSelectHeld) ? "touch-none" : "touch-pan-y")}
+                className={cn(
+                  "relative min-h-0 flex-1",
+                  // 手指上下滑翻行、左右拖才挪时刻；按着选择键时整片用来框选
+                  !readOnlyRefs && (marqueeKeyDown || panelSelectHeld)
+                    ? "touch-none [&_button]:touch-none"
+                    : "touch-pan-y [&_button]:touch-pan-y",
+                )}
                 style={{ width: canvasWidth }}
                 onPointerDown={handleTracksPointerDown}
-                onDoubleClick={handleTracksDoubleClick}
                 onDragOver={(event) => {
                   if (!onDropSequence || !isSequenceRefDrag(event.dataTransfer)) return;
                   event.preventDefault();
@@ -1481,16 +1808,31 @@ export const TimelineEditor = ({
                     style={{ left: used ? used.leftPx + used.widthPx : 0, right: 0 }}
                   />
                   {/* 选中物体的整行（左边名字另有竖线和底色） */}
-                  {rows.map((row, index) =>
-                    selectedObjectIds.includes(row.objectId) ? (
+                  {displayRows.map((row, index) =>
+                    (row.kind === "group" ? row.group.objectIds : [row.objectId]).some((id) =>
+                      selectedObjectIds.includes(id),
+                    ) ? (
                       <div
-                        key={`selected-${row.objectId}`}
+                        key={row.kind === "group" ? row.group.key : row.objectId}
                         data-testid="timeline-row-selected"
                         className="absolute inset-x-0 bg-primary/10"
-                        style={{ top: index * TRACK_ROW_HEIGHT, height: TRACK_ROW_HEIGHT }}
+                        style={{ top: index * rowHeight, height: rowHeight }}
                       />
                     ) : null,
                   )}
+                  {/* 选着的是哪一下 */}
+                  {activeMoments.length <= SHOWN_MOMENT_LIMIT
+                    ? activeMoments.map((moment) => (
+                        <div
+                          key={moment.blocks[0]!.id}
+                          className="absolute inset-y-0 bg-primary/10"
+                          style={{
+                            left: TIMELINE_PAD_LEFT + viewPxFromMs(moment.startMs, viewStartMs, pxPerSecond) - 12,
+                            width: msToPx(moment.endMs - moment.startMs, pxPerSecond) + 24,
+                          }}
+                        />
+                      ))
+                    : null}
                   {majorTicks.map((tick) => (
                     <div
                       key={tick.ms}
@@ -1530,43 +1872,85 @@ export const TimelineEditor = ({
                 <div className="relative" style={{ marginLeft: TIMELINE_PAD_LEFT, width: contentWidth }}>
                   {reportLocation && reportRow >= 0 && <div aria-hidden
                     className="pointer-events-none absolute z-20 rounded border-2 border-primary"
-                    style={{ top: reportRow * TRACK_ROW_HEIGHT + 1, height: TRACK_ROW_HEIGHT - 2,
+                    style={{ top: reportRow * rowHeight + 1, height: rowHeight - 2,
                       left: viewPxFromMs(sourceStart, viewStartMs, pxPerSecond),
                       width: Math.max(5, (sourceEnd - sourceStart) * pxPerSecond / 1000) }} />}
-                  {rows.map((row) => (
-                    <TimelineTrack
-                      key={row.objectId}
-                      objectId={row.objectId}
-                      objectName={row.objectName}
-                      objectColor={objectsById.get(row.objectId)?.color}
-                      poses={row.poses}
-                      commands={row.commands}
-                      staticPresets={row.staticPresets}
-                      dynamicPresets={row.dynamicPresets}
-                      sequenceRefs={row.sequenceRefs}
-                      sequenceNameOf={sequenceNames ? (id) => sequenceNames.get(id) : undefined}
-                      readOnlyRefs={readOnlyRefs}
-                      onOpenSequence={onOpenSequence}
-                      resolvedInitialPose={row.resolvedInitialPose}
-                      generatedTicksByPreset={row.generatedTicksByPreset}
-                      segments={row.segments}
-                      singleFrame={singleFrame}
-                      selection={selection}
-                      selectedSegmentKeys={selectedSegmentKeys}
-                      viewStartMs={viewStartMs}
-                      contentWidth={contentWidth}
-                      pxPerSecond={pxPerSecond}
-                      onBlockSelect={handleBlockSelect}
-                      onSegmentSelect={handleSegmentSelect}
-                      onSegmentMove={onBlocksShift ? handleSegmentMove : undefined}
-                      onPoseMove={(blockId, atMs) => handleTimedBlockMove(blockId, atMs, onPoseMove)}
-                      onPresetMove={(blockId, atMs) => handleTimedBlockMove(blockId, atMs, onPresetMove)}
-                      onDynamicPresetResize={handleDynamicPresetResize}
-                      onBlockMoveEnd={handleBlockMoveEnd}
-                      onPoseColumnSelect={handleColumnSelect}
-                      invalidTargets={invalidTargets}
-                    />
-                  ))}
+                  {displayRows.map((item) => {
+                    if (item.kind === "group") {
+                      const { group } = item;
+                      return (
+                        <GroupTrack
+                          key={`group-${group.key}`}
+                          group={group}
+                          sequence={sequence}
+                          resolved={resolved}
+                          blockIdByRef={blockIdByRef}
+                          singleFrame={singleFrame}
+                          moments={groupMoments.get(group.key) ?? []}
+                          selectedIds={selectedIds}
+                          selectedObjectIds={selectedObjectIds}
+                          selectedSegmentKeys={selectedSegmentKeys}
+                          invalidTargets={invalidTargets}
+                          sequenceNameOf={sequenceNames ? (id) => sequenceNames.get(id) : undefined}
+                          viewStartMs={viewStartMs}
+                          pxPerSecond={pxPerSecond}
+                          contentWidth={contentWidth}
+                          onPickMoment={(moment, additive) => pickGroupMoment(group, moment, additive)}
+                          onPickSegments={(segments, additive) => pickGroupSegments(group, segments, additive)}
+                          onPickBlocks={(blockIds, additive) => pickGroupBlocks(group, blockIds, additive)}
+                          onPickInner={(ref, moment) => pickRefMoment(group, ref, moment)}
+                          onOpenSequence={onOpenSequence}
+                          onMomentMove={
+                            onBlocksShift
+                              ? (moment, deltaMs) =>
+                                  handleMomentMove(moment, deltaMs, () => pickGroupMoment(group, moment, false))
+                              : undefined
+                          }
+                          onMomentStretch={onBlocksStretch ? handleMomentStretch : undefined}
+                          onMomentDragEnd={handleBlockMoveEnd}
+                          onPresetMove={(blockId, atMs) => handleTimedBlockMove(blockId, atMs, onPresetMove)}
+                          onPresetResize={handleDynamicPresetResize}
+                          onPresetMoveEnd={handleBlockMoveEnd}
+                        />
+                      );
+                    }
+                    const row = rowByObjectId.get(item.objectId);
+                    if (!row) return null;
+                    return (
+                      <TimelineTrack
+                        key={row.objectId}
+                        objectId={row.objectId}
+                        objectName={row.objectName}
+                        objectColor={objectsById.get(row.objectId)?.color}
+                        poses={row.poses}
+                        commands={row.commands}
+                        staticPresets={row.staticPresets}
+                        dynamicPresets={row.dynamicPresets}
+                        sequenceRefs={row.sequenceRefs}
+                        sequenceNameOf={sequenceNames ? (id) => sequenceNames.get(id) : undefined}
+                        readOnlyRefs={readOnlyRefs}
+                        onOpenSequence={onOpenSequence}
+                        resolvedInitialPose={row.resolvedInitialPose}
+                        generatedTicksByPreset={row.generatedTicksByPreset}
+                        segments={row.segments}
+                        singleFrame={singleFrame}
+                        selection={selection}
+                        selectedSegmentKeys={selectedSegmentKeys}
+                        viewStartMs={viewStartMs}
+                        contentWidth={contentWidth}
+                        pxPerSecond={pxPerSecond}
+                        onBlockSelect={handleBlockSelect}
+                        onSegmentSelect={handleSegmentSelect}
+                        onSegmentMove={onBlocksShift ? handleSegmentMove : undefined}
+                        onPoseMove={(blockId, atMs) => handleTimedBlockMove(blockId, atMs, onPoseMove)}
+                        onPresetMove={(blockId, atMs) => handleTimedBlockMove(blockId, atMs, onPresetMove)}
+                        onDynamicPresetResize={handleDynamicPresetResize}
+                        onBlockMoveEnd={handleBlockMoveEnd}
+                        onPoseColumnSelect={handleColumnSelect}
+                        invalidTargets={invalidTargets}
+                      />
+                    );
+                  })}
                 </div>
 
                 {scaleFrame ? (
@@ -1576,8 +1960,8 @@ export const TimelineEditor = ({
                     style={{
                       left: TIMELINE_PAD_LEFT + viewPxFromMs(scaleFrame.startMs, viewStartMs, pxPerSecond),
                       width: msToPx(scaleFrame.endMs - scaleFrame.startMs, pxPerSecond),
-                      top: scaleFrame.firstRow * TRACK_ROW_HEIGHT + 2,
-                      height: (scaleFrame.lastRow - scaleFrame.firstRow + 1) * TRACK_ROW_HEIGHT - 4,
+                      top: scaleFrame.firstRow * rowHeight + 2,
+                      height: (scaleFrame.lastRow - scaleFrame.firstRow + 1) * rowHeight - 4,
                     }}
                   >
                     <div
@@ -1662,6 +2046,7 @@ export const TimelineEditor = ({
               aria-valuemax={Math.max(viewEndMs, cursorMs)}
               aria-valuenow={cursorMs}
               tabIndex={0}
+              data-playhead-grab=""
               onPointerDown={handlePlayheadDrag}
               className="absolute top-0 bottom-0 z-[5] -translate-x-1/2 touch-none cursor-ew-resize"
               style={{ left: playheadLeft, width: PLAYHEAD_GRAB_HALF_PX * 2 }}

@@ -285,7 +285,7 @@ export const ViewportOverlay = ({ transformLockReason }: { transformLockReason: 
             projectId={currentProject?.id}
             onPointerGuard={stopPointer}
           />
-          <QuickGroupMenu canEdit={canEdit} />
+          <QuickGroupMenu canEdit={canEdit} focusPicked={activeNav === "sequences"} />
           <SafetyGroupMenu key={`safety-group:${currentProject?.id}`} canEdit={canEdit} />
         </div>
         {isControl ? (

@@ -159,10 +159,14 @@ describe("resolveViewportDragFinish", () => {
     expect(resolveViewportDragFinish({ ...modifiers, dx: 6, dy: 0 })).toEqual({ kind: "ignore" });
   });
 
-  it("box-selects replace without shift and additive with shift", () => {
-    expect(resolveViewportDragFinish({ additive: false, toggle: true, dx: 6, dy: 0 })).toEqual({
+  it("box-selects replace without modifiers, toggles with Ctrl or the Select key, adds with shift", () => {
+    expect(resolveViewportDragFinish({ additive: false, toggle: false, dx: 6, dy: 0 })).toEqual({
       kind: "boxSelect",
       mode: "replace",
+    });
+    expect(resolveViewportDragFinish({ additive: false, toggle: true, dx: 6, dy: 0 })).toEqual({
+      kind: "boxSelect",
+      mode: "toggle",
     });
     expect(resolveViewportDragFinish({ additive: true, toggle: false, dx: 0, dy: 6 })).toEqual({
       kind: "boxSelect",

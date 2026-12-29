@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { ControlledObject } from "../components/right-sidebar/config-wizard/config-wizard-types";
+import { usePoseEdit } from "../components/action-builder/pose-edit-store";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useSelection } from "../hooks/use-selection";
@@ -30,8 +31,17 @@ export const PlaceholderSelectionSync = () => {
 
   useEffect(() => {
     setUnselectableObjectIds(ids);
-    engine.setUnpickableObjects([...ids].map(String));
-  }, [engine, ids, setUnselectableObjectIds]);
+  }, [ids, setUnselectableObjectIds]);
+
+  // 动作页正在调一组时，3D 里只点得中、框得中这一组；时间轴、快捷分组照常能换到别的组
+  const focusIds = usePoseEdit((state) => state.focusIds);
+  const outsideKey =
+    activeNav === "sequences" && focusIds
+      ? objects.flatMap((object) => (focusIds.includes(object.id) ? [] : [object.id])).join(",")
+      : "";
+  useEffect(() => {
+    engine.setUnpickableObjects([...ids, ...(outsideKey === "" ? [] : outsideKey.split(","))].map(String));
+  }, [engine, ids, outsideKey]);
 
   return null;
 };

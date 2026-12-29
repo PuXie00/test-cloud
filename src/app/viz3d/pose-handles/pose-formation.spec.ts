@@ -5,7 +5,7 @@ import type { SceneObjectConfig } from "../types";
 import { motionRangeOf } from "./motion-path-geometry";
 import type { DragMember } from "./pose-handle-drag";
 import { toFullAxisValues, type PoseWorldBox } from "./pose-handle-kinematics";
-import { formationHeightOf, formationSpread, solveFormation, solveLiftForHeight } from "./pose-formation";
+import { formationHeightOf, solveFormation, solveLiftForHeight } from "./pose-formation";
 import { PoseHandleController, type PoseHandleHost } from "./PoseHandleController";
 import { FRONT_VIEW, testObject } from "./pose-handle-test-utils";
 import type { PoseHandleTarget } from "./pose-handle-types";
@@ -34,7 +34,7 @@ describe("solveFormation", () => {
 
   it("aligns the bottom edges to a height", () => {
     // a 的底边在 2.8 m：b（底边 1.8 m）要升 1 m
-    const solution = solveFormation([member(b)], { kind: "align", edge: "bottom", height: 2.8 });
+    const solution = solveFormation([member(b)], { edge: "bottom", height: 2.8 });
     expect(v1Of(solution, "b")).toBeCloseTo(1000, 1);
     expect(solution.clamped).toEqual([]);
   });
@@ -45,32 +45,17 @@ describe("solveFormation", () => {
       position: { x: 0, y: 2, z: 0 },
       dimensions: { w: 2, h: 1.2, d: 1 },
     });
-    const solution = solveFormation([member(tall)], { kind: "align", edge: "top", height: 3.2 });
+    const solution = solveFormation([member(tall)], { edge: "top", height: 3.2 });
     // 顶边原来在 2.6 m
     expect(v1Of(solution, "tall")).toBeCloseTo(600, 1);
   });
 
-  it("scales the height differences around the average", () => {
-    // 中心 3.0 / 2.0，平均 2.5：×2 → 3.5 / 1.5
-    const solution = solveFormation([member(a), member(b)], { kind: "scale", factor: 2 });
-    expect(v1Of(solution, "a")).toBeCloseTo(500, 1);
-    expect(v1Of(solution, "b")).toBeCloseTo(-500, 1);
-  });
-
-  it("flattens with 0 and flips with −1", () => {
-    const flat = solveFormation([member(a), member(b)], { kind: "scale", factor: 0 });
-    expect(v1Of(flat, "a")).toBeCloseTo(-500, 1);
-    expect(v1Of(flat, "b")).toBeCloseTo(500, 1);
-    const flipped = solveFormation([member(a), member(b)], { kind: "scale", factor: -1 });
-    expect(v1Of(flipped, "a")).toBeCloseTo(-1000, 1);
-    expect(v1Of(flipped, "b")).toBeCloseTo(1000, 1);
-  });
-
   it("stops at the end of travel and says which ones", () => {
     const range = { v1: { min: 0, max: 300 } };
-    const solution = solveFormation([member(a, 0, range), member(b, 0, range)], { kind: "scale", factor: 2 });
-    expect(v1Of(solution, "a")).toBe(300);
-    expect(v1Of(solution, "b")).toBe(0);
+    // 中心在 3.0、2.0 m，都对到 2.5 m：a 降不下去，b 只升得了 0.3 m
+    const solution = solveFormation([member(a, 0, range), member(b, 0, range)], { edge: "center", height: 2.5 });
+    expect(v1Of(solution, "a")).toBe(0);
+    expect(v1Of(solution, "b")).toBe(300);
     expect(solution.clamped).toEqual(["a", "b"]);
   });
 
@@ -89,18 +74,11 @@ describe("solveFormation", () => {
   it("skips objects whose lift doesn't change their height", () => {
     // 挂在侧放的父物体上：升降是水平的
     const sideways = member(a, 0, undefined, Matrix.RotationZ(Math.PI / 2));
-    const solution = solveFormation([sideways], { kind: "align", edge: "bottom", height: 5 });
+    const solution = solveFormation([sideways], { edge: "bottom", height: 5 });
     expect(solution.updates).toEqual([]);
     expect(solution.skipped).toEqual(["a"]);
   });
 
-  it("reports the spread of the centers", () => {
-    expect(formationSpread([member(a)])).toBeNull();
-    const spread = formationSpread([member(a), member(b, 250)])!;
-    expect(spread.min).toBeCloseTo(2.25, 4);
-    expect(spread.max).toBeCloseTo(3, 4);
-    expect(spread.mean).toBeCloseTo(2.625, 4);
-  });
 });
 
 describe("motionRangeOf", () => {
@@ -171,12 +149,11 @@ describe("PoseHandleController formation", () => {
     expect(info.memberIds).toEqual(["a", "b"]);
     expect(info.blocked).toEqual([{ objectId: "c", reason: "在预设里" }]);
     expect(info.canAlign).toBe(true);
-    expect(info.spread?.max).toBeCloseTo(3, 4);
   });
 
   it("aligns the others to the clicked one and leaves it alone", () => {
     const controller = setup([target("a"), target("b", { values: { v1: 100 } })]);
-    const plan = controller.planFormation({ kind: "align", referenceId: "a", edge: "bottom" })!;
+    const plan = controller.planFormation({ referenceId: "a", edge: "bottom" })!;
     expect(plan.updates.map((update) => update.objectId)).toEqual(["b"]);
     // b 底边 1.9 m → 2.8 m：v1 100 → 1000
     expect(plan.updates[0]!.values.v1).toBeCloseTo(1000, 1);
@@ -188,7 +165,7 @@ describe("PoseHandleController formation", () => {
       { truss: { bottom: 4, top: 4.3, center: { x: 0, y: 4.15, z: 0 } } },
     );
     expect(controller.formationInfo("truss").canAlign).toBe(true);
-    const plan = controller.planFormation({ kind: "align", referenceId: "truss", edge: "top" })!;
+    const plan = controller.planFormation({ referenceId: "truss", edge: "top" })!;
     // 顶边：a 3.2 → 4.3，b 2.2 → 4.3
     expect(plan.updates.map((update) => Math.round(update.values.v1!))).toEqual([1100, 2100]);
   });
@@ -196,17 +173,7 @@ describe("PoseHandleController formation", () => {
   it("can't align when the clicked one is the only liftable object", () => {
     const controller = setup([target("a"), target("r")]);
     expect(controller.formationInfo("a").canAlign).toBe(false);
-    expect(controller.planFormation({ kind: "align", referenceId: "a", edge: "bottom" })).toBeNull();
-  });
-
-  it("needs two liftable objects to scale", () => {
-    expect(setup([target("a")]).planFormation({ kind: "scale", factor: 2 })).toBeNull();
-    const plan = setup([target("a"), target("b"), target("c", { blockedReason: "在预设里" })]).planFormation({
-      kind: "scale",
-      factor: 2,
-    })!;
-    expect(plan.updates.map((update) => update.objectId)).toEqual(["a", "b"]);
-    expect(plan.blocked.map((entry) => entry.objectId)).toEqual(["c"]);
+    expect(controller.planFormation({ referenceId: "a", edge: "bottom" })).toBeNull();
   });
 
   it("frames the whole motion of the objects", () => {

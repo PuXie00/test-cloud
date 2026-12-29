@@ -472,9 +472,10 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       return;
     }
 
+    const toggle = hasAdditiveSelectionModifier(event);
     if (!event.altKey) {
-      // 按在位姿或 GO 目标手柄上时不框选、不点选
-      if (engine.poseHandlePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, event.pointerId)) {
+      // 按在位姿或 GO 目标手柄上时不框选、不点选；按住 Ctrl 或「选择」键是在挑模型，手柄不响应
+      if (!toggle && engine.poseHandlePointerDown(event.nativeEvent.offsetX, event.nativeEvent.offsetY, event.pointerId)) {
         poseHandlePointerRef.current = event.pointerId;
         event.currentTarget.setPointerCapture(event.pointerId);
         return;
@@ -492,7 +493,7 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       startOffsetY: event.nativeEvent.offsetY,
       pointerId: event.pointerId,
       additive: event.shiftKey,
-      toggle: hasAdditiveSelectionModifier(event),
+      toggle,
       deselect: event.altKey,
       cellId: engine.getCellIdAt(event.nativeEvent.offsetX, event.nativeEvent.offsetY),
     };

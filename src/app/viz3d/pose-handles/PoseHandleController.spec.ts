@@ -72,6 +72,19 @@ describe("PoseHandleController", () => {
     expect(handleKeys(slot)).toEqual(["a:lift", "r:yaw", "t:lift"]);
   });
 
+  it("整批共用时只画最右边那台的，拖它一起动", () => {
+    const { controller, host } = setup([]);
+    controller.setTargets([target("a"), target("t")], { shared: true });
+    controller.render();
+    expect(handleKeys(slot)).toHaveLength(1);
+    const [key] = handleKeys(slot);
+    expect(key).toMatch(/:lift$/);
+    controller.setTargets([target("a"), target("t")]);
+    controller.render();
+    expect(handleKeys(slot)).toHaveLength(2);
+    expect(host.onDragStart).not.toHaveBeenCalled();
+  });
+
   it("draws and clears the issue outline without adding a pick target", () => {
     const { controller, host } = setup([]);
     controller.setActionIssueOutlines([{ objectId: "a", values: { v1: 0 } }]);

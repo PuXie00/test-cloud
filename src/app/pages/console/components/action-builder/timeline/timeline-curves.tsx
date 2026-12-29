@@ -1,6 +1,7 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useMediaQuery } from "@/app/display/use-media-query";
+import { useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/app/components/ui/utils";
 import type { TimelineMarker } from "@/app/project/action-sequence/types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
@@ -86,18 +87,8 @@ const COARSE_POINTER: PointerTolerance = {
 const COARSE_POINTER_QUERY = "(pointer: coarse)";
 
 /** 主要输入是触屏时用更大的点击范围；接上、拔掉触屏时跟着变 */
-const usePointerTolerance = (view: Window): PointerTolerance => {
-  const [coarse, setCoarse] = useState(() => view.matchMedia?.(COARSE_POINTER_QUERY).matches ?? false);
-  useEffect(() => {
-    if (!view.matchMedia) return;
-    const query = view.matchMedia(COARSE_POINTER_QUERY);
-    const update = () => setCoarse(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, [view]);
-  return coarse ? COARSE_POINTER : FINE_POINTER;
-};
+const usePointerTolerance = (): PointerTolerance =>
+  useMediaQuery(COARSE_POINTER_QUERY) ? COARSE_POINTER : FINE_POINTER;
 
 export const curvePlotLayout = (areaHeight: number): CurvePlotLayout => {
   const height = Math.max(areaHeight, MIN_AREA_HEIGHT_PX);
@@ -578,7 +569,7 @@ export const TimelineCurves = ({
   const svgRef = useRef<SVGSVGElement>(null);
   const format = useCurveFormat(objectsById);
   const view = useDisplayDocument().defaultView ?? window;
-  const tolerance = usePointerTolerance(view);
+  const tolerance = usePointerTolerance();
   const [keyDrag, setKeyDrag] = useState<KeyDrag | null>(null);
   const [marquee, setMarquee] = useState<Marquee | null>(null);
   const { plot } = layout;

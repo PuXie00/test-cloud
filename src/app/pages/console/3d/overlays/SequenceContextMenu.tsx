@@ -23,25 +23,16 @@ import type { MotionPathSample } from "@/app/viz3d/pose-handles/motion-path-type
 import { motionPathSampleStepMs, sampleMotionPaths } from "../../components/action-builder/motion-path-entries";
 import { poseBlocksAtCursor } from "../../components/action-builder/pose-handle-targets";
 import { useLiveCapture } from "../../components/action-builder/right-panel/live-edit";
-import { selectionFromBlockIds } from "../../components/action-builder/sequence-selection";
+import { selectionBlockIds, selectionFromBlockIds } from "../../components/action-builder/sequence-selection";
+import { momentBeside, poseMoments, type PoseMoment } from "../../components/action-builder/timeline/pose-moments";
 import { useActionBuilder } from "../../components/action-builder/use-action-builder";
 import { poseFromControlSnapshot } from "../../components/right-tab-panel/manual-control-tab/pose-from-control-snapshot";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../hooks/use-project-store";
-import {
-  adjacentPoseTimes,
-  FLAT_SPREAD_M,
-  focusMotionLabel,
-  formatFactor,
-  FORMATION_EDGES,
-  HEIGHT_SPREAD_PRESETS,
-  poseBlockIdsAt,
-  sequenceMenuTitle,
-} from "../sequence-context-menu-model";
+import { focusMotionLabel, FORMATION_EDGES, sequenceMenuTitle } from "../sequence-context-menu-model";
 import { useActionPreviewPoses } from "../use-action-preview-poses";
 import { useViz3DContext } from "../Viz3DProvider";
 import { toProjectObjectIds } from "../viz3d-selection-sync";
-import { HeightSpreadDialog, type HeightSpreadPrompt } from "./height-spread-dialog";
 
 const menuContentClass =
   "z-[9999] min-w-[13rem] border border-border bg-card p-1 text-foreground shadow-[0_4px_24px_rgba(0,0,0,0.4)]";
@@ -71,45 +62,31 @@ type SequenceContextMenuProps = {
   cellId: ViewportCellId | null;
 };
 
-/** 动作页 3D 右键菜单：游标处加位姿 / 选位姿、跳到前后位姿、取当前、看全动作、队形工具 */
-export const SequenceContextMenu = ({ open, onOpenChange, point, contextObjectId, cellId }: SequenceContextMenuProps) => {
-  // 菜单关了对话框还在：放在菜单外面
-  const [spreadPrompt, setSpreadPrompt] = useState<HeightSpreadPrompt | null>(null);
-  return (
-    <>
-      <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
-        <DropdownMenuTrigger asChild>
-          <span
-            aria-hidden
-            className="pointer-events-none fixed size-px opacity-0"
-            style={{ left: point.x, top: point.y }}
-          />
-        </DropdownMenuTrigger>
-        {open ? (
-          <SequenceContextMenuContent
-            contextObjectId={contextObjectId}
-            cellId={cellId}
-            onSpreadPrompt={setSpreadPrompt}
-          />
-        ) : null}
-      </DropdownMenu>
-      <HeightSpreadDialog prompt={spreadPrompt} onClose={() => setSpreadPrompt(null)} />
-    </>
-  );
-};
+/** 动作页 3D 右键菜单：游标处加位姿 / 选位姿、跳到前后位姿、取当前、看全动作、高度对齐 */
+export const SequenceContextMenu = ({ open, onOpenChange, point, contextObjectId, cellId }: SequenceContextMenuProps) => (
+  <DropdownMenu modal={false} open={open} onOpenChange={onOpenChange}>
+    <DropdownMenuTrigger asChild>
+      <span
+        aria-hidden
+        className="pointer-events-none fixed size-px opacity-0"
+        style={{ left: point.x, top: point.y }}
+      />
+    </DropdownMenuTrigger>
+    {open ? <SequenceContextMenuContent contextObjectId={contextObjectId} cellId={cellId} /> : null}
+  </DropdownMenu>
+);
 
 const SequenceContextMenuContent = ({
   contextObjectId,
   cellId,
-  onSpreadPrompt,
 }: {
   contextObjectId: string | null;
   cellId: ViewportCellId | null;
-  onSpreadPrompt: (prompt: HeightSpreadPrompt) => void;
 }) => {
   const engine = useViz3DContext();
   const {
     sequence,
+    selection,
     cursorMs,
     getTimelineObject,
     handleCreatePose,
@@ -163,13 +140,15 @@ const SequenceContextMenuContent = ({
 
   const atCursor = poseBlocksAtCursor(sequence, objectIds, cursorMs);
   const allHavePose = objectIds.length > 0 && objectIds.every((id) => atCursor.some((block) => block.objectId === id));
-  const { prev, next } = adjacentPoseTimes(sequence, objectIds, cursorMs);
+  // 和时间轴的 ⏮ ⏭ 一样：在这几台的各下之间跳，错峰的一次选齐
+  const moments = poseMoments(sequence, objectIds);
+  const beside = (direction: -1 | 1) => momentBeside(moments, selectionBlockIds(selection), cursorMs, direction);
+  const [previous, next] = [beside(-1), beside(1)];
   const liveIds = objectIds.filter((id) => getById(id)?.positions);
 
-  const jumpTo = (atMs: number) => {
-    handleCursorChange(atMs, { reveal: true });
-    const blockIds = poseBlockIdsAt(sequence, objectIds, atMs);
-    if (blockIds.length > 0) handleSelectionChange(selectionFromBlockIds(blockIds));
+  const jumpTo = ({ endMs, blocks }: PoseMoment) => {
+    handleCursorChange(endMs, { reveal: true });
+    handleSelectionChange(selectionFromBlockIds(blocks.map((block) => block.id)));
   };
 
   const captureCurrent = () =>
@@ -208,11 +187,8 @@ const SequenceContextMenuContent = ({
   };
 
   const showFormation = objectIds.length >= 2;
-  const memberCount = formation?.memberIds.length ?? 0;
-  const spread = formation?.spread ?? null;
-  const flat = spread !== null && spread.max - spread.min < FLAT_SPREAD_M;
   const formationHint =
-    memberCount > 0
+    (formation?.memberIds.length ?? 0) > 0
       ? null
       : !canEdit
         ? "没有编辑权限"
@@ -242,13 +218,13 @@ const SequenceContextMenuContent = ({
       >
         选中游标处的位姿
       </DropdownMenuItem>
-      <DropdownMenuItem disabled={prev === null} className={menuItemClass} onSelect={() => prev !== null && jumpTo(prev)}>
+      <DropdownMenuItem disabled={!previous} className={menuItemClass} onSelect={() => previous && jumpTo(previous)}>
         跳到上一个位姿
-        {prev !== null ? <DropdownMenuShortcut>{formatSeconds(prev)}</DropdownMenuShortcut> : null}
+        {previous ? <DropdownMenuShortcut>{formatSeconds(previous.endMs)}</DropdownMenuShortcut> : null}
       </DropdownMenuItem>
-      <DropdownMenuItem disabled={next === null} className={menuItemClass} onSelect={() => next !== null && jumpTo(next)}>
+      <DropdownMenuItem disabled={!next} className={menuItemClass} onSelect={() => next && jumpTo(next)}>
         跳到下一个位姿
-        {next !== null ? <DropdownMenuShortcut>{formatSeconds(next)}</DropdownMenuShortcut> : null}
+        {next ? <DropdownMenuShortcut>{formatSeconds(next.endMs)}</DropdownMenuShortcut> : null}
       </DropdownMenuItem>
       {liveIds.length > 0 ? (
         <DropdownMenuItem
@@ -273,57 +249,24 @@ const SequenceContextMenuContent = ({
               {formationHint}
             </DropdownMenuItem>
           ) : (
-            <>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={!formation?.canAlign} className={menuItemClass}>
-                  {contextObjectId ? "高度对齐到这台" : "高度对齐到这台（在物体上右键）"}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className={subMenuContentClass}>
-                  {FORMATION_EDGES.map(({ edge, label }) => (
-                    <DropdownMenuItem
-                      key={edge}
-                      className={menuItemClass}
-                      onSelect={() =>
-                        contextObjectId && engine.applyPoseFormation({ kind: "align", referenceId: contextObjectId, edge })
-                      }
-                    >
-                      {label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={spread === null || flat} className={menuItemClass}>
-                  {flat ? "高低差（一样高）" : spread === null ? "高低差（至少两台能升降）" : "高低差"}
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className={subMenuContentClass}>
-                  {HEIGHT_SPREAD_PRESETS.map(({ factor, label }) => (
-                    <DropdownMenuItem
-                      key={factor}
-                      className={menuItemClass}
-                      onSelect={() => engine.applyPoseFormation({ kind: "scale", factor })}
-                    >
-                      {label}
-                      <DropdownMenuShortcut>{formatFactor(factor)}</DropdownMenuShortcut>
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator className="bg-border" />
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger disabled={!formation?.canAlign} className={menuItemClass}>
+                {contextObjectId ? "高度对齐到这台" : "高度对齐到这台（在物体上右键）"}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className={subMenuContentClass}>
+                {FORMATION_EDGES.map(({ edge, label }) => (
                   <DropdownMenuItem
+                    key={edge}
                     className={menuItemClass}
                     onSelect={() =>
-                      spread &&
-                      onSpreadPrompt({
-                        spreadM: spread.max - spread.min,
-                        count: memberCount,
-                        onConfirm: (factor) => engine.applyPoseFormation({ kind: "scale", factor }),
-                      })
+                      contextObjectId && engine.applyPoseFormation({ referenceId: contextObjectId, edge })
                     }
                   >
-                    按比例…
+                    {label}
                   </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            </>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
           )}
         </>
       ) : null}

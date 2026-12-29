@@ -42,8 +42,13 @@ import {
   selectedSegmentsOf,
 } from "../sequence-selection";
 import { VIRTUAL_AXIS_IDS, secondsToMs } from "../timeline/timeline-data";
+import { blockObjectIds } from "../timeline/timeline-snap";
 import { uniformDurationWrites } from "../right-panel/segment-retime";
 import { blocksSpanMs } from "../sequence-ops";
+import { blockStartMs } from "../batch-ops";
+import { followersFor, previousEdited, usePoseEdit, usePoseEditStore } from "../pose-edit-store";
+import { usePosePick } from "../use-pose-pick";
+import { useProjectSetup } from "../use-project-setup";
 import {
   availableCurveAxes,
   curveRowObjectIds,
@@ -54,7 +59,11 @@ import {
   nextKeyframeMs,
   previousKeyframeMs,
 } from "../timeline/timeline-keyframes";
+import { momentBeside, poseMoments, reviewSpan, type PoseMoment } from "../timeline/pose-moments";
 import { TimelineEditor } from "../timeline/timeline-editor";
+import type { NamedGroup } from "../timeline/track-groups";
+import { useSegmentReview } from "../timeline/use-segment-review";
+import { useTimingDrag } from "../timeline/use-timing-drag";
 import { SequenceVideoExport } from "./sequence-video-export";
 import { SequenceMotionReportDialog } from "./sequence-motion-report-dialog";
 import type { ReportLocation } from "./sequence-motion-report";
@@ -75,6 +84,9 @@ const isEditableTarget = (target: EventTarget | null): boolean => {
 
 /** 选中通道过渡时缩放到这一段，前后各露这么长的来源动作 */
 const CHANNEL_CONTEXT_MS = 2000;
+
+const NO_GROUPS: readonly NamedGroup[] = [];
+const membersKey = (ids: readonly number[]): string => [...ids].sort((a, b) => a - b).join();
 
 const unresolvedSequenceStub = (sequence: ActionSequenceConfig): ResolvedActionSequence => ({
   id: sequence.id,
@@ -103,9 +115,7 @@ const SequenceEditor = () => {
     setLiveMode,
     handleTimelinePlayingChange,
     handleTimelineScrubbingChange,
-    handleMoveTimelineBlock,
-    handleShiftTimelineBlocks,
-    handleShiftTimelineBlocksEnd,
+    savedSequence,
     handleScaleTimelineBlocks,
     handleScaleTimelineBlocksEnd,
     handleInsertSpeedPoints,
@@ -227,6 +237,31 @@ const SequenceEditor = () => {
     handleObjectsFollow(objectIds);
     replaceSelection(objectIds);
   };
+
+  // 点一格、点时刻、点组名：模型、位姿、游标一起定
+  const pickPoses = usePosePick();
+  const namedGroups = useProjectSetup()?.scene?.groups ?? NO_GROUPS;
+  const poseEdit = usePoseEditStore();
+  const moveFollowers = usePoseEdit((state) => state.followers);
+  const comparing = usePoseEdit((state) => state.comparing) && savedSequence !== null;
+  const edited = usePoseEdit((state) => state.edited);
+  // 离开动作页就不再看已保存的那版
+  useEffect(() => () => poseEdit.set({ comparing: false }), [poseEdit]);
+
+  const timingDrag = useTimingDrag(sequence);
+
+  // 刚才改的那一批：人和时刻一起回去
+  const lastEdited = sequence && !channel
+    ? previousEdited(edited, sequence.id, selectionBlockIds(selection), (id) => sequence.blocks.some((block) => block.id === id))
+    : null;
+  const backToEdited = () => {
+    if (!lastEdited || !sequence) return;
+    const { batch, at } = lastEdited;
+    const times = sequence.blocks.filter((block) => batch.blockIds.includes(block.id)).map(blockStartMs);
+    pickPoses({ ...batch, cursorMs: Math.max(...times), focusIds: null });
+    poseEdit.set({ edited: { ...edited, backAt: at } });
+    setRevealCursorRequestId((id) => id + 1);
+  };
   const rootRef = useRef<HTMLDivElement>(null);
   const exportVideo = useRef<(() => void) | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -252,6 +287,10 @@ const SequenceEditor = () => {
   usePanelEditorCommand(rootRef, "Copy", editorOpen && selectedBlockIds.length > 0, handleBlockCopy);
   usePanelEditorCommand(rootRef, "Paste", editorOpen && canEdit && canPasteBlock && selectedObjectIds.length > 0, handleBlockPaste);
   usePanelEditorCommand(rootRef, "Delete", editorOpen && canEdit && hasDeletableSelection, deleteTimelineSelection);
+  /** 选着位姿就能直接敲数字：焦点移到右侧第一行，这一下按键照常输进去。手柄正在试调时不接 */
+  const canType = editorOpen && canEdit && !posePreview && selectedBlockIds.length > 0;
+  const startTyping = useCallback((): boolean => poseEdit.quickEdit.current?.() ?? false, [poseEdit]);
+  usePanelEditorCommand(rootRef, "Type", canType, startTyping);
   const invalidTargets = useMemo(
     () => invalidTimelineTargets(sequenceIssues),
     [sequenceIssues],
@@ -314,13 +353,37 @@ const SequenceEditor = () => {
     handleCursorChange(ms);
     setRevealCursorRequestId((id) => id + 1);
   };
+  // 选着模型时在它们的各下之间走，人不变。有的时刻只有其中几台有位姿，选中就只有那几台，
+  // 接着往前后走时还按原来那批找
+  const jumped = useRef<{ who: readonly number[]; landed: string } | null>(null);
+  const jumpers = jumped.current?.landed === membersKey(multiSelectedIds) ? jumped.current.who : multiSelectedIds;
+  const jumperMoments = useMemo(
+    () => (sequence && !channel && jumpers.length > 0 ? poseMoments(sequence, jumpers) : []),
+    [sequence, channel, jumpers],
+  );
+  const momentAt = (direction: -1 | 1) => momentBeside(jumperMoments, selectedBlockIds, cursorMs, direction);
+  const jumpToMoment = (moment: PoseMoment) => {
+    const owners = new Set(moment.blocks.flatMap((block) => block.objectIds));
+    const objectIds = jumpers.filter((id) => owners.has(id));
+    jumped.current = { who: jumpers, landed: membersKey(objectIds) };
+    pickPoses({ objectIds, blockIds: moment.blocks.map((block) => block.id), cursorMs: moment.endMs });
+    setRevealCursorRequestId((id) => id + 1);
+  };
   const jumpBy = (direction: -1 | 1) => {
     if (channel) {
       const index = channel.index + direction;
       if (channel.intervals[index]) handleSelectChannelTransition(index, channel.objectId);
+    } else if (jumperMoments.length > 0) {
+      const moment = momentAt(direction);
+      if (moment) jumpToMoment(moment);
     } else {
       jumpTo(direction < 0 ? prevKeyframe : nextKeyframe);
     }
+  };
+  const canJump = (direction: -1 | 1): boolean => {
+    if (channel) return channel.intervals[channel.index + direction] !== undefined;
+    if (jumperMoments.length > 0) return momentAt(direction) !== undefined;
+    return (direction < 0 ? prevKeyframe : nextKeyframe) !== null;
   };
   const handleZoomFit = () => setFitRequestId((id) => id + 1);
   const handleSnapToggle = () => setSnapEnabled((enabled) => !enabled);
@@ -330,11 +393,27 @@ const SequenceEditor = () => {
     handleSelectionChange({ kind: "markers", markerIds: [marker.id] });
     jumpTo(marker.atMs);
   };
-  const { isPlaying, pause, toggle } = useTimelinePlayback({
+  const { isPlaying, pause, toggle, playFrom } = useTimelinePlayback({
     cursorMs,
     totalMs,
     onCursorMs: handlePlaybackCursorChange ?? (() => {}),
     pauseKey: interval?.sequence ?? sequence,
+  });
+  // 看这一段。单帧的时刻是出发，放到选中的最后一台到位
+  const reviewed = useMemo(() => {
+    if (!sequence || channel) return null;
+    const ids = selectionBlockIds(selection);
+    const span = reviewSpan(sequence, multiSelectedIds, ids);
+    if (!span || !estimatedRun) return span;
+    const blocks = sequence.blocks.filter((block) => ids.includes(block.id));
+    const owners = new Set(blocks.flatMap(blockObjectIds));
+    const arrivals = estimatedRun.sequence.blocks.flatMap((block) =>
+      block.kind === "pose" && owners.has(block.objectId) ? [block.atMs] : [],
+    );
+    return { startMs: Math.min(...blocks.map(blockStartMs)), endMs: Math.max(span.endMs, ...arrivals) };
+  }, [sequence, channel, selection, multiSelectedIds, estimatedRun]);
+  const review = useSegmentReview({
+    span: reviewed, cursorMs, totalMs, isPlaying, playFrom, pause, onReturn: handleCursorChange,
   });
   const handlePlayToggle = useCallback(() => {
     if (channel && liveMode) setLiveMode(false);
@@ -463,10 +542,12 @@ const SequenceEditor = () => {
       if (event.key === " " || event.code === "Space") {
         if (!canPlay && !isPlaying) return;
         event.preventDefault();
-        handlePlayToggle();
+        if (event.shiftKey && !isPlaying) review.start();
+        else handlePlayToggle();
         return;
       }
       const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (plain && canType && /^[0-9-]$/.test(event.key) && startTyping()) return;
       if (event.altKey && !event.ctrlKey && !event.metaKey) {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
@@ -528,6 +609,12 @@ const SequenceEditor = () => {
     handleAddMarker,
     hasDeletableSelection,
     addPoseAtPlayhead,
+    canType,
+    startTyping,
+    review.start,
+    jumperMoments,
+    cursorMs,
+    pickPoses,
   ]);
 
   if (!sequence) return null;
@@ -712,6 +799,8 @@ const SequenceEditor = () => {
         isPlaying={isPlaying}
         atEnd={totalMs > 0 && cursorMs >= totalMs}
         onPlayToggle={handlePlayToggle}
+        onReview={channel ? undefined : review.start}
+        canReview={canPlay && !isPlaying && review.available}
         onSave={handleSave}
         canSave={!transitionDraft && sequence !== null && draftSequenceIds.has(sequence.id)}
         onUndo={canEditInterval ? handleUndoEdit : undefined}
@@ -727,10 +816,17 @@ const SequenceEditor = () => {
         // 双选只有一段，没有上一个、下一个过渡
         onPrevKeyframe={channel?.pair ? undefined : () => jumpBy(-1)}
         onNextKeyframe={channel?.pair ? undefined : () => jumpBy(1)}
-        canPrevKeyframe={channel ? channel.index > 0 : prevKeyframe !== null}
-        canNextKeyframe={channel ? channel.index + 1 < channel.intervals.length : nextKeyframe !== null}
+        canPrevKeyframe={canJump(-1)}
+        canNextKeyframe={canJump(1)}
         snapEnabled={snapEnabled}
         onSnapToggle={handleSnapToggle}
+        moveFollowers={moveFollowers}
+        onMoveFollowersToggle={canEdit ? () => poseEdit.set({ followers: !moveFollowers }) : undefined}
+        onBackToEdited={channel ? undefined : backToEdited}
+        canBackToEdited={lastEdited !== null}
+        comparing={comparing}
+        canCompare={savedSequence !== null}
+        onCompare={channel ? undefined : (on) => poseEdit.set({ comparing: on })}
         markers={markers}
         onAddMarker={canEdit ? addMarkerAtPlayhead : undefined}
         onAddPose={canEdit ? addPoseAtPlayhead : undefined}
@@ -783,17 +879,26 @@ const SequenceEditor = () => {
             onSelectionChange={handleTimelineSelectionChange}
             onCursorChange={channel ? scrubChannel : handleCursorChange}
             onScrubbingChange={handleTimelineScrubbingChange}
-            onPoseMove={canEdit ? handleMoveTimelineBlock : ignoreEdit}
-            onPresetMove={canEdit ? handleMoveTimelineBlock : ignoreEdit}
-            onBlocksShift={canEdit ? handleShiftTimelineBlocks : undefined}
-            onBlocksShiftEnd={canEdit ? handleShiftTimelineBlocksEnd : undefined}
+            onPoseMove={canEdit ? timingDrag.moveTo : ignoreEdit}
+            onPresetMove={canEdit ? timingDrag.moveTo : ignoreEdit}
+            onBlocksShift={canEdit ? timingDrag.shift : undefined}
+            onBlocksStretch={canEdit ? timingDrag.stretch : undefined}
+            onBlocksShiftEnd={canEdit ? timingDrag.end : undefined}
+            followersOf={(blockIds) => followersFor(poseEdit.get(), sequence, blockIds)}
             onDynamicPresetResize={canEdit ? handleResizeDynamicPreset : ignoreEdit}
             onTimelinePxPerSecondChange={handleTimelinePxPerSecondChange}
             invalidTargets={channel ? undefined : invalidTargets}
             selectedObjectIds={multiSelectedIds}
             onObjectClick={handleObjectClick}
+            onPick={channel ? undefined : pickPoses}
+            namedGroups={namedGroups}
             onCreatePoseAt={
-              canEdit && handleCreatePose ? (objectId, atMs) => handleCreatePose([objectId], atMs) : undefined
+              canEdit && handleCreatePose
+                ? (objectIds, atMs) => {
+                    pickPoses({ objectIds, blockIds: [], cursorMs: atMs, focusIds: objectIds.length > 1 ? objectIds : undefined });
+                    handleCreatePose([...objectIds], atMs);
+                  }
+                : undefined
             }
             snapEnabled={snapEnabled}
             fitRequestId={fitRequestId}
@@ -839,7 +944,7 @@ export const EditorDock = ({ className }: { className?: string }) => {
     <div
       data-guide="console-action-editor"
       className={cn(
-        "flex h-[280px] shrink-0 flex-col overflow-hidden rounded-lg bg-card",
+        "flex h-[clamp(344px,40vh,384px)] shrink-0 flex-col overflow-hidden rounded-lg bg-card",
         className,
       )}
     >

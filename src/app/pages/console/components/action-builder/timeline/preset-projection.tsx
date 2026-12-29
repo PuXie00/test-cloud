@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from
 import { cn } from "@/app/components/ui/utils";
 import { formatTime, msToPx } from "./timeline-data";
 import { viewPxFromMs } from "./timeline-view-extent";
-import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, useDragClickGuard } from "./suppress-click";
+import { dragThresholdOf, isAdditiveClick, useDragClickGuard } from "./suppress-click";
 import { useTimelineEdgeScroll, type EdgeScrollBegin } from "./timeline-edge-scroll";
 
 export type PresetProjectionProps = {
@@ -64,7 +64,7 @@ const attachPointerDrag = (
   const handleMove = (moveEvent: Pick<globalThis.PointerEvent, "clientX">) => {
     lastClientX = moveEvent.clientX;
     const dx = moveEvent.clientX - startX;
-    if (!moved && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX) return;
+    if (!moved && Math.abs(dx) < dragThresholdOf(event)) return;
     moved = true;
     onDragMove(dx, edgeScroll.shiftMs());
   };

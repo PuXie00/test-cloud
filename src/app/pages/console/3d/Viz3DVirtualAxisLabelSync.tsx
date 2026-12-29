@@ -3,6 +3,7 @@ import type { VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import { ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "@/app/project/configuration-rules";
 import { useGoReady } from "../hooks/go-ready-provider";
+import { usePoseEdit } from "../components/action-builder/pose-edit-store";
 import { useActionBuilder } from "../components/action-builder/use-action-builder";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
@@ -61,6 +62,13 @@ export const Viz3DVirtualAxisLabelSync = () => {
     [activeNav, dockMode, sequence, objects],
   );
 
+  // 正在调一组时只标这一组的数值
+  const focusIds = usePoseEdit((state) => state.focusIds);
+  const labelledMembers = useMemo(
+    () => (focusIds ? new Set(focusIds.filter((id) => !memberIds || memberIds.has(id))) : memberIds),
+    [focusIds, memberIds],
+  );
+
   useEffect(() => {
     const applyLabels = (next: Map<string, string | null>) => {
       const nextIds = new Set<string>();
@@ -78,7 +86,7 @@ export const Viz3DVirtualAxisLabelSync = () => {
     const actionLive = activeNav === "sequences" && liveMode;
 
     if (activeNav === "sequences" && !controlPreviewPoses && !actionLive) {
-      applyLabels(collectActionPageDriveUnitLabels(poses, objects, display, memberIds));
+      applyLabels(collectActionPageDriveUnitLabels(poses, objects, display, labelledMembers));
       return;
     }
 
@@ -122,7 +130,7 @@ export const Viz3DVirtualAxisLabelSync = () => {
     objects,
     display,
     poses,
-    memberIds,
+    labelledMembers,
     controlPreviewPoses,
     sequenceId,
     draftTargets,

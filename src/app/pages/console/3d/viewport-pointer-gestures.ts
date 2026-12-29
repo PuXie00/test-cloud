@@ -1,3 +1,4 @@
+import type { BoxSelectMode } from "@/app/viz3d/picking/box-select-screen";
 import type { SelectionMode } from "@/app/viz3d/types";
 
 export const PRIMARY_POINTER_BUTTON = 0;
@@ -85,7 +86,7 @@ export type ViewportPointerDownKind = "camera" | "boxSelect" | "ignore";
 
 export type ViewportDragFinish =
   | { kind: "pick"; mode: SelectionMode }
-  | { kind: "boxSelect"; mode: "replace" | "additive" }
+  | { kind: "boxSelect"; mode: BoxSelectMode }
   | { kind: "ignore" };
 
 export const resolvePointerDownKind = (button: number): ViewportPointerDownKind => {
@@ -116,6 +117,7 @@ export const resolveViewportDragFinish = (input: {
   }
   return {
     kind: "boxSelect",
-    mode: input.additive ? "additive" : "replace",
+    // Ctrl 或「选择」键和逐个点一样增减，Shift 只加
+    mode: input.toggle ? "toggle" : input.additive ? "additive" : "replace",
   };
 };

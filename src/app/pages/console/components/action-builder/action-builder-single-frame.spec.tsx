@@ -10,6 +10,7 @@ import { useProject } from "@/app/project/use-project";
 import { ProgramProvider } from "@/app/pages/console/hooks/use-program";
 import { ProjectStoreProvider } from "@/app/pages/console/hooks/use-project-store";
 import { ActionBuilderProvider } from "./action-builder-context";
+import { moveBlocks } from "./batch-ops";
 import { useActionBuilder } from "./use-action-builder";
 
 const toasts = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn() }));
@@ -98,12 +99,12 @@ describe("动作页自动判断单帧", () => {
     expect(builder().sequence!.blocks[0]).toMatchObject({ kind: "sequence-ref", durationMs: 5000 });
     const parent = builder().selectedSequenceId!;
     act(() => builder().handleSequenceSelect(staggered.id));
-    act(() => builder().handleMoveTimelineBlock("p-8-5000", 0));
+    act(() => void builder().handleBatchEdit((current) => moveBlocks(current, ["p-8-5000"], -5000)));
     act(() => builder().handleSave());
     act(() => builder().handleSequenceSelect(parent));
     expect(builder().sequence!.blocks[0]).toMatchObject({ kind: "sequence-ref", durationMs: 0 });
     act(() => builder().handleSequenceSelect(staggered.id));
-    act(() => builder().handleMoveTimelineBlock("p-8-5000", 100_000));
+    act(() => void builder().handleBatchEdit((current) => moveBlocks(current, ["p-8-5000"], 100_000)));
     act(() => builder().handleMoveRatesChange("p-8-5000", { v1: { speed: 20, acceleration: 10 } }));
     act(() => builder().handleSaveAll());
     act(() => builder().handleSequenceSelect(parent));

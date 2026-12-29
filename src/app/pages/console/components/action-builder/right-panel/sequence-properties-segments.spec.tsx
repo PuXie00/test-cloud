@@ -12,11 +12,9 @@ const { builderState, toastWarning } = vi.hoisted(() => ({
     current: {
       getTimelineObject: () => ({ enabledAxes: ["v1"] as Array<"v1" | "v2" | "v3"> }),
       getLivePose: () => null,
-      handleApplyPoseAxisWrite: vi.fn(),
       handleWriteSegmentProfiles: vi.fn(),
       handleRetimeSegmentCurves: vi.fn(),
       handleAlignSegments: vi.fn(),
-      handleAlignPoses: vi.fn(),
       handleStaggerSegments: vi.fn(),
       handlePhaseInputModeChange: vi.fn(),
       phaseInputMode: "time" as "time" | "speed",
@@ -172,7 +170,7 @@ describe("one selected segment", () => {
 
   it("keeps the tabs when more than the segment's ends are selected", () => {
     renderPanel(twoSpans, { kind: "multi-block", blockIds: ["a1", "b1", "a2"] });
-    expect(screen.getByRole("heading", { name: "多选位姿" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "模型 2 台" })).not.toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "运动区间（1）" }));
     expect(screen.getByRole("heading", { name: "运动区间" })).not.toBeNull();
     expect(screen.getByRole("region", { name: "各轴起点和终点" })).not.toBeNull();
@@ -410,22 +408,16 @@ describe("batch editing several segments", () => {
     expect(builderState.current.handleAlignSegments).toHaveBeenLastCalledWith(keys, "end", "extreme");
   });
 
-  it("moves single poses of different objects to one time from the pose list", () => {
+  it("每台只选一个位姿时可以一起到；两端都选中的，到运动区间那一页整段对齐", () => {
     renderPanel(twoSpans, { kind: "multi-block", blockIds: ["b1", "b2"] });
-    expect(screen.getByRole("heading", { name: "多选位姿" })).not.toBeNull();
-    const align = within(screen.getByRole("region", { name: "位姿对齐" }));
-    expect(align.queryByRole("button", { name: /同时启动/ })).toBeNull();
-    fireEvent.click(align.getByRole("button", { name: "位姿对齐到最晚" }));
-    expect(builderState.current.handleAlignPoses).toHaveBeenLastCalledWith(["b1", "b2"], "latest");
-    fireEvent.click(align.getByRole("button", { name: "位姿对齐到游标" }));
-    expect(builderState.current.handleAlignPoses).toHaveBeenLastCalledWith(["b1", "b2"], "cursor");
-  });
-
-  it("keeps the segment alignment on the pose list when an object has both ends selected", () => {
+    expect(screen.getByRole("button", { name: "一起到最晚" })).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "位姿对齐" })).toBeNull();
+    cleanup();
     renderPanel(twoSpans, { kind: "multi-block", blockIds: ["a1", "b1", "a2", "b2"] });
+    expect(screen.queryByRole("button", { name: "一起到最晚" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "运动区间（2）" }));
     const align = within(screen.getByRole("region", { name: "位姿对齐" }));
     expect(align.getByRole("button", { name: "同时启动，对齐到最早" })).not.toBeNull();
-    expect(align.queryByRole("button", { name: "位姿对齐到最早" })).toBeNull();
   });
 
   it("only offers the earliest / latest alignment across two or more objects", () => {

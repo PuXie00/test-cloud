@@ -40,7 +40,7 @@ describe("GoShadow", () => {
       scene,
       THEME_FALLBACK,
     );
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     expect(object.getVisualRoot().getChildMeshes(false)[0]?.visibility).toBe(DIMMED_VISIBILITY);
 
     const shadow = new GoShadow(object, { v1: 1000 }, scene, THEME_FALLBACK);

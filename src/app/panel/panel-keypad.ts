@@ -190,6 +190,12 @@ export function getPanelFieldCommand(control: string, doc: Document, stillCurren
   }
 }
 
+/** 刚进输入框、原来的数还全选着：第一个键换掉它，正负号和键盘一样是打一个负号 */
+export function startPanelField(control: string, doc: Document): void {
+  const field = activeField(doc)
+  if (field && !field.readOnly) edit(field, 'insertText', control === 'Sign' ? '-' : control.slice(-1))
+}
+
 export function editPanelField(control: string, doc: Document = document): boolean {
   if (!/^Digit[0-9]$/.test(control) && !['Enter', 'Decimal', 'Sign', 'Backspace', 'Delete'].includes(control)) return false
   const command = getPanelFieldCommand(control, doc, () => true)

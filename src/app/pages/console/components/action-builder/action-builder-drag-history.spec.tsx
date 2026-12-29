@@ -15,6 +15,7 @@ import type { ActionBuilderContextValue } from "./action-builder-context-types";
 import { ActionBuilderProvider } from "./action-builder-context";
 import { useActionBuilder } from "./use-action-builder";
 import { TimelineEditor } from "./timeline/timeline-editor";
+import { useTimingDrag } from "./timeline/use-timing-drag";
 import { createTimelineProps, installTimelinePaneWidth } from "./timeline/timeline-test-helpers";
 
 vi.mock("sonner", () => ({
@@ -43,6 +44,7 @@ const handles: { current: Handles | null } = { current: null };
 const Harness = () => {
   const builder = useActionBuilder();
   const project = useProject();
+  const timingDrag = useTimingDrag(builder.sequence);
   handles.current = { builder, project };
   if (!builder.sequence) return null;
   const base = createTimelineProps(builder.sequence, builder.handleSelectionChange);
@@ -50,10 +52,10 @@ const Harness = () => {
     <TimelineEditor
       {...base}
       selection={builder.selection}
-      onPoseMove={builder.handleMoveTimelineBlock}
-      onPresetMove={builder.handleMoveTimelineBlock}
-      onBlocksShift={builder.handleShiftTimelineBlocks}
-      onBlocksShiftEnd={builder.handleShiftTimelineBlocksEnd}
+      onPoseMove={timingDrag.moveTo}
+      onPresetMove={timingDrag.moveTo}
+      onBlocksShift={timingDrag.shift}
+      onBlocksShiftEnd={timingDrag.end}
       onDynamicPresetResize={builder.handleResizeDynamicPreset}
       onMarkersShift={builder.handleShiftMarkers}
       onMarkersShiftEnd={builder.handleShiftMarkersEnd}

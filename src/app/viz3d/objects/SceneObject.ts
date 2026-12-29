@@ -41,7 +41,7 @@ import {
   DEFAULT_HOIST_LABEL_MODE,
   type HoistLabelMode,
 } from "../hoist-label-mode";
-import { applyVisibility, DIMMED_VISIBILITY } from "./scene-object-dim";
+import { applyVisibility, dimVisibility, type DimLevel } from "./scene-object-dim";
 import { applyRuntimePivot, resetRuntimePivot } from "./runtime-pivot";
 import { resolveHoistTravel } from "../telemetry/hoist-travel";
 import { ModelTint } from "./model-tint";
@@ -77,7 +77,7 @@ export class SceneObject implements Disposable {
   private hoistPoints = new Map<string, HoistPointVisual>();
   private fallbackBodyMesh: Mesh | null = null;
   private visualRevision = 0;
-  private dimmed = false;
+  private dimLevel: DimLevel | null = null;
   private readonly outline: BodyOutline;
 
   constructor(
@@ -193,8 +193,8 @@ export class SceneObject implements Disposable {
         }
         mesh.dispose(false, false);
         this.bodyMesh = nextMesh;
-        nextMesh.visibility = this.dimmed ? DIMMED_VISIBILITY : 1;
-        applyVisibility(nextMesh, this.dimmed ? DIMMED_VISIBILITY : 1);
+        nextMesh.visibility = dimVisibility(this.dimLevel);
+        applyVisibility(nextMesh, dimVisibility(this.dimLevel));
         if (marker) {
           marker.parent = nextMesh;
           syncFrontOrientationMarker(nextMesh, marker);
@@ -279,19 +279,21 @@ export class SceneObject implements Disposable {
     this.refreshColor();
   }
 
-  setDimmed(dimmed: boolean): void {
-    if (this.dimmed === dimmed) return;
-    this.dimmed = dimmed;
+  setDimmed(level: DimLevel | null): void {
+    if (this.dimLevel === level) return;
+    this.dimLevel = level;
     this.applyAppearance();
   }
 
   /** 把变淡、未耦合、离线写到 visual 与全部吊点；visual / 吊点重建后必须重放 */
   private applyAppearance(): void {
     const { uncoupled = false, offline = false } = this.config;
-    const visibility = this.dimmed ? DIMMED_VISIBILITY : 1;
+    const visibility = dimVisibility(this.dimLevel);
+    // 未耦合、离线的本来就透；当背景时再淡一点，和别的一样退到后面
+    const atMost = (value: number) => (this.dimLevel === "faint" ? Math.min(value, visibility) : value);
     if (uncoupled || offline) {
-      applyVisibility(this.visual, uncoupled && this.usesModelVisual ? UNCOUPLED_MODEL_VISIBILITY : SEE_THROUGH_VISIBILITY);
-      if (this.frontMarker) this.frontMarker.visibility = SEE_THROUGH_MARKER_VISIBILITY;
+      applyVisibility(this.visual, atMost(uncoupled && this.usesModelVisual ? UNCOUPLED_MODEL_VISIBILITY : SEE_THROUGH_VISIBILITY));
+      if (this.frontMarker) this.frontMarker.visibility = atMost(SEE_THROUGH_MARKER_VISIBILITY);
     } else {
       applyVisibility(this.visual, visibility);
     }
@@ -318,7 +320,7 @@ export class SceneObject implements Disposable {
       uncoupled ? UNCOUPLED_LINE_WHITE : OFFLINE_LINE_WHITE,
     );
     // 棱线不吃 visibility，变淡时直接压暗
-    this.outline.show(this.outlineShape(), this.dimmed ? line.scale(DIMMED_VISIBILITY) : line);
+    this.outline.show(this.outlineShape(), this.dimLevel ? line.scale(dimVisibility(this.dimLevel)) : line);
   }
 
   private outlineShape(): BodyOutlineShape {

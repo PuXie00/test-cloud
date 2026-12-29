@@ -5,7 +5,7 @@ import { Link2 } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
 import { formatTime, msToPx } from "./timeline-data";
 import { viewPxFromMs } from "./timeline-view-extent";
-import { DRAG_CLICK_THRESHOLD_PX, isAdditiveClick, useDragClickGuard } from "./suppress-click";
+import { dragThresholdOf, isAdditiveClick, useDragClickGuard } from "./suppress-click";
 import { useTimelineEdgeScroll } from "./timeline-edge-scroll";
 
 export type SequenceRefBarProps = {
@@ -27,6 +27,8 @@ export type SequenceRefBarProps = {
   onMoveEnd?: () => void;
   /** 双击：打开被引用的序列 */
   onOpen?: () => void;
+  /** 组行里：名字靠上写小一点，下半留给引用里的各下 */
+  compact?: boolean;
 };
 
 /** 引用的另一条序列：一条带名字的横条，整段拖动；里面的块跟着被引用的序列走，不能单独改 */
@@ -45,6 +47,7 @@ export const SequenceRefBar = ({
   onMove,
   onMoveEnd,
   onOpen,
+  compact = false,
 }: SequenceRefBarProps) => {
   const [dragging, setDragging] = useState(false);
   const dragClick = useDragClickGuard();
@@ -75,7 +78,7 @@ export const SequenceRefBar = ({
     const handleMove = (moveEvent: Pick<globalThis.PointerEvent, "clientX">) => {
       lastClientX = moveEvent.clientX;
       const dx = moveEvent.clientX - startX;
-      if (!moved && Math.abs(dx) < DRAG_CLICK_THRESHOLD_PX) return;
+      if (!moved && Math.abs(dx) < dragThresholdOf(event)) return;
       moved = true;
       setDragging(true);
       onMove(Math.max(0, initialAtMs + Math.round((dx / pxPerSecond) * 1000) + edgeScroll.shiftMs()));
@@ -112,7 +115,8 @@ export const SequenceRefBar = ({
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       className={cn(
-        "absolute top-1 z-10 flex h-[calc(100%-8px)] items-center gap-1 overflow-hidden rounded-sm border border-dashed px-1",
+        "absolute top-1 z-10 flex h-[calc(100%-8px)] gap-1 overflow-hidden rounded-sm border border-dashed px-1",
+        compact ? "items-start" : "items-center",
         onMove ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
         invalid
           ? "border-warning bg-warning/40 text-warning"
@@ -125,8 +129,10 @@ export const SequenceRefBar = ({
         width: Math.max(msToPx(durationMs, pxPerSecond), 1),
       }}
     >
-      <Link2 className="h-3 w-3 shrink-0" aria-hidden />
-      <span className={cn("min-w-0 truncate text-[11px]", detached && "line-through")}>{name}</span>
+      <Link2 className={cn("shrink-0", compact ? "mt-px size-2.5" : "size-3")} aria-hidden />
+      <span className={cn("min-w-0 truncate", compact ? "text-[10px] leading-3" : "text-[11px]", detached && "line-through")}>
+        {name}
+      </span>
       {dragging ? (
         <span className="pointer-events-none absolute -top-5 left-0 z-40 rounded-sm bg-card px-1.5 py-0.5 font-mono text-mono-sm tabular-nums text-foreground">
           {formatTime(atMs)}

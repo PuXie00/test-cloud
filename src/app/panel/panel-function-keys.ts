@@ -5,7 +5,7 @@ import type { PanelInput, PanelLamp, PanelStatus } from '@shared/panel/types'
 import { panel } from './panel-events'
 import { panelLampColor, type PanelLampState } from './panel-lights'
 import { focusBlockReason, panelOverlaySelector, readPanelFocus, subscribePanelFocus } from './panel-focus'
-import { getPanelFieldCommand } from './panel-keypad'
+import { getPanelFieldCommand, startPanelField } from './panel-keypad'
 import { resolvePanelEditorCommand, subscribePanelEditorCommands } from './panel-editor-commands'
 
 type Command = { run?: () => void; state?: 'active' | 'pending' | 'warning' }
@@ -127,6 +127,13 @@ export function usePanelFunctionKeys(windows: readonly Window[], context: Contex
         const visible = targets.filter(button => button.dataset.panelCommand === key)
         const manual = visible.length === 0 && manualButton(windows, key)
         return buttonCommand(manual ? [manual] : visible, doc)
+      }
+      if (digits.includes(key) || key === 'Sign') {
+        const entry = resolvePanelEditorCommand('Type', doc, windows)
+        return entry && { run: () => {
+          entry.run()
+          startPanelField(key, doc)
+        } }
       }
       return current.current.commands[key]
     }

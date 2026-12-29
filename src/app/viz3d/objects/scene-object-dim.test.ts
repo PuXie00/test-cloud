@@ -141,25 +141,25 @@ describe("SceneObject.setDimmed", () => {
     const object = new SceneObject(baseConfig, scene, THEME_FALLBACK);
     expect(visibilities(object.getVisualRoot()).every((v) => v === 1)).toBe(true);
 
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     const dimmed = visibilities(object.getVisualRoot());
     expect(dimmed.length).toBeGreaterThan(0);
     expect(dimmed.every((v) => v === DIMMED_VISIBILITY)).toBe(true);
 
-    object.setDimmed(false);
+    object.setDimmed(null);
     expect(visibilities(object.getVisualRoot()).every((v) => v === 1)).toBe(true);
   });
 
   it("keeps dim state after preset shape change", () => {
     const object = new SceneObject(baseConfig, scene, THEME_FALLBACK);
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     object.applyConfig({ ...baseConfig, shape: "cyl" });
     expect(visibilities(object.getVisualRoot()).every((v) => v === DIMMED_VISIBILITY)).toBe(true);
   });
 
   it("keeps dim state after visual rebuild (model id change without template)", () => {
     const object = new SceneObject(baseConfig, scene, THEME_FALLBACK);
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     object.applyConfig({ ...baseConfig, model: { id: "missing-model" } });
     expect(visibilities(object.getVisualRoot()).every((v) => v === DIMMED_VISIBILITY)).toBe(true);
   });
@@ -174,7 +174,7 @@ describe("SceneObject.setDimmed", () => {
       scene,
       THEME_FALLBACK,
     );
-    object.setDimmed(true);
+    object.setDimmed("dimmed");
     const hoistRoot = object.runtimePivot
       .getChildTransformNodes(true)
       .find((node) => node.name === "viz3d-hoist-point");

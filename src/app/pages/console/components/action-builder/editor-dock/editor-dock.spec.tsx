@@ -91,7 +91,6 @@ vi.mock("@/app/project/display-length-unit-provider", () => ({
 
 const handleSelectionChange = vi.fn();
 const handleObjectsFollow = vi.fn();
-const handleMoveTimelineBlock = vi.fn();
 const handleResizeDynamicPreset = vi.fn();
 
 const timelineObjects = [
@@ -129,7 +128,6 @@ const mockBuilder = (overrides: Record<string, unknown> = {}) => {
     handleObjectsFollow,
     handleCursorChange: vi.fn(),
     handlePlaybackCursorChange: vi.fn(),
-    handleMoveTimelineBlock,
     handleResizeDynamicPreset,
     handleBlockDelete: vi.fn(),
     sequences: [sequence],
@@ -192,8 +190,6 @@ describe("editor dock sequence editor", () => {
     expect(props!.selection).toBeNull();
     props!.onSelectionChange({ kind: "block", blockId: "pose-1" });
     expect(handleSelectionChange).toHaveBeenCalledWith({ kind: "block", blockId: "pose-1" });
-    expect(props!.onPoseMove).toBe(handleMoveTimelineBlock);
-    expect(props!.onPresetMove).toBe(handleMoveTimelineBlock);
     expect(props!.onDynamicPresetResize).toBe(handleResizeDynamicPreset);
     expect(props!.objects).toBe(timelineObjects);
   });
@@ -250,7 +246,9 @@ describe("editor dock sequence editor", () => {
     expect(handleCreatePose).toHaveBeenNthCalledWith(1, [7, 8]);
     expect(handleCreatePose).toHaveBeenNthCalledWith(2, [7, 8]);
     // 双击轨道空白处：那一行的物体、双击的时刻
-    capturedEditor.current!.onCreatePoseAt!(8, 3200);
+    replaceSelection.mockClear();
+    capturedEditor.current!.onCreatePoseAt!([8], 3200);
+    expect(replaceSelection).toHaveBeenCalledWith([8]);
     expect(handleCreatePose).toHaveBeenLastCalledWith([8], 3200);
     selectionState.ids = [];
   });
@@ -594,22 +592,17 @@ describe("editor dock sequence editor", () => {
     expect(handleResolveTransitionLeave).toHaveBeenCalledWith("save");
   });
 
-  it("puts 撤销 / 重做 in the 视图 menu, enabled only when the editor history has steps", () => {
+  it("撤销、重做常驻在工具条上，有得退、有得重做才能点", () => {
     const handleUndoEdit = vi.fn(() => true);
     const handleRedoEdit = vi.fn(() => true);
     mockBuilder({ handleUndoEdit, handleRedoEdit, canUndoEdit: true, canRedoEdit: false });
     render(<EditorDock />);
-    expect(screen.queryByRole("button", { name: "撤销" })).toBeNull();
-    fireEvent.pointerDown(screen.getByRole("button", { name: "视图" }), { button: 0, ctrlKey: false });
-    const undoItem = screen.getByRole("menuitem", { name: /撤销/ });
-    const redoItem = screen.getByRole("menuitem", { name: /重做/ });
-    expect(undoItem.getAttribute("aria-disabled")).toBeNull();
-    expect(redoItem.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(undoItem);
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    fireEvent.click(screen.getByRole("button", { name: "重做" }));
     expect(handleUndoEdit).toHaveBeenCalledTimes(1);
     expect(handleRedoEdit).not.toHaveBeenCalled();
-    // 菜单不关，可以接着撤销
-    expect(screen.getByRole("menuitem", { name: /撤销/ })).toBeTruthy();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "视图" }), { button: 0, ctrlKey: false });
+    expect(screen.queryByRole("menuitem", { name: /撤销/ })).toBeNull();
   });
 
   it("toggles trajectory mode from the sequence editor header", () => {
@@ -1218,15 +1211,22 @@ describe("timeline navigation tools", () => {
     expect(capturedEditor.current?.revealCursorRequestId).toBe(3);
   });
 
-  it("uses the whole sequence's keyframes even when objects are selected", () => {
+  it("选着模型时 ⏮ ⏭ 在它的各下之间走：人不变，换时刻", () => {
     selectionState.ids = [8];
     const handleCursorChange = vi.fn();
-    mockBuilder({ sequence: navSequence, cursorMs: 2000, handleCursorChange });
+    mockBuilder({ sequence: navSequence, cursorMs: 1500, handleCursorChange });
     render(<EditorDock />);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "上一个关键帧" }).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "下一个关键帧" }));
-    expect(handleCursorChange).toHaveBeenLastCalledWith(3000);
-    fireEvent.click(screen.getByRole("button", { name: "上一个关键帧" }));
-    expect(handleCursorChange).toHaveBeenLastCalledWith(1000);
+    expect(handleCursorChange).toHaveBeenLastCalledWith(2000);
+    expect(handleSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "c" });
+    cleanup();
+    // 选着某一下就从它往前后走，不看游标
+    mockBuilder({ sequence: navSequence, cursorMs: 0, selection: { kind: "block", blockId: "c" }, handleCursorChange });
+    render(<EditorDock />);
+    fireEvent.keyDown(window, { key: "ArrowRight", altKey: true });
+    expect(handleSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "d" });
+    expect(handleCursorChange).toHaveBeenLastCalledWith(4000);
   });
 
   it("fits the timeline and toggles snapping from the toolbar and keys", () => {

@@ -166,20 +166,103 @@ describe("timeline object list", () => {
     expect(screen.getByRole("button", { name: "模型 1" }).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("adds a pose for the row's object where an empty spot is double-clicked", () => {
+  /** 一次按下、抬起 */
+  const press = (target: Element, at: { clientX: number; clientY: number }, extra: object = {}) => {
+    const pointer = { pointerId: 1, button: 0, isPrimary: true, ...at, ...extra };
+    fireEvent.pointerDown(target, pointer);
+    fireEvent.pointerUp(window, pointer);
+  };
+  /** 轨道区跟着滚动区走：滚了 scrolledPx，它的上沿就高出这么多 */
+  const layOut = (scrolledPx = 0) => {
+    const tracks = screen.getByTestId("timeline-tracks");
+    mockRect(screen.getByTestId("timeline-scroll"), { left: 0, top: 0, width: 800, height: 120 });
+    mockRect(screen.getByTestId("timeline-ruler"), { left: 0, top: 0, width: 800, height: 32 });
+    mockRect(tracks, { left: 0, top: 32 - scrolledPx, width: 800, height: 200 });
+    screen.getByTestId("timeline-scroll").scrollTop = scrolledPx;
+    return tracks;
+  };
+
+  it("adds a pose where an empty spot is double-pressed, even though the first press put the playhead there", () => {
+    const onCreatePoseAt = vi.fn();
+    const props = createTimelineProps(sequence);
+    render(<TimelineEditor {...props} onCreatePoseAt={onCreatePoseAt} />);
+    const tracks = layOut();
+    // 第二行（模型 8），离开左边 100 px
+    const at = { clientX: TIMELINE_PAD_LEFT + 100, clientY: 32 + 36 + 10 };
+    press(tracks, at);
+    expect(props.onCursorChange).toHaveBeenCalledWith(1000);
+    expect(onCreatePoseAt).not.toHaveBeenCalled();
+    press(screen.getByRole("slider", { name: "播放游标" }), at);
+    expect(onCreatePoseAt.mock.calls).toEqual([[[8], 1000]]);
+    // 第三下重新数
+    press(tracks, at);
+    expect(onCreatePoseAt).toHaveBeenCalledOnce();
+  });
+
+  it("does not add a pose for a double press on a block, two far presses, or a press after a marquee", () => {
     const onCreatePoseAt = vi.fn();
     render(<TimelineEditor {...createTimelineProps(sequence)} onCreatePoseAt={onCreatePoseAt} />);
-    const tracks = document.querySelector("[data-testid='timeline-tracks']") as HTMLElement;
-    const scroll = document.querySelector("[data-testid='timeline-scroll']") as HTMLElement;
-    mockRect(scroll, { left: 0, top: 0, width: 800, height: 120 });
-    mockRect(tracks, { left: TIMELINE_PAD_LEFT, top: 32, width: 800, height: 200 });
-    // 第二行（模型 8），离开左边 100 px
-    fireEvent.doubleClick(tracks, { clientX: TIMELINE_PAD_LEFT + 100, clientY: 32 + 36 + 10 });
-    expect(onCreatePoseAt).toHaveBeenCalledWith(8, expect.any(Number));
-    // 双击在块上不加
-    onCreatePoseAt.mockClear();
-    fireEvent.doubleClick(screen.getAllByRole("button", { name: /位姿/ })[0]!);
+    const tracks = layOut();
+    const at = { clientX: TIMELINE_PAD_LEFT + 100, clientY: 78 };
+    const pose = screen.getAllByRole("button", { name: /位姿/ })[0]!;
+    press(pose, at);
+    press(pose, at);
+    press(tracks, at);
+    press(tracks, { ...at, clientX: at.clientX + 40 });
+    fireEvent.pointerDown(tracks, { pointerId: 1, button: 0, ...at });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: at.clientX + 30, clientY: at.clientY + 20 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: at.clientX + 30, clientY: at.clientY + 20 });
+    press(tracks, at);
     expect(onCreatePoseAt).not.toHaveBeenCalled();
+  });
+
+  it("reads the row under the pointer after the tracks have scrolled, for both marquee and double press", () => {
+    const rows: ActionSequenceConfig = {
+      ...sequence,
+      blocks: Array.from({ length: 12 }, (_, i) => ({
+        id: `p${i + 1}`, kind: "pose" as const, objectId: i + 1, atMs: 2000, pose: { v1: 0 },
+      })),
+    };
+    const onCreatePoseAt = vi.fn();
+    const props = createTimelineProps(rows);
+    render(<TimelineEditor {...props} onCreatePoseAt={onCreatePoseAt} />);
+    // 滚过 5 行：标尺下面第一行是模型 6
+    const tracks = layOut(5 * 36);
+    const x = TIMELINE_PAD_LEFT + 200;
+    fireEvent.pointerDown(tracks, { pointerId: 1, button: 0, clientX: x - 20, clientY: 32 + 4 });
+    const end = { pointerId: 1, clientX: x + 20, clientY: 32 + 36 + 30 };
+    fireEvent.pointerMove(window, end);
+    fireEvent.pointerUp(window, end);
+    expect(props.onSelectionChange).toHaveBeenLastCalledWith({ kind: "multi-block", blockIds: ["p6", "p7"] }, "add");
+    const empty = { clientX: TIMELINE_PAD_LEFT + 60, clientY: 32 + 10 };
+    press(tracks, empty);
+    press(tracks, empty);
+    expect(onCreatePoseAt.mock.calls).toEqual([[[6], expect.any(Number)]]);
+  });
+
+  it("starts a marquee on the tracks when a finger just below the ruler is pulled onto the ruler", () => {
+    const held = vi.spyOn(panel, "isSelectHeld").mockReturnValue(true);
+    try {
+      const props = createTimelineProps(sequence);
+      render(<TimelineEditor {...props} />);
+      layOut();
+      const ruler = screen.getByRole("slider", { name: "时间标尺（秒）" });
+      const finger = { pointerType: "touch", pointerId: 4, button: 0, isPrimary: true };
+      fireEvent.pointerDown(ruler, { ...finger, clientX: TIMELINE_PAD_LEFT + 180, clientY: 34 });
+      fireEvent.pointerMove(window, { ...finger, clientX: TIMELINE_PAD_LEFT + 230, clientY: 50 });
+      expect(screen.queryByTestId("timeline-ruler-range")).toBeNull();
+      fireEvent.pointerUp(window, { ...finger, clientX: TIMELINE_PAD_LEFT + 230, clientY: 50 });
+      // 只框到第一行；从标尺上起手才是所有模型的一段时间
+      expect(props.onSelectionChange).toHaveBeenLastCalledWith({ kind: "block", blockId: "a1" }, "add");
+    } finally {
+      held.mockRestore();
+    }
+  });
+
+  it("keeps the ruler above the poses that scroll under it", () => {
+    render(<TimelineEditor {...createTimelineProps(sequence)} />);
+    expect(screen.getByTestId("timeline-ruler").classList.contains("z-[25]")).toBe(true);
+    expect(screen.getAllByRole("button", { name: /位姿/ })[0]!.classList.contains("z-10")).toBe(true);
   });
 
   it("tints the whole track row of each selected object", () => {

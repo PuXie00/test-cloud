@@ -108,7 +108,7 @@ import { MeasureOverlay } from "../measure/MeasureOverlay";
 import { formatMeasureLength, rulerLengthMm } from "../measure/measure-rulers";
 import { projectRulerToCell } from "../measure/project-ruler";
 import { resolveMeasurePoint } from "../measure/resolve-measure-point";
-import { selectIdsInScreenRect } from "../picking/box-select-screen";
+import { mergeBoxSelection, selectIdsInScreenRect, type BoxSelectMode } from "../picking/box-select-screen";
 import { isTransformToolMode } from "../tool-mode";
 import { PRESET_LIGHT_LAYER, TOP_VIEW_CAPTURE_LAYER } from "../babylon/layers";
 import {
@@ -183,7 +183,7 @@ export type Viz3DEventMap = {
   hoistLabelModeChange: HoistLabelMode;
   axisScreenChange: AxisScreenDirections;
   /** 框选（物体模式）结束：选中了哪些 */
-  boxSelect: { ids: string[]; mode: "replace" | "additive" };
+  boxSelect: { ids: string[]; mode: BoxSelectMode };
   /** 双击物体（空白处为 null） */
   objectDoubleClick: { id: string | null };
   /** 动作页位姿手柄：开始拖、拖动中、松手 / 取消、按在拖不了的手柄上 */
@@ -226,6 +226,7 @@ export class Viz3DEngine implements Disposable {
   private poseHandles: PoseHandleController | null = null;
   private poseHandleOverlay: PoseHandleOverlay | null = null;
   private poseHandleTargets: PoseHandleTarget[] = [];
+  private sharedPoseHandle = false;
   private actionIssueOutlines: readonly ActionIssueOutline[] = [];
   private setupMotionRangePreview: readonly SetupMotionRangePreview[] = [];
   /** 动作页成员标识：非成员 visibility 0.7；跨 unmount 保留，dispose 时清空 */
@@ -1341,10 +1342,11 @@ export class Viz3DEngine implements Disposable {
     if (ranges.length === 0) this.setupMotionRangeOverlay?.render([], this.displayLengthUnit);
   }
 
-  /** 动作页位姿手柄：给哪些物体出手柄（空数组收起） */
-  setPoseHandles(targets: readonly PoseHandleTarget[]): void {
+  /** 动作页位姿手柄：给哪些物体出手柄（空数组收起）。shared：整批只画一个，拖它一起动 */
+  setPoseHandles(targets: readonly PoseHandleTarget[], { shared = false }: { shared?: boolean } = {}): void {
     this.poseHandleTargets = [...targets];
-    this.poseHandles?.setTargets(this.poseHandleTargets);
+    this.sharedPoseHandle = shared;
+    this.poseHandles?.setTargets(this.poseHandleTargets, { shared });
     this.events.emit("poseHandlesChange", undefined);
   }
 
@@ -1392,7 +1394,7 @@ export class Viz3DEngine implements Disposable {
   }
 
   /**
-   * 动作页右键队形（高度对齐到这台、按比例缩放高低差）：按手柄的值算好各台虚轴 1，
+   * 动作页右键「高度对齐到这台」：按手柄的值算好各台虚轴 1，
    * 发 poseFormation 交给动作编辑器写进位姿；用不了时返回 null
    */
   applyPoseFormation(request: PoseFormationRequest): PoseFormationEvent | null {
@@ -1410,8 +1412,9 @@ export class Viz3DEngine implements Disposable {
     return id;
   }
 
-  setDimmedObjects(ids: string[]): void {
-    this.dimmedObjects.set(ids);
+  /** faintIds：正在调一组时其余的物体，比 ids 更淡 */
+  setDimmedObjects(ids: readonly string[], faintIds: readonly string[] = []): void {
+    this.dimmedObjects.set(ids, faintIds);
     this.applyDimmedObjects();
   }
 
@@ -1480,7 +1483,7 @@ export class Viz3DEngine implements Disposable {
    */
   pickInRect(
     screenRect: ScreenRect,
-    selectionMode: "replace" | "additive" = "replace",
+    selectionMode: BoxSelectMode = "replace",
     cellId?: ViewportCellId,
   ): string[] {
     if (!this.objectRegistry || !this.selectionManager || !this.viewportManager || !this.sceneManager) {
@@ -1495,7 +1498,7 @@ export class Viz3DEngine implements Disposable {
     const cellRect = this.viewportManager.getCellRect(id, slotRect);
     const clipped = cellRect ? clipRectToCell(screenRect, cellRect) : null;
     if (!cellRect || !clipped) {
-      return selectionMode === "additive" ? this.getSelection() : [];
+      return selectionMode === "replace" ? [] : this.getSelection();
     }
     const camera = this.viewportManager.getCell(id).camera;
     const projectCorners = (box: WorldBounds) =>
@@ -1513,9 +1516,7 @@ export class Viz3DEngine implements Disposable {
         })),
       );
       const ids = selectIdsInScreenRect(screenRect, items);
-      const next =
-        selectionMode === "additive" ? [...this.getMotorSelectionIds(), ...ids] : ids;
-      this.setMotorSelectionIds(next);
+      this.setMotorSelectionIds(mergeBoxSelection(this.getMotorSelectionIds(), ids, selectionMode));
       return this.getMotorSelectionIds();
     }
 
@@ -1529,13 +1530,7 @@ export class Viz3DEngine implements Disposable {
         corners: projectCorners(readObjectBounds(handle)),
       }));
 
-    const ids = selectIdsInScreenRect(screenRect, items);
-    if (selectionMode === "additive") {
-      const merged = [...new Set([...this.getSelection(), ...ids])];
-      this.selectionManager.set(merged);
-      this.events.emit("boxSelect", { ids: merged, mode: selectionMode });
-      return merged;
-    }
+    const ids = mergeBoxSelection(this.getSelection(), selectIdsInScreenRect(screenRect, items), selectionMode);
     this.selectionManager.set(ids);
     this.events.emit("boxSelect", { ids, mode: selectionMode });
     return ids;
@@ -2108,7 +2103,7 @@ export class Viz3DEngine implements Disposable {
       this.poseHandleOverlay,
       this.canvas?.ownerDocument.defaultView ?? window,
     );
-    this.poseHandles.setTargets(this.poseHandleTargets);
+    this.poseHandles.setTargets(this.poseHandleTargets, { shared: this.sharedPoseHandle });
     this.poseHandles.setActionIssueOutlines(this.actionIssueOutlines);
     this.applyModeCursor();
 

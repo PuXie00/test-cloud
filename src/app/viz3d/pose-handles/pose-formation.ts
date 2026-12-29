@@ -17,11 +17,8 @@ import type { PoseHandleUpdate } from "./pose-handle-types";
 /** 量哪一条：尺寸盒的底边、中心、顶边 */
 export type FormationEdge = "bottom" | "center" | "top";
 
-export type FormationTarget =
-  /** 这几台的这条边都对到 height（世界高度，米） */
-  | { kind: "align"; edge: FormationEdge; height: number }
-  /** 以平均高度为中心（按尺寸盒中心量），高低差乘 factor：0 拉平，负数上下翻转 */
-  | { kind: "scale"; factor: number };
+/** 这几台的这条边都对到 height（世界高度，米） */
+export type FormationTarget = { edge: FormationEdge; height: number };
 
 export type FormationSolution = {
   updates: PoseHandleUpdate[];
@@ -30,8 +27,6 @@ export type FormationSolution = {
   /** 升降基本不改变高度（如挂在侧放的物体上），没动的 */
   skipped: string[];
 };
-
-export type FormationSpread = { min: number; max: number; mean: number };
 
 /** 升降方向和竖直差得太多（竖直分量不到这个比例）就不拿它调高度 */
 const MIN_VERTICAL_SHARE = 0.2;
@@ -44,17 +39,6 @@ export const edgeHeightOf = (box: PoseWorldBox, edge: FormationEdge): number =>
 
 export const formationHeightOf = (input: PoseKinematics, edge: FormationEdge): number =>
   edgeHeightOf(poseWorldBox(input), edge);
-
-/** 各台中心高度的最低、最高、平均；不到两台为 null */
-export const formationSpread = (members: readonly DragMember[]): FormationSpread | null => {
-  if (members.length < 2) return null;
-  const heights = members.map((member) => formationHeightOf(member.input, "center"));
-  return {
-    min: Math.min(...heights),
-    max: Math.max(...heights),
-    mean: heights.reduce((sum, height) => sum + height, 0) / heights.length,
-  };
-};
 
 const withLift = (input: PoseKinematics, v1: number): PoseKinematics => ({
   ...input,
@@ -92,25 +76,9 @@ export const solveLiftForHeight = (
   return { value, clamped: false };
 };
 
-/** 每台要到的高度（按哪条边量） */
-const goalsOf = (
-  members: readonly DragMember[],
-  target: FormationTarget,
-): Array<{ member: DragMember; edge: FormationEdge; height: number }> => {
-  if (target.kind === "align") {
-    return members.map((member) => ({ member, edge: target.edge, height: target.height }));
-  }
-  const spread = formationSpread(members);
-  if (!spread) return [];
-  return members.map((member) => {
-    const center = formationHeightOf(member.input, "center");
-    return { member, edge: "center" as const, height: spread.mean + target.factor * (center - spread.mean) };
-  });
-};
-
-export const solveFormation = (members: readonly DragMember[], target: FormationTarget): FormationSolution => {
+export const solveFormation = (members: readonly DragMember[], { edge, height }: FormationTarget): FormationSolution => {
   const solution: FormationSolution = { updates: [], clamped: [], skipped: [] };
-  for (const { member, edge, height } of goalsOf(members, target)) {
+  for (const member of members) {
     const solved = solveLiftForHeight(member, edge, height);
     if (!solved) {
       solution.skipped.push(member.objectId);
@@ -122,12 +90,8 @@ export const solveFormation = (members: readonly DragMember[], target: Formation
   return solution;
 };
 
-/** 右键菜单里的队形操作（引擎里的物体 id） */
-export type PoseFormationRequest =
-  /** 高度对齐到这台：选中的其他物体这条边对到参照的同一条边 */
-  | { kind: "align"; referenceId: string; edge: FormationEdge }
-  /** 以平均高度为中心按比例放大 / 缩小高低差 */
-  | { kind: "scale"; factor: number };
+/** 右键「高度对齐到这台」：选中的其他物体这条边对到参照的同一条边（引擎里的物体 id） */
+export type PoseFormationRequest = { referenceId: string; edge: FormationEdge };
 
 export type PoseFormationBlocked = { objectId: string; reason: string };
 
@@ -137,13 +101,11 @@ export type PoseFormationInfo = {
   memberIds: string[];
   /** 选中了、能升降但这一刻拖不了的（游标在预设里等）和原因 */
   blocked: PoseFormationBlocked[];
-  /** 各台中心高度（米）；不到两台为 null */
-  spread: FormationSpread | null;
   /** 右键的这台能当对齐参照：它之外还有能升降的物体 */
   canAlign: boolean;
 };
 
-/** 引擎算好的队形：交给动作编辑器像拖手柄一样写进游标处的位姿（没有就加），一步撤销 */
+/** 引擎算好的队形：交给动作编辑器像拖手柄一样写进选着的、或游标处的位姿（没有就加），一步撤销 */
 export type PoseFormationEvent = FormationSolution & {
   request: PoseFormationRequest;
   blocked: PoseFormationBlocked[];

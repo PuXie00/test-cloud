@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { encodeControlType } from "@/app/project/control-type-code";
 import type { SceneGroupConfig } from "@/app/project/project-document-types";
+import { createPoseEditStore, PoseEditStoreContext } from "../../components/action-builder/pose-edit-store";
 import { QuickGroupList, QuickGroupMenu } from "./QuickGroupMenu";
 
 const LIFT = encodeControlType("singlePointMove");
@@ -54,6 +55,17 @@ it("saves a named selection, recalls it in read-only mode and removes the group"
   open();
   fireEvent.click(screen.getByRole("button", { name: "删除分组 开场" }));
   expect(document.setup.scene.groups).toEqual([]);
+});
+
+it("只有动作页选了一组才在 3D 里只露出这一组", () => {
+  document = { setup: { ...setup, scene: { groups: [{ id: "g", name: "开场", objectIds: [3] }] } } };
+  const store = createPoseEditStore();
+  const view = render(<PoseEditStoreContext.Provider value={store}><QuickGroupList canEdit={false} /></PoseEditStoreContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "开场（1）" }));
+  expect(store.get().focusIds).toBeNull();
+  view.rerender(<PoseEditStoreContext.Provider value={store}><QuickGroupList canEdit={false} focusPicked /></PoseEditStoreContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "开场（1）" }));
+  expect(store.get().focusIds).toEqual([3]);
 });
 
 it("按颜色一键选中同色的物体：大小写算同一种，占位物体不算，选好后收起", () => {

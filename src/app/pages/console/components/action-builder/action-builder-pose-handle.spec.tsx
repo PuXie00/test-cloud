@@ -358,6 +358,31 @@ describe("3D pose handles in the action editor", () => {
     expect(undoCount()).toBe(4);
   });
 
+  it("对齐到其中一台时那台自己不动，选着的一批不少一台", async () => {
+    renderHarness();
+    await openWithSequence();
+    insert(pose("a1", 1, 1000, 100));
+    insert(pose("a2", 2, 1500, 200));
+    insert(pose("a3", 3, 2000, 300));
+    const ids = builder().sequence!.blocks.map((block) => block.id);
+    act(() => builder().handleSelectionChange({ kind: "multi-block", blockIds: ids }));
+
+    act(() => {
+      builder().handlePoseHandleDragStart([
+        { objectId: 2, blockId: ids[1]!, atMs: 1500 },
+        { objectId: 3, blockId: ids[2]!, atMs: 2000 },
+      ]);
+      builder().handlePoseHandleDrag([
+        { objectId: 2, values: { v1: 100 } },
+        { objectId: 3, values: { v1: 100 } },
+      ]);
+      builder().handlePoseHandleDragEnd(true);
+    });
+
+    expect(builder().sequence!.blocks.map((block) => (block as PoseBlock).pose.v1)).toEqual([100, 100, 100]);
+    expect(builder().selection).toEqual({ kind: "multi-block", blockIds: ids });
+  });
+
   it("clicking an object in 3D selects its pose at the cursor and keeps it when the selection syncs back", async () => {
     renderHarness();
     await openWithSequence();

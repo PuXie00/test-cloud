@@ -12,9 +12,8 @@ import { isBlockSelected, type SequenceSelection } from "../sequence-selection";
 import { CommandEventMarker } from "./command-event-marker";
 import { PoseMarker } from "./pose-marker";
 import { PresetProjection } from "./preset-projection";
-import { SegmentBand } from "./segment-band";
+import { isHolding, SegmentBand } from "./segment-band";
 import { SequenceRefBar } from "./sequence-ref-bar";
-import { VIRTUAL_AXIS_IDS } from "./timeline-data";
 
 export type TimelineTrackPose = {
   id: string;
@@ -79,12 +78,6 @@ const presetInitialPoseAtMs = (
   blockId: string,
 ): number | undefined => (initial?.sourceBlockId === blockId ? initial.atMs : undefined);
 
-/** 各轴两端一样、也没有带着速度经过，就是停着 */
-const isHolding = ({ fromPose, toPose, axes }: ResolvedMotionSegment): boolean =>
-  VIRTUAL_AXIS_IDS.every(
-    (axis) => fromPose[axis] === toPose[axis] && !axes?.[axis].startSpeed && !axes?.[axis].endSpeed,
-  );
-
 export const TimelineTrack = ({
   objectId,
   objectName,
@@ -118,7 +111,7 @@ export const TimelineTrack = ({
 }: TimelineTrackProps) => (
     <div
       data-track-object-id={String(objectId)}
-      className="relative h-9 shrink-0"
+      className="relative h-9 shrink-0 any-pointer-coarse:h-10"
       style={{ width: contentWidth }}
       title={objectName}
     >

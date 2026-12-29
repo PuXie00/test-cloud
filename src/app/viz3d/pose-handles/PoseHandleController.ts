@@ -26,10 +26,8 @@ import {
 } from "./pose-handle-kinematics";
 import {
   edgeHeightOf,
-  formationSpread,
   solveFormation,
   type FormationEdge,
-  type FormationTarget,
   type PoseFormationBlocked,
   type PoseFormationEvent,
   type PoseFormationInfo,
@@ -123,6 +121,8 @@ const rectContains = (rect: SlotRect, point: Pt): boolean =>
  */
 export class PoseHandleController {
   private targets: PoseHandleTarget[] = [];
+  /** 选了好几台时整批只画一个手柄 */
+  private shared = false;
   private readonly layouts = new Map<ViewportCellId, HandleLayout[]>();
   private hovered: { key: string; blocked: boolean } | null = null;
   private pending: Pending | null = null;
@@ -151,11 +151,12 @@ export class PoseHandleController {
     this.issueOutlines = [...entries];
   }
 
-  setTargets(targets: readonly PoseHandleTarget[]): void {
+  setTargets(targets: readonly PoseHandleTarget[], { shared = false }: { shared?: boolean } = {}): void {
     const lostShadow = this.drag?.members.some(({ objectId }) =>
       this.targetOf(objectId)?.onShadow && !targets.some(target => target.objectId === objectId && target.onShadow),
     );
     this.targets = [...targets];
+    this.shared = shared;
     if (lostShadow) this.cancel();
     if (this.targets.length === 0) {
       this.pending = null;
@@ -206,10 +207,14 @@ export class PoseHandleController {
       return [boxCornersOf({ config, values: toFullAxisValues(values), parentWorld })];
     });
     const overlayCells: OverlayCell[] = cells.map((cell) => {
-      const layouts = models.flatMap(({ target, model }) => {
+      const every = models.flatMap(({ target, model }) => {
         const layout = layoutPoseHandle(target.objectId, model, cell.projector);
         return layout ? [layout] : [];
       });
+      // 整批一个：留最右边那台的，拖它一起动；几十个手柄叠着，既挡模型又没处起手框选
+      const layouts = this.shared && every.length > 1
+        ? [every.reduce((right, layout) => (layout.labelAt.x > right.labelAt.x ? layout : right))]
+        : every;
       this.layouts.set(cell.id, layouts);
       const switcher = this.layoutSwitcher(cell);
       this.switchers.set(cell.id, switcher);
@@ -401,14 +406,13 @@ export class PoseHandleController {
     return box ? edgeHeightOf(box, edge) : null;
   }
 
-  /** 右键菜单里队形工具能不能用：参与的物体、高低差、对齐参照 */
+  /** 右键菜单里队形工具能不能用：参与的物体、对齐参照 */
   formationInfo(referenceId: string | null): PoseFormationInfo {
     const { members, blocked } = this.formationMembers();
     const others = members.filter((member) => member.objectId !== referenceId);
     return {
       memberIds: members.map((member) => member.objectId),
       blocked,
-      spread: formationSpread(members),
       canAlign:
         referenceId !== null && others.length > 0 && this.referenceHeight(referenceId, "bottom", members) !== null,
     };
@@ -418,22 +422,13 @@ export class PoseHandleController {
   planFormation(request: PoseFormationRequest): PoseFormationEvent | null {
     if (this.drag) return null;
     const { members, blocked } = this.formationMembers();
-    let moving: DragMember[] = members;
-    let target: FormationTarget;
-    if (request.kind === "align") {
-      const height = this.referenceHeight(request.referenceId, request.edge, members);
-      if (height === null) return null;
-      moving = members.filter((member) => member.objectId !== request.referenceId);
-      target = { kind: "align", edge: request.edge, height };
-    } else {
-      if (members.length < 2) return null;
-      target = { kind: "scale", factor: request.factor };
-    }
-    if (moving.length === 0) return null;
-    const referenceId = request.kind === "align" ? request.referenceId : null;
+    const { referenceId, edge } = request;
+    const height = this.referenceHeight(referenceId, edge, members);
+    const moving = members.filter((member) => member.objectId !== referenceId);
+    if (height === null || moving.length === 0) return null;
     return {
       request,
-      ...solveFormation(moving, target),
+      ...solveFormation(moving, { edge, height }),
       blocked: blocked.filter((entry) => entry.objectId !== referenceId),
     };
   }
