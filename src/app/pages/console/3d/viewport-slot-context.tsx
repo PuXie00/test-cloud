@@ -53,6 +53,7 @@ import { useBuildInspection } from "../components/build-debug/use-build-inspecti
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { ViewportOverlay } from "./overlays/ViewportOverlay";
 import { GoReadyOverlay } from "./overlays/GoReadyOverlay";
+import { PosePreviewOverlay } from "./overlays/PosePreviewOverlay";
 import { useSceneObjectEditActions } from "./use-scene-object-edit-actions";
 import { resolveContextMenuObjectId } from "./context-menu-pick";
 import {
@@ -945,7 +946,11 @@ export const ViewportSlot = ({ className }: ViewportSlotProps) => {
       <BoxSelectOverlay rect={boxRect} />
       <MotorTelemetryOverlay inspection={isTriple && buildMode ? inspection : undefined} />
       <ViewportOverlay transformLockReason={selectionLockReason} />
-      <GoReadyOverlay />
+      {/* 两条可能同时在：GO 还在走时又去改位姿 */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
+        <GoReadyOverlay />
+        <PosePreviewOverlay />
+      </div>
     </div>
   );
 };

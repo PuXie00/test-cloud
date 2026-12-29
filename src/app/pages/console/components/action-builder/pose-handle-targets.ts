@@ -11,12 +11,12 @@ export const POSE_HANDLE_CONFLICT_HINT = "同一物体选了几个时刻的位�
 export const POSE_HANDLE_PRESET_COMMIT_HINT = "当前时刻由预设控制，请先拆开预设再添加位姿";
 export const POSE_HANDLE_REF_COMMIT_HINT = "当前时刻由引用序列控制，请先展开引用再添加位姿";
 
-/** 3D 手柄对应的物体和时刻 */
-export type PoseHandleEditTarget = {
+/** 改的是哪个位姿；blockId 为 null 时在 atMs 加新的 */
+export type PoseEditTarget = { blockId: string | null; atMs: number };
+
+/** 3D 手柄对应的物体和时刻；联机时 blockId 是选中的位姿 */
+export type PoseHandleEditTarget = PoseEditTarget & {
   objectId: number;
-  /** 这个时刻已有的位姿块；联机时对应选中的位姿 */
-  blockId: string | null;
-  atMs: number;
   kinds: PoseHandleKind[];
   /** 拖不了的原因（手柄画成虚的） */
   blockedReason: string | null;
@@ -67,19 +67,25 @@ export const selectedPosesInView = (
   return onePerObject && at >= Math.min(...times) && at <= Math.max(...times) ? poses : [];
 };
 
-/** 试调写回哪些位姿：选着的就是眼前这一下就写回它们，否则看游标处的。有一台哪边都没有就是 null，要新加 */
-export const previewPoseTargets = (
+/** 编排时拖手柄，每台改哪个位姿：选着的就是眼前这一下就改它，否则看游标处的；都没有就在游标处加 */
+export const poseTargetsInView = (
   sequence: Pick<ActionSequenceConfig, "blocks">,
   selection: SequenceSelection,
   objectIds: readonly number[],
-  atMs: number,
-): PoseBlock[] | null => {
-  const covers = (poses: readonly PoseBlock[]) =>
-    poses.length === objectIds.length && objectIds.every((id) => poses.some((pose) => pose.objectId === id));
-  const selected = selectedPosesInView(sequence, selection, atMs).filter((block) => objectIds.includes(block.objectId));
-  if (covers(selected)) return selected;
-  const atCursor = poseBlocksAtCursor(sequence, objectIds, atMs);
-  return covers(atCursor) ? atCursor : null;
+  cursorMs: number,
+): Map<number, PoseEditTarget> => {
+  const at = snapTimeMs(cursorMs);
+  const inView = new Map(selectedPosesInView(sequence, selection, cursorMs).map((block) => [block.objectId, block]));
+  return new Map(objectIds.map((objectId) => {
+    const pose = inView.get(objectId) ?? poseBlockAt(sequence, objectId, at);
+    return [objectId, { blockId: pose?.id ?? null, atMs: pose?.atMs ?? at }];
+  }));
+};
+
+/** 修改中的这些台，定下来有几个是改已有的位姿、几个是新加 */
+export const countPoseTargets = (targets: ReadonlyMap<number, PoseEditTarget>): { updates: number; adds: number } => {
+  const adds = [...targets.values()].filter((target) => target.blockId === null).length;
+  return { updates: targets.size - adds, adds };
 };
 
 /** 物体离游标最近的位姿（一样近取前面那个）；没有位姿时 undefined */
@@ -161,17 +167,13 @@ export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): Pose
     selectedPoses.set(block.objectId, [...(selectedPoses.get(block.objectId) ?? []), block]);
   }
   const objectIds = [...new Set([...selectedObjectIds, ...selectedPoses.keys()])];
-  const inView = new Map(selectedPosesInView(sequence, selection, cursorMs).map((block) => [block.objectId, block]));
+  const inView = liveMode ? null : poseTargetsInView(sequence, selection, objectIds, cursorMs);
   return objectIds.flatMap((objectId): PoseHandleEditTarget[] => {
     const info = objectInfo(objectId);
     if (!info?.controlType) return [];
     const kinds = poseHandleKindsFor(info.controlType, info.enabledAxes);
     if (kinds.length === 0) return [];
-    const atCursor = poseBlockAt(sequence, objectId, at);
-    if (!liveMode) {
-      const pose = inView.get(objectId) ?? atCursor;
-      return [{ objectId, blockId: pose?.id ?? null, atMs: pose?.atMs ?? at, kinds, blockedReason: null }];
-    }
+    if (inView) return [{ objectId, ...inView.get(objectId)!, kinds, blockedReason: null }];
     const poses = selectedPoses.get(objectId) ?? [];
     if (poses.length > 1) {
       return [{ objectId, blockId: null, atMs: at, kinds, blockedReason: POSE_HANDLE_CONFLICT_HINT }];
@@ -191,7 +193,7 @@ export const resolvePoseHandleEditTargets = (input: PoseHandleTargetInput): Pose
     return [
       {
         objectId,
-        blockId: atCursor?.id ?? null,
+        blockId: poseBlockAt(sequence, objectId, at)?.id ?? null,
         atMs: at,
         kinds,
         blockedReason: poseHandleBlockReason(sequence, objectId, at),

@@ -9,10 +9,10 @@ import {
   POSE_HANDLE_REF_HINT,
   poseBlocksAtCursor,
   poseHandleBlockReason,
+  poseTargetsInView,
   poseHandleCommitBlockReason,
   poseHandleStartValues,
   resolvePoseHandleEditTargets,
-  previewPoseTargets,
   selectedPosesInView,
 } from "./pose-handle-targets";
 
@@ -90,8 +90,10 @@ describe("选着的是不是眼前这一下", () => {
       sequence: staggered, selection: both, selectedObjectIds: [1, 2], cursorMs: 1600, liveMode: false, objectInfo: info,
     });
     expect(targets.map(({ objectId, blockId, atMs }) => [objectId, blockId, atMs])).toEqual([[1, "a", 1000], [2, "b", 1600]]);
-    expect(previewPoseTargets(staggered, both, [1, 2], 1600)?.map((block) => block.id)).toEqual(["a", "b"]);
-    expect(previewPoseTargets(staggered, both, [1, 2], 3000)).toBeNull();
+    // 游标挪开了，选着的就不算；一台有位姿、一台没有时各算各的
+    expect([...poseTargetsInView(staggered, both, [1, 2], 4000)]).toEqual([
+      [1, { blockId: "c", atMs: 4000 }], [2, { blockId: null, atMs: 4000 }],
+    ]);
   });
 });
 

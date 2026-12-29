@@ -17,6 +17,7 @@ import type { CollisionPreview, CollisionSource } from "./collision-preview";
 import type { ContextSelection } from "./context-bar/selection-context-bar";
 import type { PhaseInputMode } from "./motion-profile/phase-rates";
 import type { CurveGraph, TimelineViewMode } from "./timeline/curve-data";
+import type { PoseEditTarget } from "./pose-handle-targets";
 import type { ActionRightTab } from "./right-panel/action-right-panel";
 import type { ChannelTransitionDraft } from "./channel-transition-draft";
 import type {
@@ -43,11 +44,13 @@ export type PoseHandleDragTarget = { objectId: number; blockId: string | null; a
 /** 3D 手柄拖到的值（绝对值，写入时按行程截断） */
 export type PoseHandleDragUpdate = { objectId: number; values: Partial<Record<VirtualAxisId, number>> };
 
+/** 在 3D 里拖了手柄、还没更新或添加的修改 */
 export type PosePreview = {
-  atMs: number;
-  /** 当前右侧属性在编辑的物体；同一帧的其余试调也会保存在 values 中。 */
+  /** 当前右侧属性在编辑的物体；其余修改中的也保存在 values 中。 */
   activeObjectIds?: readonly number[];
   values: ReadonlyMap<number, VirtualAxisValues>;
+  /** 每台改的是哪个位姿：开始拖时就定下，之后点别的模型、游标跟着走都不变 */
+  targets: ReadonlyMap<number, PoseEditTarget>;
 };
 
 /** 全部保存的结果：blocked = 待修复、running = 对应动作正在运行，这些都留着草稿 */

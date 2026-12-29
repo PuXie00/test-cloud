@@ -258,7 +258,7 @@ describe("editor dock sequence editor", () => {
     selectionState.ids = [7];
     mockBuilder({
       handleCreatePose,
-      posePreview: { atMs: 500, values: new Map([[8, { v1: 120 }]]) },
+      posePreview: { targets: new Map([[8, { blockId: null, atMs: 500 }]]), values: new Map([[8, { v1: 120 }]]) },
     });
     render(<EditorDock />);
     const record = screen.getByRole("button", { name: "加位姿" });

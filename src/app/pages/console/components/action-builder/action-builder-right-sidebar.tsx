@@ -1,9 +1,8 @@
 import { useMemo } from "react";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { TimelineBlock } from "@/app/project/action-sequence/types";
-import { previewPoseTargets } from "./pose-handle-targets";
 import { ActionRightPanel, type ActionRightTab } from "./right-panel/action-right-panel";
-import { AddPreviewPoseButton, PosePreviewPanel } from "./right-panel/pose-preview-panel";
+import { CommitPreviewButton, PosePreviewPanel } from "./right-panel/pose-preview-panel";
 import { selectionFromBlockIds } from "./sequence-selection";
 import { useActionBuilder } from "./use-action-builder";
 
@@ -52,11 +51,12 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
     }),
   );
   const previewObjectIds = [...activePreviewValues.keys()];
-  // 选着位姿时拖手柄，改的就是这些位姿；没选着就看游标处有没有
-  const previewTargets = posePreview && sequence && previewObjectIds.length > 0
-    ? previewPoseTargets(sequence, selection, previewObjectIds, posePreview.atMs)
-    : null;
-  const previewSelection = previewTargets ? selectionFromBlockIds(previewTargets.map(({ id }) => id)) : null;
+  // 改的全是已有的位姿，就显示它们的属性；有要新加的，显示「新位姿」
+  const previewTargets = previewObjectIds.flatMap((id) => posePreview?.targets.get(id) ?? []);
+  const added = previewTargets.find((target) => target.blockId === null);
+  const previewSelection = added
+    ? null
+    : selectionFromBlockIds(previewTargets.flatMap(({ blockId }) => blockId ?? []));
   const addPreviewPose = () => handleCreatePose(pendingPoseIds);
 
   const handleTabChange = (tab: ActionRightTab) => {
@@ -66,11 +66,12 @@ export const ActionBuilderRightSidebar = ({ propertiesOnly = false }: { properti
   };
 
   const posePreviewContent = posePreview && activePreviewValues.size > 0 && (previewSelection ? (
-    <AddPreviewPoseButton updateCount={previewTargets?.length} onAddPose={addPreviewPose} />
+    <CommitPreviewButton targets={posePreview.targets} onCommit={addPreviewPose} />
   ) : (
     <PosePreviewPanel
       key={previewObjectIds.join(",")}
-      atMs={posePreview.atMs}
+      atMs={added?.atMs ?? 0}
+      targets={posePreview.targets}
       values={activePreviewValues}
       getTimelineObject={getTimelineObject}
       onWrite={handlePreviewPoseAxisWrite}

@@ -1,26 +1,30 @@
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
+import { countPoseTargets, type PoseEditTarget } from "../pose-handle-targets";
 import type { PoseAxisWrite } from "../sequence-ops";
 import { formatDurationSeconds, type ControlledObject } from "../timeline/timeline-data";
 import { PanelBackButton } from "./panel-back-button";
 import { PreviewAxesEditor } from "./preview-axes-editor";
 
-export const AddPreviewPoseButton = ({ updateCount = 0, onAddPose, disabled }: {
-  /** 选着的位姿直接写回去：有几个。没选位姿是 0，在游标处加新的 */
-  updateCount?: number;
-  onAddPose: () => void;
+/** 按一下把修改中的全部定下来，所以个数按全部算，不只是右侧正显示的这几台 */
+export const CommitPreviewButton = ({ targets, onCommit, disabled }: {
+  targets: ReadonlyMap<number, PoseEditTarget>;
+  onCommit: () => void;
   disabled?: boolean;
-}) => (
-  <div className="shrink-0 bg-background px-3 pb-3">
-    <button
-      type="button"
-      className="h-10 w-full rounded-sm bg-primary text-body-sm font-semibold text-primary-foreground focus-visible:outline-ring disabled:opacity-40"
-      disabled={disabled}
-      onClick={onAddPose}
-    >
-      {updateCount > 0 ? `更新 ${updateCount} 个位姿` : "添加位姿"}
-    </button>
-  </div>
-);
+}) => {
+  const { updates, adds } = countPoseTargets(targets);
+  return (
+    <div className="shrink-0 bg-background px-3 pb-3">
+      <button
+        type="button"
+        className="h-10 w-full rounded-sm bg-primary text-body-sm font-semibold text-primary-foreground focus-visible:outline-ring disabled:opacity-40"
+        disabled={disabled}
+        onClick={onCommit}
+      >
+        {updates === 0 ? "添加位姿" : adds === 0 ? `更新 ${updates} 个位姿` : `更新 ${updates} 个、添加 ${adds} 个位姿`}
+      </button>
+    </div>
+  );
+};
 
 /** 几个模型一起调：只标多选和个数，是哪几台在 3D 视图和时间轴上看得到 */
 const MultiSelectBadge = ({ count }: { count: number }) => (
@@ -39,6 +43,7 @@ const MultiSelectBadge = ({ count }: { count: number }) => (
 export const PosePreviewPanel = ({
   atMs,
   values,
+  targets,
   getTimelineObject,
   onWrite,
   onAddPose,
@@ -46,6 +51,8 @@ export const PosePreviewPanel = ({
 }: {
   atMs: number;
   values: ReadonlyMap<number, VirtualAxisValues>;
+  /** 修改中的全部，不只是 values 里的这几台 */
+  targets: ReadonlyMap<number, PoseEditTarget>;
   getTimelineObject: (id: number) => ControlledObject | undefined;
   onWrite: (write: PoseAxisWrite) => void;
   onAddPose: () => void;
@@ -66,7 +73,7 @@ export const PosePreviewPanel = ({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-background p-3">
         <PreviewAxesEditor values={values} getTimelineObject={getTimelineObject} onWrite={onWrite} />
       </div>
-      <AddPreviewPoseButton disabled={values.size === 0} onAddPose={onAddPose} />
+      <CommitPreviewButton targets={targets} disabled={values.size === 0} onCommit={onAddPose} />
     </section>
   );
 };

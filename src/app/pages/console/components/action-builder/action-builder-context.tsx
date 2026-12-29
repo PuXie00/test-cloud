@@ -166,6 +166,7 @@ import {
 import {
   pruneSequenceSelection,
   segmentEndpointBlockIds,
+  selectedPosesTimeMs,
   selectionBlockIds,
   selectionFromBlockIds,
   selectionMarkerIds,
@@ -180,7 +181,7 @@ import {
   shiftMarkers,
 } from "./marker-ops";
 import { clampCursorMs } from "./timeline/timeline-view-extent";
-import { nearestPoseBlock, poseBlocksAtCursor, poseHandleCommitBlockReason, previewPoseTargets } from "./pose-handle-targets";
+import { nearestPoseBlock, poseHandleCommitBlockReason, poseTargetsInView } from "./pose-handle-targets";
 import { applyPoseValues, type BatchResult } from "./batch-ops";
 import { createPoseEditStore, EMPTY_POSE_EDIT, forgetUndone, PoseEditStoreContext } from "./pose-edit-store";
 import { blockIdsInSpan, sameMomentsFor } from "./timeline/pose-moments";
@@ -344,6 +345,8 @@ type PosePreviewSession = PosePreview & {
   sequence: ActionSequenceConfig;
   activeObjectIds: readonly number[];
   startingValues: ReadonlyMap<number, VirtualAxisValues>;
+  /** 游标在这些时刻修改才作数：开始拖的那一刻，和之后点别的模型时跟过去的那几刻 */
+  cursorsMs: readonly number[];
 };
 
 export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => {
@@ -981,6 +984,18 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   blockIdsForRef.current = (objectIds) =>
     sequence && !transition ? sameMomentsFor(sequence, lastBlockIdsRef.current, cursorMs, objectIds) : [];
 
+  const [posePreviewState, setPosePreview] = useState<PosePreviewSession | null>(null);
+  /** 换人后选中这几块。游标会跟到它们的时刻，正在 3D 里改的不因此丢掉 */
+  const selectPickedBlocks = useCallback((blockIds: readonly string[]) => {
+    const next = selectionFromBlockIds(blockIds);
+    setSelection(next);
+    setPosePreview((current) => {
+      const followMs = current && selectedPosesTimeMs(current.sequence, next);
+      if (!current || followMs === null || current.cursorsMs.includes(clampCursorMs(followMs))) return current;
+      return { ...current, cursorsMs: [...current.cursorsMs, clampCursorMs(followMs)] };
+    });
+  }, []);
+
   const handleObjectsSelect = useCallback((objectIds: number[]) => {
     const followed = followedObjectsKeyRef.current === objectFollowKey(objectIds);
     followedObjectsKeyRef.current = null;
@@ -991,10 +1006,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       }
       return objectIds;
     });
-    setSelection(selectionFromBlockIds(blockIdsForRef.current(objectIds)));
+    selectPickedBlocks(blockIdsForRef.current(objectIds));
     setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
     setSequenceMissingHint(false);
-  }, []);
+  }, [selectPickedBlocks]);
 
   // 从时间轴以外跳游标（3D 里）时让时间轴把游标移进视野：每次要求加一
   const [cursorRevealRequestId, setCursorRevealRequestId] = useState(0);
@@ -1012,12 +1027,11 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   // 时间轴在播放：联机时影子不跟着游标走（停下再跟）
   const [timelinePlaying, setTimelinePlaying] = useState(false);
 
-  const [posePreviewState, setPosePreview] = useState<PosePreviewSession | null>(null);
   const previewDrag = useRef<{ before: PosePreviewSession | null } | null>(null);
   const acceptsPosePreview = Boolean(sequence && !transition?.channel && !liveMode && !timelinePlaying && can("action.edit"));
   const isCurrentPosePreview = useCallback(
     (preview: PosePreviewSession | null) =>
-      acceptsPosePreview && preview !== null && preview.sequence === sequence && preview.atMs === cursorMs,
+      acceptsPosePreview && preview !== null && preview.sequence === sequence && preview.cursorsMs.includes(cursorMs),
     [acceptsPosePreview, sequence, cursorMs],
   );
   const posePreview = isCurrentPosePreview(posePreviewState) ? posePreviewState : null;
@@ -1036,20 +1050,24 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     previewDrag.current = { before: posePreview };
     const nextValues = new Map(posePreview?.values);
     const startingValues = new Map(posePreview?.startingValues);
+    const targets = new Map(posePreview?.targets);
+    const inView = poseTargetsInView(sequence, selection, [...values.keys()], cursorMs);
     for (const [id, value] of values) {
       if (nextValues.has(id)) continue;
       nextValues.set(id, value);
       startingValues.set(id, value);
+      targets.set(id, inView.get(id)!);
     }
     setPosePreview({
       sequence,
-      atMs: cursorMs,
       activeObjectIds: [...values.keys()],
       values: nextValues,
       startingValues,
+      targets,
+      cursorsMs: posePreview?.cursorsMs ?? [cursorMs],
     });
     return true;
-  }, [sequence, acceptsPosePreview, posePreview, cursorMs]);
+  }, [sequence, selection, acceptsPosePreview, posePreview, cursorMs]);
 
   const updatePosePreview = useCallback((
     updatesFor: (preview: PosePreviewSession) => readonly PoseHandleDragUpdate[],
@@ -1681,15 +1699,20 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [cursorMs, selectedSequenceId, transitionRef, updateSelectedSequence, getTimelineObject, sequenceEditOptions, handleSelectionChange],
   );
 
-  /** 逐个物体在播放头位置新建或更新动作块，一次提交 */
+  /** 逐个物体在播放头位置新建或更新动作块，一次提交。writes 是同一步里直接改值的已有位姿 */
   const upsertForObjects = useCallback(
     (
       objectIds: number[],
       upsert: (current: ActionSequenceConfig, objectId: number) => UpsertResult,
+      writes: readonly PoseValueWrite[] = [],
     ): UpsertOutcome => {
       const outcome: UpsertOutcome = { committed: false, blockIds: [], updated: 0, refusedNames: [] };
       outcome.committed = updateSelectedSequence((current) => {
-        let next = current;
+        const written = writePoseValues(current, writes, { ...sequenceEditOptions, objectInfo: poseObjectInfo });
+        if (!written.ok) return null;
+        let next = written.sequence;
+        outcome.blockIds.push(...writes.map((write) => write.blockId));
+        outcome.updated += writes.length;
         for (const objectId of objectIds) {
           const result = upsert(next, objectId);
           if (!result.ok) {
@@ -1704,18 +1727,22 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       });
       return outcome;
     },
-    [updateSelectedSequence, getTimelineObject],
+    [updateSelectedSequence, getTimelineObject, sequenceEditOptions, poseObjectInfo],
   );
 
+  /** atMs 为 null：各台时刻不同，不写是哪一刻。selectIds 是随后选中哪几个，空的就不换选中 */
   const reportUpsert = useCallback(
-    (outcome: UpsertOutcome, label: string, atMs: number = cursorMs) => {
-      const at = `${formatTime(snapTimeMs(atMs))}s`;
+    (
+      outcome: UpsertOutcome, label: string, atMs: number | null = cursorMs,
+      selectIds: readonly string[] = outcome.blockIds,
+    ) => {
+      const at = atMs === null ? "" : `在 ${formatTime(snapTimeMs(atMs))}s `;
       if (outcome.refusedNames.length > 0) {
-        toast.warning(`${outcome.refusedNames.join("、")} 在 ${at} 已有其他动作，未插入${label}`);
+        toast.warning(`${outcome.refusedNames.join("、")} ${at}已有其他动作，未插入${label}`);
       }
       if (!outcome.committed) return;
-      if (outcome.updated > 0) toast.success(`已更新 ${outcome.updated} 个物体在 ${at} 的${label}`);
-      setSelection(selectionFromBlockIds(outcome.blockIds));
+      if (outcome.updated > 0) toast.success(`已更新 ${outcome.updated} 个物体${at}的${label}`);
+      if (selectIds.length > 0) setSelection(selectionFromBlockIds(selectIds));
       setSequenceMissingHint(false);
     },
     [cursorMs],
@@ -1765,7 +1792,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
     [cursorMs, getLivePose],
   );
 
-  /** 在游标处添加或更新位姿；头部和属性栏共用当前试调值。 */
+  /** 在游标处添加或更新位姿。正在 3D 里改位姿时，把修改中的全部定下来：各写回开始拖时的那个位姿，没有的在那一刻加 */
   const handleCreatePose = useCallback(
     (objectIds: number[], atMs?: number) => {
       if (!selectedSequenceId || !sequence) {
@@ -1773,70 +1800,76 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         return;
       }
       const preview = atMs === undefined ? posePreview : null;
-      const ids = preview ? [...preview.values.keys()] : objectIds;
-      if (ids.length === 0) {
-        toast.info("先在 3D 或时间轴里选物体");
-        return;
-      }
-      const at = snapTimeMs(atMs ?? cursorMs);
-      // 选着的位姿不在游标上（错峰）：各写回自己那一个，不在游标处另加
-      const targets = preview ? previewPoseTargets(sequence, selection, ids, at) : null;
-      if (preview && targets?.some((pose) => pose.atMs !== at)) {
-        const writes = targets.map((pose): PoseValueWrite => {
-          const values = preview.values.get(pose.objectId);
-          const original = preview.startingValues.get(pose.objectId);
-          return {
-            blockId: pose.id,
-            values: Object.fromEntries(
-              VIRTUAL_AXIS_IDS.flatMap((axis) =>
-                values?.[axis] !== undefined && values[axis] !== original?.[axis] ? [[axis, values[axis]]] : [],
-              ),
-            ),
-          };
-        });
-        const written = applySequenceEdit((current) =>
-          writePoseValues(current, writes, { ...sequenceEditOptions, objectInfo: poseObjectInfo }),
+      const cursorAt = snapTimeMs(atMs ?? cursorMs);
+      const atOf = (id: number) => preview?.targets.get(id)?.atMs ?? cursorAt;
+      /** 拖过、填过的轴；没碰的轴不写，经过的仍经过 */
+      const changedAxes = (id: number): VirtualAxisValues => {
+        const values = preview?.values.get(id);
+        const original = preview?.startingValues.get(id);
+        return Object.fromEntries(
+          VIRTUAL_AXIS_IDS.flatMap((axis) =>
+            values?.[axis] !== undefined && values[axis] !== original?.[axis] ? [[axis, values[axis]]] : [],
+          ),
         );
-        if (written) clearPosePreview();
+      };
+      const writes: PoseValueWrite[] = [];
+      const addIds: number[] = [];
+      const times = new Set<number>();
+      /** 这几个位姿的模型正在 3D 里选着 */
+      const pickedBlockIds: string[] = [];
+      const picked = (id: number) => !preview || selectedObjectIds.length === 0 || selectedObjectIds.includes(id);
+      const blocked = new Map<string, string[]>();
+      for (const id of preview?.values.keys() ?? objectIds) {
+        const blockId = preview?.targets.get(id)?.blockId;
+        if (blockId) {
+          const values = changedAxes(id);
+          if (Object.keys(values).length === 0) continue;
+          writes.push({ blockId, values });
+          times.add(atOf(id));
+          if (picked(id)) pickedBlockIds.push(blockId);
+          continue;
+        }
+        const reason = poseHandleCommitBlockReason(sequence, id, atOf(id));
+        if (!reason) {
+          addIds.push(id);
+          times.add(atOf(id));
+          continue;
+        }
+        const why = `在 ${formatTime(atOf(id))}s，${reason}`;
+        blocked.set(why, [...(blocked.get(why) ?? []), getTimelineObject(id)?.name ?? `物体 ${id}`]);
+      }
+      if (blocked.size > 0) {
+        toast.warning([...blocked].map(([why, names]) => `${names.join("、")}${why}`).join("；"));
+      }
+      if (writes.length + addIds.length === 0) {
+        if (blocked.size > 0) return;
+        if (preview) clearPosePreview();
+        else toast.info("先在 3D 或时间轴里选物体");
         return;
       }
-      const blocked = new Map<string, string[]>();
-      const editableIds = ids.filter((id) => {
-        const reason = poseHandleCommitBlockReason(sequence, id, at);
-        if (!reason) return true;
-        const name = getTimelineObject(id)?.name ?? `物体 ${id}`;
-        blocked.set(reason, [...(blocked.get(reason) ?? []), name]);
-        return false;
-      });
-      if (blocked.size > 0) {
-        toast.warning([...blocked].map(([reason, names]) =>
-          `${names.join("、")}在 ${formatTime(at)}s，${reason}`,
-        ).join("；"));
-      }
-      if (editableIds.length === 0) return;
-      const poses = defaultPosesAtCursor(sequence, editableIds, at);
-      if (preview) {
-        for (const [id, values] of preview.values) {
-          const pose = poses.get(id);
-          if (!pose) continue;
-          const original = preview.startingValues.get(id);
-          for (const axis of VIRTUAL_AXIS_IDS) {
-            const value = values[axis];
-            if (value !== undefined && value !== original?.[axis]) pose[axis] = value;
-          }
-        }
-      }
-      const outcome = upsertForObjects(editableIds, (current, objectId) =>
-        upsertPoseBlock(
-          current,
-          { id: nextId("blk"), kind: "pose", objectId, atMs: at, pose: poses.get(objectId)! },
-          sequenceEditOptions,
-        ),
+      const poses = new Map(
+        [...times].flatMap((time) => {
+          const ids = addIds.filter((id) => atOf(id) === time);
+          return ids.length > 0 ? [...defaultPosesAtCursor(sequence, ids, time)] : [];
+        }),
       );
-      reportUpsert(outcome, "位姿", at);
+      const outcome = upsertForObjects(addIds, (current, objectId) => {
+        const result = upsertPoseBlock(
+          current,
+          {
+            id: nextId("blk"), kind: "pose", objectId, atMs: atOf(objectId),
+            pose: { ...poses.get(objectId)!, ...changedAxes(objectId) },
+          },
+          sequenceEditOptions,
+        );
+        if (result.ok && picked(objectId)) pickedBlockIds.push(result.blockId);
+        return result;
+      }, writes);
+      // 改完一台又点了别的：停在别的那台上。换回来的话，两台会共用一个手柄，接着拖就一起动了
+      reportUpsert(outcome, "位姿", times.size === 1 ? [...times][0] : null, pickedBlockIds);
       if (preview && outcome.committed) clearPosePreview();
     },
-    [selectedSequenceId, sequence, selection, cursorMs, posePreview, getTimelineObject, applySequenceEdit, poseObjectInfo,
+    [selectedSequenceId, sequence, cursorMs, posePreview, selectedObjectIds, getTimelineObject,
       defaultPosesAtCursor, upsertForObjects, reportUpsert, sequenceEditOptions, clearPosePreview],
   );
 
@@ -1850,17 +1883,17 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const blockIds = blockIdsForRef.current(objectIds);
       if (blockIds.length === 0) return;
       if (selectionChanged) handleObjectsFollow(objectIds);
-      setSelection(selectionFromBlockIds(blockIds));
+      selectPickedBlocks(blockIds);
       setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
       setSequenceMissingHint(false);
     },
-    [sequence, handleObjectsFollow],
+    [sequence, handleObjectsFollow, selectPickedBlocks],
   );
 
-  /** 3D 里双击物体：游标跳到它最近的位姿并选中 */
+  /** 3D 里双击物体：游标跳到它最近的位姿并选中。正在改位姿时不跳：连着点模型容易点成双击，一跳修改就没了 */
   const handleViewportObjectDoubleClick = useCallback(
     (objectId: number) => {
-      if (!sequence) return;
+      if (!sequence || posePreview) return;
       const block = nearestPoseBlock(sequence, objectId, cursorMs);
       if (!block) {
         toast.info(`${getTimelineObject(objectId)?.name ?? `物体 ${objectId}`} 在这条序列里还没有位姿`);
@@ -1872,7 +1905,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       setActiveRightTab((tab) => (tab === "manual" ? tab : "selection"));
       setSequenceMissingHint(false);
     },
-    [sequence, cursorMs, getTimelineObject],
+    [sequence, posePreview, cursorMs, getTimelineObject],
   );
 
   /** 3D 拖位姿：拖动前的序列（取消时回到这里）、补上位姿之后的序列、每台物体改哪个位姿块 */

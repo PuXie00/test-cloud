@@ -73,6 +73,10 @@ afterEach(() => {
   cleanup();
 });
 
+/** 这几台在 atMs 新加位姿；existing 里的是改已有的那个 */
+const targetsAt = (atMs: number, objectIds: readonly number[], existing: Readonly<Record<number, string>> = {}) =>
+  new Map(objectIds.map((id) => [id, { blockId: existing[id] ?? null, atMs }]));
+
 describe("action builder right sidebar", () => {
   beforeEach(() => {
     mockBuilder();
@@ -141,7 +145,7 @@ describe("action builder right sidebar", () => {
     const view = render(<ActionBuilderRightSidebar />);
     const manual = screen.getByText("手动操作内容");
     expect(manual.dataset.hidden).toBe("false");
-    mockBuilder({ activeRightTab: "manual", posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) } });
+    mockBuilder({ activeRightTab: "manual", posePreview: { targets: targetsAt(2300, [8]), values: new Map([[8, { v1: 125 }]]) } });
     view.rerender(<ActionBuilderRightSidebar />);
     expect(manual.dataset.hidden).toBe("true");
     mockBuilder({ activeRightTab: "manual" });
@@ -159,7 +163,7 @@ describe("action builder right sidebar", () => {
       setActiveRightTab,
       handleCreatePose,
       clearPosePreview,
-      posePreview: { atMs: 2300, values: new Map([[8, { v1: 125 }]]) },
+      posePreview: { targets: targetsAt(2300, [8]), values: new Map([[8, { v1: 125 }]]) },
     });
     const view = render(<ActionBuilderRightSidebar />);
 
@@ -194,7 +198,7 @@ describe("action builder right sidebar", () => {
     mockBuilder({
       getTimelineObject,
       handlePreviewPoseAxisWrite,
-      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }], [9, { v1: 101 }]]) },
+      posePreview: { targets: targetsAt(2300, [8, 9]), values: new Map([[8, { v1: 100 }], [9, { v1: 101 }]]) },
     });
     const view = render(<ActionBuilderRightSidebar propertiesOnly />);
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
@@ -206,7 +210,7 @@ describe("action builder right sidebar", () => {
     mockBuilder({
       getTimelineObject,
       handlePreviewPoseAxisWrite,
-      posePreview: { atMs: 2300, values: new Map([[8, { v1: 100 }]]) },
+      posePreview: { targets: targetsAt(2300, [8]), values: new Map([[8, { v1: 100 }]]) },
     });
     view.rerender(<ActionBuilderRightSidebar propertiesOnly />);
     const singlePreview = within(screen.getByRole("region", { name: "新位姿" }));
@@ -236,7 +240,9 @@ describe("action builder right sidebar", () => {
       getTimelineObject: (id: number) => ({
         name: `模型 ${id}`, enabledAxes: ["v1"], controlType: "singlePointMove", liftSign: -1,
       }),
-      posePreview: { atMs: 2300, values: new Map(objectIds.map((id) => [id, { v1: 125 }])) },
+      posePreview: {
+        targets: targetsAt(2300, objectIds, { 8: "8", 9: "9" }), values: new Map(objectIds.map((id) => [id, { v1: 125 }])),
+      },
       handleCreatePose,
       handlePreviewPoseAxisWrite,
       handleReplaceTimelineBlock,
@@ -280,7 +286,7 @@ describe("action builder right sidebar", () => {
         selection: null,
         getTimelineObject,
         handleCreatePose,
-        posePreview: { atMs: 2300, values, activeObjectIds },
+        posePreview: { targets: targetsAt(2300, [...values.keys()], { 8: "pose-a" }), values, activeObjectIds },
       });
 
     showPreview(new Map([[8, { v1: 125 }]]), [8]);
@@ -294,7 +300,8 @@ describe("action builder right sidebar", () => {
     const preview = within(screen.getByRole("region", { name: "新位姿" }));
     expect(preview.queryByText("多选")).toBeNull();
     expect(preview.getByLabelText("虚轴1").textContent).toContain("240");
-    fireEvent.click(preview.getByRole("button", { name: "添加位姿" }));
+    // 按一下连先改的那台一起定下来，按钮上按全部写
+    fireEvent.click(preview.getByRole("button", { name: "更新 1 个、添加 1 个位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
 
     showPreview(pending, [8]);
@@ -302,7 +309,7 @@ describe("action builder right sidebar", () => {
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();
     expect(screen.getByRole("heading", { name: "模型 8" })).toBeTruthy();
     expect(screen.getByLabelText("虚轴1").textContent).toContain("125");
-    fireEvent.click(screen.getByRole("button", { name: "更新 1 个位姿" }));
+    fireEvent.click(screen.getByRole("button", { name: "更新 1 个、添加 1 个位姿" }));
     expect(handleCreatePose).toHaveBeenLastCalledWith([8, 9]);
   });
 
@@ -314,7 +321,10 @@ describe("action builder right sidebar", () => {
       },
       selection: { kind: "multi-block", blockIds: ["8", "9"] },
       getTimelineObject: (id: number) => ({ name: `模型 ${id}`, enabledAxes: ["v1"], liftSign: -1 }),
-      posePreview: { atMs: 2500, values: new Map([[8, { v1: 90 }], [9, { v1: 90 }]]) },
+      posePreview: {
+        targets: new Map([[8, { blockId: "8", atMs: 2000 }], [9, { blockId: "9", atMs: 2500 }]]),
+        values: new Map([[8, { v1: 90 }], [9, { v1: 90 }]]),
+      },
     });
     render(<ActionBuilderRightSidebar propertiesOnly />);
     expect(screen.queryByRole("region", { name: "新位姿" })).toBeNull();

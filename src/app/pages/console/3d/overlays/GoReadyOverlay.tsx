@@ -51,7 +51,7 @@ export const GoReadyOverlay = () => {
   if (pendingGoEntries(state.entries).length === 0 && running) {
     const finished = runs.every((run) => run.phase !== "moving");
     return (
-      <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 w-80 -translate-x-1/2">
+      <div className="pointer-events-auto w-80">
         <div className="flex items-center gap-3 rounded-md bg-card px-3 py-2 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
           <MoveRunStatus className="min-w-0 flex-1" />
           {state.phase !== "idle" ? (
@@ -102,7 +102,7 @@ export const GoReadyOverlay = () => {
   };
 
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-1/2 z-20 -translate-x-1/2">
+    <div className="pointer-events-auto">
       <div className="flex flex-col gap-2 rounded-md bg-card px-3 py-2 shadow-[0_4px_24px_rgba(0,0,0,0.4)]">
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-2 text-body-sm text-foreground">

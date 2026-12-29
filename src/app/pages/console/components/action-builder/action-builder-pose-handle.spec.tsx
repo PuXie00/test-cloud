@@ -118,7 +118,7 @@ describe("3D pose handles in the action editor", () => {
       builder().handlePreviewPoseAxisWrite({ mode: "abs", axis: "v1", value: 130 });
       builder().handlePreviewPoseAxisWrite({ mode: "rel", axis: "v1", value: 5 });
     });
-    expect(builder().posePreview?.atMs).toBe(3000);
+    expect(builder().posePreview?.targets.get(7)).toEqual({ blockId: null, atMs: 3000 });
     expect(builder().posePreview?.values.get(7)).toEqual({ v1: 135 });
     expect(builder().sequence).toBe(before);
     act(() => builder().handleCreatePose([]));
