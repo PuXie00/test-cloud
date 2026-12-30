@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSequence } from "@/app/project/action-sequence/nearest-start.fixture";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { buildSequenceRefBlock } from "@/app/project/action-sequence/sequence-ref";
 import type { ProjectDocument } from "@/app/project/project-document-types";
-import { buildActionCardSeed, sequenceTotalMs } from "./action-card-seed";
+import { buildActionCardSeed, sequenceEndMs, sequenceTotalMs } from "./action-card-seed";
 import { DEFAULT_SLOT_RUN_OPTIONS, type FaderSlotState } from "./use-executor-slots";
 
 const sequence = fixtureSequence(true);
@@ -43,6 +44,24 @@ describe("sequenceTotalMs", () => {
   });
 });
 
+describe("sequenceEndMs", () => {
+  const authored = (blocks: ActionSequenceConfig["blocks"]): ActionSequenceConfig => ({ ...sequence, blocks, segments: [] });
+  const pose = (id: string, objectId: number, atMs: number) => ({ kind: "pose" as const, id, objectId, atMs, pose: { v1: atMs / 10 } });
+  const io = { kind: "instruction" as const, id: "io", presetId: "set-enabled", objectId: 1, atMs: 9_000, instr: { enabled: true } };
+
+  it("正向停在最后一个位姿，不算末尾的指令；反向停在第一个位姿", () => {
+    const later = authored([pose("a", 1, 1_000), pose("b", 1, 6_000), pose("c", 2, 2_000), pose("d", 2, 4_000), io] as ActionSequenceConfig["blocks"]);
+    expect(sequenceTotalMs(later)).toBe(9_000);
+    expect(sequenceEndMs(later, false)).toBe(6_000);
+    expect(sequenceEndMs(later, true)).toBe(1_000);
+  });
+
+  it("只有一个位姿的模型陪到序列结束，和就近算法的末帧一致", () => {
+    expect(sequenceEndMs(authored([pose("a", 1, 0), io] as ActionSequenceConfig["blocks"]), false)).toBe(9_000);
+    expect(sequenceEndMs(undefined, false)).toBeUndefined();
+  });
+});
+
 describe("buildActionCardSeed", () => {
   it("only assigns repeated references to a uniquely identifiable executor", () => {
     const other = slot({ index: 0, itemKey: "other" });
@@ -59,6 +78,7 @@ describe("buildActionCardSeed", () => {
       sequenceHandle: { actionId: sequence.id, deviceId, loopCount: 1 },
       trajectoryMode: true,
       totalMs,
+      endMs: sequenceEndMs(sequence, true),
       reverse: true,
     });
   });

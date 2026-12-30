@@ -20,6 +20,21 @@ export const sequenceTotalMs = (sequence: ActionSequenceConfig | undefined): num
   }
 };
 
+/** 这个方向走到哪一帧就没有运动了，和就近算法的首末帧一致：只有一个位姿的模型陪到序列结束 */
+export const sequenceEndMs = (sequence: ActionSequenceConfig | undefined, reverse: boolean): number | undefined => {
+  if (!sequence || hasStaggeredRefs(sequence)) return undefined;
+  try {
+    const { posesByObject, totalMs } = resolveActionSequence(sequence);
+    const tracks = [...posesByObject.values()].filter((poses) => poses.length > 0);
+    if (tracks.length === 0) return undefined;
+    return reverse
+      ? Math.min(...tracks.map((poses) => poses[0]!.atMs))
+      : Math.max(...tracks.map((poses) => (poses.length === 1 ? totalMs : poses.at(-1)!.atMs)));
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * PLC 上报里没有的信息从序列和执行槽取：名称、时长、强制轨迹来自序列（actionId 即序列 id），
  * 来源、速度比例、运行方向来自挂着这条序列的执行槽。
@@ -38,6 +53,8 @@ export const buildActionCardSeed = (
   // 单帧和错峰引用都依赖准备时的起点。重启或无法识别槽位时不能拿末次出发时刻充当总时长。
   const totalMs = singleFrame ? slot?.schedule?.totalMs
     : slot?.referenceMotion?.totalMs ?? sequenceTotalMs(sequence);
+  const endMs = singleFrame ? undefined
+    : sequenceEndMs(slot?.referenceMotion?.sequence ?? sequence, slot?.runOptions.reverse === true);
   return {
     name: sequence.name,
     source: slot
@@ -53,6 +70,7 @@ export const buildActionCardSeed = (
     },
     trajectoryMode: sequence.trajectoryMode,
     ...(totalMs !== undefined ? { totalMs } : {}),
+    ...(endMs !== undefined ? { endMs } : {}),
     ...(slot?.referenceMotion ? { referenceMotion: slot.referenceMotion } : {}),
     ...(slot ? { reverse: slot.runOptions.reverse && !singleFrame } : {}),
     ...(singleFrame ? {

@@ -23,7 +23,7 @@ import { expandStaggeredRefs, hasStaggeredRefs } from "@/app/project/action-sequ
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { resolveMotionLaunchBlock, sequenceValidationContextFromSetup } from "@/app/project/project-motion-readiness";
 import { useProject } from "@/app/project/use-project";
-import { sequenceTotalMs } from "../../hooks/action-card-seed";
+import { sequenceEndMs, sequenceTotalMs } from "../../hooks/action-card-seed";
 import { blocksChannelNavigation, canRerunExecCard, execCardActionId, isExecCardAtRest } from "../../hooks/exec-card-run-status";
 import { useSignalExecutor } from "../../hooks/external-signals";
 import { useControlledObjects } from "../../hooks/use-controlled-objects";
@@ -591,6 +591,7 @@ export const ExecArea = ({ className }: ExecAreaProps) => {
       trajectoryMode: slot.sequence?.trajectoryMode,
       // 单帧按准备时算出的总时长。拿末次出发时刻当总时长，正常走完会被判成中途停下
       totalMs: single ? slot.schedule?.totalMs : referenceMotion?.totalMs ?? sequenceTotalMs(authored),
+      endMs: single ? undefined : sequenceEndMs(referenceMotion?.sequence ?? authored, reverse),
       ...(referenceMotion ? { referenceMotion } : {}),
       reverse,
       ...(single ? { singleFrame: true, departures: slot.schedule?.departures, safeGroup: slot.runOptions.safeGroup } : {}),

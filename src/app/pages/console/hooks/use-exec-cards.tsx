@@ -63,6 +63,8 @@ export type ExecCardRun = {
   runTimeMs: number;
   /** 上报缺失帧位置时，不能把显示用的 0 当成反向终点。 */
   missingFrame?: true;
+  /** 这一次运行已经走到终点附近 */
+  atEnd?: true;
   reportedAt: number;
 };
 
@@ -84,6 +86,8 @@ export type ExecCard = {
   trajectoryMode?: TrajectoryMode;
   /** 序列单次时长（ms），来自序列本身 */
   totalMs?: number;
+  /** 走到哪一帧就没有运动了：总时长算上了末尾的指令，设备在最后一个位姿就停。缺省按 0 到 totalMs */
+  endMs?: number;
   /** 反向运行，来自执行槽 */
   reverse?: boolean;
   /** 单帧动作：速度固定，停下后只能重新准备，没有继续和反向回 */
@@ -133,6 +137,7 @@ type ExecCardsContextValue = TaskState & {
     sequenceHandle?: SequenceRuntimeHandle;
     trajectoryMode?: TrajectoryMode;
     totalMs?: number;
+    endMs?: number;
     reverse?: boolean;
     singleFrame?: boolean;
     departures?: readonly SingleFrameDeparture[];
@@ -331,6 +336,7 @@ export const ExecCardsProvider = ({
       sequenceHandle,
       trajectoryMode,
       totalMs,
+      endMs,
       reverse,
       singleFrame,
       departures,
@@ -354,6 +360,7 @@ export const ExecCardsProvider = ({
         ...(sequenceHandle ? { sequenceHandle } : {}),
         ...(trajectoryMode !== undefined ? { trajectoryMode } : {}),
         ...(totalMs !== undefined ? { totalMs } : {}),
+        ...(endMs !== undefined ? { endMs } : {}),
         ...(reverse !== undefined ? { reverse } : {}),
         ...(singleFrame ? { singleFrame } : {}),
         ...(departures ? { departures } : {}),

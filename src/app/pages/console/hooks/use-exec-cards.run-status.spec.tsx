@@ -186,6 +186,14 @@ describe("ExecCardsProvider PLC action run status", () => {
     expect(stopSequenceMock).not.toHaveBeenCalled();
   });
 
+  it("最后几帧没报上来也自动结束，不留继续 / 结束，也不下发指令", () => {
+    report([running({ loopCount: 0, runTime: 59300 })]);
+    act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));
+    expect(rows()).toEqual([]);
+    expect(api.completedByItem.size).toBe(1);
+    expect(stopSequenceMock).not.toHaveBeenCalled();
+  });
+
   it("counts an endless loop that goes silent as stopped, since it never ends by itself", () => {
     report([running({ loopCountSet: 0 })]);
     act(() => vi.advanceTimersByTime(ACTION_RUN_STALE_MS + 200));

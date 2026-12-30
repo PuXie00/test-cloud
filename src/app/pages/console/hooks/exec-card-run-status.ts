@@ -11,8 +11,6 @@ export { ACTION_RUN_STALE_MS, ACTION_RUN_STATE };
 /** runTime（轨迹运行的当前帧）换算成毫秒的系数 */
 export const ACTION_RUN_TIME_UNIT_MS = 1;
 
-const ACTION_RUN_SAMPLE_MS = 50;
-
 export type ActionRunReport = {
   actionId: number;
   state: number;
@@ -32,6 +30,7 @@ export type ActionCardSeed = {
   sequenceHandle: SequenceRuntimeHandle;
   trajectoryMode?: TrajectoryMode;
   totalMs?: number;
+  endMs?: number;
   reverse?: boolean;
   singleFrame?: boolean;
   departures?: readonly SingleFrameDeparture[];
@@ -114,6 +113,7 @@ const cardFromSeed = (actionId: number, seed: ActionCardSeed, run: ExecCardRun):
   ...(seed.sequenceId !== undefined ? { sequenceId: seed.sequenceId } : {}),
   ...(seed.trajectoryMode !== undefined ? { trajectoryMode: seed.trajectoryMode } : {}),
   ...(seed.totalMs !== undefined ? { totalMs: seed.totalMs } : {}),
+  ...(seed.endMs !== undefined ? { endMs: seed.endMs } : {}),
   ...(seed.reverse !== undefined ? { reverse: seed.reverse } : {}),
   ...(seed.singleFrame ? { singleFrame: true } : {}),
   ...(seed.departures ? { departures: seed.departures } : {}),
@@ -148,9 +148,12 @@ export const applyActionRunReports = (
     }
     const card = next[index]!;
     const revive = isExecCardAtRest(card) || card.status === "paused";
+    // 只跑一遍的正向动作到过终点，位置又回到 0，是走完后清零，不是停在起点
+    const cleared = !revive && !card.reverse && run.loopCountSet === 1 && run.runTimeMs === 0 && card.run?.atEnd === true;
+    const atEnd = cleared || nearEnd(card, run);
     const updated: ExecCard = {
       ...card,
-      run,
+      run: atEnd ? { ...run, atEnd } : run,
       plcActive: true,
       ...(card.arrivalAtStop ? { arrivalAtStop: undefined } : {}),
       ...(revive ? { status: "running" as const } : {}),
@@ -210,20 +213,25 @@ const isReported = (card: ExecCard, now: number): boolean =>
 export const hasFreshMotionReport = (card: ExecCard, now: number): boolean =>
   card.plcActive === true && isReported(card, now) && isActionInMotion(card.run?.state);
 
-/** PLC 约每 50ms 上报，末帧可能缺失。按当前倍率给终点留两个采样周期的余量。 */
-const reachedEnd = (card: ExecCard, run: ExecCardRun) => {
-  if (card.totalMs === undefined || run.missingFrame || run.runTimeMs < 0) return false;
-  const end = card.reverse ? 0 : card.totalMs;
-  const tolerance = 2 * ACTION_RUN_SAMPLE_MS * (card.speedPercent / 100);
-  return Math.abs(end - run.runTimeMs) <= tolerance;
+/**
+ * 离终点只剩判静默那段时间就能走完的路。PLC 走完就不再上报，末帧常常收不到，
+ * 这么近还没有人按停止，就是自己走完的，不能当成停在半路。
+ */
+const nearEnd = (card: ExecCard, run: ExecCardRun): boolean => {
+  const end = card.endMs ?? (card.reverse ? 0 : card.totalMs);
+  if (end === undefined || run.missingFrame || run.runTimeMs < 0) return false;
+  const leftMs = card.reverse ? run.runTimeMs - end : end - run.runTimeMs;
+  return leftMs <= ACTION_RUN_STALE_MS * (card.speedPercent / 100);
 };
 
 const silentRunStatus = (card: ExecCard, listeningSince: number): "completed" | "stopped" => {
   const { run } = card;
   if (card.stopRequestedAt !== undefined || card.emergencyStopped ||
       run?.state !== ACTION_RUN_STATE.running || run.loopCountSet <= 0) return "stopped";
+  // 只跑一遍的不看第几次：有没有走完由位置判断
   if (card.source.kind === "fader" &&
-      (run.loopCount !== run.loopCountSet || run.reportedAt < listeningSince || !reachedEnd(card, run))) return "stopped";
+      ((run.loopCountSet > 1 && run.loopCount < run.loopCountSet) || run.reportedAt < listeningSince ||
+        !(run.atEnd || nearEnd(card, run)))) return "stopped";
   return "completed";
 };
 

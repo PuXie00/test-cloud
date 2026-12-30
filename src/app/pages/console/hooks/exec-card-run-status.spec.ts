@@ -234,6 +234,52 @@ describe("settleSilentCards", () => {
     expect(next?.[0]).toMatchObject({ status: "completed", plcActive: false, run: task.run });
   });
 
+  it("末帧没收到也算走完：离终点只剩判静默那段时间的路；低速时按速度比例收紧", () => {
+    const status = (runTimeMs: number, overrides: Partial<ExecCard> = {}) =>
+      settleSilentCards([card({ run: { ...run, runTimeMs }, totalMs: 20_000, plcActive: true, ...overrides })], silentAt)?.[0]?.status;
+    expect(status(19_400)).toBe("completed");
+    expect(status(20_040)).toBe("completed");
+    expect(status(18_500)).toBe("stopped");
+    expect(status(19_400, { speedPercent: 50 })).toBe("stopped");
+    expect(status(600, { reverse: true })).toBe("completed");
+    expect(status(1_500, { reverse: true })).toBe("stopped");
+    // 操作员按过停止的，离终点再近也是中途停止
+    expect(status(19_400, { stopRequestedAt: reportedAt })).toBe("stopped");
+  });
+
+  it("末尾还有指令、首个位姿不在 0 秒时，按设备真正停下的那一帧判断", () => {
+    const status = (runTimeMs: number, overrides: Partial<ExecCard>) =>
+      settleSilentCards([card({ run: { ...run, runTimeMs }, totalMs: 20_000, plcActive: true, ...overrides })], silentAt)?.[0]?.status;
+    expect(status(16_000, { endMs: 16_000 })).toBe("completed");
+    expect(status(14_000, { endMs: 16_000 })).toBe("stopped");
+    expect(status(3_000, { endMs: 3_000, reverse: true })).toBe("completed");
+    expect(status(5_000, { endMs: 3_000, reverse: true })).toBe("stopped");
+  });
+
+  it("只跑一遍的不看上报的第几次；多遍的没跑到最后一遍就是中途停止", () => {
+    const status = (loopCount: number, loopCountSet: number) =>
+      settleSilentCards([card({ run: { ...run, loopCount, loopCountSet, runTimeMs: 2000 }, totalMs: 2000, plcActive: true })], silentAt)?.[0]?.status;
+    expect(status(0, 1)).toBe("completed");
+    expect(status(2, 3)).toBe("stopped");
+    expect(status(3, 3)).toBe("completed");
+  });
+
+  it("到过终点以后上报的位置归零，还是走完；重新运行后不沿用", () => {
+    const moving = card({ totalMs: 20_000, plcActive: true });
+    const once = { loopCountSet: 1 };
+    const atEnd = applyActionRunReports([moving], [report({ ...once, runTimeMs: 19_980 })], 900, seed)!;
+    const reset = applyActionRunReports(atEnd, [report({ ...once, runTimeMs: 0 })], reportedAt, seed)!;
+    expect(settleSilentCards(reset, silentAt)?.[0]?.status).toBe("completed");
+
+    const again = applyActionRunReports([{ ...reset[0]!, status: "stopped" }], [report({ ...once, runTimeMs: 5_000 })], reportedAt, seed)!;
+    expect(settleSilentCards(again, silentAt)?.[0]?.status).toBe("stopped");
+    // 反向回：旧卡的终点是这次的起点；回轨迹时先报的 0 也不能算到过终点
+    const [back] = addLaunchedCard(atEnd, { ...moving, id: "back", reverse: true, endMs: 0 });
+    const entering = applyActionRunReports([back!], [report({ ...once, state: ACTION_RUN_STATE.transition, runTimeMs: 0 })], 950, seed)!;
+    const halfway = applyActionRunReports(entering, [report({ ...once, runTimeMs: 9_000 })], reportedAt, seed)!;
+    expect(settleSilentCards(halfway, silentAt)?.[0]?.status).toBe("stopped");
+  });
+
   it("单帧的末帧时间和静止只是前提，每个目标轴都要有有效实位且在容差内", () => {
     const task = card({
       singleFrame: true, run: { ...run, runTimeMs: 2000 }, totalMs: 2000, plcActive: true,
