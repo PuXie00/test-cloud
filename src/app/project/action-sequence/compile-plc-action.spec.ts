@@ -377,6 +377,51 @@ describe("compilePlcAction", () => {
     ]);
   });
 
+  it("仅非强制的实际 Move 逐轴限制速度和加减速度下限，正反向保留原目标和经过速度", () => {
+    const sequence = sequenceOf([
+      { id: "a", kind: "pose", objectId: 7, atMs: 0, pose: origin },
+      { id: "b", kind: "pose", objectId: 7, atMs: 10_000, pose: { v1: 0.2, v2: 1.4, v3: -0.2 } },
+    ], {
+      segments: [{
+        fromRef: "a", toRef: "b",
+        settings: { profiles: { ...axisProfiles(2000, 500), v3: trap(100, 100) } },
+      }],
+    });
+    const forward = compilePlcAction(sequence, threeAxisContext);
+    const reverse = compilePlcAction(sequence, threeAxisContext, true);
+    const forced = compilePlcAction({ ...sequence, trajectoryMode: true }, threeAxisContext);
+    expect(forward.models[0]!.timeBlockList[1]!.virtualAxis).toEqual([
+      { pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 1.4, vel: 0.16, accVel: 0.1, decVel: 0.32, passVel: 0 },
+      { pos: -0.2, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
+    ]);
+    expect(reverse.models[0]!.timeBlockList[0]!.virtualAxis).toEqual([
+      { pos: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 0, vel: 0.16, accVel: 0.32, decVel: 0.1, passVel: 0 },
+      { pos: 0, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
+    ]);
+    expect(forced.models[0]!.timeBlockList[1]!.virtualAxis[0]).toEqual(
+      { pos: 0.2, vel: 0.023, accVel: 0.012, decVel: 0.046, passVel: 0 },
+    );
+    expect(forward.timelines).toEqual(forced.timelines);
+  });
+
+  it.each([
+    { maxVelocity: 0.05, minAccelTime: 1 },
+    { maxVelocity: 0.2, minAccelTime: 4 },
+  ])("原曲线校验通过后，非强制 Move 低于 0.1 直接填 0.1，不额外拒绝编译 %o", (limit) => {
+    const context = compileContext([{ id: 7, enabledVirtualAxes: ["v1"] }]);
+    context.objects[0]!.limits.v1 = { ...unlimitedAxis(), ...limit };
+    const sequence = sequenceOf([
+      { id: "a", kind: "pose", objectId: 7, atMs: 0, pose: { v1: 0 } },
+      { id: "b", kind: "pose", objectId: 7, atMs: 10_000, pose: { v1: 0.2 } },
+    ]);
+    const compiled = compilePlcAction(sequence, context);
+    expect(compiled.models[0]!.timeBlockList[1]!.virtualAxis[0]).toEqual({
+      pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0,
+    });
+  });
+
   it("puts a single span's move on its end frame, and on its start frame when reversed", () => {
     const sequence = sequenceOf(
       [

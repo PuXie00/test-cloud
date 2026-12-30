@@ -117,6 +117,21 @@ describe("出发表", () => {
 });
 
 describe("下发", () => {
+  it("非强制多轴同步时，倾角的速度即使取整成 0 也要下发 Move，静止轴保持全零", () => {
+    const run = ready(sequenceOf([
+      target("a", 4, 0, { v1: 7000, v2: 0.2, v3: 0 }, { moveRates: { v1: { speed: 10, acceleration: 25 } } }),
+    ]), { 4: { v1: 1000, v2: 0, v3: 0 } });
+    const [saved] = toActionDataSaveItems(compile(run), 7, false);
+    expect(saved!.totalDuration).toBe(600_400);
+    const frames = saved!.modelList[0]!.timeBlockList;
+    expect(frames.map(frame => frame.time)).toEqual([0, 600_400]);
+    expect(frames[1]!.virtualAxis).toEqual([
+      { pos: 7000, vel: 10, accVel: 25, decVel: 25, passVel: 0 },
+      { pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 },
+    ]);
+  });
+
   it("非强制：模型 2 的 Move 写在 100 s 之后的那一帧，C++ 到 100 s 才下发", () => {
     const { models } = compile(ready(example(), { 1: { v1: 0 }, 2: { v1: 500 } }));
     const rows = models.map((model) => model.timeBlockList.map((frame) => [frame.time, frame.virtualAxis[0]!.pos, frame.virtualAxis[0]!.vel]));

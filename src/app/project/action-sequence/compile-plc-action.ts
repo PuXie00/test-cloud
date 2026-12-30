@@ -71,6 +71,15 @@ const sortIoBlocks = (blocks: cCompiledEvent[]): cCompiledEvent[] =>
   });
 
 const AXES: VirtualAxisId[] = ["v1", "v2", "v3"];
+const MIN_NONFORCED_MOVE_RATE = 0.1;
+
+/** 只处理已有的 Move：小行程轴的速度取整后可能为 0，C++ 会把它当成不下发。 */
+const compileMoveRates = (command: AxisMoveCommand, forced: boolean) => {
+  const { velocity: vel, acceleration: accVel, deceleration: decVel } = command;
+  if (forced) return { vel, accVel, decVel };
+  const min = MIN_NONFORCED_MOVE_RATE;
+  return { vel: Math.max(min, vel), accVel: Math.max(min, accVel), decVel: Math.max(min, decVel) };
+};
 
 /**
  * 非强制（C++ 按 move 下发）的帧表。帧 = 该物体的全部关键帧，加上中途要变速的时刻。
@@ -83,7 +92,7 @@ const AXES: VirtualAxisId[] = ["v1", "v2", "v3"];
 const compileModels = (
   resolved: ResolvedActionSequence,
   objectById: Map<number, PlcCompileObject>,
-  options: { reverse: boolean; moveTargets?: PlcCompileContext["moveTargetByObjectId"] },
+  options: { forced: boolean; reverse: boolean; moveTargets?: PlcCompileContext["moveTargetByObjectId"] },
 ): cCompiledModel[] =>
   [...resolved.posesByObject.entries()]
     .sort((left, right) => compareNumber(left[0], right[0]))
@@ -127,9 +136,7 @@ const compileModels = (
             const wireTarget = options.moveTargets?.get(deviceId)?.[axis];
             return {
               pos: wireTarget === undefined ? command.target : roundProjectCoordinate(wireTarget),
-              vel: command.velocity,
-              accVel: command.acceleration,
-              decVel: command.deceleration,
+              ...compileMoveRates(command, options.forced),
               passVel: command.passSpeed,
             };
           }),
@@ -219,7 +226,7 @@ export const compilePlcAction = (
         ? pinUncontrolledAxes(resolved, (objectId, axis) => context.livePoseByObjectId?.get(objectId)?.[axis])
         : resolved,
       objectById,
-      { reverse, moveTargets: context.moveTargetByObjectId },
+      { forced: sequence.trajectoryMode, reverse, moveTargets: context.moveTargetByObjectId },
     ),
     ioBlocks: sortIoBlocks(resolved.commands.map(instructionToCompiledEvent)),
   };
