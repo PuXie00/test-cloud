@@ -16,9 +16,9 @@ const DPR = typeof window !== "undefined" ? Math.min(window.devicePixelRatio, 2)
 /** 贴图边长：凑近看也清楚；远看只有二十来个像素，靠 mipmap 缩小，细框和笔画不会断 */
 const TEXTURE_PX = 256 * DPR;
 
-/** 青色只留给选中的牌子；绑好的只写序号，描一圈深色，压在浅色物体上也看得清；没绑电机的是虚线空框 */
-const TEXT_COLOR = "#dee3e6";
-const TEXT_OUTLINE = "#1b2023";
+/** 青色只留给选中的牌子；绑好的是浅色实底，外面一圈深色，压在浅色物体上也分得开；没绑电机的是虚线空框 */
+const LIGHT = "#dee3e6";
+const DARK = "#0e1416";
 const EMPTY_BG = "rgba(27, 32, 35, 0.82)";
 const SELECTED_BG = "#4cd6fb";
 const SELECTED_TEXT = "#003642";
@@ -161,13 +161,19 @@ export class HoistPointLabel implements Disposable {
     const u = TEXTURE_PX / 100;
     ctx.clearRect(0, 0, TEXTURE_PX, TEXTURE_PX);
 
-    if (selected || !bound) {
-      ctx.fillStyle = selected ? SELECTED_BG : EMPTY_BG;
-      drawRoundedRect(ctx, 2 * u, 2 * u, 96 * u, 96 * u, 6 * u);
+    const plate = (color: string, inset: number, radius: number): void => {
+      ctx.fillStyle = color;
+      drawRoundedRect(ctx, inset * u, inset * u, (100 - 2 * inset) * u, (100 - 2 * inset) * u, radius * u);
       ctx.fill();
-    }
-    if (!selected && !bound) {
-      ctx.strokeStyle = TEXT_COLOR;
+    };
+    if (selected) {
+      plate(SELECTED_BG, 2, 6);
+    } else if (bound) {
+      plate(DARK, 0, 12);
+      plate(LIGHT, 6, 7);
+    } else {
+      plate(EMPTY_BG, 2, 6);
+      ctx.strokeStyle = LIGHT;
       ctx.lineWidth = 6 * u;
       ctx.setLineDash([17 * u, 11 * u]);
       drawRoundedRect(ctx, 5 * u, 5 * u, 90 * u, 90 * u, 5 * u);
@@ -178,15 +184,8 @@ export class HoistPointLabel implements Disposable {
     ctx.font = `700 ${Math.round(60 * u)}px Inter, system-ui, sans-serif`;
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
-    const textArgs = [this.text, 50 * u, 51 * u, 86 * u] as const;
-    if (bound && !selected) {
-      ctx.strokeStyle = TEXT_OUTLINE;
-      ctx.lineWidth = 14 * u;
-      ctx.lineJoin = "round";
-      ctx.strokeText(...textArgs);
-    }
-    ctx.fillStyle = selected ? SELECTED_TEXT : TEXT_COLOR;
-    ctx.fillText(...textArgs);
+    ctx.fillStyle = selected ? SELECTED_TEXT : bound ? DARK : LIGHT;
+    ctx.fillText(this.text, 50 * u, 51 * u, 86 * u);
 
     this.texture.update();
   }
