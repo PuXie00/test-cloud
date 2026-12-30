@@ -43,13 +43,18 @@ export const buildManualGoDragEntries = (
     if (!participant || !armedEntry || value === undefined || !Number.isFinite(value)) return [];
     const start = manualGoHandleValues(participant, armedEntry);
     if (!start) return [];
+    // 转动轴跟手连续转：按转过的角度加，转过整圈也不跳
+    const rotary = participant.rotary?.axis === axis;
     const { entries: [entry] } = buildDimensionEntries(
       [participant],
-      { mode: "abs", axis, value: roundProjectCoordinate(value) },
+      rotary
+        ? { mode: "rel", axis, value: roundProjectCoordinate(value - start[axis]!) }
+        : { mode: "abs", axis, value: roundProjectCoordinate(value) },
       { [objectId]: armedEntry.target },
+      { [objectId]: armedEntry.approach },
     );
     const changed = entry?.target[axis];
-    if (changed === undefined || changed === start[axis]) return [];
+    if (changed === undefined || (changed === start[axis] && !rotary)) return [];
     return [{ ...entry, target: { ...start, [axis]: changed } }];
   });
 };

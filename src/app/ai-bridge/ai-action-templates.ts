@@ -1,5 +1,6 @@
 import type { AiTemplateMutation, AiWriteResult } from "@shared/ai-bridge/types";
 import { isValidSetupEntityId } from "@/app/pages/console/hooks/setup-entity-id";
+import { rotaryAxesOfSetup, withRotaryApproaches } from "@/app/project/action-sequence/rotary-approach";
 import { allocateSequenceIds, collectUsedSequenceIds } from "@/app/project/action-sequence/sequence-id";
 import { actionSequencePathIsClosed, SEQUENCE_LOOP_DISABLED_HINT } from "@/app/project/action-sequence/sequence-loop";
 import { normalizeSequenceName, sequenceNameError } from "@/app/project/action-sequence/sequence-name";
@@ -147,6 +148,7 @@ const putTemplates = (
   const sequences = document.motion.actionSequences;
   const previous = new Map(sequences.map(item => [item.id, item]));
   const submitted = new Map<number, ActionSequenceConfig>();
+  const rotaryAxes = rotaryAxesOfSetup(document.setup);
   const creating = kind === "create-templates";
   const allocated = creating ? allocateTemplateIds(sequences, templates.length) : [];
 
@@ -168,7 +170,7 @@ const putTemplates = (
       if (blockIds.has(block.id)) return reject("VALIDATION_FAILED", `${path} 块 id 重复：${block.id}`);
       blockIds.add(block.id);
     }
-    submitted.set(item.id, { ...item, name: normalizeSequenceName(item.name) });
+    submitted.set(item.id, withRotaryApproaches({ ...item, name: normalizeSequenceName(item.name) }, rotaryAxes));
   }
 
   // 先腾出待修改的所有名字，允许两条动作在同一批中交换名称。

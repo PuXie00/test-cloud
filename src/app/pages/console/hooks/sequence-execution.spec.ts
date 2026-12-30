@@ -240,7 +240,7 @@ describe("downloadSequence", () => {
     const blocksOf = (transport: InstrumentedTransport) =>
       transport.saveAction.mock.calls[0]?.[0][0].modelList[0].timeBlockList as Array<{
         time: number;
-        virtualAxis: Array<{ pos: number; vel: number; accVel: number; decVel: number; passVel: number }>;
+        virtualAxis: Array<{ pos: number; dir: number; vel: number; accVel: number; decVel: number; passVel: number }>;
       }>;
     // 正向 C++ 在 0 帧取 1000 帧去 100；反向在 1000 帧取 0 帧回 0，速度相同
     const forwardBlocks = blocksOf(forward);
@@ -274,7 +274,7 @@ describe("downloadSequence", () => {
     );
     const [, block] = transport.saveAction.mock.calls[0]?.[0][0].modelList[0].timeBlockList ?? [];
     expect(block?.virtualAxis[0]).toMatchObject({ pos: 100, passVel: 0 });
-    expect(block?.virtualAxis[1]).toEqual({ pos: 12.5, vel: 0, accVel: 0, decVel: 0, passVel: 0 });
+    expect(block?.virtualAxis[1]).toEqual({ pos: 12.5, dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 });
   });
 });
 

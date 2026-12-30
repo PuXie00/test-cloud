@@ -7,7 +7,7 @@ import type {
   MotorConfig,
   VirtualAxisId,
 } from "@/app/project/project-document-types";
-import { FULL_TURN_DEGREES } from "@/app/project/stroke-limits";
+import { isRotaryAxis, TURN_DEGREES, wrapTurn } from "@/app/project/rotary-travel";
 import {
   motionAxisIdForVirtualAxis,
   motionParamsOfKind,
@@ -45,6 +45,7 @@ export const ALGORITHM_SETTINGS: AlgorithmSettings = {
   model_type_scheme: "business",
   coarse_step_ms: 100,
   fine_step_ms: 10,
+  rotary_turns: true,
 };
 
 const AXES: readonly VirtualAxisId[] = ["v1", "v2", "v3"];
@@ -87,18 +88,6 @@ const businessModelType = (object: ControlledObjectConfig): BusinessModelType =>
 /** 按实际吊点数；至少 1 个 */
 const motorCountOf = (_modelType: BusinessModelType, object: ControlledObjectConfig): number =>
   Math.max(1, object.driveAxes.length);
-
-/** 无极旋转的 H 用角度表示。周期固定为一圈，软行程取模型的旋转上下限。 */
-export const rotationGeometryOf = (
-  object: ControlledObjectConfig,
-): { period: number; min: number; max: number } | null => {
-  if (decodeControlType(object.controlType) !== "continuousRotation") return null;
-  const params = object.motionParams.h;
-  const period = FULL_TURN_DEGREES;
-  return params && Number.isFinite(params.minAngle) && Number.isFinite(params.maxAngle)
-    ? { period, min: params.minAngle, max: params.maxAngle }
-    : { period, min: 0, max: period };
-};
 
 const paramsFor = (object: ControlledObjectConfig, axis: VirtualAxisId) =>
   object.motionParams[motionAxisIdForVirtualAxis(axis)];
@@ -318,7 +307,12 @@ export const buildAlgorithmModels = (
     if (controlled.length === 0) continue;
 
     const live = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };
-    const current: Hpy = [live.h, live.p, live.y];
+    const controlType = decodeControlType(object.controlType);
+    const rotary: readonly VirtualAxisId[] = resolved.rotaryAxesByObject?.get(objectId) ?? [];
+    // 序列没动到的转动轴不在 rotary 里，按模型类型认
+    const endless = (axis: VirtualAxisId) =>
+      rotary.includes(axis) || (!controlled.includes(axis) && isRotaryAxis(controlType, axis));
+    const current: Hpy = [live.h, live.p, endless("v3") ? wrapTurn(live.y) : live.y];
     const piecesByAxis = AXES.map((axis) =>
       controlled.includes(axis) ? axisPieces(resolved, objectId, axis) : [],
     );
@@ -400,6 +394,8 @@ export const buildAlgorithmModels = (
     const stroke = (bound: "minAngle" | "maxAngle"): Hpy =>
       AXES.map((axis, index) => {
         if (!object.enabledVirtualAxes.includes(axis)) return current[index]!;
+        // 转动轴没有行程尽头，算法按 0–360° 的朝向理解，不看搭建里填的范围
+        if (endless(axis)) return bound === "minAngle" ? 0 : TURN_DEGREES;
         const value = paramsFor(object, axis)?.[bound];
         if (value === undefined || !Number.isFinite(value)) {
           throw new Error(`模型${objectId}的${AXIS_NAME[axis]}轴缺少有效行程`);
@@ -456,7 +452,7 @@ export const buildAlgorithmModels = (
       });
       model.betainit = object.initialTiltDirection ?? 0;
     } else if (modelType === 4) {
-      model.workingStroke = FULL_TURN_DEGREES;
+      model.workingStroke = TURN_DEGREES;
     }
     models.push(model);
     runtime.push({

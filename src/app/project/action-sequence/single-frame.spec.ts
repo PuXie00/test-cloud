@@ -46,7 +46,7 @@ const ready = (...args: Parameters<typeof plan>): SingleFrameRun => {
   return result.run;
 };
 const compile = (run: SingleFrameRun) =>
-  compilePlcAction(run.sequence, { ...singleFrameContext(validation, run.moveTargets), moveTargetByObjectId: run.moveTargets });
+  compilePlcAction(run.sequence, singleFrameContext(validation));
 const heightAt = (run: SingleFrameRun, id: number, ms: number) =>
   evaluateResolvedSequence(resolveActionSequence(run.sequence), ms).get(id)!.v1;
 
@@ -126,9 +126,9 @@ describe("下发", () => {
     const frames = saved!.modelList[0]!.timeBlockList;
     expect(frames.map(frame => frame.time)).toEqual([0, 600_400]);
     expect(frames[1]!.virtualAxis).toEqual([
-      { pos: 7000, vel: 10, accVel: 25, decVel: 25, passVel: 0 },
-      { pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
-      { pos: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 },
+      { pos: 7000, dir: 0, vel: 10, accVel: 25, decVel: 25, passVel: 0 },
+      { pos: 0.2, dir: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 0, dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 },
     ]);
   });
 
@@ -228,11 +228,22 @@ describe("转台走短弧", () => {
     expect(ready(turn(10), { 5: { v1: 725 } }).departures[0]).toMatchObject({ from: { v1: 5 }, to: { v1: 10 } });
   });
 
-  it("强制：不跨端点照常走，跨过端点不准备", () => {
+  it("强制：跨过 0° 时曲线连续写到 370°", () => {
     expect(ready(turn(300, true), { 5: { v1: 350 } }).departures[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 300 } });
-    expect(plan(turn(10, true), { 5: { v1: 350 } })).toEqual({
-      status: "error", message: "「转台」要跨过 360°，强制轨迹走不了，请关闭强制轨迹",
-    });
+    const curve = compile(ready(turn(10, true), { 5: { v1: 350 } })).timelines[0]!.segments;
+    expect([curve[0]!.position, curve.at(-1)!.position]).toEqual([350, 370]);
+  });
+
+  it("写了方向和圈数的，从实机位置按它转", () => {
+    const long = turn(10);
+    long.blocks = long.blocks.map((block) =>
+      block.kind === "pose" ? { ...block, approach: { v1: { direction: 1, turns: 1 } } } : block);
+    // 350° 正转到 10° 再多一圈：380°，30°/s、15°/s²，约 14.7 s
+    const run = ready(long, { 5: { v1: 350 } });
+    expect(run.totalMs).toBeGreaterThan(14_000);
+    expect(run.totalMs).toBeLessThan(15_500);
+    const [, move] = compile(run).models[0]!.timeBlockList;
+    expect(move!.virtualAxis[0]).toMatchObject({ pos: 370, dir: 1 });
   });
 });
 

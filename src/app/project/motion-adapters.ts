@@ -13,6 +13,7 @@ import {
 import { CONTROL_TYPE_RULES } from "./configuration-rules";
 import type { MotionAxisKind } from "./configuration-types";
 import { decodeControlType } from "./control-type-code";
+import { clockwiseSign, isRotaryAxis, ROTARY_AXES } from "./rotary-travel";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
 import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
 
@@ -66,12 +67,17 @@ export const setupObjectToTimelineObject = (
     const params = object.motionParams[motionAxisIdForVirtualAxis(axis)];
     if (!params) continue;
     minAccelTimeByAxis[axis] = params.minAccelTime;
-    rangeByAxis[axis] = { min: params.minAngle, max: params.maxAngle };
+    // 转动轴没有行程尽头：改值不夹、曲线不画限位线，存回去时收进 0–360°
+    if (!isRotaryAxis(decodeControlType(object.controlType), axis)) {
+      rangeByAxis[axis] = { min: params.minAngle, max: params.maxAngle };
+    }
     if (Number.isFinite(params.speed) && params.speed > 0) defaultSpeedByAxis[axis] = params.speed;
     if (Number.isFinite(params.acceleration) && params.acceleration > 0) {
       defaultAccelByAxis[axis] = params.acceleration;
     }
   }
+  const controlType = decodeControlType(object.controlType);
+  const rotaryAxis = ROTARY_AXES.find((axis) => isRotaryAxis(controlType, axis));
   const primaryIsRotation = motionAxesFor(object.controlType).includes("rotation");
   return {
     id: object.id,
@@ -92,6 +98,7 @@ export const setupObjectToTimelineObject = (
     ...(motionAxesFor(object.controlType).includes("move")
       ? { liftSign: object.modelRunDirection === 2 ? 1 : -1 }
       : {}),
+    ...(rotaryAxis ? { rotary: { axis: rotaryAxis, sign: clockwiseSign(controlType, object.modelRunDirection) } } : {}),
   };
 };
 

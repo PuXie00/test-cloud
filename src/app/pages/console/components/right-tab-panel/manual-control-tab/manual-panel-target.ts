@@ -93,6 +93,7 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
 
   const participants = buildDimensionParticipants(snapshots, objects);
   const targets = Object.fromEntries(input.entries.map(entry => [entry.objectId, entry.target]));
+  const approaches = Object.fromEntries(input.entries.map(entry => [entry.objectId, entry.approach]));
   const axes = VIRTUAL_AXES.map((axis): PanelMotionAxis | null => {
     const dim = input.dimensions.find(item => dimensionAxis(item) === axis);
     if (!dim || dim.mixed) return null;
@@ -133,13 +134,17 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
         const id = item.snapshot.descriptor.id;
         const write = modelRunDirections
           ? { mode: "rel", axis, value: delta * (deviceParams?.[id].maxSpeed ?? maxSpeed) * v1JogSign(modelRunDirections[id]) } as const
+          : item.rotary?.axis === axis ? { mode: "rel", axis, value: delta } as const
           : { mode: "abs", axis, value: roundProjectCoordinate(
               (targets[item.objectId]?.[axis] ?? shadowBaseValues(item.snapshot, item.axes)[axis]!) + delta) } as const;
-        return buildDimensionEntries([item], write, targets).entries;
+        return buildDimensionEntries([item], write, targets, approaches).entries;
       });
       if (entries.length !== group.length) return;
       // 同一帧可能有多次输入。按刚写入的目标累加，不等待下一次 React 提交。
-      for (const entry of entries) targets[entry.objectId] = { ...targets[entry.objectId], ...entry.target };
+      for (const entry of entries) {
+        targets[entry.objectId] = { ...targets[entry.objectId], ...entry.target };
+        approaches[entry.objectId] = entry.approach ?? approaches[entry.objectId];
+      }
       input.arm(entries, "rel");
     };
     return {

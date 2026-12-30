@@ -5,7 +5,7 @@ import { resolveFieldEditKey, setInputValueAsUser } from "@/app/components/ui/fi
 import { Input } from "@/app/components/ui/input";
 import { roundToInputPrecision } from "@/app/components/ui/input-numeric";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { virtualAxisAdjustments, virtualAxisLabel, virtualAxisStep } from "./action-builder/virtual-axis-edit";
+import { ROTARY_ADJUSTMENTS, virtualAxisAdjustments, virtualAxisLabel, virtualAxisStep } from "./action-builder/virtual-axis-edit";
 import { RelativeAdjustmentButtons } from "./relative-adjustment-buttons";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import {
@@ -19,10 +19,12 @@ import {
 const AXIS_PRECISION = 1;
 
 const liftText = (delta: number): string => `${delta > 0 ? "↑" : "↓"} ${Math.abs(delta)}`;
+const turnText = (delta: number): string => `${delta > 0 ? "↻" : "↺"} ${Math.abs(delta)}`;
 
 /** 一行虚轴的相对输入：手动控制「维度控制」和动作页位姿编辑共用 */
 export function RelativeAxisRow({
-  axis, label = virtualAxisLabel(axis), unit, disabled, resetOnCommit = false, onCommit, lifts = false, leaveOnEnter = false, editRef,
+  axis, label = virtualAxisLabel(axis), unit, disabled, resetOnCommit = false, onCommit, lifts = false, turns = false,
+  leaveOnEnter = false, editRef,
 }: {
   axis: VirtualAxisId;
   /** 不写时叫虚轴几 */
@@ -33,6 +35,8 @@ export function RelativeAxisRow({
   onCommit: (offset: number) => void;
   /** 升降：正数是升高，按钮写上下箭头 */
   lifts?: boolean;
+  /** 转动轴：正数是俯视顺时针，按钮写 ↺ ↻ */
+  turns?: boolean;
   /** 回车后离开输入框，接着按撤销退的是刚才的修改，不是输入框里的字 */
   leaveOnEnter?: boolean;
   /** 给外面直接进入键入；改不了时返回 false */
@@ -67,8 +71,9 @@ export function RelativeAxisRow({
   };
 
   const unitText = length ? getDisplayLengthFamilyUnit(unit, display) : unit;
-  const typing = lifts && draft !== null ? parseNumericInput(draft) ?? 0 : 0;
-  const adjustments = virtualAxisAdjustments(axis);
+  const typing = (lifts || turns) && draft !== null ? parseNumericInput(draft) ?? 0 : 0;
+  const [up, down] = turns ? ["↻", "↺"] : ["↑", "↓"];
+  const adjustments = turns ? ROTARY_ADJUSTMENTS : virtualAxisAdjustments(axis);
 
   const commit = () => {
     const typed = draft === null ? displayOffset : parseNumericInput(draft);
@@ -99,7 +104,7 @@ export function RelativeAxisRow({
         type="number"
         showStepper
         aria-label={label}
-        unit={typing === 0 ? unitText : `${typing > 0 ? "↑" : "↓"} ${unitText ?? ""}`}
+        unit={typing === 0 ? unitText : `${typing > 0 ? up : down} ${unitText ?? ""}`}
         precision={precision}
         step={displayStep}
         value={draft ?? displayOffset.toFixed(precision)}
@@ -128,8 +133,10 @@ export function RelativeAxisRow({
       />
       <RelativeAdjustmentButtons
         deltas={lifts ? [...adjustments].reverse() : adjustments}
-        formatDelta={lifts ? liftText : undefined}
-        ariaLabelForDelta={lifts ? (delta) => `${label} ${delta > 0 ? "升高" : "降低"} ${Math.abs(delta)}` : undefined}
+        formatDelta={lifts ? liftText : turns ? turnText : undefined}
+        ariaLabelForDelta={lifts || turns
+          ? (delta) => `${label} ${turns ? (delta > 0 ? "顺时针" : "逆时针") : delta > 0 ? "升高" : "降低"} ${Math.abs(delta)}`
+          : undefined}
         label={`${label} 微调`}
         disabled={disabled || readOnly}
         onAdjust={(value) => onCommit(toCanonical(value))}

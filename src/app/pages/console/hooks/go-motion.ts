@@ -1,5 +1,5 @@
-import { rotationGeometryOf } from "@/app/project/action-sequence/algorithm-models";
 import { minimumMotionProfile } from "@/app/project/action-sequence/nearest-start-motion";
+import { decodeControlType } from "@/app/project/control-type-code";
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
 import type {
   ControlledObjectConfig,
@@ -7,6 +7,14 @@ import type {
   VirtualAxisId,
   VirtualAxisValues,
 } from "@/app/project/project-document-types";
+import {
+  isRotaryAxis,
+  ROTARY_AXES,
+  rotaryDistance,
+  rotaryTravel,
+  type RotaryApproach,
+  type RotaryAxisId,
+} from "@/app/project/rotary-travel";
 
 /** 「最快」不超过上限的这个比例（和动作页参考时长一样） */
 export const GO_LIMIT_MARGIN = 0.95;
@@ -21,10 +29,10 @@ export type GoAxisLimits = {
   maxAccel?: number;
 };
 
-/** 算 GO 要知道的物体信息；rotation 只有无极旋转物体有（H 的周期） */
+/** 算 GO 要知道的物体信息；rotaryAxis 是没有行程尽头的转动轴（无极旋转、多点摆偏转） */
 export type GoObjectInfo = {
   axes: Partial<Record<VirtualAxisId, GoAxisLimits>>;
-  rotation?: { period: number } | null;
+  rotaryAxis?: RotaryAxisId;
 };
 
 /** 一个轴下发的速度、加速度、减速度；全 0 = 走搭建里的默认值 */
@@ -41,19 +49,13 @@ export type GoTiming =
 const positive = (value: number | undefined): number | undefined =>
   value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const mod = (value: number, period: number): number => ((value % period) + period) % period;
-
-/** 一个轴要走的距离：线性轴取差的绝对值；无极旋转的 H 按转得少的那边算，不超过半圈 */
+/** 一个轴离目标还有多远：线性轴取差的绝对值；转动轴按转得少的那边算，不超过半圈 */
 export const goAxisTravel = (
   axis: VirtualAxisId,
   current: number,
   target: number,
-  rotation: { period: number } | null | undefined,
-): number => {
-  if (axis !== "v1" || !rotation) return Math.abs(target - current);
-  const delta = mod(target - current, rotation.period);
-  return Math.min(delta, rotation.period - delta);
-};
+  rotaryAxis: RotaryAxisId | undefined,
+): number => (axis === rotaryAxis ? rotaryDistance(current, target) : Math.abs(target - current));
 
 /** 默认速度：速度、加减速度取搭建里的默认值，不超过上限 */
 const defaultVad = (limits: GoAxisLimits): GoAxisVad | null => {
@@ -114,7 +116,12 @@ export type GoPlan = {
   shortestSeconds?: number;
 };
 
-export type GoPlanEntry = { objectId: string; target: VirtualAxisValues; current: VirtualAxisValues };
+export type GoPlanEntry = {
+  objectId: string;
+  target: VirtualAxisValues;
+  current: VirtualAxisValues;
+  approach?: RotaryApproach;
+};
 
 type AxisWork = { axis: VirtualAxisId; travel: number; limits: GoAxisLimits };
 
@@ -123,7 +130,9 @@ const axisWorkOf = (entry: GoPlanEntry, info: GoObjectInfo | null): AxisWork[] =
     const target = entry.target[axis];
     const current = entry.current[axis];
     if (target === undefined || current === undefined) return [];
-    const travel = goAxisTravel(axis, current, target, info?.rotation);
+    const travel = axis === info?.rotaryAxis
+      ? Math.abs(rotaryTravel(current, target, entry.approach))
+      : Math.abs(target - current);
     return travel > 1e-9 ? [{ axis, travel, limits: info?.axes[axis] ?? {} }] : [];
   });
 
@@ -267,7 +276,7 @@ export const planGo = (
   return { ...base, objects };
 };
 
-/** 从工程配置得到 GO 要的物体信息：默认速度、加速度、上限（同时间轴物体），无极旋转的周期 */
+/** 从工程配置得到 GO 要的物体信息：默认速度、加速度、上限（同时间轴物体），哪根是转动轴 */
 export const goObjectInfoFromSetup = (
   object: ControlledObjectConfig,
   motors: readonly MotorConfig[],
@@ -287,5 +296,7 @@ export const goObjectInfoFromSetup = (
           : undefined,
     };
   }
-  return { axes, rotation: rotationGeometryOf(object) };
+  const controlType = decodeControlType(object.controlType);
+  const rotaryAxis = ROTARY_AXES.find((axis) => isRotaryAxis(controlType, axis));
+  return { axes, ...(rotaryAxis ? { rotaryAxis } : {}) };
 };

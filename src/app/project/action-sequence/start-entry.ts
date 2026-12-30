@@ -56,6 +56,7 @@ export type StartEntryOutcome =
 
 /** 算法报错转成操作者看得懂的话；原文留作详细原因 */
 export const describeEntryError = (message: string): string => {
+  if (/主控还不支持|强制轨迹还走不了/.test(message)) return message;
   if (/计算超时/.test(message)) return "计算超时，可改选从头开始或指定位置";
   if (/原帧表.*(超过最大能力|超出协议|超出行程)/.test(message)) return "动作里有超出设备能力或行程的运动，在它之前接不上";
   if (/最多比参考帧靠后/.test(message)) return "停下处附近接不上，可改选从头开始或指定位置";

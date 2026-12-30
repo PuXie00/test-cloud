@@ -1,4 +1,6 @@
 import { decodeControlType } from "../control-type-code";
+import { isRotaryAxis, shortestTurn } from "../rotary-travel";
+import { uncertainRotaryMotion } from "./rotary-dispatch";
 import type {
   ControlledObjectConfig,
   MotorConfig,
@@ -66,7 +68,7 @@ export const preparedPosesMatchTelemetry = (
     const object = objects.find((item) => item.id === objectId);
     const current = telemetryByObjectId.get(objectId) ?? { h: 0, p: 0, y: 0 };
     const enabled = object?.enabledVirtualAxes ?? (["v1", "v2", "v3"] as const);
-    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose), singleFrame ? object : undefined)) return false;
+    if (!enabledAxesMatchStart(enabled, current, poseFromHpy(preparedPose), object, singleFrame)) return false;
   }
   return true;
 };
@@ -75,12 +77,15 @@ export const enabledAxesMatchStart = (
   enabledAxes: readonly VirtualAxisId[],
   current: HpyPose,
   target: ModelPose,
-  singleFrameObject?: AxisObject,
+  object?: AxisObject,
+  singleFrame = false,
 ): boolean => {
   const currentPose = poseFromHpy(current);
   return enabledAxes.every((axis) => {
-    const distance = currentPose[axis] - target[axis];
-    return singleFrameObject ? singleFrameAxisNear(singleFrameObject, axis, distance)
+    const distance = object && isRotaryAxis(decodeControlType(object.controlType), axis)
+      ? shortestTurn(target[axis], currentPose[axis])
+      : currentPose[axis] - target[axis];
+    return object && singleFrame ? singleFrameAxisNear(object, axis, distance)
       : Math.abs(distance) <= AXIS_EPSILON[axis] + CLOSED_POSE_SLACK;
   });
 };
@@ -225,6 +230,10 @@ export const evaluateStartGate = (input: StartGateInput): StartGateResult => {
   } catch (error) {
     return { status: "error", message: errorMessage(error, "动作序列无法解析") };
   }
+
+  const unsupported = uncertainRotaryMotion(resolved, input.sequence.trajectoryMode === true, (id) =>
+    input.objects.find((object) => object.id === id)?.name ?? String(id));
+  if (unsupported) return { status: "error", message: unsupported };
 
   let plan: NearestStartPlan;
   try {

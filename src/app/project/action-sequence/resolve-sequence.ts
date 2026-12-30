@@ -1,4 +1,5 @@
 import type { VirtualAxisId } from "../project-document-types";
+import { ROTARY_AXES, rotaryTravel, TURN_DEGREES, type RotaryAxisId } from "../rotary-travel";
 import { axisMotionValueAt } from "./axis-motion";
 import { isAxisSet, unsetAxesOf } from "./keyframe-pose";
 import {
@@ -21,6 +22,7 @@ import type {
   MotionSegmentConfig,
   MotionSegmentSettings,
   PassSpeedMode,
+  PoseBlock,
 } from "./types";
 
 export type ResolvedPosePoint = {
@@ -30,7 +32,10 @@ export type ResolvedPosePoint = {
   sourceKind: "pose" | "static-preset" | "dynamic-preset" | "sequence-ref";
   objectId: number;
   atMs: number;
+  /** 转动轴是展开后的累计角度（如 810°），取 0–360° 用 wrapTurn */
   pose: ModelPose;
+  /** 位姿块里写的转法（只含设定了值的转动轴） */
+  approach?: PoseBlock["approach"];
   editable: boolean;
   visible: boolean;
   /** 位姿块里不设定的轴；pose 里对应的值是按前后设定值之间的曲线算出的经过值 */
@@ -108,6 +113,8 @@ export type ResolvedActionSequence = {
    * pose 里这些轴是占位值 0，预览和接入计划用 pinUncontrolledAxes 换成实时位置。
    */
   uncontrolledAxesByObject?: Map<number, readonly VirtualAxisId[]>;
+  /** 每个物体的转动轴：它们的值是累计角度，只在曲线里连续，不查行程 */
+  rotaryAxesByObject?: Map<number, readonly RotaryAxisId[]>;
 };
 
 const clonePose = (pose: ModelPose): ModelPose => ({ v1: pose.v1, v2: pose.v2, v3: pose.v3 });
@@ -416,6 +423,30 @@ const injectDynamicWaveBoundaryHolds = (
       }
     }
   }
+};
+
+/**
+ * 转动轴按转法展开成连续的累计角度：0° 顺着多转 2 圈到 90° 是 0 → 810。
+ * 整条曲线加上几个整圈抬到 0 以上，朝向不变，强制轨迹下发时不会出现负数。
+ */
+const unwindRotaryAxes = (series: readonly ResolvedPosePoint[]): RotaryAxisId[] => {
+  const rotary = ROTARY_AXES.filter((axis) => series.some((point) => point.approach?.[axis]));
+  for (const axis of rotary) {
+    const points = series.filter((point) => !isUnsetAt(point, axis));
+    let previous: number | undefined;
+    for (const point of points) {
+      const target = point.pose[axis];
+      previous = previous === undefined
+        ? target
+        : previous + rotaryTravel(previous, target, point.approach?.[axis]);
+      point.pose[axis] = previous;
+    }
+    const lowest = Math.min(...points.map((point) => point.pose[axis]));
+    if (!(lowest < 0)) continue;
+    const lift = Math.ceil(-lowest / TURN_DEGREES) * TURN_DEGREES;
+    for (const point of points) point.pose[axis] += lift;
+  }
+  return rotary;
 };
 
 type PassThroughSpan = {
@@ -779,6 +810,7 @@ export const resolveActionSequence = (authored: ActionSequenceConfig): ResolvedA
         pose: { v1: block.pose.v1 ?? 0, v2: block.pose.v2 ?? 0, v3: block.pose.v3 ?? 0 },
         editable: true,
         visible: true,
+        ...(block.approach ? { approach: block.approach } : {}),
         ...(unsetAxes.length > 0 ? { unsetAxes } : {}),
         ...(Object.keys(passSpeeds).length > 0 ? { passSpeeds } : {}),
         ...(Object.keys(passSpeedModes).length > 0 ? { passSpeedModes } : {}),
@@ -858,11 +890,14 @@ export const resolveActionSequence = (authored: ActionSequenceConfig): ResolvedA
   const owners = dynamicPresetBlocksById(sequence.blocks);
   const segments: ResolvedMotionSegment[] = [];
   const uncontrolledAxesByObject = new Map<number, readonly VirtualAxisId[]>();
+  const rotaryAxesByObject = new Map<number, readonly RotaryAxisId[]>();
   const objectIds = [...posesByObject.keys()].sort((a, b) => a - b);
 
   for (const objectId of objectIds) {
     const series = posesByObject.get(objectId);
     if (series === undefined) continue;
+    const rotary = unwindRotaryAxes(series);
+    if (rotary.length > 0) rotaryAxesByObject.set(objectId, rotary);
     const { spansByAxis, uncontrolled } = fillUnsetAxes(series, sequence, owners);
     if (uncontrolled.length > 0) uncontrolledAxesByObject.set(objectId, uncontrolled);
     const objectSegments: ResolvedMotionSegment[] = [];
@@ -948,6 +983,7 @@ export const resolveActionSequence = (authored: ActionSequenceConfig): ResolvedA
     commands,
     totalMs,
     uncontrolledAxesByObject,
+    rotaryAxesByObject,
   };
 };
 

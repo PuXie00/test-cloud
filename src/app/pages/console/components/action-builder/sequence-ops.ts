@@ -34,6 +34,7 @@ import type {
 } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { roundProjectCoordinate } from "@/app/project/project-quantity";
+import { shiftRotaryPoses, splitTurnAtPose } from "./rotary-edit";
 import { planShapeTransition } from "./shape-transition";
 import { TIME_STEP_MS, snapTimeMs, type ControlledObject } from "./timeline/timeline-data";
 
@@ -74,8 +75,11 @@ export type SequenceEditOptions = ReconcileSegmentOptions & {
 };
 
 export type PoseAxisWrite = {
-  /** lift：升高多少（往上为正），方向逐台换算；没有升降的物体不动 */
-  mode: "abs" | "rel" | "lift";
+  /**
+   * lift：升高多少（往上为正），方向逐台换算；没有升降的物体不动。
+   * turn：转多少度（俯视顺时针为正），方向逐台换算；没有转动轴的物体不动
+   */
+  mode: "abs" | "rel" | "lift" | "turn";
   axis: VirtualAxisId;
   value: number;
   /** 只改这几台；不给就是有这根轴的全部。升降和旋转都在虚轴 1，要分开写 */
@@ -86,6 +90,8 @@ export type PoseAxisObjectInfo = {
   enabledAxes?: readonly VirtualAxisId[];
   rangeByAxis?: Partial<Record<VirtualAxisId, { min: number; max: number }>>;
   liftSign?: 1 | -1;
+  /** 转动轴数值增大时俯视的方向：1 顺时针，-1 逆时针；没有转动轴时不写 */
+  turnSign?: 1 | -1;
 };
 
 /** 写入以后的值（还没按行程截断）；这台写不了时为 null */
@@ -94,14 +100,20 @@ export const axisWriteTarget = (
   objectId: number,
   current: number | undefined,
   liftSign: 1 | -1 | undefined,
+  turnSign?: 1 | -1,
 ): number | null => {
   if (write.objectIds && !write.objectIds.includes(objectId)) return null;
   if (write.mode === "abs") return write.value;
   // 相对写入跳过不设定的轴，让它继续经过；取到工程精度，免得浮点误差
   if (current === undefined) return null;
   if (write.mode === "rel") return roundProjectCoordinate(current + write.value);
-  return liftSign === undefined ? null : roundProjectCoordinate(current + liftSign * write.value);
+  const sign = write.mode === "turn" ? turnSign : liftSign;
+  return sign === undefined ? null : roundProjectCoordinate(current + sign * write.value);
 };
+
+/** 这根轴在这个位姿上是没有行程尽头的转动轴 */
+const isTurning = (block: PoseBlock, axis: VirtualAxisId): boolean =>
+  (block.approach as Partial<Record<VirtualAxisId, unknown>> | undefined)?.[axis] !== undefined;
 
 export type PoseAxisWriteOptions = SequenceEditOptions & {
   objectInfo?: (objectId: number) => PoseAxisObjectInfo | undefined;
@@ -379,6 +391,8 @@ const upsertAtTime = <T extends PoseBlock | SetEnabledInstruction>(
   isSame: (existing: TimelineBlock, atMs: number) => existing is T,
   update: (existing: T) => T,
   options?: SequenceEditOptions,
+  /** 新插入后、重算区间前再调一次 */
+  adjust?: (next: ActionSequenceConfig) => ActionSequenceConfig,
 ): UpsertResult => {
   const atMs = snapTimeMs(block.atMs);
   const existing = sequence.blocks.find((item): item is T => isSame(item, atMs));
@@ -389,9 +403,14 @@ const upsertAtTime = <T extends PoseBlock | SetEnabledInstruction>(
       : replaced;
   }
   const inserted = insertTimelineBlock(sequence, block, options);
-  return inserted.ok
-    ? { ok: true, sequence: inserted.sequence, blockId: block.id, updated: false }
-    : inserted;
+  if (!inserted.ok) return inserted;
+  const adjusted = adjust?.(inserted.sequence) ?? inserted.sequence;
+  return {
+    ok: true,
+    sequence: adjusted === inserted.sequence ? adjusted : finalize(adjusted, options),
+    blockId: block.id,
+    updated: false,
+  };
 };
 
 /**
@@ -410,7 +429,14 @@ export const upsertPoseBlock = (
       existing.kind === "pose" && existing.objectId === block.objectId && existing.atMs === atMs,
     (existing) => ({ ...existing, pose: { ...block.pose } }),
     options,
+    (next) => splitTurnAtPose(sequence, next, block.id, turnValueAt),
   );
+
+/** 转动轴这一刻在曲线上的累计角度 */
+const turnValueAt: Parameters<typeof splitTurnAtPose>[3] = (resolved, objectId, axis, atMs) => {
+  const segment = resolved.segments.find((item) => item.objectId === objectId && item.startMs <= atMs && atMs <= item.endMs);
+  return segment && axisMotionValueAt(segmentAxisMotion(segment, axis), atMs);
+};
 
 /** 新建使能 / 断使能：该物体在这一时刻已有同类指令就更新，否则新建 */
 export const upsertSetEnabledBlock = (
@@ -441,21 +467,26 @@ export const applyPoseAxisWrite = (
 
   let changed = false;
   const next = cloneSequence(sequence);
+  const turned = new Map<string, number>();
   for (const block of next.blocks) {
     if (!ids.has(block.id) || block.kind !== "pose") continue;
     const info = options?.objectInfo?.(block.objectId);
     if (!resolveWriteAxes(info?.enabledAxes).includes(write.axis)) continue;
     const range = info?.rangeByAxis?.[write.axis];
     const current = block.pose[write.axis];
-    const target = axisWriteTarget(write, block.objectId, current, info?.liftSign);
+    const target = axisWriteTarget(write, block.objectId, current, info?.liftSign, info?.turnSign);
     if (target === null) continue;
+    if (write.mode !== "abs" && current !== undefined && isTurning(block, write.axis)) {
+      if (target !== current) turned.set(block.id, target - current);
+      continue;
+    }
     const clamped = clampNumeric(target, range?.min, range?.max);
     if (clamped === current) continue;
     block.pose = { ...block.pose, [write.axis]: clamped };
     changed = true;
   }
-  if (!changed) return { ok: true, sequence };
-  return tryFinalize(next, options);
+  if (!changed && turned.size === 0) return { ok: true, sequence };
+  return tryFinalize(shiftRotaryPoses(next, turned), options);
 };
 
 /** 给一个位姿块写几根轴的值（绝对值） */
@@ -467,6 +498,7 @@ export type PoseValueWrite = {
 /**
  * 3D 里拖位姿：每个位姿块写各自的值，一次可写几根轴（摇杆同时改虚轴 2、3）。
  * 不设定（经过）的轴写了就变成设定；没启用的轴不写；按行程截断，取到工程精度。
+ * 转动轴的值是跟手转出来的，可以小于 0 或超过 360°，按和原来的差加到总转角上。
  */
 export const writePoseValues = (
   sequence: ActionSequenceConfig,
@@ -478,6 +510,7 @@ export const writePoseValues = (
 
   let changed = false;
   const next = cloneSequence(sequence);
+  const turned = new Map<string, number>();
   for (const block of next.blocks) {
     const values = byBlock.get(block.id);
     if (!values || block.kind !== "pose") continue;
@@ -489,14 +522,19 @@ export const writePoseValues = (
       if (value === undefined || !Number.isFinite(value) || !writable.includes(axis)) continue;
       const range = info?.rangeByAxis?.[axis];
       const nextValue = roundProjectCoordinate(clampNumeric(value, range?.min, range?.max));
-      if (pose[axis] === nextValue) continue;
+      const current = pose[axis];
+      if (current === nextValue) continue;
+      if (current !== undefined && isTurning(block, axis)) {
+        turned.set(block.id, nextValue - current);
+        continue;
+      }
       pose[axis] = nextValue;
       changed = true;
     }
     block.pose = pose;
   }
-  if (!changed) return { ok: true, sequence };
-  return tryFinalize(next, options);
+  if (!changed && turned.size === 0) return { ok: true, sequence };
+  return tryFinalize(shiftRotaryPoses(next, turned), options);
 };
 
 /**
@@ -1551,7 +1589,7 @@ export const insertSpeedPoint = (
     { fromRef: segment.fromRef, toRef: blockId, settings: { profiles: firstProfiles } },
     { fromRef: blockId, toRef: segment.toRef, settings: { profiles: secondProfiles } },
   ];
-  const committed = commitBlocks(sequence, next, options);
+  const committed = commitBlocks(sequence, splitTurnAtPose(sequence, next, blockId, turnValueAt), options);
   if (!committed.ok) return committed;
   return { ok: true, sequence: committed.sequence, blockId };
 };

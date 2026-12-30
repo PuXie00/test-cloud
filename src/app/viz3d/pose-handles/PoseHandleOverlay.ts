@@ -3,6 +3,7 @@ import { viz3dAxisCssColor } from "../helpers/axes-config";
 import type { HandleLayout } from "./pose-handle-layout";
 import type { Pt } from "./pose-handle-math";
 import type { PoseHandleKind } from "./pose-handle-types";
+import type { TurnArcLayout } from "./turn-arc";
 import {
   circlePath,
   LABEL_STYLE,
@@ -51,6 +52,7 @@ export type OverlayCell = {
   drag: OverlayDrag | null;
   switcher: OverlaySwitchChip[];
   issueOutlines: Pt[][];
+  turnArcs: TurnArcLayout[];
 };
 
 type HandleElements = {
@@ -64,6 +66,10 @@ type CellLayer = {
   root: HTMLDivElement;
   svg: SVGSVGElement;
   issueOutline: SVGPathElement;
+  arcOutline: SVGPathElement;
+  arcStroke: SVGPathElement;
+  arcHeads: SVGPathElement;
+  arcLabels: HTMLDivElement;
   sweep: SVGPathElement;
   handles: Map<string, HandleElements>;
   limitLabel: HTMLDivElement;
@@ -127,11 +133,12 @@ export class PoseHandleOverlay implements Disposable {
 
   private renderCell(cell: OverlayCell): void {
     const layer = this.ensureCell(cell.id);
-    const show = cell.handles.length > 0 || cell.drag !== null || cell.issueOutlines.length > 0;
+    const show = cell.handles.length > 0 || cell.drag !== null || cell.issueOutlines.length > 0 || cell.turnArcs.length > 0;
     setStyle(layer.root, "display", show ? "block" : "none");
     const offset: Pt = { x: cell.rect.left, y: cell.rect.top };
     this.renderSwitcher(layer.switcher, show ? cell.switcher : [], offset);
     setAttr(layer.issueOutline, "d", cell.issueOutlines.map((edge) => polylinePath(edge, offset)).join(" "));
+    this.renderTurnArcs(layer, show ? cell.turnArcs : [], offset, cell.rect);
     if (!show) {
       // 收起时把手柄也去掉：下次出来的是新的一组，不留旧的
       for (const elements of layer.handles.values()) elements.group.remove();
@@ -158,6 +165,27 @@ export class PoseHandleOverlay implements Disposable {
     setAttr(layer.sweep, "d", drag?.sweep ? polylinePath(drag.sweep, offset, true) : "");
     this.renderLabel(layer.limitLabel, drag?.limitLabel ?? null, offset, cell.rect);
     this.renderLabel(layer.levelLabel, drag?.levelLabel ?? null, offset, cell.rect);
+  }
+
+  /** 转动轴这次怎么转：弧线、箭头和旁边的度数，标签按下标复用 */
+  private renderTurnArcs(layer: CellLayer, arcs: readonly TurnArcLayout[], offset: Pt, rect: SlotRect): void {
+    const lines = arcs.flatMap((arc) => arc.strokes.map((points) => polylinePath(points, offset))).join(" ");
+    const heads = arcs.flatMap((arc) => (arc.head ? [polylinePath(arc.head, offset, true)] : [])).join(" ");
+    setAttr(layer.arcOutline, "d", `${lines} ${heads}`.trim());
+    setAttr(layer.arcStroke, "d", lines);
+    setAttr(layer.arcHeads, "d", heads);
+    const labels = arcs.flatMap((arc) => (arc.label ? [arc.label] : []));
+    while (layer.arcLabels.children.length > labels.length) layer.arcLabels.lastElementChild?.remove();
+    labels.forEach((label, index) => {
+      let element = layer.arcLabels.children[index] as HTMLDivElement | undefined;
+      if (!element) {
+        element = document.createElement("div");
+        Object.assign(element.style, { ...LABEL_STYLE, background: "var(--muted)", color: "var(--foreground)" });
+        element.dataset.testid = "turn-arc-label";
+        layer.arcLabels.appendChild(element);
+      }
+      this.renderLabel(element, label, offset, rect);
+    });
   }
 
   /** 手柄旁的虚轴切换：一格一个 div，按下标复用 */
@@ -252,7 +280,14 @@ export class PoseHandleOverlay implements Disposable {
     sweep.setAttribute("stroke-width", "1");
     const issueOutline = svgPath({ fill: "none", stroke: "var(--destructive)", "stroke-width": "1.6" });
     issueOutline.dataset.testid = "action-issue-outline";
-    svg.append(issueOutline, sweep);
+    const arcOutline = svgPath({
+      fill: "var(--background)", stroke: "var(--background)", "stroke-width": "6",
+      "stroke-opacity": "0.7", "fill-opacity": "0", "stroke-linecap": "round", "stroke-linejoin": "round",
+    });
+    const arcStroke = svgPath({ fill: "none", stroke: "var(--primary)", "stroke-width": "2.6", "stroke-linecap": "round" });
+    arcStroke.dataset.testid = "turn-arc";
+    const arcHeads = svgPath({ fill: "var(--primary)", stroke: "none" });
+    svg.append(issueOutline, arcOutline, arcStroke, arcHeads, sweep);
 
     const labelStyle = { ...LABEL_STYLE, background: "var(--muted)", color: "var(--warning)", display: "none" };
     const limitLabel = document.createElement("div");
@@ -265,9 +300,13 @@ export class PoseHandleOverlay implements Disposable {
     const switcher = document.createElement("div");
     switcher.dataset.testid = "pose-handle-switcher";
 
-    root.append(svg, limitLabel, levelLabel, switcher);
+    const arcLabels = document.createElement("div");
+    root.append(svg, arcLabels, limitLabel, levelLabel, switcher);
     this.root.appendChild(root);
-    const layer: CellLayer = { root, svg, issueOutline, sweep, handles: new Map(), limitLabel, levelLabel, switcher };
+    const layer: CellLayer = {
+      root, svg, issueOutline, arcOutline, arcStroke, arcHeads, arcLabels, sweep,
+      handles: new Map(), limitLabel, levelLabel, switcher,
+    };
     this.cells.set(id, layer);
     return layer;
   }

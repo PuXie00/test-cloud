@@ -16,7 +16,7 @@ export const Viz3DGoShadowSync = () => {
       return;
     }
     const targets = new Map(state.entries.map(({ objectId, target }) => [objectId, target]));
-    for (const [objectId, target] of draft) targets.set(objectId, target);
+    for (const [objectId, { target }] of draft) targets.set(objectId, target);
     engine.setGoShadows([...targets].map(([objectId, target]) => ({
       objectId: engine.resolveObjectId(objectId) ?? objectId,
       target,

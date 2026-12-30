@@ -3,6 +3,7 @@ import type {
   ProgramItemRunOptions,
   VirtualAxisId,
 } from "@/app/project/project-document-types";
+import type { RotaryAxisId } from "@/app/project/rotary-travel";
 import { reconcileChannelTransitions, type ChannelTransitionConfig, type ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export const VIRTUAL_AXIS_IDS: VirtualAxisId[] = ["v1", "v2", "v3"];
@@ -32,6 +33,8 @@ export type ControlledObject = {
   controlType?: ControlType;
   /** 虚轴 1 是升降时，升高一毫米它变多少：1 或 −1（按模型运行方向）。只会转的没有 */
   liftSign?: 1 | -1;
+  /** 没有行程尽头的转动轴；sign 是数值增大时俯视的方向，1 顺时针，-1 逆时针 */
+  rotary?: { axis: RotaryAxisId; sign: 1 | -1 };
 };
 
 export type ProgramNode = (

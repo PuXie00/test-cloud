@@ -116,7 +116,7 @@ export const Viz3DVirtualAxisLabelSync = () => {
             mode: "current",
             positions: snapshot?.positions ?? null,
           });
-      const target = sequenceId === null ? draftTargets.get(id) ?? goTargets.get(id) : undefined;
+      const target = sequenceId === null ? draftTargets.get(id)?.target ?? goTargets.get(id) : undefined;
       const text = formatDimensionAxisLabel(object.controlType, display, values, target);
       next.set(id, text || null);
     }

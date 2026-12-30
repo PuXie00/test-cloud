@@ -42,6 +42,8 @@ type Axis = {
   selectionSpeed: number;
   acceleration: number;
   constant: boolean;
+  /** 转动轴的曲线是累计角度，可以超过 360°，只按除以 360 的余数比 */
+  turning: boolean;
 };
 
 const prepareCurve = (source: EntryModel): Curve => {
@@ -101,7 +103,7 @@ const targetAt = (curve: Curve, frame: number, unit: number): Hpy => {
   return [position(piece, 0, t), position(piece, 1, t), position(piece, 2, t)];
 };
 
-const effectiveLoopCount = (curves: Curve[], loops: number, unit: number): number => {
+const effectiveLoopCount = (curves: Curve[], loops: number, unit: number, turns: boolean): number => {
   if (!Number.isInteger(loops) || loops < 0 || loops > 65535) throw new Error("循环次数无效");
   if (loops === 1) return 1;
   for (const curve of curves) {
@@ -111,7 +113,8 @@ const effectiveLoopCount = (curves: Curve[], loops: number, unit: number): numbe
     const start = first.start_HPY ?? pieces[0]!.start_HPY ?? targetAt(curve, first.start_frame, unit);
     const end = last.target_HPY ?? pieces[pieces.length - 1]!.target_HPY ?? targetAt(curve, last.end_frame, unit);
     const axes = model.follow_axes ?? model.active_axes ?? AXIS_NAMES;
-    if (AXIS_NAMES.some((axis, i) => axes.includes(axis) && Math.abs(start[i]! - end[i]!) > 0.001)) return 1;
+    if (AXIS_NAMES.some((axis, i) => axes.includes(axis) &&
+      Math.abs(turns ? axisDelta(start[i]! - end[i]!, curve.periods[i]) : start[i]! - end[i]!) > 0.001)) return 1;
   }
   return loops;
 };
@@ -120,7 +123,7 @@ const isConstant = (track: Track, i: number): boolean =>
   track.pieces.every((p) => p.a[i] === track.pieces[0]!.a[i] &&
     !p.b[i] && !p.c[i] && !p.d[i] && !p.e[i] && !p.f[i]);
 
-const prepareAxis = (track: Track, i: number): Axis => {
+const prepareAxis = (track: Track, i: number, turns: boolean): Axis => {
   const { model } = track;
   const enabled = track.axes.includes(AXIS_NAMES[i]!);
   const v = model.default_velocity_HPY[i]!;
@@ -131,11 +134,16 @@ const prepareAxis = (track: Track, i: number): Axis => {
   const velocity = Number.isFinite(v) && v > 0 && v <= model.max_velocity_HPY[i]! && acceleration > 0 ? v : 0;
   // 保留控台原有选帧口径。modelForStart 已把本次准备速度写入 max_velocity_HPY。
   const selectionSpeed = model.max_velocity_HPY[i]!;
-  return { track, i, enabled, velocity, acceleration, selectionSpeed, constant: isConstant(track, i) };
+  const turning = turns && track.periods[i]! > 0;
+  return { track, i, enabled, velocity, acceleration, selectionSpeed, constant: isConstant(track, i), turning };
 };
 
-const distanceTo = ({ track, i }: Axis, target: number): number => {
+const distanceTo = ({ track, i, turning }: Axis, target: number): number => {
   const period = track.periods[i]!;
+  if (turning) {
+    const distance = Math.abs(axisDelta(target - track.current[i]!, period));
+    return distance > 1e-12 ? distance : 0;
+  }
   if (!(target >= track.lower[i]! - 1e-9 && target <= track.upper[i]! + 1e-9)) return Infinity;
   if (i === 2 && period && (target < 0 || target >= period)) return Infinity;
   let distance = Math.abs(target - track.current[i]!);
@@ -290,7 +298,7 @@ const intervalCost = (axis: Axis, low: number, high: number): number => {
   const { track, i } = axis;
   const current = track.current[i]!;
   const period = track.periods[i]!;
-  if (low > track.upper[i]! + 1e-9 || high < track.lower[i]! - 1e-9) return Infinity;
+  if (!axis.turning && (low > track.upper[i]! + 1e-9 || high < track.lower[i]! - 1e-9)) return Infinity;
   let distance = Math.max(0, low - current, current - high);
   if (period) {
     if (high - low >= period || current + Math.ceil((low - current) / period) * period <= high) return 0;
@@ -389,13 +397,14 @@ export const calculateNearestEntry = (parameters: NearestParameters): NearestEnt
   const unit = settings?.forced_coefficient_time_unit_ms;
   if (!unit || !Number.isFinite(unit) || unit <= 0) throw new Error("系数时间单位必须大于0");
   const curves = readEntryModels(parameters, 1e-7).map(prepareCurve);
-  const loops = effectiveLoopCount(curves, command.loop_count ?? (command.loop_once === false ? 0 : 1), unit);
+  const turns = settings?.rotary_turns === true;
+  const loops = effectiveLoopCount(curves, command.loop_count ?? (command.loop_once === false ? 0 : 1), unit, turns);
   const tracks = curves.map((curve) => {
     const { pieces } = curve;
     const clock = modelClock(pieces[0]!.start_frame, pieces[pieces.length - 1]!.end_frame, reverse, loops || 10000000);
     return { ...curve, clock };
   });
-  const axes = tracks.map((track) => Array.from({ length: track.count }, (_, i) => prepareAxis(track, i)));
+  const axes = tracks.map((track) => Array.from({ length: track.count }, (_, i) => prepareAxis(track, i, turns)));
   const start = Math.min(...tracks.map((track) => track.clock.first));
   const end = Math.max(...tracks.map((track) => track.clock.last));
   let frame: number | undefined;

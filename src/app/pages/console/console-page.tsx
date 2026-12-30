@@ -39,6 +39,7 @@ import { Viz3DTelemetrySync } from "./3d/Viz3DTelemetrySync";
 import { Viz3DHoistTravelSync } from "./3d/Viz3DHoistTravelSync";
 import { Viz3DVirtualAxisLabelSync } from "./3d/Viz3DVirtualAxisLabelSync";
 import { Viz3DGoShadowSync } from "./3d/Viz3DGoShadowSync";
+import { Viz3DTurnArcSync } from "./3d/Viz3DTurnArcSync";
 import { Viz3DSequencePreviewSync } from "./3d/Viz3DSequencePreviewSync";
 import { Viz3DMembershipDimSync } from "./3d/Viz3DMembershipDimSync";
 import { GoReadyProvider } from "./hooks/go-ready-provider";
@@ -259,6 +260,7 @@ const ConsoleInner = () => {
                 <Viz3DActionIssueSync />
                 <Viz3DVirtualAxisLabelSync />
                 <Viz3DGoShadowSync />
+                <Viz3DTurnArcSync />
                 <Viz3DMembershipDimSync />
                 <Viz3DTransformSync />
                 <Viz3DSelectionSync />

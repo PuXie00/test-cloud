@@ -1,3 +1,4 @@
+import { isRotaryAxis, TURN_DEGREES } from "@/app/project/rotary-travel";
 import { CONTROL_TYPE_RULES } from "@/app/project/configuration-rules";
 import type {
   ControlType,
@@ -32,8 +33,13 @@ export type SolverIndexEntry<T> = {
 
 const ZERO_LIMIT = [0, 0] as const;
 
-const axisLimit = (params?: MotionAxisParams): number[] =>
-  params ? [params.minAngle, params.maxAngle] : [...ZERO_LIMIT];
+/** 没有行程尽头的转动轴固定一圈 */
+const axisLimit = (object: ControlledObject, id: MotionAxisId): number[] => {
+  const params = solverAxisParams(object, id);
+  if (!params) return [...ZERO_LIMIT];
+  return isRotaryAxis(object.controlType, AXIS_BY_ID[id]) ? [0, TURN_DEGREES] : [params.minAngle, params.maxAngle];
+};
+const AXIS_BY_ID = { h: "v1", p: "v2", y: "v3" } as const;
 
 const motorsForObject = (object: ControlledObject, motors: readonly Motor[]): Motor[] =>
   object.axes.map(
@@ -103,9 +109,9 @@ export const buildSolverCallItem = (input: {
     motor_H: bound.map((motor) => input.motorPositions.get(motor.id) ?? 0),
     // motor_H: bound.map((motor) => 0),
     limit_data: [
-      axisLimit(solverAxisParams(input.object, "h")),
-      axisLimit(solverAxisParams(input.object, "p")),
-      axisLimit(solverAxisParams(input.object, "y")),
+      axisLimit(input.object, "h"),
+      axisLimit(input.object, "p"),
+      axisLimit(input.object, "y"),
     ],
     limit_rim: rimForType(input.object),
     betainit: type === 7 ? (input.object.initialTiltDirection ?? 0) : 0,

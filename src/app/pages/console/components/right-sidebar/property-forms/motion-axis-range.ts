@@ -1,4 +1,6 @@
-import type { MotionAxisFieldKey, MotionAxisKind } from "@/app/project/configuration-types";
+import type { ControlType, MotionAxisFieldKey, MotionAxisKind } from "@/app/project/configuration-types";
+import { isRotaryAxis } from "@/app/project/rotary-travel";
+import { virtualAxisForMotionKind } from "@/app/project/virtual-axis-mapping";
 
 export type AxisRangeConfig = {
   label: string;
@@ -51,3 +53,7 @@ export const AXIS_RANGE_CONFIG: Record<MotionAxisKind, AxisRangeConfig> = {
     maxAriaLabel: "偏转角范围上限",
   },
 };
+
+/** 无极旋转、多点摆的偏转没有行程尽头，搭建时不用设范围 */
+export const hasStrokeRange = (controlType: ControlType, axis: MotionAxisKind): boolean =>
+  !isRotaryAxis(controlType, virtualAxisForMotionKind(axis));

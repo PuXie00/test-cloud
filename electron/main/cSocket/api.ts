@@ -7,6 +7,7 @@ import {
   type ActionGoItem,
 } from '../../../shared/csocket/action-sync-prepare'
 import { toSyncMovePrepareItems, type SyncMovePrepareSource } from '../../../shared/csocket/sync-move-start-plan'
+import type { MoveDirection } from '../../../shared/csocket/move-direction'
 import type {
   CsocketConfigureContext,
   CsocketConnectionState,
@@ -1087,6 +1088,7 @@ export class CsocketApiService {
   ) {
     const mapped = items.map((item) => ({
       deviceId: item.deviceId,
+      moveDirection: 0, // 单电机按直线轴走，方向固定为 0
       rangeProtectEnable: item.rangeProtectEnable,
       positionSign: item.positionSign,
       position: item.position,
@@ -1222,14 +1224,17 @@ export class CsocketApiService {
   moveTargetModel(
     items: {
       deviceId: number,//物体id
-      hTargetPosition: number,//虚轴1目标位置
+      hMoveDirection: MoveDirection,//虚轴1方向 0就近 1数值增大 2数值减小
+      hTargetPosition: number,//虚轴1目标位置，转动轴为 目标角度+360×圈数
       hVelocity: number,//虚轴1速度
       hAcceleration: number,//虚轴1加速度
       hDeceleration: number,//虚轴1减速度
+      pMoveDirection: MoveDirection,//虚轴2方向
       pTargetPosition: number,//虚轴2目标位置
       pVelocity: number,//虚轴2速度
       pAcceleration: number,//虚轴2加速度
       pDeceleration: number,//虚轴2减速度
+      yMoveDirection: MoveDirection,//虚轴3方向
       yTargetPosition: number,//虚轴3目标位置
       yVelocity: number,//虚轴3速度
       yAcceleration: number,//虚轴3加速度

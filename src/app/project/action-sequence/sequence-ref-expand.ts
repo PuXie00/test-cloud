@@ -1,5 +1,6 @@
 import type { VirtualAxisId } from "../project-document-types";
-import { isAxisSet } from "./keyframe-pose";
+import { ROTARY_AXES, SHORTEST } from "../rotary-travel";
+import { isAxisSet, wrapRotaryPose } from "./keyframe-pose";
 import type { ResolvedActionSequence } from "./resolve-sequence";
 import type {
   ActionSequenceConfig,
@@ -72,6 +73,26 @@ const stoppedPose = (pose: PoseBlock): PoseBlock => {
   return { ...rest, passSpeeds };
 };
 
+/** 每个物体的转动轴第一次设定值的那个位姿：从前面的动作进来时走短弧，不带它自己写的方向和圈数 */
+const enteringPoses = (blocks: readonly TimelineBlock[]): ReadonlySet<TimelineBlock> => {
+  const first = new Map<string, PoseBlock>();
+  for (const block of blocks) {
+    if (block.kind !== "pose") continue;
+    for (const axis of ROTARY_AXES) {
+      if (!block.approach?.[axis] || !isAxisSet(block.pose, axis)) continue;
+      const key = `${block.objectId}:${axis}`;
+      const earliest = first.get(key);
+      if (!earliest || block.atMs < earliest.atMs) first.set(key, block);
+    }
+  }
+  return new Set(first.values());
+};
+
+const enteredShortest = (pose: PoseBlock): PoseBlock => ({
+  ...pose,
+  approach: Object.fromEntries(Object.keys(pose.approach ?? {}).map((axis) => [axis, SHORTEST])),
+});
+
 type ExpandedContent = { blocks: TimelineBlock[]; segments: MotionSegmentConfig[] };
 type ResolveFlat = (sequence: ActionSequenceConfig) => ResolvedActionSequence;
 
@@ -127,6 +148,7 @@ const expandBlocks = (
     }
     const inner = expandBlocks(block.content.blocks, block.content.segments, depth + 1, resolveFlat);
     const { first, last } = edgeBlocks(inner.blocks);
+    const entering = enteringPoses(inner.blocks);
     // 只在确有等待时解析已展开的内容一次。隐含端点归属引用，拆解时连同接缝另一侧的等待一起保留。
     if (joined) {
       let resolved: ResolvedActionSequence | undefined;
@@ -143,7 +165,7 @@ const expandBlocks = (
         // 老工程已把跨引用区间直接接到模型的实际首/末帧。保留原端点、时长和曲线。
         const actualRef = refSegmentRef(block.id, point.sourceRef);
         if (segments.some((segment) => (start ? segment.toRef : segment.fromRef) === actualRef)) return;
-        const pose: KeyframePose = { ...point.pose };
+        const pose: KeyframePose = { ...wrapRotaryPose(point.pose, resolved.rotaryAxesByObject?.get(objectId)) };
         for (const axis of resolved.uncontrolledAxesByObject?.get(objectId) ?? []) delete pose[axis];
         const id = refInnerId(block.id, `hold-${side}:${objectId}`);
         const atMs = start ? block.atMs : blockEndMs(block);
@@ -160,6 +182,7 @@ const expandBlocks = (
       if (mapped.kind === "pose" && (first.get(mapped.objectId) === innerBlock || last.get(mapped.objectId) === innerBlock)) {
         mapped = stoppedPose(mapped);
       }
+      if (mapped.kind === "pose" && entering.has(innerBlock)) mapped = enteredShortest(mapped);
       outBlocks.push(mapped);
       onRefBlock?.(id, block.id);
     }

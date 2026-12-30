@@ -6,6 +6,7 @@ import { evaluateResolvedSequence } from "./evaluate-sequence";
 import { evaluateStartGate } from "./initial-pose-gate";
 import { multiPointFixture, singlePointFixture } from "./nearest-start.fixture";
 import { resolveActionSequence } from "./resolve-sequence";
+import { rotaryAxesOfSetup, withRotaryApproaches } from "./rotary-approach";
 import { buildSequenceRefBlock } from "./sequence-ref";
 import { evaluateSequenceSpeedRange } from "./sequence-speed-range";
 import { expandStaggeredRefs, hasStaggeredRefs } from "./single-frame-references";
@@ -23,8 +24,9 @@ const sequence = (blocks: TimelineBlock[], id = 1): ActionSequenceConfig =>
   ({ id, name: `动作${id}`, trajectoryMode: false, blocks, segments: [] });
 const child = sequence([pose("a", 1, 0, 3000), pose("b", 2, 100_000, 2000)], 2);
 const ref = (atMs: number, source = child, id = "r") => buildSequenceRefBlock(source, { id, atMs });
+const rotaryAxes = rotaryAxesOfSetup({ controlledObjects: objects });
 const expand = (source: ActionSequenceConfig, livePoses = live) =>
-  expandStaggeredRefs({ sequence: source, objects, motors: [], livePoses });
+  expandStaggeredRefs({ sequence: withRotaryApproaches(source, rotaryAxes), objects, motors: [], livePoses });
 const ready = (source: ActionSequenceConfig, livePoses = live) => {
   const result = expand(source, livePoses);
   if (result.status === "error") throw new Error(result.message);
@@ -167,28 +169,35 @@ describe("父动作的错峰单帧引用", () => {
     pose("a", 1, 0, 3000), pose("turn", 5, 100_000, angle),
   ], 2));
 
-  it.each([false, true])("转台 350°→10° 按原角度走 340°，正反向保留各段目标（强制 %s）", forced => {
+  it.each([false, true])("转台 350°→10° 走短弧 20°，正反向保留各段目标（强制 %s）", forced => {
     const parent = { ...sequence([turn(10), pose("after", 5, 200_000, 240)]), trajectoryMode: forced };
     const actual = ready(parent, new Map(live).set(5, { v1: 350 }));
     const path = resolveActionSequence(actual);
-    // 30°/s、15°/s²，340° 用时 13.333… s，按原多帧步长向上取到 13.4 s。
+    const arrive = path.posesByObject.get(5)!.find(point => point.pose.v1 === 370)!.atMs;
+    // 30°/s、15°/s²，20° 到不了匀速，约 2.3 s
+    expect(arrive - 130_000).toBeLessThan(3000);
     expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(350);
-    expect(evaluateResolvedSequence(path, 136_700).get(5)?.v1).toBeCloseTo(180);
-    expect(evaluateResolvedSequence(path, 143_400).get(5)?.v1).toBe(10);
+    expect(evaluateResolvedSequence(path, (130_000 + arrive) / 2).get(5)?.v1).toBeCloseTo(0);
+    expect(evaluateResolvedSequence(path, arrive).get(5)?.v1).toBe(10);
     const moves = (reverse: boolean) => compilePlcAction(actual, validation, reverse).models
       .find(model => model.deviceId === 5)!.timeBlockList
       .filter(frame => frame.virtualAxis[0]!.vel > 0)
       .map(frame => [frame.time, frame.virtualAxis[0]!.pos]);
-    expect(moves(false)).toEqual([[143_400, 10], [200_000, 240]]);
-    expect(moves(true)).toEqual([[130_000, 350], [143_400, 10]]);
+    expect(moves(false)).toEqual([[arrive, 10], [200_000, 240]]);
+    expect(moves(true)).toEqual([[130_000, 350], [arrive, 10]]);
   });
 
-  it.each([[360, 0], [0, 360]])("父动作 %i°→%i° 保留整圈，不能把两端当成同一位姿", (from, to) => {
-    const path = resolveActionSequence(ready(sequence([pose("start", 5, 0, from), turn(to)])));
+  it.each([1, -1] as const)("0°→0° 写了多转一圈就转整圈（方向 %i），没写就不动", (direction) => {
+    const once = turn(0);
+    once.content.blocks = once.content.blocks.map(block =>
+      block.kind === "pose" && block.objectId === 5 ? { ...block, approach: { v1: { direction, turns: 1 } } } : block);
+    const path = resolveActionSequence(ready(sequence([pose("start", 5, 0, 0), once])));
     expect(path.totalMs).toBe(144_000);
-    expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(from);
+    expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(0);
     expect(evaluateResolvedSequence(path, 137_000).get(5)?.v1).toBeCloseTo(180);
-    expect(evaluateResolvedSequence(path, 144_000).get(5)?.v1).toBe(to);
+    expect(evaluateResolvedSequence(path, 144_000).get(5)?.v1).toBe(0);
+    expect(path.posesByObject.get(5)!.at(-1)!.pose.v1).toBe(direction > 0 ? 360 : 0);
+    expect(resolveActionSequence(ready(sequence([pose("start", 5, 0, 0), turn(0)]))).totalMs).toBe(130_000);
   });
 
   it("多点摆偏转轴 19°→−19° 按原角度走 38°", () => {
@@ -202,19 +211,15 @@ describe("父动作的错峰单帧引用", () => {
     expect(evaluateResolvedSequence(path, 110_950).get(4)?.v3).toBeCloseTo(0);
   });
 
-  it.each([[360, 360], [725, 5]])("首次引用用实位 %i° 起步，保留行程上限，仅换算带圈读数", (value, start) => {
+  it.each([[360, 0], [725, 5]])("首次引用用实位 %i° 起步，换成 0–360° 的同一朝向", (value, start) => {
     const measured = new Map(live).set(5, { v1: value });
     const path = resolveActionSequence(ready(sequence([turn(10)]), measured));
     expect(evaluateResolvedSequence(path, 130_000).get(5)?.v1).toBe(start);
   });
 
-  it("父动作前一帧和引用中的目标超限都不能折算为合法角度", () => {
-    expect(expand(sequence([pose("start", 5, 0, 370), turn(10)]))).toMatchObject({
-      status: "error", message: expect.stringContaining("超出行程"),
-    });
-    expect(expand(sequence([turn(370)]), new Map(live).set(5, { v1: 350 }))).toMatchObject({
-      status: "error", message: expect.stringContaining("超出行程"),
-    });
+  it("写成 370° 的位姿按 10° 算，不会变成多转一圈", () => {
+    const path = resolveActionSequence(ready(sequence([turn(370)]), new Map(live).set(5, { v1: 350 })));
+    expect(path.posesByObject.get(5)!.map(point => point.pose.v1)).toEqual([350, 350, 350, 370]);
   });
 
   it("前一条造型引用和错峰引用同刻拼接，沿用前一条的实位，保留子动作的速度", () => {

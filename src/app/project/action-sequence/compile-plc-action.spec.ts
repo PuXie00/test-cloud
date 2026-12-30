@@ -360,9 +360,9 @@ describe("compilePlcAction", () => {
       },
     );
     const objects = compileContext([{ id: 7, enabledVirtualAxes: ["v1", "v2", "v3"] as const }]);
-    const idle = { vel: 0, accVel: 0, decVel: 0, passVel: 0 };
+    const idle = { dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 };
     // 匀速 1000 / (10 - 1) = 111.111，加减速 111.111 / 1（向上取整）
-    const move = (pos: number) => ({ pos, vel: 111.111, accVel: 111.112, decVel: 111.112, passVel: 0 });
+    const move = (pos: number) => ({ pos, dir: 0, vel: 111.111, accVel: 111.112, decVel: 111.112, passVel: 0 });
     // 正向：C++ 在每一帧取下一帧下发
     expect(compilePlcAction(sequence, objects).models[0]!.timeBlockList).toEqual([
       { time: 0, virtualAxis: [{ pos: 0, ...idle }, { pos: 0, ...idle }, { pos: 0, ...idle }] },
@@ -391,17 +391,17 @@ describe("compilePlcAction", () => {
     const reverse = compilePlcAction(sequence, threeAxisContext, true);
     const forced = compilePlcAction({ ...sequence, trajectoryMode: true }, threeAxisContext);
     expect(forward.models[0]!.timeBlockList[1]!.virtualAxis).toEqual([
-      { pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
-      { pos: 1.4, vel: 0.16, accVel: 0.1, decVel: 0.32, passVel: 0 },
-      { pos: -0.2, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
+      { pos: 0.2, dir: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 1.4, dir: 0, vel: 0.16, accVel: 0.1, decVel: 0.32, passVel: 0 },
+      { pos: -0.2, dir: 0, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
     ]);
     expect(reverse.models[0]!.timeBlockList[0]!.virtualAxis).toEqual([
-      { pos: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
-      { pos: 0, vel: 0.16, accVel: 0.32, decVel: 0.1, passVel: 0 },
-      { pos: 0, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
+      { pos: 0, dir: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0 },
+      { pos: 0, dir: 0, vel: 0.16, accVel: 0.32, decVel: 0.1, passVel: 0 },
+      { pos: 0, dir: 0, vel: 0.1, accVel: 0.203, decVel: 0.203, passVel: 0 },
     ]);
     expect(forced.models[0]!.timeBlockList[1]!.virtualAxis[0]).toEqual(
-      { pos: 0.2, vel: 0.023, accVel: 0.012, decVel: 0.046, passVel: 0 },
+      { pos: 0.2, dir: 0, vel: 0.023, accVel: 0.012, decVel: 0.046, passVel: 0 },
     );
     expect(forward.timelines).toEqual(forced.timelines);
   });
@@ -418,7 +418,7 @@ describe("compilePlcAction", () => {
     ]);
     const compiled = compilePlcAction(sequence, context);
     expect(compiled.models[0]!.timeBlockList[1]!.virtualAxis[0]).toEqual({
-      pos: 0.2, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0,
+      pos: 0.2, dir: 0, vel: 0.1, accVel: 0.1, decVel: 0.1, passVel: 0,
     });
   });
 
@@ -437,20 +437,20 @@ describe("compilePlcAction", () => {
       },
     );
     const objects = compileContext([{ id: 7, enabledVirtualAxes: ["v1"] as const }]);
-    const idle = { vel: 0, accVel: 0, decVel: 0, passVel: 0 };
+    const idle = { dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 };
     // 匀速 1000 / (1 - 0.075 - 0.125) = 1250，加速 1250 / 0.15，减速 1250 / 0.25
     expect(compilePlcAction(sequence, objects).models).toEqual([{
       deviceId: 7,
       timeBlockList: [
         { time: 1000, virtualAxis: [{ pos: 0, ...idle }] },
-        { time: 2000, virtualAxis: [{ pos: 1000, vel: 1250, accVel: 8333.334, decVel: 5000, passVel: 0 }] },
+        { time: 2000, virtualAxis: [{ pos: 1000, dir: 0, vel: 1250, accVel: 8333.334, decVel: 5000, passVel: 0 }] },
       ],
     }]);
     // 倒走：原来的减速段变成加速段
     expect(compilePlcAction(sequence, objects, true).models).toEqual([{
       deviceId: 7,
       timeBlockList: [
-        { time: 1000, virtualAxis: [{ pos: 0, vel: 1250, accVel: 5000, decVel: 8333.334, passVel: 0 }] },
+        { time: 1000, virtualAxis: [{ pos: 0, dir: 0, vel: 1250, accVel: 5000, decVel: 8333.334, passVel: 0 }] },
         { time: 2000, virtualAxis: [{ pos: 1000, ...idle }] },
       ],
     }]);
@@ -474,7 +474,7 @@ describe("compilePlcAction", () => {
       sequence,
       compileContext([{ id: 7, enabledVirtualAxes: ["v1", "v2"] as const }]),
     );
-    const idle = { vel: 0, accVel: 0, decVel: 0, passVel: 0 };
+    const idle = { dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 };
     const blocks = compiled.models[0]!.timeBlockList;
     expect(blocks.map((block) => block.time)).toEqual([0, 1000, 2000]);
     expect(blocks[0]?.virtualAxis).toEqual([{ pos: 0, ...idle }, { pos: 0, ...idle }]);
@@ -499,10 +499,10 @@ describe("compilePlcAction", () => {
     // v1 在 1000 处经过不停：0s 下发一条到 200 的 move，写在 1000 帧；2000 帧不再下发
     expect(blocks[1]?.virtualAxis[0]).toMatchObject({ pos: 200, passVel: 0 });
     expect(blocks[1]?.virtualAxis[1]).toMatchObject({ pos: 10, passVel: 0 });
-    expect(blocks[2]?.virtualAxis[0]).toEqual({ pos: 200, vel: 0, accVel: 0, decVel: 0, passVel: 0 });
+    expect(blocks[2]?.virtualAxis[0]).toEqual({ pos: 200, dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 });
     // v3 序列不控制：每一帧都是实时值
     expect(blocks.map((block) => block.virtualAxis[2])).toEqual(
-      blocks.map(() => ({ pos: 7.3, vel: 0, accVel: 0, decVel: 0, passVel: 0 })),
+      blocks.map(() => ({ pos: 7.3, dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 })),
     );
   });
 

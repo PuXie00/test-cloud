@@ -1,5 +1,6 @@
 import type { ControlType } from "@/app/project/configuration-types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { isRotaryAxis } from "@/app/project/rotary-travel";
 import { VIRTUAL_AXIS_IDS } from "./timeline/timeline-data";
 import { getVirtualAxisMeta } from "./virtual-axis-display";
 
@@ -20,6 +21,8 @@ export const virtualAxisStep = (axis: VirtualAxisId): number => (axis === "v1" ?
 
 const COARSE_ADJUSTMENTS = [-100, -50, -1, 1, 50, 100] as const;
 const FINE_ADJUSTMENTS = [-5, -1, -0.1, 0.1, 1, 5] as const;
+/** 转动轴的相对微调，正数是俯视顺时针 */
+export const ROTARY_ADJUSTMENTS = [-90, -15, -1, 1, 15, 90] as const;
 
 /** 相对微调的六个按钮，按显示单位：虚轴 1 用大步，虚轴 2、3 用小步 */
 export const virtualAxisAdjustments = (axis: VirtualAxisId): readonly number[] =>
@@ -38,6 +41,8 @@ export type AxisRow = {
   objectIds: number[];
   /** 每台都知道往哪边是升高：相对值往上为正 */
   lifts: boolean;
+  /** 每台都是没有行程尽头的转动轴：相对值俯视顺时针为正 */
+  turns: boolean;
 };
 
 /** 行首写虚轴几；升降和旋转都在虚轴 1、分成两行时，写动作名才分得清 */
@@ -58,13 +63,15 @@ export const axisRowsOf = (participants: readonly AxisRowParticipant[]): AxisRow
       if (!enabledAxes.includes(axis)) continue;
       const { label, unit } = getVirtualAxisMeta(axis, controlType);
       const lifts = axis === "v1" && liftSign !== undefined;
+      const turns = controlType !== undefined && isRotaryAxis(controlType, axis);
       const row = rows.get(label);
       if (!row) {
-        rows.set(label, { key: `${axis}:${label}`, axis, label, unit, objectIds: [objectId], lifts });
+        rows.set(label, { key: `${axis}:${label}`, axis, label, unit, objectIds: [objectId], lifts, turns });
         continue;
       }
       if (!row.objectIds.includes(objectId)) row.objectIds.push(objectId);
       row.lifts &&= lifts;
+      row.turns &&= turns;
     }
     return [...rows.values()];
   });

@@ -45,7 +45,7 @@ import { sendHomeModel } from "./manual-commands";
 import { onAllStop, executionGeneration } from "./all-stop-generation";
 import type { JogClearance } from "./jog-clearance";
 import { occupancyNotice } from "./member-occupancy";
-import { startMoveRun, type MoveRun } from "./move-run";
+import { startMoveRun, turnPending, type MoveRun } from "./move-run";
 import { useMoveRuns } from "./use-move-runs";
 import { useOccupancyOf, useOccupiedMembers } from "./use-exec-cards";
 import { panel } from "@/app/panel/panel-events";
@@ -208,6 +208,8 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
           dispatched: false,
           // 维度控制改过的就是手动目标（改的是位姿时由位姿重新绑上，不走这里）
           source: entry.source ?? { kind: "manual" },
+          // 改目标角度时留着选好的方向和圈数；已经发出去的那次不带到下一次
+          approach: entry.approach ?? (prev?.dispatched ? undefined : prev?.approach),
           // 离线记下的位置还在 current 里，联机后只改一根轴也要继续换成实际位置
           ...((prev?.offline && !prev.dispatched) || isOfflineSnapshot(lookup(Number(entry.objectId)))
             ? { offline: true } : {}),
@@ -278,11 +280,16 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     const now = Date.now();
     const started = live.map((entry) => startMoveRun({
       objectId: entry.objectId, kind: "go", target: entry.target, current: entry.current,
-      info: latest.infoOf(entry.objectId), planned: planById.get(entry.objectId)?.axes, now,
+      approach: entry.approach, info: latest.infoOf(entry.objectId), planned: planById.get(entry.objectId)?.axes, now,
     }));
     begin(started);
     const result = await api.moveTargetModel(
-      targets.map((entry) => buildMoveTargetItem(entry, planById.get(entry.objectId))),
+      targets.map((entry, index) => {
+        const axis = latest.getById(Number(entry.objectId))?.descriptor.rotaryAxis;
+        return buildMoveTargetItem(
+          entry, planById.get(entry.objectId), axis && { axis, from: live[index]!.current[axis] },
+        );
+      }),
     );
     if (isCppAckFailed(result) || (panel.isHardwareEnabled() && !isCppAckOk(result))) {
       withdraw(started);
@@ -373,6 +380,9 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
         getById(Number(entry.objectId)),
         now,
         prev && prev.dispatchedAt === entry.dispatchedAt ? prev.since : undefined,
+        runs.some((run) => run.objectId === entry.objectId && run.phase === "moving" && turnPending(run, positionsToAxisValues(
+          getById(Number(entry.objectId))?.positions ?? null,
+        ))),
       );
       if (progress.done) {
         done.add(entry);
@@ -398,7 +408,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     if (!Number.isFinite(recheckAt)) return;
     const timer = setTimeout(() => setRecheck((value) => value + 1), Math.max(0, recheckAt - now));
     return () => clearTimeout(timer);
-  }, [state.entries, snapshots, getById, recheck]);
+  }, [state.entries, snapshots, getById, recheck, runs]);
 
   const value = useMemo<GoReadyContextValue>(
     () => ({

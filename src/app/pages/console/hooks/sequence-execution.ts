@@ -11,6 +11,7 @@ import type { HpyPose } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import { toActionDataSaveItems } from "@/app/project/action-sequence/plc-action-payload";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { uncertainRotaryMotion } from "@/app/project/action-sequence/rotary-dispatch";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { isSequenceLooping } from "@/app/project/action-sequence/sequence-loop";
 import { evaluateSequenceSpeedRange } from "@/app/project/action-sequence/sequence-speed-range";
@@ -41,7 +42,6 @@ export type SequenceExecutionContext = {
   angleSlackDeg?: SequenceValidationContext["angleSlackDeg"];
   /** 准备时各物体的实时虚轴值：非强制 move 表里序列不控制的轴填它 */
   livePoseByObjectId?: PlcCompileContext["livePoseByObjectId"];
-  moveTargetByObjectId?: PlcCompileContext["moveTargetByObjectId"];
 };
 
 export type SequenceRuntimeHandle = {
@@ -156,7 +156,6 @@ const toCompileContext = (context: SequenceExecutionContext): PlcCompileContext 
   ...(context.hoistObjects ? { hoistObjects: context.hoistObjects } : {}),
   ...(context.angleSlackDeg ? { angleSlackDeg: context.angleSlackDeg } : {}),
   ...(context.livePoseByObjectId ? { livePoseByObjectId: context.livePoseByObjectId } : {}),
-  ...(context.moveTargetByObjectId ? { moveTargetByObjectId: context.moveTargetByObjectId } : {}),
 });
 
 /** 实时 H/P/Y → 虚轴 v1/v2/v3 */
@@ -579,6 +578,16 @@ const lookupAuthoredSequence = (
   return { ok: true, sequence };
 };
 
+/** 解析不了的留给后面的校验报 */
+const rotaryDispatchProblem = (sequence: ActionSequenceConfig, { setup }: ProjectDocument): string | null => {
+  try {
+    return uncertainRotaryMotion(resolveActionSequence(sequence), sequence.trajectoryMode === true, (id) =>
+      setup.controlledObjects.find((object) => object.id === id)?.name ?? String(id));
+  } catch {
+    return null;
+  }
+};
+
 export const readySequence = async (args: {
   document: ProjectDocument;
   sequenceId: number;
@@ -603,13 +612,14 @@ export const readySequence = async (args: {
     return { ok: false, toast: "warning", message: "单帧动作没有按实机位置计算，无法准备" };
   }
 
+  const unsupported = rotaryDispatchProblem(run?.sequence ?? found.sequence, args.document);
+  if (unsupported) return { ok: false, toast: "warning", message: unsupported };
+
   const transport = args.transport ?? getSequenceTransport();
   const speedPercent = run ? 100 : capSpeedPercent(args.faderPercent ?? 100, args.maxSpeedPercent);
   const documentContext = sequenceExecutionContextFromDocument(args.document);
   const context: SequenceExecutionContext = {
-    ...(run
-      ? { ...singleFrameContext(toValidationContext(documentContext), run.moveTargets), moveTargetByObjectId: run.moveTargets }
-      : documentContext),
+    ...(run ? singleFrameContext(toValidationContext(documentContext)) : documentContext),
     ...(args.telemetryByObjectId ? { livePoseByObjectId: livePosesOf(args.telemetryByObjectId) } : {}),
   };
   try {

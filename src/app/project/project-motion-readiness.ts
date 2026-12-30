@@ -11,6 +11,7 @@ import {
   type SequenceValidationContext,
 } from "./action-sequence/validate-sequence";
 import { isSequenceProgramItemRef, type ActionSequenceConfig, type ControlledObjectConfig, type MotorConfig, type ProjectDocument } from "./project-document-types";
+import { isRotaryAxis } from "./rotary-travel";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
 import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
 
@@ -30,12 +31,15 @@ const limitsFromObject = (
 ): SequenceValidationContext["objects"][number]["limits"] => {
   const limits: SequenceValidationContext["objects"][number]["limits"] = {};
   const resolved = resolveVirtualAxisMaxVelocity(object, motors);
+  const controlType = decodeControlType(object.controlType);
   for (const axis of object.enabledVirtualAxes) {
     const params = object.motionParams[motionAxisIdForVirtualAxis(axis)];
     if (!params) continue;
+    // 转动轴没有行程尽头，曲线上的累计角度可以是任意圈
+    const endless = isRotaryAxis(controlType, axis);
     limits[axis] = {
-      min: params.minAngle,
-      max: params.maxAngle,
+      min: endless ? Number.NEGATIVE_INFINITY : params.minAngle,
+      max: endless ? Number.POSITIVE_INFINITY : params.maxAngle,
       maxVelocity: resolved[axis],
       minAccelTime: params.minAccelTime,
     };

@@ -23,6 +23,8 @@ export type Context = {
   tolerance: number;
   positionTolerance: number;
   step: number;
+  /** 转动轴的准备 Move 带方向和圈数，可以一次转过半圈 */
+  turns: boolean;
   first: number;
   last: number;
   begin: number;
@@ -84,7 +86,7 @@ export const prepareContext = ({ command, settings, models, runtime }: NearestPa
     return { ...source, active, pieces, starts: pieces.map((p) => p.start), clock, unit, reverse };
   });
   return {
-    tracks, reverse, specified, tolerance, positionTolerance, step,
+    tracks, reverse, specified, tolerance, positionTolerance, step, turns: settings?.rotary_turns === true,
     first: Math.min(...tracks.map((t) => t.starts[0]!)),
     last: Math.max(...tracks.map((t) => t.pieces[t.pieces.length - 1]!.end)),
     begin: Math.min(...tracks.map((t) => t.clock.begin)),

@@ -1,8 +1,11 @@
+import { isUncertainTurn, turnCommand, turnCommandTravel } from "../rotary-travel";
+import type { MoveDirection } from "@shared/csocket/move-direction";
 import { pythonMod, type AlgorithmModel, type HoistStages } from "./algorithm-params";
 import { axisDelta } from "./entry-model";
 import { MATCH_VELOCITY, type Context, type FollowPath, type State, type Track } from "./nonforced-curve";
 
-export type EntryMove = { pos: number; vel: number; accVel: number; decVel: number };
+/** dir 只有带方向下发的转动轴才有，这时 pos 带圈数（见 turnCommand） */
+export type EntryMove = { pos: number; dir?: MoveDirection; vel: number; accVel: number; decVel: number };
 export type Stages = { points: number[]; ratio: number };
 type Profile = { accelerated: number; braking: number; stop: number; peak: number };
 type Motion = { profile: Profile; shift: number; done: number; startSpeed: number };
@@ -115,7 +118,8 @@ export const entryMovePositionAt = (
 ): number => {
   const { pos, vel, accVel: acc, decVel: dec } = move;
   if (seconds <= 0 || !vel || !acc || !dec) return from;
-  const delta = axisDelta(pos - from, period);
+  const delta = move.dir === undefined ? axisDelta(pos - from, period)
+    : turnCommandTravel(from, { direction: move.dir, position: pos });
   const sign = Math.sign(delta);
   const tail = stages ? stageTail(stages, from, pos, vel, acc, dec, seconds) : undefined;
   if (tail?.previewDistance !== undefined) return from + sign * tail.previewDistance;
@@ -194,14 +198,20 @@ export const prepareAxisMove = (
   const D = limit((model.max_deceleration_HPY ?? model.max_acceleration_HPY)[i]!);
   const last = path?.[path.length - 1];
   const ideal = distance + (last?.distance ?? 0);
+  const turning = ctx.turns && period > 0;
   let goal = quantize(current + sign * ideal);
+  const direct = sign * (goal - current);
   if (period) goal = quantize(lower + pythonMod(goal - lower, period));
-  const length = sign * axisDelta(goal - current, period);
+  // 接入点走短弧，后面剩下的转角照曲线走完，一条 Move 可以超过半圈
+  const length = turning ? direct : sign * axisDelta(goal - current, period);
+  if (turning && isUncertainTurn(length)) return null;
+  const turn = turning ? turnCommand(current, sign * length) : undefined;
+  const goalMove: Pick<EntryMove, "pos" | "dir"> = turn ? { pos: turn.position, dir: turn.direction } : { pos: goal };
   if (goal < lower || goal > upper || Math.abs(length - ideal) > tolerance + 1e-9) return null;
   const nextMove = timeLeft > (last?.time ?? 0) + 1e-9;
   if (nextMove && Math.abs(length - ideal) > 1e-7) return null;
   if (!speed && Math.abs(length) < 1e-12) {
-    return { move: { pos: goal, vel: V || 0.1, accVel: A || 0.1, decVel: D || 0.1 }, wait: 0, hint: 0 };
+    return { move: { ...goalMove, vel: V || 0.1, accVel: A || 0.1, decVel: D || 0.1 }, wait: 0, hint: 0 };
   }
   if (!(Math.min(V, A, D) > 0) || speed > V + 1e-9 || length < 0) return null;
 
@@ -216,7 +226,7 @@ export const prepareAxisMove = (
     const actual = motion(V, A, D);
     if (!actual) return null;
     const wait = actual.shift + actual.profile.stop;
-    return { move: { pos: goal, vel: V, accVel: A, decVel: D }, wait, hint: wait };
+    return { move: { ...goalMove, vel: V, accVel: A, decVel: D }, wait, hint: wait };
   }
 
   const remain = last.time;
@@ -299,7 +309,7 @@ export const prepareAxisMove = (
         continue;
       }
       if (err < error) {
-        best = { pos: goal, vel, accVel: up, decVel: d };
+        best = { ...goalMove, vel, accVel: up, decVel: d };
         error = err;
         adjusted = stop - remain;
         if (error < 1e-5) break;

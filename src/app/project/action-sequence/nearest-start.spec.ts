@@ -232,7 +232,7 @@ describe("planNearestStart（非强制）", () => {
     expect(nearestStartPosesAt(result, 200).get(1)!.v1).toBeCloseTo(join, 9);
     const wire = toSyncMoveStartPlan(result);
     expect(wire).toMatchObject({ direction: !reverse, targetFrameMs: frame, transitionSec: 200 });
-    expect(wire.modelList[0]!.virtualAxis[0]).toEqual({ pos: goal, vel: 100, accVel: 500, decVel: 125 });
+    expect(wire.modelList[0]!.virtualAxis[0]).toEqual({ pos: goal, dir: 0, vel: 100, accVel: 500, decVel: 125 });
   });
 
   it("多级升降在有效分段点按比例减速，准备和预览使用相同的过点时间", () => {
@@ -256,7 +256,7 @@ describe("planNearestStart（非强制）", () => {
     expect(nearestStartPosesAt(result, 11250).get(1)!.v1).toBeCloseTo(500, 9);
     expect(nearestStartPosesAt(result, 22500).get(1)!.v1).toBeCloseTo(1000, 9);
     expect(toSyncMoveStartPlan(result).modelList[0]!.virtualAxis[0]).toEqual({
-      pos: 1000, vel: 50, accVel: 25, decVel: 25,
+      pos: 1000, dir: 0, vel: 50, accVel: 25, decVel: 25,
     });
   });
 

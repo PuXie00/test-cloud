@@ -15,6 +15,7 @@ import {
 } from "./control-type-code";
 import { PROJECT_SCHEMA_VERSION, type ProjectDocument } from "./project-document-types";
 import { channelTransitionMatcher, checkProgramChannelFields, isProgramChannelIndex } from "./program-channels";
+import { ROTARY_AXES } from "./rotary-travel";
 import { GRID_SIZE_PRESETS, VIEW_PRESETS } from "../viz3d/types";
 import { motionAxisIdForKind } from "./virtual-axis-mapping";
 import {
@@ -707,6 +708,21 @@ const validateTimelineBlock = (value: unknown, path: string, a: StructuralAssert
       validateSetupEntityId(block.objectId, `${path}.objectId`, a);
       a.nonNegativeFinite(block.atMs, `${path}.atMs`);
       validateKeyframePose(block.pose, `${path}.pose`, a);
+      if (block.approach !== undefined) {
+        const byAxis = a.record(block.approach, `${path}.approach`);
+        for (const [axis, value] of Object.entries(byAxis)) {
+          a.enum(axis, ROTARY_AXES, `${path}.approach`);
+          const itemPath = keyedPath(`${path}.approach`, axis);
+          const approach = a.record(value, itemPath);
+          if (approach.direction !== 0 && approach.direction !== 1 && approach.direction !== -1) {
+            a.fail(`${itemPath}.direction`, "expected 0, 1 or -1");
+          }
+          if (approach.turns !== undefined) {
+            const turns = a.nonNegativeFinite(approach.turns, `${itemPath}.turns`);
+            if (!Number.isInteger(turns)) a.fail(`${itemPath}.turns`, "expected an integer");
+          }
+        }
+      }
       if (block.passSpeeds !== undefined) {
         const speeds = a.record(block.passSpeeds, `${path}.passSpeeds`);
         for (const [axis, speed] of Object.entries(speeds)) {

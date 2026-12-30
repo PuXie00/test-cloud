@@ -22,6 +22,7 @@ import {
   type ProjectHistoryState,
 } from "./project-configuration-history";
 import { AuthContext } from "@/app/auth/auth-provider";
+import { documentWithRotaryApproaches } from "./action-sequence/rotary-approach";
 import { applyDocumentUpdate } from "./project-document-update";
 import type { ManualJogSettings, ProjectDocument } from "./project-document-types";
 import { normalizeManualJog } from "./manual-jog";
@@ -1125,7 +1126,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
 
       let nextDoc: ProjectDocument;
       try {
-        nextDoc = updater(current.document);
+        nextDoc = documentWithRotaryApproaches(updater(current.document));
       } catch (err) {
         return failUpdate(err instanceof Error ? err.message : String(err));
       }
@@ -1427,7 +1428,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
       }
       let nextDoc: ProjectDocument;
       try {
-        nextDoc = updater(current.document);
+        nextDoc = documentWithRotaryApproaches(updater(current.document));
       } catch (err) {
         return failUpdate(err instanceof Error ? err.message : String(err));
       }
@@ -1507,7 +1508,7 @@ export const ProjectProvider = ({ children }: { children: ReactNode }) => {
 
       let nextDoc: ProjectDocument;
       try {
-        nextDoc = updater(current.document);
+        nextDoc = documentWithRotaryApproaches(updater(current.document));
       } catch (err) {
         return failUpdate(err instanceof Error ? err.message : String(err));
       }

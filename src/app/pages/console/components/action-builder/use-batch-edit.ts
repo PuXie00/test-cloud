@@ -68,6 +68,10 @@ export const useBatchEdit = (): BatchEdit => {
       range: (objectId, axis) => getTimelineObject(objectId)?.rangeByAxis?.[axis],
       liftSign: (objectId) => getTimelineObject(objectId)?.liftSign,
       baseHeight: (objectId) => stage.get(objectId)?.baseHeight ?? 0,
+      turnSign: (objectId, axis) => {
+        const rotary = getTimelineObject(objectId)?.rotary;
+        return rotary?.axis === axis ? rotary.sign : undefined;
+      },
     }),
     [getTimelineObject, stage],
   );

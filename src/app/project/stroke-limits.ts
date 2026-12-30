@@ -1,4 +1,5 @@
 import type { ControlType, MotionAxisId, MotionAxisParams } from "./configuration-types";
+import { TURN_DEGREES } from "./rotary-travel";
 
 /** 一端行程（最小或最大行程）允许的取值区间，单位同运动参数（mm / deg） */
 export type StrokeBound = { min: number; max: number };
@@ -25,16 +26,14 @@ const SWING_STROKE: StrokeLimits = {
   maxStroke: { min: 0, max: SWING_STROKE_MAX_DEG },
 };
 
-export const FULL_TURN_DEGREES = 360;
-
 /** 旋转虚轴 1 和多点摆偏转角：下限固定 0，上限按整圈设置。 */
 const WHOLE_TURN_STROKE: StrokeLimits = {
   minStroke: { min: 0, max: 0 },
   maxStroke: {
-    min: FULL_TURN_DEGREES,
-    max: Math.floor(UNBOUNDED / FULL_TURN_DEGREES) * FULL_TURN_DEGREES,
+    min: TURN_DEGREES,
+    max: Math.floor(UNBOUNDED / TURN_DEGREES) * TURN_DEGREES,
   },
-  maxStrokeMultiple: FULL_TURN_DEGREES,
+  maxStrokeMultiple: TURN_DEGREES,
 };
 
 /**

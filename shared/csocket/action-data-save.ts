@@ -1,3 +1,5 @@
+import type { MoveDirection } from './move-direction'
+
 export type PlcCurveSegment = {
   startTime: number
   position: number
@@ -55,6 +57,10 @@ export type PlcCompiledAction = {
  *   move（到下一条 vel > 0 且 passVel = 0 之前）减速度按 max(k1, k2)² 缩放且只增不减，
  *   否则降倍率时可能来不及停在 pos；vel > 0 且 passVel = 0 的 move 要等轴停在上一个 pos 后再发
  *   （提倍率时轴会落后于新时间表）。
+ * - 转动轴（无极旋转 v1、偏转 v3）的 pos = 停下的角度 + 360 × 圈数，和 0x0105 的写法相同：
+ *   PLC 用商当圈数、余数当角度，按自己的实际位置和 dir 算这次的转角。只有新的一段运动
+ *   （vel > 0 且 passVel = 0）这样算一次；途中变速、运行中改倍率、中途接入的补发都只改速度和加减速度，
+ *   终点和剩下的圈数不变，不能带着 pos 重发，否则会从头再转几圈。
  */
 export type cCompiledModel = {
   deviceId:number, // 物体id
@@ -62,6 +68,7 @@ export type cCompiledModel = {
     time:number, // 帧时刻，ms（原曲线时间）
     virtualAxis:({
       pos:number, // 目标位置：这段连续运动停下的位置；vel 为 0 时是这一帧的虚轴值
+      dir:MoveDirection, // 方向：0 就近，1 数值增大，2 数值减小；直线轴和 vel 为 0 的写 0
       vel:number, // 速度（绝对值）；0 表示这一帧不下发
       accVel:number, // 加速度
       decVel:number, // 减速度
@@ -94,7 +101,7 @@ export type ActionStartPlan = {
       acceleration: number
       deceleration: number
       /** 非强制：GO 时原样下发的准备 Move（pos 为停车目标，不一定是接入点） */
-      entryMove?: { pos: number; vel: number; accVel: number; decVel: number }
+      entryMove?: { pos: number; dir?: MoveDirection; vel: number; accVel: number; decVel: number }
     }[]
   }[]
 }

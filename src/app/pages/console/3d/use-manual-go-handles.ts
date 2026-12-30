@@ -19,13 +19,13 @@ import { useGoReady } from "../hooks/go-ready-provider";
 import { useControlledObjects } from "../hooks/use-controlled-objects";
 import { useProjectStore } from "../hooks/use-project-store";
 import { useSelection } from "../hooks/use-selection";
-import { setManualGoDraftTargets, useManualGoDraftTargets } from "./manual-go-draft";
+import { setManualGoDraftTargets, useManualGoDraftTargets, type ManualGoDraftTarget } from "./manual-go-draft";
 import { buildManualGoDragEntries, manualGoHandleValues } from "./manual-go-handles";
 
 type ManualDrag = {
   participants: DimensionParticipant[];
   armed: ReadonlyMap<string, GoReadyEntry>;
-  startingTargets: ReadonlyMap<string, VirtualAxisValues>;
+  startingTargets: ReadonlyMap<string, ManualGoDraftTarget>;
   axis: VirtualAxisId;
   entries: GoReadyEntry[];
 };
@@ -65,7 +65,7 @@ export const useManualGoHandles = (
       const object = objects.find(({ id }) => String(id) === objectId);
       if (!object) return [];
       const { controlType } = object;
-      const values = manualGoHandleValues(participant, armed.get(objectId), draft.get(objectId));
+      const values = manualGoHandleValues(participant, armed.get(objectId), draft.get(objectId)?.target);
       const kinds = poseHandleKindsFor(controlType, axes);
       if (!values || kinds.length === 0) return [];
       const axisLabels: Partial<Record<VirtualAxisId, string>> = {};
@@ -110,8 +110,9 @@ export const useManualGoHandles = (
       if (!available || poseObjectIds !== undefined) return false;
       const members = participants.filter((participant) => objectIds.includes(participant.objectId));
       const startingTargets = new Map(members.flatMap((participant) => {
-        const values = manualGoHandleValues(participant, armed.get(participant.objectId));
-        return values === null ? [] : [[participant.objectId, values] as const];
+        const entry = armed.get(participant.objectId);
+        const target = manualGoHandleValues(participant, entry);
+        return target === null ? [] : [[participant.objectId, { target, approach: entry?.approach }] as const];
       }));
       if (members.length === 0 || startingTargets.size !== members.length) return false;
       drag.current = { participants: members, armed, startingTargets, axis, entries: [] };
@@ -127,7 +128,7 @@ export const useManualGoHandles = (
       }
       active.entries = buildManualGoDragEntries(active.participants, active.armed, active.axis, updates);
       const targets = new Map(active.startingTargets);
-      for (const { objectId, target } of active.entries) targets.set(objectId, target);
+      for (const { objectId, target, approach } of active.entries) targets.set(objectId, { target, approach });
       setManualGoDraftTargets(engine, targets);
     },
     finish,

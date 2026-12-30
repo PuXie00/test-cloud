@@ -1,8 +1,10 @@
 import type { ActionDataSaveItem, ActionStartPlan } from './action-data-save'
+import type { MoveDirection } from './move-direction'
 
 
 export type SyncMoveVirtualAxis = {
   pos: number
+  dir: MoveDirection
   vel: number
   accVel: number
   decVel: number
@@ -32,7 +34,10 @@ export type SyncMoveVirtualAxis = {
  *    都推迟到接入帧，再按帧表“运行中改倍率”的规则生效。准备 Move 不按倍率缩放：缩放后接入速度对不上，
  *    倍率 > 1 时还会超出设备能力。
  * 6. 带速接入按设备最大能力规划，回起点采用默认参数。序列过渡参数只约束准备，原帧表按设备能力校验。
- * 7. transitionSec 为 0：已在接入点（at-start），原地保持的 Move 照发，GO 后直接从 targetFrameMs 开始。
+ * 7. 转动轴（无极旋转 v1、偏转 v3）的 pos = 停下的角度 + 360 × 圈数，dir 为 0 就近、1 数值增大、2 数值减小，
+ *    和 0x0105 相同。转角已经按从接入帧算起剩下的路程算好，照发即可。帧表开始时补发的那条只改速度和加减速度，
+ *    终点和剩下的圈数不变，不能带着 pos 重新算圈数；接入帧正好是它的下发时刻、passVel 为 0 时才是新的一段运动。
+ * 8. transitionSec 为 0：已在接入点（at-start），原地保持的 Move 照发，GO 后直接从 targetFrameMs 开始。
  */
 export type SyncMoveStartPlan = {
   direction: boolean
@@ -54,7 +59,7 @@ export type SyncMovePrepareSource = {
 
 const AXIS_ORDER = ['v1', 'v2', 'v3'] as const
 
-const ZERO_AXIS: SyncMoveVirtualAxis = { pos: 0, vel: 0, accVel: 0, decVel: 0 }
+const ZERO_AXIS: SyncMoveVirtualAxis = { pos: 0, dir: 0, vel: 0, accVel: 0, decVel: 0 }
 
 const round1 = (value: number) => Math.round(value * 10) / 10
 
@@ -75,9 +80,10 @@ export const toSyncMoveStartPlan = (plan: ActionStartPlan): SyncMoveStartPlan =>
       virtualAxis: AXIS_ORDER.map((axis) => {
         const move = moves.get(axis)
         if (!move) return { ...ZERO_AXIS }
-        if (move.entryMove) return { ...move.entryMove }
+        if (move.entryMove) return { ...move.entryMove, dir: move.entryMove.dir ?? 0 }
         return {
           pos: move.to,
+          dir: 0,
           vel: round1(move.velocity),
           accVel: round1(move.acceleration),
           decVel: round1(move.deceleration),

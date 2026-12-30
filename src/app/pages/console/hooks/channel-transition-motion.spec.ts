@@ -175,10 +175,8 @@ describe("通道相邻动作过渡", () => {
     expect(channelMoveArrived(move.destinations, [at(to + 360)])).toBe(true);
   });
 
-  it("用模型软行程校验目标，允许多圈时仍按 360° 判断偏离和同位", () => {
-    const limited = rotationSetup(0, 370);
-    expect(planChannelTransition(limited).issues[0]).toMatch(/超出旋转行程/);
-    expect(() => buildChannelMove(limited)).toThrow(/超出旋转行程/);
+  it("转台不看搭建里的行程，按 360° 判断偏离和同位", () => {
+    expect(planChannelTransition(rotationSetup(0, 370)).issues).toEqual([]);
     const input = rotationSetup(0, 370, 720);
     expect(planChannelTransition(input).objects[0]!.to.v1).toBe(10);
     expect(buildChannelMove({ ...input, snapshots: [at(360)] }).deviated).toBe(false);

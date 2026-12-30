@@ -6,7 +6,6 @@ import { buildMoveTargetItem } from "./go-ready";
 // 默认 100 mm/s、100 mm/s²；上限 400 mm/s、400 mm/s²
 const info = (overrides: Partial<GoObjectInfo> = {}): GoObjectInfo => ({
   axes: { v1: { defaultSpeed: 100, defaultAccel: 100, maxSpeed: 400, maxAccel: 400 } },
-  rotation: null,
   ...overrides,
 });
 
@@ -70,15 +69,17 @@ describe("planGo", () => {
 describe("continuous rotation", () => {
   const rotating = info({
     axes: { v1: { defaultSpeed: 10, defaultAccel: 10, maxSpeed: 40, maxAccel: 40 } },
-    rotation: { period: 360 },
+    rotaryAxis: "v1",
   });
 
   it("measures the turn the shorter way round, at most half a turn", () => {
-    expect(goAxisTravel("v1", 10, 350, { period: 360 })).toBeCloseTo(20);
-    expect(goAxisTravel("v1", 350, 10, { period: 360 })).toBeCloseTo(20);
-    expect(goAxisTravel("v1", 0, 180, { period: 360 })).toBeCloseTo(180);
-    expect(goAxisTravel("v1", 10, 730, { period: 360 })).toBeCloseTo(0);
-    expect(goAxisTravel("v2", 10, 350, { period: 360 })).toBeCloseTo(340);
+    expect(goAxisTravel("v1", 10, 350, "v1")).toBeCloseTo(20);
+    expect(goAxisTravel("v1", 350, 10, "v1")).toBeCloseTo(20);
+    expect(goAxisTravel("v1", 0, 180, "v1")).toBeCloseTo(180);
+    expect(goAxisTravel("v1", 10, 730, "v1")).toBeCloseTo(0);
+    expect(goAxisTravel("v3", 10, 350, "v3")).toBeCloseTo(20);
+    expect(goAxisTravel("v1", 10, 350, "v3")).toBeCloseTo(340);
+    expect(goAxisTravel("v1", 10, 350, undefined)).toBeCloseTo(340);
   });
 
   it("times GO on a continuous rotation by the shorter turn", () => {

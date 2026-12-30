@@ -72,7 +72,7 @@ describe("起始位姿默认过渡", () => {
       expect(toActionPrepareDevices(plan, [1])[0]).toMatchObject({ velocityH: 40, accelerationH: 20 });
     } else {
       expect(toSyncMoveStartPlan(plan).modelList[0]!.virtualAxis[0]).toEqual({
-        pos: 1000, vel: 40, accVel: 20, decVel: 20,
+        pos: 1000, dir: 0, vel: 40, accVel: 20, decVel: 20,
       });
     }
     const { models } = buildAlgorithmModels({ ...input, resolved: resolveActionSequence(sequence) });

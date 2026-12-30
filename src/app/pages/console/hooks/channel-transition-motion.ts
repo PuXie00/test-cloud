@@ -1,4 +1,3 @@
-import { rotationGeometryOf } from "@/app/project/action-sequence/algorithm-models";
 import { AXIS_EPSILON } from "@/app/project/action-sequence/initial-pose-gate";
 import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { sequenceShape } from "@/app/project/action-sequence/sequence-shape";
@@ -11,13 +10,13 @@ import { planChannelPoses } from "../components/action-builder/channel-transitio
 import { trapezoidRatesOf } from "../components/action-builder/motion-profile/phase-rates";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import { isIdleModelStatus } from "../components/monitor-grid/monitor-status";
-import { goAxisTravel, type GoObjectPlan } from "./go-motion";
+import { goAxisTravel, goObjectInfoFromSetup, type GoObjectInfo, type GoObjectPlan } from "./go-motion";
 import { buildMoveTargetItem, positionsToAxisValues, type MoveTargetItem } from "./go-ready";
 
 type Destination = {
   objectId: number;
   pose: KeyframePose;
-  rotation: { period: number } | null;
+  rotaryAxis: GoObjectInfo["rotaryAxis"];
 };
 
 export type ChannelMove = {
@@ -27,8 +26,8 @@ export type ChannelMove = {
   durationMs: number;
 };
 
-const aligned = (axis: VirtualAxisId, from: number, to: number, rotation: Destination["rotation"]) =>
-  goAxisTravel(axis, from, to, rotation) <= AXIS_EPSILON[axis] + 1e-9;
+const aligned = (axis: VirtualAxisId, from: number, to: number, rotaryAxis: Destination["rotaryAxis"]) =>
+  goAxisTravel(axis, from, to, rotaryAxis) <= AXIS_EPSILON[axis] + 1e-9;
 
 const readLive = (snapshot: ControlledObjectSnapshot | undefined, id: number, allowRunning: boolean) => {
   if (!snapshot?.live || !snapshot.positions) throw new Error(`模型 ${id} 没有实时位置`);
@@ -45,12 +44,12 @@ export const channelMoveArrived = (
   snapshots: readonly ControlledObjectSnapshot[],
 ): boolean => {
   let arrived = true;
-  for (const { objectId, pose, rotation } of destinations) {
+  for (const { objectId, pose, rotaryAxis } of destinations) {
     const { idle, current } = readLive(snapshots.find((s) => s.descriptor.id === objectId), objectId, true);
     if (!idle) arrived = false;
     for (const key of Object.keys(pose) as VirtualAxisId[]) {
       if (!Number.isFinite(current[key])) throw new Error(`模型 ${objectId} 缺少轴位置`);
-      if (!aligned(key, current[key]!, pose[key]!, rotation)) arrived = false;
+      if (!aligned(key, current[key]!, pose[key]!, rotaryAxis)) arrived = false;
     }
   }
   return arrived;
@@ -80,19 +79,19 @@ export const buildChannelMove = (input: {
     const object = controlledObjects.find((item) => item.id === objectId);
     if (!object) throw new Error(`找不到模型 ${objectId}`);
     const { current } = readLive(snapshots.find((s) => s.descriptor.id === objectId), objectId, false);
-    const rotation = rotationGeometryOf(object);
+    const { rotaryAxis } = goObjectInfoFromSetup(object, motors);
     for (const axis of object.enabledVirtualAxes) {
       const expected = pose[axis];
       if (expected === undefined) continue;
       if (!Number.isFinite(current[axis])) throw new Error(`模型 ${objectId} 缺少轴位置`);
-      if (!aligned(axis, current[axis]!, expected, rotation)) deviated = true;
+      if (!aligned(axis, current[axis]!, expected, rotaryAxis)) deviated = true;
     }
   }
   for (const [objectId, pose] of target) {
     const object = controlledObjects.find((item) => item.id === objectId);
     if (!object) throw new Error(`找不到模型 ${objectId}`);
     const { current } = readLive(snapshots.find((s) => s.descriptor.id === objectId), objectId, false);
-    const rotation = rotationGeometryOf(object);
+    const { rotaryAxis } = goObjectInfoFromSetup(object, motors);
     const origin: KeyframePose = {};
     const wanted: KeyframePose = {};
     for (const axis of object.enabledVirtualAxes) {
@@ -102,12 +101,12 @@ export const buildChannelMove = (input: {
       const end = pose[axis];
       if (end === undefined) continue;
       wanted[axis] = end;
-      origin[axis] = aligned(axis, actual, end, rotation) ? end : actual;
+      origin[axis] = aligned(axis, actual, end, rotaryAxis) ? end : actual;
     }
     if (!Object.keys(wanted).length) continue;
     live.set(objectId, current);
     start.set(objectId, origin);
-    destinations.push({ objectId, pose: wanted, rotation });
+    destinations.push({ objectId, pose: wanted, rotaryAxis });
   }
   const plan = planChannelPoses({
     to, resolvedTo, start, target, programmedStart: previous,
@@ -132,13 +131,16 @@ export const buildChannelMove = (input: {
       if (!rates || !Object.values(rates).every((value) => Number.isFinite(value) && value > 0)) {
         throw new Error(`模型 ${object.objectId} 过渡速度无效`);
       }
-      // 无极旋转的区间按短弧展开，指令仍下发目标序列里的原始角度。
+      // 转动轴的区间按短弧展开，指令仍下发目标序列里的 0–360° 角度。
       position[axis] = target.get(object.objectId)![axis]!;
       axes[axis] = { velocity: rates.cruiseSpeed, acceleration: rates.acceleration, deceleration: rates.deceleration };
     }
     // moveTargetModel 的速度 0 会采用搭建默认速度，同位模型不发运动指令。
     if (Object.keys(axes).length) {
-      items.push(buildMoveTargetItem({ objectId: String(object.objectId), current, target: position }, { axes }));
+      const axis = destinations.find((item) => item.objectId === object.objectId)?.rotaryAxis;
+      items.push(buildMoveTargetItem(
+        { objectId: String(object.objectId), current, target: position }, { axes }, axis && { axis, from: current[axis] },
+      ));
     }
   }
   return { items, destinations, durationMs: plan.durationMs, deviated };

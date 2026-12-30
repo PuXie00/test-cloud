@@ -13,6 +13,7 @@ import {
   type DisplayLengthUnit,
 } from "@/app/project/display-length-units";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { wrapTurn } from "@/app/project/rotary-travel";
 import { formatQuantity, formatQuantityValue } from "../motion-profile/quantity-format";
 import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
 import {
@@ -125,7 +126,7 @@ export const useCurveFormat = (objectsById: ReadonlyMap<number, ControlledObject
   return useMemo(() => {
     const unitOf = (curve: AxisCurve) => canonicalUnitOf(objectsById, curve.objectId, curve.axis);
     return {
-      value: (curve, value) => formatQuantity(value, unitOf(curve), display),
+      value: (curve, value) => formatQuantity(curve.rotary ? wrapTurn(value) : value, unitOf(curve), display),
       speed: (curve, value) => formatQuantity(value, `${unitOf(curve)}/s`, display),
       acceleration: (curve, value) => formatQuantity(value, `${unitOf(curve)}/s²`, display),
       speedNumber: (curve, value) => formatQuantityValue(value, `${unitOf(curve)}/s`, display),

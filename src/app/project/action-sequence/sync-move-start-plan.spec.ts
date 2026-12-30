@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toSyncMovePrepareItems, toSyncMoveStartPlan } from "@shared/csocket/sync-move-start-plan";
 
-const zeroAxis = { pos: 0, vel: 0, accVel: 0, decVel: 0 };
+const zeroAxis = { pos: 0, dir: 0, vel: 0, accVel: 0, decVel: 0 };
 
 describe("toSyncMoveStartPlan", () => {
   it("maps a forward non-forced plan onto v1 v2 v3 and fills missing axes with zeros", () => {
@@ -46,9 +46,9 @@ describe("toSyncMoveStartPlan", () => {
         {
           deviceId: 2,
           virtualAxis: [
-            { pos: 1000, vel: 122.5, accVel: 150, decVel: 140 },
+            { pos: 1000, dir: 0, vel: 122.5, accVel: 150, decVel: 140 },
             zeroAxis,
-            { pos: 0.5, vel: 1.2, accVel: 1.5, decVel: 1.4 },
+            { pos: 0.5, dir: 0, vel: 1.2, accVel: 1.5, decVel: 1.4 },
           ],
         },
       ],
@@ -57,6 +57,7 @@ describe("toSyncMoveStartPlan", () => {
 
   it("sends the algorithm's entry moves as they are and rounds the join frame to a millisecond", () => {
     const entry = (pos: number, vel: number, accVel: number, decVel: number) => ({ pos, vel, accVel, decVel });
+    const sent = (...values: Parameters<typeof entry>) => ({ ...entry(...values), dir: 0 });
     const plan = toSyncMoveStartPlan({
       nearest: true,
       direction: 1,
@@ -88,7 +89,7 @@ describe("toSyncMoveStartPlan", () => {
       modelList: [
         {
           deviceId: 3,
-          virtualAxis: [entry(2200, 79.1, 500, 390.6), entry(8, 3, 3, 3), entry(0.4, 0, 0, 0)],
+          virtualAxis: [sent(2200, 79.1, 500, 390.6), sent(8, 3, 3, 3), sent(0.4, 0, 0, 0)],
         },
       ],
     });
@@ -131,7 +132,7 @@ describe("toSyncMoveStartPlan", () => {
         deviceId: 8,
         virtualAxis: [
           zeroAxis,
-          { pos: 0.4, vel: 2, accVel: 0.7, decVel: 0.7 },
+          { pos: 0.4, dir: 0, vel: 2, accVel: 0.7, decVel: 0.7 },
           zeroAxis,
         ],
       },
@@ -191,7 +192,7 @@ describe("toSyncMovePrepareItems", () => {
           {
             deviceId: 1,
             virtualAxis: [
-              { pos: 100, vel: 50, accVel: 25, decVel: 25 },
+              { pos: 100, dir: 0, vel: 50, accVel: 25, decVel: 25 },
               zeroAxis,
               zeroAxis,
             ],

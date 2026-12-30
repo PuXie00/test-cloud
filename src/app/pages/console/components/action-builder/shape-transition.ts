@@ -2,6 +2,7 @@ import { createDefaultAxisProfile } from "@/app/project/action-sequence/motion-p
 import { isAxisSet } from "@/app/project/action-sequence/keyframe-pose";
 import type { KeyframePose, MotionProfile } from "@/app/project/action-sequence/types";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import { isRotaryAxis, rotaryDistance } from "@/app/project/rotary-travel";
 import { resolveEnabledAxes } from "./motion-profile/motion-profile-status";
 import { referencePlan, stretchProfile, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
@@ -70,7 +71,9 @@ export const planShapeTransition = (input: {
       to[axis] = toPose[axis];
     }
     const ramps = axes.flatMap((axis): Array<SegmentRampAxis & { axis: VirtualAxisId }> => {
-      const distance = Math.abs((toPose[axis] ?? 0) - (fromPose[axis] ?? 0));
+      const distance = object?.controlType && isRotaryAxis(object.controlType, axis)
+        ? rotaryDistance(fromPose[axis] ?? 0, toPose[axis] ?? 0)
+        : Math.abs((toPose[axis] ?? 0) - (fromPose[axis] ?? 0));
       return distance > 0
         ? [{ axis, distance, profile: PLACEHOLDER_PROFILE, durationMs: TIME_STEP_MS, limits: limits[axis] ?? {} }]
         : [];

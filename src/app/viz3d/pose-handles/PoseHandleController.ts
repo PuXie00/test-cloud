@@ -45,6 +45,7 @@ import {
 import { addVec, crossVec, distancePt, scaleVec, type Pt, type Ray } from "./pose-handle-math";
 import { poseHandleModel, type PoseHandleModel } from "./pose-handle-model";
 import type { OverlayCell, OverlayDrag, OverlayHandle, OverlaySwitchChip, PoseHandleOverlay } from "./PoseHandleOverlay";
+import { layoutTurnArc, type TurnArc } from "./turn-arc";
 import {
   POSE_HANDLE_AXES,
   poseHandleAxisOf,
@@ -80,6 +81,8 @@ export type PoseHandleHost = {
   /** 挂载的父物体 id，用于计算子物体的运动范围 */
   getMountParentId?: (objectId: string) => string | null;
 };
+
+export type { TurnArc } from "./turn-arc";
 
 export type ActionIssueOutline = { objectId: string; values: VirtualAxisValues };
 
@@ -129,6 +132,7 @@ export class PoseHandleController {
   private drag: ActiveDrag | null = null;
   private shown = false;
   private issueOutlines: readonly ActionIssueOutline[] = [];
+  private turnArcs: readonly TurnArc[] = [];
   private cursor: string | null = null;
   /** 现在出哪根虚轴的手柄：每台只出一个，没有这根轴的出它的第一个 */
   private activeAxis: VirtualAxisId = "v1";
@@ -149,6 +153,11 @@ export class PoseHandleController {
 
   setActionIssueOutlines(entries: readonly ActionIssueOutline[]): void {
     this.issueOutlines = [...entries];
+  }
+
+  /** 转动轴这次往哪边转、转几圈 */
+  setTurnArcs(arcs: readonly TurnArc[]): void {
+    this.turnArcs = [...arcs];
   }
 
   setTargets(targets: readonly PoseHandleTarget[], { shared = false }: { shared?: boolean } = {}): void {
@@ -187,12 +196,12 @@ export class PoseHandleController {
     this.layouts.clear();
     this.switchers.clear();
     const hasHandles = this.targets.length > 0 || this.drag !== null;
-    if (!hasHandles && this.issueOutlines.length === 0) {
+    if (!hasHandles && this.issueOutlines.length === 0 && this.turnArcs.length === 0) {
       // 别的页面每帧都走这里：没画过就什么都不做
       if (this.shown) {
         const cells = this.host.getCells();
         this.overlay?.render(
-          cells.map((cell) => ({ id: cell.id, rect: cell.rect, handles: [], drag: null, switcher: [], issueOutlines: [] })),
+          cells.map((cell) => ({ id: cell.id, rect: cell.rect, handles: [], drag: null, switcher: [], issueOutlines: [], turnArcs: [] })),
         );
       }
       this.shown = false;
@@ -205,6 +214,10 @@ export class PoseHandleController {
       if (!config) return [];
       const parentWorld = this.host.getParentWorld(objectId, false);
       return [boxCornersOf({ config, values: toFullAxisValues(values), parentWorld })];
+    });
+    const arcs = this.turnArcs.flatMap((arc) => {
+      const config = this.host.getConfig(arc.objectId);
+      return config?.kinematics ? [{ arc, config, parentWorld: this.host.getParentWorld(arc.objectId, false) }] : [];
     });
     const overlayCells: OverlayCell[] = cells.map((cell) => {
       const every = models.flatMap(({ target, model }) => {
@@ -227,6 +240,12 @@ export class PoseHandleController {
         issueOutlines: issueBoxes.flatMap((corners) =>
           BOX_EDGES.flatMap(([a, b]) => projectPolyline(cell.projector, [corners[a]!, corners[b]!])),
         ),
+        turnArcs: arcs.flatMap(({ arc, config, parentWorld }) => {
+          const layout = layoutTurnArc(arc, config, parentWorld, cell.projector);
+          if (!layout) return [];
+          // 箭头在画面外时不写度数：标签会被收回画面里，看着像别人的
+          return [layout.label && !rectContains(cell.rect, layout.label.at) ? { ...layout, label: null } : layout];
+        }),
       };
     });
     this.overlay?.render(overlayCells);

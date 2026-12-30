@@ -1,3 +1,5 @@
+import type { VirtualAxisId } from "../project-document-types";
+import { rotaryDistance, type RotaryAxisId } from "../rotary-travel";
 import { resolveActionSequence, type ResolvedActionSequence } from "./resolve-sequence";
 import type { ActionSequenceConfig, ModelPose } from "./types";
 
@@ -7,21 +9,27 @@ const V1_EPS_MM = 1;
 const ANGLE_EPS_DEG = 0.1;
 const CLOSED_POSE_SLACK = 1e-9;
 
-const within = (left: number, right: number, epsilon: number): boolean =>
-  Math.abs(left - right) <= epsilon + CLOSED_POSE_SLACK;
+const AXES: readonly VirtualAxisId[] = ["v1", "v2", "v3"];
 
-export const posesAreClosed = (start: ModelPose, end: ModelPose): boolean =>
-  within(start.v1, end.v1, V1_EPS_MM) &&
-  within(start.v2, end.v2, ANGLE_EPS_DEG) &&
-  within(start.v3, end.v3, ANGLE_EPS_DEG);
+/** 转动轴转过整圈后朝向相同，也算接上 */
+export const posesAreClosed = (
+  start: ModelPose,
+  end: ModelPose,
+  rotaryAxes: readonly RotaryAxisId[] = [],
+): boolean =>
+  AXES.every((axis) => {
+    const rotary = (rotaryAxes as readonly VirtualAxisId[]).includes(axis);
+    const distance = rotary ? rotaryDistance(start[axis], end[axis]) : Math.abs(start[axis] - end[axis]);
+    return distance <= (axis === "v1" ? V1_EPS_MM : ANGLE_EPS_DEG) + CLOSED_POSE_SLACK;
+  });
 
 export const sequencePathIsClosed = (resolved: ResolvedActionSequence): boolean => {
   if (resolved.posesByObject.size === 0) return false;
-  for (const poses of resolved.posesByObject.values()) {
+  for (const [objectId, poses] of resolved.posesByObject) {
     const first = poses[0];
     const last = poses[poses.length - 1];
     if (first === undefined || last === undefined) return false;
-    if (!posesAreClosed(first.pose, last.pose)) return false;
+    if (!posesAreClosed(first.pose, last.pose, resolved.rotaryAxesByObject?.get(objectId))) return false;
   }
   return true;
 };

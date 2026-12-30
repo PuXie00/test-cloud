@@ -1,6 +1,16 @@
+import type { MoveDirection } from "@shared/csocket/move-direction";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { DIMENSION_KEY_TO_VIRTUAL_AXIS } from "@/app/project/manual-jog";
-import { ZERO_GO_VAD, type GoObjectPlan } from "./go-motion";
+import {
+  isUncertainTurn,
+  rotaryTravel,
+  turnCommand,
+  wrapTurn,
+  type RotaryApproach,
+  type RotaryAxisId,
+  type TurnCommand,
+} from "@/app/project/rotary-travel";
+import { goAxisTravel, ZERO_GO_VAD, type GoObjectPlan } from "./go-motion";
 import type {
   ControlledObjectSnapshot,
   MonitorPositions,
@@ -30,6 +40,8 @@ export type GoReadyEntry = {
   source?: GoTargetSource;
   /** 离线时设的目标：current 不可信，连上后一律换成实际位置（见 withActualPosition） */
   offline?: boolean;
+  /** 转动轴往哪边转、多转几圈，只管这一次 GO；不写走短弧 */
+  approach?: RotaryApproach;
 };
 
 const formatSeconds = (ms: number): string => (ms / 1000).toFixed(1);
@@ -72,8 +84,29 @@ export const goBlockReason = (
     return `${others.length ? `${name} 等 ${others.length + 1} 台` : `${name} `}未耦合，不能 GO`;
   }
   // 没设目标的轴按实际位置下发（不动）；离线影子没有实际位置时会变成 0，不能发
-  return pending.some((entry) => entry.offline && !getById(Number(entry.objectId))?.positions)
-    ? GO_NO_POSITION_NOTICE : null;
+  if (pending.some((entry) => entry.offline && !getById(Number(entry.objectId))?.positions)) return GO_NO_POSITION_NOTICE;
+  return turnBlockReason(pending, getById);
+};
+
+/** 发出去会转错的先拦住：离整圈差 1° 上下的，PLC 可能多转或少转一圈 */
+export const turnBlockReason = (
+  pending: readonly GoReadyEntry[],
+  getById: (id: number) => Pick<ControlledObjectSnapshot, "descriptor" | "positions"> | undefined,
+): string | null => {
+  for (const entry of pending) {
+    const snapshot = getById(Number(entry.objectId));
+    const axis = snapshot?.descriptor.rotaryAxis;
+    if (!snapshot || !axis) continue;
+    const from = positionsToAxisValues(snapshot.positions)[axis] ?? entry.current[axis];
+    const target = entry.target[axis];
+    if (target === undefined) continue;
+    // 不知道现在的角度就算不出往哪边转
+    if (from === undefined) return GO_NO_POSITION_NOTICE;
+    if (isUncertainTurn(rotaryTravel(from, target, entry.approach))) {
+      return `「${snapshot.descriptor.name}」差 1° 转满整圈，可能多转或少转一圈，请把目标改开 1°`;
+    }
+  }
+  return null;
 };
 
 /** 离线时设的目标连上后从实际位置出发：没设目标的轴停在原处，用时也按实际位置算 */
@@ -97,16 +130,20 @@ export type GoReadyState = {
   entries: GoReadyEntry[];
 };
 
+/** 转动轴的位置带圈数（见 turnCommand），直线轴的方向是 0 */
 export type MoveTargetItem = {
   deviceId: number;
+  hMoveDirection: MoveDirection;
   hTargetPosition: number;
   hVelocity: number;
   hAcceleration: number;
   hDeceleration: number;
+  pMoveDirection: MoveDirection;
   pTargetPosition: number;
   pVelocity: number;
   pAcceleration: number;
   pDeceleration: number;
+  yMoveDirection: MoveDirection;
   yTargetPosition: number;
   yVelocity: number;
   yAcceleration: number;
@@ -195,28 +232,40 @@ export const isArrived = (
   current: VirtualAxisValues,
   target: VirtualAxisValues,
   tolerance: Record<VirtualAxisId, number>,
+  rotaryAxis?: RotaryAxisId,
 ): boolean => {
   for (const axis of AXES) {
     const want = target[axis];
     if (want === undefined) continue;
     const have = current[axis];
     if (have === undefined) return false; // 目标轴无监控值，视为未到位
-    if (Math.abs(have - want) > tolerance[axis]) return false;
+    if (goAxisTravel(axis, have, want, rotaryAxis) > tolerance[axis]) return false;
   }
   return true;
 };
 
-/** 目标里没写的轴按设目标时的当前位置下发（不动），连当前位置也没有才是 0 */
-/**
- * 一条目标位置运动。plan 给出各轴下发的速度、加速度、减速度（没给的轴填 0，C++ 走搭建里的默认值）。
- */
 /** 去掉浮点尾数（110.00000000000001 → 110）；按有效数字取，很小的加速度也不会变成 0（0 = 走默认） */
 const cleanRate = (value: number): number => (Number.isFinite(value) ? Number(value.toPrecision(6)) : value);
 
+/**
+ * 一条目标位置运动。plan 给出各轴下发的速度、加速度、减速度（没给的轴填 0，C++ 走搭建里的默认值）。
+ * 目标里没写的轴按设目标时的当前位置下发（不动），连当前位置也没有才是 0。
+ * turning 是这台的转动轴和它的实际角度：按 entry.approach 换成方向和带圈数的位置。
+ */
 export const buildMoveTargetItem = (
   entry: GoReadyEntry,
   plan?: Pick<GoObjectPlan, "axes">,
+  turning?: { axis: RotaryAxisId; from: number | undefined },
 ): MoveTargetItem => {
+  const to = (axis: VirtualAxisId): TurnCommand => {
+    const target = entry.target[axis];
+    const position = target ?? entry.current[axis] ?? 0;
+    if (axis !== turning?.axis) return { direction: 0, position };
+    return target === undefined || turning.from === undefined
+      ? { direction: 0, position: wrapTurn(position) }
+      : turnCommand(turning.from, rotaryTravel(turning.from, target, entry.approach));
+  };
+  const [h, p, y] = [to("v1"), to("v2"), to("v3")];
   const vad = (axis: VirtualAxisId) => {
     const rates = plan?.axes[axis] ?? ZERO_GO_VAD;
     return {
@@ -227,15 +276,18 @@ export const buildMoveTargetItem = (
   };
   return {
     deviceId: Number(entry.objectId),
-    hTargetPosition: entry.target.v1 ?? entry.current.v1 ?? 0,
+    hMoveDirection: h.direction,
+    hTargetPosition: h.position,
     hVelocity: vad("v1").velocity,
     hAcceleration: vad("v1").acceleration,
     hDeceleration: vad("v1").deceleration,
-    pTargetPosition: entry.target.v2 ?? entry.current.v2 ?? 0,
+    pMoveDirection: p.direction,
+    pTargetPosition: p.position,
     pVelocity: vad("v2").velocity,
     pAcceleration: vad("v2").acceleration,
     pDeceleration: vad("v2").deceleration,
-    yTargetPosition: entry.target.v3 ?? entry.current.v3 ?? 0,
+    yMoveDirection: y.direction,
+    yTargetPosition: y.position,
     yVelocity: vad("v3").velocity,
     yAcceleration: vad("v3").acceleration,
     yDeceleration: vad("v3").deceleration,
@@ -292,7 +344,7 @@ export type GoEntryProgress =
 /**
  * 已下发的 GO 走完了没有：
  * - 过了起步宽限期、遥测报不在运动（静止 / 停止 / 报警），到没到目标都算走完；
- * - 或者在容差内停够 GO_ARRIVE_SETTLE_MS。
+ * - 或者在容差内停够 GO_ARRIVE_SETTLE_MS。turnPending（转动轴还差整圈或长弧）时只是路过，不算。
  * 没有遥测（离线）时不判断。
  */
 export const goEntryProgress = (
@@ -300,12 +352,14 @@ export const goEntryProgress = (
   snapshot: ControlledObjectSnapshot | undefined,
   now: number,
   arrivedSince: number | undefined,
+  turnPending = false,
 ): GoEntryProgress => {
   if (!snapshot) return { done: false };
-  const arrived = isArrived(
+  const arrived = !turnPending && isArrived(
     positionsToAxisValues(snapshot.positions),
     entry.target,
     ARRIVAL_TOLERANCE,
+    snapshot.descriptor.rotaryAxis,
   );
   const since = arrived ? (arrivedSince ?? now) : undefined;
   const settledAt = since === undefined ? undefined : since + GO_ARRIVE_SETTLE_MS;

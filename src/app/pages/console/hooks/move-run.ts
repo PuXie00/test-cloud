@@ -1,4 +1,5 @@
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
+import { rotaryTravel, shortestTurn, TURN_DEGREES, type RotaryApproach, type RotaryAxisId } from "@/app/project/rotary-travel";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import {
   goAxisMoves,
@@ -23,7 +24,12 @@ export type MoveRun = {
   startedAt: number;
   target: VirtualAxisValues;
   axes: readonly GoAxisMove[];
-  rotation: GoObjectInfo["rotation"];
+  rotaryAxis: GoObjectInfo["rotaryAxis"];
+  /**
+   * 转过半圈的才有：读数只有 0–360°，路过目标时看着像到位，要按每帧的变化累计。
+   * travel、done 是要转和已转的角度（带正负），last 是上一帧读数
+   */
+  turn?: { axis: RotaryAxisId; travel: number; done: number; last: number };
   /** 按计划要多久；有轴没配速度时算不出 */
   plannedMs: number | null;
   phase: MovePhase;
@@ -42,35 +48,62 @@ export const startMoveRun = (input: {
   kind: MoveKind;
   target: VirtualAxisValues;
   current: VirtualAxisValues;
+  /** 转动轴这次怎么转 */
+  approach?: RotaryApproach;
   info: GoObjectInfo | null;
   planned?: GoObjectPlan["axes"];
   now: number;
 }): MoveRun => {
-  const { objectId, kind, target, current, info, planned, now } = input;
-  const axes = goAxisMoves({ objectId, target, current }, info, planned);
+  const { objectId, kind, target, current, approach, info, planned, now } = input;
+  const axes = goAxisMoves({ objectId, target, current, approach }, info, planned);
   const seconds = axes.map(({ travel, vad }) => (vad ? goSecondsLeft(travel, travel, vad) : null));
+  const rotaryAxis = info?.rotaryAxis;
+  const from = rotaryAxis && current[rotaryAxis];
+  const to = rotaryAxis && target[rotaryAxis];
+  const travel = from === undefined || to === undefined ? 0 : rotaryTravel(from, to, approach);
   return {
     objectId,
     kind,
     startedAt: now,
     target,
     axes,
-    rotation: info?.rotation,
+    rotaryAxis,
+    ...(rotaryAxis && Math.abs(travel) > TURN_DEGREES / 2
+      ? { turn: { axis: rotaryAxis, travel, done: 0, last: from! } } : {}),
     plannedMs: seconds.includes(null) ? null : Math.max(0, ...(seconds as number[])) * 1000,
     phase: "moving",
   };
 };
 
+/** 已经转了多少：上一帧累计的加上到现在这个读数的短弧 */
+const turnedTo = ({ done, last }: NonNullable<MoveRun["turn"]>, reading: number): number =>
+  done + shortestTurn(last, reading);
+
+/** 把新读数累计进去；读数没变返回原来的 */
+export const trackTurn = (run: MoveRun, current: VirtualAxisValues): MoveRun => {
+  const reading = run.turn && current[run.turn.axis];
+  if (!run.turn || reading === undefined || reading === run.turn.last) return run;
+  return { ...run, turn: { ...run.turn, done: turnedTo(run.turn, reading), last: reading } };
+};
+
+/** 还差多少度，没转够时读数在目标上也不算到位 */
+const turnLeft = (turn: NonNullable<MoveRun["turn"]>, reading: number | undefined): number =>
+  Math.abs(turn.travel - (reading === undefined ? turn.done : turnedTo(turn, reading)));
+
+export const turnPending = (run: Pick<MoveRun, "turn">, current: VirtualAxisValues): boolean =>
+  run.turn !== undefined && turnLeft(run.turn, current[run.turn.axis]) > TURN_DEGREES / 2;
+
 /** 按实际位置算走了多少、还要多久。几根轴一起走时取走得最少的和剩得最久的，都到了才是 100% */
 export const moveRunProgress = (
-  run: Pick<MoveRun, "axes" | "rotation">,
+  run: Pick<MoveRun, "axes" | "rotaryAxis" | "turn">,
   current: VirtualAxisValues,
 ): { ratio: number; remainingMs: number | null } => {
   let ratio = 1;
   let remainingMs: number | null = 0;
   for (const { axis, to, travel, vad } of run.axes) {
     const have = current[axis];
-    const left = have === undefined ? travel : goAxisTravel(axis, have, to, run.rotation);
+    const left = run.turn?.axis === axis ? turnLeft(run.turn, have)
+      : have === undefined ? travel : goAxisTravel(axis, have, to, run.rotaryAxis);
     if (left <= ARRIVAL_TOLERANCE[axis]) continue;
     ratio = Math.min(ratio, Math.max(0, 1 - left / travel));
     remainingMs = remainingMs === null || !vad ? null : Math.max(remainingMs, goSecondsLeft(travel, left, vad) * 1000);
@@ -91,15 +124,17 @@ export const stepMoveRun = (
 ): MoveRunStep => {
   if (isOfflineSnapshot(snapshot)) return { done: true, phase: "lost", ratio: 0 };
   const current = positionsToAxisValues(snapshot.positions);
+  const pending = turnPending(run, current);
   const progress = goEntryProgress(
     { objectId: run.objectId, target: run.target, current: {}, dispatched: true, dispatchedAt: run.startedAt },
     snapshot,
     now,
     arrivedSince,
+    pending,
   );
   if (!progress.done) return progress;
   const { ratio } = moveRunProgress(run, current);
-  if (isArrived(current, run.target, ARRIVAL_TOLERANCE)) return { done: true, phase: "arrived", ratio: 1 };
+  if (!pending && isArrived(current, run.target, ARRIVAL_TOLERANCE, run.rotaryAxis)) return { done: true, phase: "arrived", ratio: 1 };
   return { done: true, phase: snapshot.descriptor.status === "alarm" ? "fault" : "stopped", ratio };
 };
 

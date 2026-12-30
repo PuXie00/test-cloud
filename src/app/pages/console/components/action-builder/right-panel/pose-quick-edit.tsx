@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
+import { wrapRotaryPose } from "@/app/project/action-sequence/keyframe-pose";
 import { resolvePreset } from "@/app/project/action-sequence/preset-registry";
 import { uncontrolledAxesOf, type ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import { moveRatesOf } from "@/app/project/action-sequence/single-frame";
@@ -8,12 +9,15 @@ import { transitionDefaultsFor } from "@/app/project/action-sequence/transition-
 import type { ActionSequenceConfig, DynamicPresetBlock, PoseBlock, StaticPresetBlock, TimelineBlock } from "@/app/project/action-sequence/types";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
+import type { RotaryAxisId } from "@/app/project/rotary-travel";
 import { RelativeAdjustmentButtons } from "../../relative-adjustment-buttons";
 import { RelativeAxisRow } from "../../relative-axis-row";
+import { clockwiseTravel, RotaryTurnControl, type RotaryTurnItem } from "../../rotary-turn-control";
 import { blockStartMs } from "../batch-ops";
 import { SPEED_LIMIT_TEXT } from "../batch-result-toast";
 import { percentLabel } from "../pose-edit-ops";
 import { batchKey, usePoseEdit, usePoseEditStore, type ValueTab } from "../pose-edit-store";
+import { turnOriginOf } from "../rotary-edit";
 import { detectOrder } from "../stage-points";
 import { blockObjectIds } from "../timeline/timeline-snap";
 import { useActionBuilder } from "../use-action-builder";
@@ -57,6 +61,22 @@ const CardHead = ({ title, children }: { title: string; children: ReactNode }) =
 const Readout = ({ children }: { children: ReactNode }) => (
   <span className="shrink-0 font-mono text-mono-sm tabular-nums text-muted-foreground">{children}</span>
 );
+
+type PoseTurn = RotaryTurnItem & { durationMs?: number };
+
+/** 只选一段时写从哪转来、转多快：满一圈写每圈几秒，不到一圈写平均速度 */
+const TurnReadout = ({ turns: [turn, ...others] }: { turns: readonly PoseTurn[] }) => {
+  const travel = turn && others.length === 0 ? Math.abs(clockwiseTravel(turn) ?? 0) : 0;
+  if (!turn?.durationMs || travel < 0.05) return null;
+  const seconds = turn.durationMs / 1000;
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+  return (
+    <div className="flex justify-between pl-14 text-body-sm text-muted-foreground tabular-nums">
+      <span>从 {round1(turn.from!)}°</span>
+      <span>{travel >= 360 ? `每圈 ${round1((seconds * 360) / travel)} s` : `平均 ${round1(travel / seconds)} °/s`}</span>
+    </div>
+  );
+};
 
 const rangeText = (values: readonly number[], format: (value: number) => string): string => {
   const [low, high] = [Math.min(...values), Math.max(...values)];
@@ -137,10 +157,26 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
 
   // 只选一台时，不设定的轴写出这一帧经过哪里；整条动作都不控制的轴没有值
   const lone = blocks.length === 1 && blocks[0]!.kind === "pose" ? blocks[0]! : null;
-  const throughOf = (axis: VirtualAxisId): number | undefined =>
-    !lone || uncontrolledAxesOf(resolved, lone.objectId).includes(axis)
-      ? undefined
-      : resolved.poses.find((point) => point.sourceBlockId === lone.id)?.pose[axis];
+  const throughOf = (axis: VirtualAxisId): number | undefined => {
+    if (!lone || uncontrolledAxesOf(resolved, lone.objectId).includes(axis)) return undefined;
+    const point = resolved.poses.find((item) => item.sourceBlockId === lone.id);
+    return point && wrapRotaryPose(point.pose, resolved.rotaryAxesByObject?.get(lone.objectId))[axis];
+  };
+
+  /**
+   * 这根转动轴上选中的位姿各自怎么转过来。第一个位姿没有前一段（准备时走短弧过去），不列；
+   * 单帧从实机位置走，只知道转法，不知道转多少。
+   */
+  const turnsOf = (row: EditRow): PoseTurn[] =>
+    poses.flatMap((pose): PoseTurn[] => {
+      const sign = context.turnSign?.(pose.objectId, row.axis);
+      const target = pose.pose[row.axis];
+      if (!sign || target === undefined || !row.objectIds.includes(pose.objectId)) return [];
+      const approach = pose.approach?.[row.axis as RotaryAxisId];
+      if (singleFrame) return [{ target, approach, sign }];
+      const origin = turnOriginOf(resolved, pose);
+      return origin ? [{ from: origin.from, target, approach, sign, durationMs: origin.durationMs }] : [];
+    });
 
   /** 一根轴一行，右边是「经过」开关 */
   const axisLine = (row: EditRow, align: string, children: ReactNode) => (
@@ -157,11 +193,13 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
         label={axisRowLabel(row, rows)}
         unit={row.unit}
         lifts={row.lifts}
+        turns={row.turns}
         leaveOnEnter
         resetOnCommit
         disabled={row.values.every((value) => value === undefined)}
         editRef={index === 0 ? store.quickEdit : undefined}
-        onCommit={(value) => commit(row.lifts ? ops.lift(value) : ops.shift(row, value), blockIds)}
+        onCommit={(value) =>
+          commit(row.lifts ? ops.lift(value) : row.turns ? ops.turn(row, value) : ops.shift(row, value), blockIds)}
       />
     ));
 
@@ -181,7 +219,7 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
     // 单台不设定的轴要改，先关掉「经过」
     const passing = first === undefined && !mixed;
     const through = throughOf(row.axis);
-    return axisLine(row, "items-center", (
+    const line = axisLine(row, "items-center", (
       <VirtualAxisRow
         axis={row.axis}
         label={label}
@@ -195,6 +233,20 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
         editRef={index === 0 ? store.quickEdit : undefined}
       />
     ));
+    const turns = row.turns ? turnsOf(row) : [];
+    if (turns.length === 0) return line;
+    return (
+      <div key={`${row.key}:${key}:turn`} className="space-y-1">
+        {line}
+        <RotaryTurnControl
+          label={label}
+          items={turns}
+          onChange={(change) => commit(ops.turnWay(row, change), blockIds)}
+          className="pl-14"
+        />
+        <TurnReadout turns={turns} />
+      </div>
+    );
   };
 
   const speeds = !singleFrame || !setup ? [] : poses.flatMap((pose) => {

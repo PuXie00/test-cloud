@@ -383,6 +383,10 @@ const runCommands = (phases: readonly Phase[], target: number, quantizeTarget = 
   return commands.filter((command, index) => commands[index + 1]?.atMs !== command.atMs);
 };
 
+/** 分成一段段中间不停的运动，每段一条 move（途中变速的除外）；停留段不在里面 */
+export const moveRunsOf = (motions: readonly ResolvedAxisMotion[]): ResolvedAxisMotion[][] =>
+  groupRuns(motions.filter(isMoving));
+
 /**
  * 一个轴整条序列的 move 指令，按原曲线时刻升序。motions 是该轴依次跟随的曲线
  * （objectAxisMotions），停留段不出指令。反向运行时指令按倒走的曲线生成，
@@ -393,7 +397,7 @@ export const axisMoveCommands = (
   motions: readonly ResolvedAxisMotion[],
   options: Pick<AxisMoveCommandOptions, "reverse"> = {},
 ): AxisMoveCommand[] => {
-  const commands = groupRuns(motions.filter(isMoving)).flatMap((run) => {
+  const commands = moveRunsOf(motions).flatMap((run) => {
     if (options.reverse) {
       const phases = run
         .map(reversePhases)

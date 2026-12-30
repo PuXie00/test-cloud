@@ -1,3 +1,4 @@
+import { isRotaryAxis, TURN_DEGREES } from "@/app/project/rotary-travel";
 import type { ControlType, MotionAxisParams } from "@/app/project/configuration-types";
 import type {
   ControlledObject,
@@ -55,12 +56,13 @@ const ZERO_AXIS: MappedAxis = {
  * 最大加减速度 = 虚轴最大速度 / 最短加减速时间，异常减速度 = 虚轴最大速度 / 异常减速时间；
  * 按下发时的绑定驱动单元现算，不用 motionParams 里存的值，也不用运行速度 speed
  */
-const mapAxis = (params: MotionAxisParams | undefined, maxVelocity: number): MappedAxis => {
+const mapAxis = (params: MotionAxisParams | undefined, maxVelocity: number, endless = false): MappedAxis => {
   if (!params) return ZERO_AXIS;
   const limits = deriveMotionAxisLimitRates(maxVelocity, params);
   return {
-    maxStroke: params.maxAngle,
-    minStroke: params.minAngle,
+    // 没有行程尽头的转动轴固定发一圈
+    maxStroke: endless ? TURN_DEGREES : params.maxAngle,
+    minStroke: endless ? 0 : params.minAngle,
     defaultVelocity: params.speed,
     defaultAcceleration: params.acceleration,
     defaultDeceleration: params.deceleration,
@@ -209,11 +211,11 @@ export const buildModelParamPayload = (
   const maxVelocityOf = (axis: "v1" | "v2" | "v3") =>
     virtualAxisMaxVelocityOf(object, motors, axis);
 
-  const h = mapAxis(object.motionParams?.h, maxVelocityOf("v1"));
+  const h = mapAxis(object.motionParams?.h, maxVelocityOf("v1"), isRotaryAxis(object.controlType, "v1"));
   const pRaw = resolveSwingParams(object, "p");
   const yRaw = resolveSwingParams(object, "y");
   const p = pRaw ? mapAxis(pRaw, maxVelocityOf("v2")) : undefined;
-  const y = yRaw ? mapAxis(yRaw, maxVelocityOf("v3")) : undefined;
+  const y = yRaw ? mapAxis(yRaw, maxVelocityOf("v3"), isRotaryAxis(object.controlType, "v3")) : undefined;
 
   return {
     deviceId: object.id,

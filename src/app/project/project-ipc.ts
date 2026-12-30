@@ -5,6 +5,7 @@ import type {
   ProjectResult,
   ProjectSummary,
 } from "@/types/electron";
+import { documentWithRotaryApproaches } from "./action-sequence/rotary-approach";
 import { readStoredProjectDocument } from "./project-document-assert";
 import {
   PROJECT_SCHEMA_VERSION,
@@ -106,5 +107,12 @@ export const hydrateDocument = (raw: ProjectDocumentLike): ProjectDocument => {
       `Unsupported project schema version "${String(schemaVersion)}"; expected "${PROJECT_SCHEMA_VERSION}"`,
     );
   }
-  return readStoredProjectDocument(structuredClone(raw));
+  const document = readStoredProjectDocument(structuredClone(raw));
+  return {
+    ...documentWithRotaryApproaches(document),
+    snapshots: document.snapshots.map((snapshot) => ({
+      ...snapshot,
+      payload: documentWithRotaryApproaches(snapshot.payload),
+    })),
+  };
 };

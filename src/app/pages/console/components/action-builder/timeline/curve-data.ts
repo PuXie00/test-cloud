@@ -81,6 +81,8 @@ export type AxisCurve = {
   junctions: CurveJunction[];
   maxVelocity?: number;
   range?: { min: number; max: number };
+  /** 转动轴：曲线按累计角度连续画，标出来的数是 0–360° */
+  rotary?: boolean;
 };
 
 export type CurveSample = { value: number; velocity: number };
@@ -235,6 +237,7 @@ export const buildAxisCurves = ({
     });
     const maxVelocity = object?.maxSpeedByAxis?.[axis];
     const range = object?.rangeByAxis?.[axis];
+    const rotary: readonly VirtualAxisId[] = resolved.rotaryAxesByObject?.get(objectId) ?? [];
     return [
       {
         objectId,
@@ -248,6 +251,7 @@ export const buildAxisCurves = ({
         junctions,
         ...(maxVelocity !== undefined ? { maxVelocity } : {}),
         ...(range !== undefined ? { range } : {}),
+        ...(rotary.includes(axis) ? { rotary: true } : {}),
       },
     ];
   });

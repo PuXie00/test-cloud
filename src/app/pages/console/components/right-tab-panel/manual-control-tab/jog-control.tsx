@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDisplayDocument } from "@/app/display/display-document";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, RotateCcw, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { Checkbox } from "@/app/components/ui/checkbox";
 import { Slider } from "@/app/components/ui/slider";
@@ -16,6 +16,7 @@ import {
   normalizeManualJog,
 } from "@/app/project/manual-jog";
 import type { VirtualAxisId, VirtualAxisJogParams } from "@/app/project/project-document-types";
+import { isRotaryAxis } from "@/app/project/rotary-travel";
 import { PANEL_JOG_MIN_SPEED } from "@shared/panel/jog";
 import type { DimensionDescriptor } from "../../monitor-grid/monitor-data";
 import { useSelection } from "../../../hooks/use-selection";
@@ -87,6 +88,8 @@ const axisFor = (dim: DimensionDescriptor): VirtualAxisId => axisOfKey(dim.key);
 
 type JogButtonsProps = {
   dimKey: string;
+  /** 所选物体在这根轴上都是转的 */
+  turns: boolean;
   disabled: boolean;
   onJogStart: (dimKey: string, dir: 1 | -1, trigger: JogTrigger) => void;
   onJogStop: (dimKey: string, trigger: JogTrigger | "keyboard") => void;
@@ -104,9 +107,15 @@ const horizontalButtons = [
   { label: "正向点动", Icon: ChevronRight, dir: 1, shortcut: undefined },
 ] as const;
 
-const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps) => {
+/** 旋转：不管模型运行方向，「上」都是逆时针（俯视）；偏转数值增大是逆时针 */
+const turnButtons = [
+  { label: "逆时针点动", Icon: RotateCcw, dir: 1, shortcut: "ArrowUp" },
+  { label: "顺时针点动", Icon: RotateCw, dir: -1, shortcut: "ArrowDown" },
+] as const;
+
+const JogButtons = ({ dimKey, turns, disabled, onJogStart, onJogStop }: JogButtonsProps) => {
   const vertical = DIMENSION_KEY_TO_VIRTUAL_AXIS[dimKey] === "v1";
-  const buttons = vertical ? verticalButtons : horizontalButtons;
+  const buttons = turns ? turnButtons : vertical ? verticalButtons : horizontalButtons;
   return (
     <div
       className="flex min-w-0 flex-1 gap-2"
@@ -133,7 +142,8 @@ const JogButtons = ({ dimKey, disabled, onJogStart, onJogStop }: JogButtonsProps
           key={label}
           type="button"
           aria-label={label}
-          aria-keyshortcuts={shortcut}
+          title={turns ? label : undefined}
+          aria-keyshortcuts={vertical ? shortcut : undefined}
           onPointerDown={(event) => { if (event.button === 0) onJogStart(dimKey, dir, event.pointerId); }}
           onPointerUp={(event) => onJogStop(dimKey, event.pointerId)}
           onPointerCancel={(event) => onJogStop(dimKey, event.pointerId)}
@@ -205,6 +215,12 @@ export const JogControl = ({
     .map((id) => objects.find((item) => item.id === id))
     .filter((item): item is NonNullable<typeof item> => item != null);
   const modelRunDirections = modelRunDirectionsOf(selectedObjects);
+  /** 旋转（含有角度范围的单点旋转）和多点摆的偏转 */
+  const turnsOn = (axis: VirtualAxisId): boolean => {
+    const models = selectedObjects.filter((item) => deviceIdsForAxis(axis).includes(item.id));
+    return models.length > 0 && models.every(({ controlType }) =>
+      (axis === "v1" && controlType === "singlePointRotation") || isRotaryAxis(controlType, axis));
+  };
   const jogTargetKey = JSON.stringify([currentProject?.id, selectedIds, modelRunDirections, dimensionKey]);
 
   const customParams = (dim: DimensionDescriptor) =>
@@ -420,6 +436,7 @@ export const JogControl = ({
                     </span>
                     <JogButtons
                       dimKey={dim.key}
+                      turns={turnsOn(axisFor(dim))}
                       disabled={disabled || (!useDefaultSpeed && !displayVelocity)}
                       onJogStart={handleJogStart}
                       onJogStop={handleJogStop}

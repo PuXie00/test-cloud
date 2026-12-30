@@ -77,7 +77,7 @@ function planInterval(
   return {
     ...planChannelTransition({
       from: from.source, to: to.source, fromReverse: from.reverse, toReverse: to.reverse,
-      objectOf, config, validation, literalRotation: Boolean(pair),
+      objectOf, config, validation,
     }),
     config,
   };

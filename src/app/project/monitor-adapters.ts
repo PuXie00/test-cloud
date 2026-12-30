@@ -9,6 +9,7 @@ import { TELEMETRY_SCALE } from "@/app/viz3d/telemetry/TelemetryMapper";
 import { CONTROL_TYPE_RULES, ENABLED_VIRTUAL_AXES_BY_CONTROL_TYPE } from "./configuration-rules";
 import type { ControlType } from "./configuration-types";
 import type { VirtualAxisId, VirtualAxisValues } from "./project-document-types";
+import { isRotaryAxis, type RotaryAxisId } from "./rotary-travel";
 import { virtualAxisDescriptor } from "./virtual-axis-mapping";
 
 const controlTypeToMonitorType = (controlType: ControlType): ControlledObjectType => {
@@ -39,6 +40,7 @@ export const wizardObjectToMonitorDescriptor = (
 ): ControlledObjectDescriptor => {
   const axes = enabledAxesForObject(object);
   const motionAxes = CONTROL_TYPE_RULES[object.controlType].motionAxes;
+  const rotaryAxis = axes.find((axis) => isRotaryAxis(object.controlType, axis));
   return {
     id: object.id,
     name: object.name,
@@ -48,6 +50,7 @@ export const wizardObjectToMonitorDescriptor = (
       const { key, label, unit } = virtualAxisDescriptor(motionAxes, axis);
       return { key, label, unit };
     }),
+    ...(rotaryAxis ? { rotaryAxis: rotaryAxis as RotaryAxisId } : {}),
   };
 };
 

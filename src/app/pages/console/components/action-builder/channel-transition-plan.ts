@@ -1,13 +1,11 @@
 import { resolveActionSequence, type ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
-import { nearestImage } from "@/app/project/action-sequence/nearest-start";
-import { pythonMod } from "@/app/project/action-sequence/algorithm-params";
 import { sequenceShape } from "@/app/project/action-sequence/sequence-shape";
 import { canSetTransitionDefaults } from "@/app/project/action-sequence/transition-defaults";
 import type { ActionSequenceConfig, AxisMotionProfiles, KeyframePose } from "@/app/project/action-sequence/types";
 import { validateActionSequence, type SequenceValidationContext } from "@/app/project/action-sequence/validate-sequence";
 import type { ChannelTransitionConfig } from "@/app/project/program-channels";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { FULL_TURN_DEGREES } from "@/app/project/stroke-limits";
+import { isRotaryAxis, shortestTurn, wrapTurn } from "@/app/project/rotary-travel";
 import { profileFromRates, trapezoidRatesOf } from "./motion-profile/phase-rates";
 import { referencePlan, referenceRates, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
@@ -36,11 +34,6 @@ type PlanOptions = {
   objectOf: (objectId: number) => ControlledObject | undefined;
   validation?: SequenceValidationContext;
   config?: ChannelTransitionConfig;
-  /**
-   * 结果写成动作序列时（双选两条序列生成过渡）转台按原角度走：序列里的角度不取模，
-   * 只有运行时从实位接入（按 C）才换成最近的像走短弧。
-   */
-  literalRotation?: boolean;
 };
 
 type Ramp = SegmentRampAxis & { axis: VirtualAxisId; object: TransitionObject };
@@ -122,7 +115,6 @@ export const planChannelPoses = (input: PlanOptions & {
   const onlyTo: number[] = [];
   const issues: string[] = [];
   const ramps: Ramp[] = [];
-  const wrappedObjects = new Set<number>();
   for (const [objectId, end] of target) {
     const model = objectOf(objectId);
     if (!model) {
@@ -148,19 +140,9 @@ export const planChannelPoses = (input: PlanOptions & {
         if (!onlyTo.includes(objectId)) onlyTo.push(objectId);
         continue;
       }
-      if (axis === "v1" && model.controlType === "continuousRotation" && !input.literalRotation) {
-        const period = FULL_TURN_DEGREES;
-        const range = model.rangeByAxis?.v1;
-        const min = range?.min ?? 0;
-        from = min + pythonMod(from - min, period);
-        const image = nearestImage(from, to, period);
-        if (range && (to < range.min || to > range.max || from > range.max)) {
-          issues.push(`${modelSubject(model, objectId)}的过渡端点超出旋转行程`);
-        } else if (range && (image < range.min || image > range.max)) {
-          if (range.max - range.min < period) issues.push(`${modelSubject(model, objectId)}的过渡会越过旋转行程`);
-          else wrappedObjects.add(objectId);
-        }
-        to = image;
+      if (model.controlType && isRotaryAxis(model.controlType, axis)) {
+        from = wrapTurn(from);
+        to = from + shortestTurn(from, to);
       }
       object.from[axis] = from;
       object.to[axis] = to;
@@ -201,16 +183,7 @@ export const planChannelPoses = (input: PlanOptions & {
   }
   const sequence = endpointSequence(objects, durationMs);
   if (input.validation && !issues.length && objects.length) {
-    // 完整一圈的转台，端点已按原始角度核对行程。短弧预览的等价角度可能超出一圈。
-    // 仅排除该端点的位置提示，区间速度、加速度及实轴校验仍按短弧进行。
-    const wrappedEnds = new Set(sequence.blocks
-      .filter((block) => block.kind === "pose" && block.atMs > 0 && block.pose.v1 !== undefined &&
-        wrappedObjects.has(block.objectId))
-      .map((block) => block.id));
-    const issue = validateActionSequence(sequence, input.validation).find((entry) =>
-      entry.severity === "error" &&
-      !(entry.code === "limit-exceeded" && entry.blockId && wrappedEnds.has(entry.blockId)),
-    );
+    const issue = validateActionSequence(sequence, input.validation).find((entry) => entry.severity === "error");
     if (issue) issues.push(issue.message);
   }
   return { durationMs, objects, onlyTo, issues, sequence };

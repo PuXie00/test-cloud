@@ -131,7 +131,7 @@ describe("双选两条序列", () => {
     }
   });
 
-  it("生成为序列时转台按原角度规划，通道里运行时才走短弧", () => {
+  it("转台走短弧，生成为序列和通道里运行时一样", () => {
     const turntable = (id: number): ControlledObject => ({
       ...objectOf(id), controlType: "continuousRotation", rangeByAxis: { v1: { min: 0, max: 360 } },
     });
@@ -139,8 +139,9 @@ describe("双选两条序列", () => {
     const second = action(2, { 5: { v1: 10 } });
     const pair = createPairTransitionDraft(first, second, turntable).intervals[0]!;
     const channel = channelOf(first, second, turntable).intervals[0]!;
-    expect(pair.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 10 } });
-    expect(channel.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 370 } });
-    expect(pair.durationMs).toBeGreaterThan(channel.durationMs);
+    for (const interval of [pair, channel]) {
+      expect(interval.objects[0]).toMatchObject({ from: { v1: 350 }, to: { v1: 370 } });
+    }
+    expect(pair.durationMs).toBe(channel.durationMs);
   });
 });

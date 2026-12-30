@@ -4,17 +4,20 @@ import type {
   PlcCompiledAction,
   PlcCompiledTimeline,
 } from "@shared/csocket/action-data-save";
+import type { MoveDirection } from "@shared/csocket/move-direction";
 import { roundProjectCoordinate } from "../project-quantity";
+import { turnCommand, wrapTurn } from "../rotary-travel";
 import { hasStaggeredRefs } from "./single-frame-references";
 import { finalizePlcTimeline, trapezoidToCurveSegments } from "./curve-segments";
 import { evaluateResolvedSequence } from "./evaluate-sequence";
 import { instructionToCompiledEvent } from "./instruction-registry";
-import { axisMoveCommands, type AxisMoveCommand } from "./move-commands";
+import { axisMoveCommands, moveRunsOf, type AxisMoveCommand } from "./move-commands";
 import {
   objectAxisMotions,
   pinUncontrolledAxes,
   resolveActionSequence,
   type ResolvedActionSequence,
+  type ResolvedAxisMotion,
   uncontrolledAxesOf,
 } from "./resolve-sequence";
 import type { ActionSequenceConfig, ModelPose } from "./types";
@@ -39,8 +42,6 @@ export type PlcCompileContext = {
   angleSlackDeg?: SequenceValidationContext["angleSlackDeg"];
   /** 准备时各物体的实时虚轴值：序列不控制的轴在 move 表里填它 */
   livePoseByObjectId?: ReadonlyMap<number, Partial<Record<VirtualAxisId, number>>>;
-  /** 单帧走短弧跨过行程端点的轴：速度按展开后的行程算，move 表里的目标写原始角度 */
-  moveTargetByObjectId?: ReadonlyMap<number, Partial<Record<VirtualAxisId, number>>>;
 };
 
 export const MAX_PLC_CURVE_SEGMENTS = 100;
@@ -81,6 +82,24 @@ const compileMoveRates = (command: AxisMoveCommand, forced: boolean) => {
   return { vel: Math.max(min, vel), accVel: Math.max(min, accVel), decVel: Math.max(min, decVel) };
 };
 
+type WireMove = AxisMoveCommand & { direction: MoveDirection };
+
+/**
+ * 一根轴的 move，target 换成下发的位置。转动轴按整段连续运动的总转角写方向和圈数，
+ * 途中变速的几条和起步那条相同。
+ */
+const wireMovesOf = (motions: readonly ResolvedAxisMotion[], reverse: boolean, rotary: boolean): WireMove[] => {
+  if (!rotary) return axisMoveCommands(motions, { reverse }).map((command) => ({ ...command, direction: 0 }));
+  return moveRunsOf(motions).flatMap((run) => {
+    const start = run[0]!.from;
+    const end = run[run.length - 1]!.to;
+    const turn = reverse ? turnCommand(end, start - end) : turnCommand(start, end - start);
+    return axisMoveCommands(run, { reverse }).map((command) => ({
+      ...command, direction: turn.direction, target: turn.position,
+    }));
+  });
+};
+
 /**
  * 非强制（C++ 按 move 下发）的帧表。帧 = 该物体的全部关键帧，加上中途要变速的时刻。
  * 正向时 C++ 在每一帧取下一帧的 pos / vel / accVel / decVel 下发 move，反向时取上一帧，
@@ -92,7 +111,7 @@ const compileMoveRates = (command: AxisMoveCommand, forced: boolean) => {
 const compileModels = (
   resolved: ResolvedActionSequence,
   objectById: Map<number, PlcCompileObject>,
-  options: { forced: boolean; reverse: boolean; moveTargets?: PlcCompileContext["moveTargetByObjectId"] },
+  options: { forced: boolean; reverse: boolean },
 ): cCompiledModel[] =>
   [...resolved.posesByObject.entries()]
     .sort((left, right) => compareNumber(left[0], right[0]))
@@ -102,16 +121,15 @@ const compileModels = (
       const enabledAxes = AXES.filter((axis) => object.enabledVirtualAxes.includes(axis));
       const objectSegments = resolved.segments.filter((segment) => segment.objectId === deviceId);
       const uncontrolled = uncontrolledAxesOf(resolved, deviceId);
+      const rotary: readonly VirtualAxisId[] = resolved.rotaryAxesByObject?.get(deviceId) ?? [];
       const commandsByAxis = new Map(
         enabledAxes.map((axis) => [
           axis,
           uncontrolled.includes(axis)
-            ? new Map<number, AxisMoveCommand>()
+            ? new Map<number, WireMove>()
             : new Map(
-                axisMoveCommands(objectAxisMotions(objectSegments, axis), { reverse: options.reverse }).map((command) => [
-                  command.atMs,
-                  command,
-                ]),
+                wireMovesOf(objectAxisMotions(objectSegments, axis), options.reverse, rotary.includes(axis))
+                  .map((command) => [command.atMs, command]),
               ),
         ]),
       );
@@ -127,15 +145,16 @@ const compileModels = (
         let poseAt: ModelPose | undefined;
         return {
           time,
-          virtualAxis: enabledAxes.map((axis) => {
+          virtualAxis: enabledAxes.map((axis): cCompiledModel["timeBlockList"][number]["virtualAxis"][number] => {
             const command = issuedAt === undefined ? undefined : commandsByAxis.get(axis)?.get(issuedAt);
             if (!command) {
               poseAt ??= evaluateResolvedSequence(resolved, time).get(deviceId);
-              return { pos: roundProjectCoordinate(poseAt?.[axis] ?? 0), vel: 0, accVel: 0, decVel: 0, passVel: 0 };
+              const pos = roundProjectCoordinate(poseAt?.[axis] ?? 0);
+              return { pos: rotary.includes(axis) ? wrapTurn(pos) : pos, dir: 0, vel: 0, accVel: 0, decVel: 0, passVel: 0 };
             }
-            const wireTarget = options.moveTargets?.get(deviceId)?.[axis];
             return {
-              pos: wireTarget === undefined ? command.target : roundProjectCoordinate(wireTarget),
+              pos: command.target,
+              dir: command.direction,
               ...compileMoveRates(command, options.forced),
               passVel: command.passSpeed,
             };
@@ -226,7 +245,7 @@ export const compilePlcAction = (
         ? pinUncontrolledAxes(resolved, (objectId, axis) => context.livePoseByObjectId?.get(objectId)?.[axis])
         : resolved,
       objectById,
-      { forced: sequence.trajectoryMode, reverse, moveTargets: context.moveTargetByObjectId },
+      { forced: sequence.trajectoryMode, reverse },
     ),
     ioBlocks: sortIoBlocks(resolved.commands.map(instructionToCompiledEvent)),
   };

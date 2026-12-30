@@ -99,6 +99,12 @@ import {
   actionSequencePathIsClosed,
   reconcileSequenceLoop,
 } from "@/app/project/action-sequence/sequence-loop";
+import {
+  rotaryAxesOfSetup,
+  withRotaryApproaches,
+  type RotaryAxesByObject,
+} from "@/app/project/action-sequence/rotary-approach";
+import { shortestTurn } from "@/app/project/rotary-travel";
 import { departsSeparately } from "@/app/project/action-sequence/single-frame-shape";
 import { withMoveRates } from "@/app/project/action-sequence/single-frame";
 import { singleFramePreviewMotion } from "@/app/project/action-sequence/single-frame-preview";
@@ -277,6 +283,7 @@ type MotionProjection = {
 
 type SequenceDrafts = ReadonlyMap<number, ActionSequenceConfig>;
 
+const NO_ROTARY_AXES: RotaryAxesByObject = new Map();
 const NO_DRAFTS: SequenceDrafts = new Map();
 
 const sameSequence = (left: ActionSequenceConfig, right: ActionSequenceConfig): boolean =>
@@ -419,6 +426,9 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const selectedBlockId = selectedBlockIds[0] ?? null;
 
   const motionRef = useRef<MotionProjection>({ sequences: appliedSequences, programs });
+  const rotaryAxesRef = useRef<RotaryAxesByObject>(NO_ROTARY_AXES);
+  const documentSetup = currentProject?.document?.setup;
+  rotaryAxesRef.current = documentSetup ? rotaryAxesOfSetup(documentSetup) : NO_ROTARY_AXES;
   const draftsRef = useRef<SequenceDrafts>(drafts);
 
   // 主备热备：正在编辑（有草稿）的序列被另一台改了，提示一下；草稿不动，再保存按后到的覆盖对方的（方案 5.3）
@@ -602,8 +612,12 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const hydratedMotionRef = useRef<ProjectMotion | null>(null);
 
   const commitMotionProjection = useCallback(
-    (next: MotionProjection): boolean => {
+    (projection: MotionProjection): boolean => {
       if (hydratingRef.current) return false;
+      const next = projection.sequences === motionRef.current.sequences ? projection : {
+        ...projection,
+        sequences: projection.sequences.map((item) => withRotaryApproaches(item, rotaryAxesRef.current)),
+      };
       // 改序列（含删除序列时顺带从章节里拿掉）看动作编辑；只改节目列表看节目编排
       const sequencesChanged = next.sequences !== motionRef.current.sequences;
       const programsChanged = next.programs !== motionRef.current.programs;
@@ -891,7 +905,10 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       const current = draftsRef.current.get(selectedSequenceId) ?? applied;
       const next = updater(current);
       if (next === null || next === current) return false;
-      const reconciled = reconcileSequenceLoop(next);
+      // 过渡编辑只改曲线，端点已按短弧展开，不用再补
+      const reconciled = reconcileSequenceLoop(
+        selectedSequenceId === TRANSITION_EDIT_ID ? next : withRotaryApproaches(next, rotaryAxesRef.current),
+      );
       recordEditorStep(() => {
         if (selectedSequenceId === TRANSITION_EDIT_ID) {
           editTransition(reconciled, pendingStepRef.current);
@@ -1116,8 +1133,14 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
   const handlePreviewPoseAxisWrite = useCallback((write: PoseAxisWrite) => {
     updatePosePreview((preview) => preview.activeObjectIds.flatMap((objectId) => {
       const current = preview.values.get(objectId)?.[write.axis] ?? 0;
-      const target = axisWriteTarget(write, objectId, current, getTimelineObject(objectId)?.liftSign);
-      return target === null ? [] : [{ objectId, values: { [write.axis]: target } }];
+      const object = getTimelineObject(objectId);
+      const target = axisWriteTarget(write, objectId, current, object?.liftSign, object?.rotary?.sign);
+      if (target === null) return [];
+      // 试改的转动轴存连续的角度，填进来的 0–360° 换成离现在最近的那一圈
+      const value = write.mode === "abs" && object?.rotary?.axis === write.axis
+        ? current + shortestTurn(current, target)
+        : target;
+      return [{ objectId, values: { [write.axis]: value } }];
     }));
   }, [updatePosePreview, getTimelineObject]);
 
@@ -1183,6 +1206,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         enabledAxes: object.enabledAxes,
         rangeByAxis: object.rangeByAxis,
         liftSign: object.liftSign,
+        turnSign: object.rotary?.sign,
       };
     },
     [getTimelineObject],
@@ -1853,15 +1877,29 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
           return ids.length > 0 ? [...defaultPosesAtCursor(sequence, ids, time)] : [];
         }),
       );
-      const outcome = upsertForObjects(addIds, (current, objectId) => {
-        const result = upsertPoseBlock(
+      const outcome = upsertForObjects(addIds, (current, objectId): UpsertResult => {
+        const changed = changedAxes(objectId);
+        const rotary = getTimelineObject(objectId)?.rotary?.axis;
+        // 转动轴先按原来的曲线加上，再加转过的角度，多转的圈数才不会丢
+        const turned = rotary && changed[rotary] !== undefined && poses.get(objectId)![rotary] !== undefined
+          ? { [rotary]: changed[rotary] } : null;
+        if (turned && rotary) delete changed[rotary];
+        let result = upsertPoseBlock(
           current,
           {
             id: nextId("blk"), kind: "pose", objectId, atMs: atOf(objectId),
-            pose: { ...poses.get(objectId)!, ...changedAxes(objectId) },
+            pose: { ...poses.get(objectId)!, ...changed },
           },
           sequenceEditOptions,
         );
+        if (result.ok && turned) {
+          const written = writePoseValues(
+            withRotaryApproaches(result.sequence, rotaryAxesRef.current),
+            [{ blockId: result.blockId, values: turned }],
+            { ...sequenceEditOptions, objectInfo: poseObjectInfo },
+          );
+          if (written.ok) result = { ...result, sequence: written.sequence };
+        }
         if (result.ok && picked(objectId)) pickedBlockIds.push(result.blockId);
         return result;
       }, writes);
@@ -1869,7 +1907,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
       reportUpsert(outcome, "位姿", times.size === 1 ? [...times][0] : null, pickedBlockIds);
       if (preview && outcome.committed) clearPosePreview();
     },
-    [selectedSequenceId, sequence, cursorMs, posePreview, selectedObjectIds, getTimelineObject,
+    [selectedSequenceId, sequence, cursorMs, posePreview, selectedObjectIds, getTimelineObject, poseObjectInfo,
       defaultPosesAtCursor, upsertForObjects, reportUpsert, sequenceEditOptions, clearPosePreview],
   );
 
@@ -1947,7 +1985,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
           refused.push(getTimelineObject(target.objectId)?.name ?? `物体 ${target.objectId}`);
           continue;
         }
-        base = result.sequence;
+        base = withRotaryApproaches(result.sequence, rotaryAxesRef.current);
         blockIds.set(target.objectId, result.blockId);
       }
       if (refused.length > 0) {

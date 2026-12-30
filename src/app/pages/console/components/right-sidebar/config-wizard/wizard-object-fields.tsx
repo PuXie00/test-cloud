@@ -5,6 +5,7 @@ import { motionAxisIdForKind } from "@/app/project/virtual-axis-mapping";
 import { STROKE_LIMITS } from "@/app/project/stroke-limits";
 import type { MotionAxisKind, MotionAxisParams, ShapePresetId } from "@/app/project/configuration-types";
 import { useProjectStore } from "@/app/pages/console/hooks/use-project-store";
+import { hasStrokeRange } from "../property-forms/motion-axis-range";
 import { MotionAxisRangeField } from "../property-forms/motion-axis-range-field";
 import { ObjectControlTypeField } from "../property-forms/object-control-type-field";
 import { ShapeDimensionFields } from "../property-forms/shape-dimension-fields";
@@ -95,7 +96,7 @@ export const WizardObjectFields = ({ object }: { object: ControlledObject }) => 
         </div>
       </div>
 
-      {motionAxes.map((axis) => (
+      {motionAxes.filter((axis) => hasStrokeRange(object.controlType, axis)).map((axis) => (
         <MotionAxisRangeField
           key={axis}
           axis={axis}

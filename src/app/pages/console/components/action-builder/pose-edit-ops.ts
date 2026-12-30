@@ -2,9 +2,11 @@ import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-se
 import type { ProjectSetup, VirtualAxisId } from "@/app/project/project-document-types";
 import {
   alignBlocks, applyPoseValues, batchTimes, bendShape, liftBlocks, mirrorPoses, moveBlocks, orderBlocks, orderSpanMs,
-  orderWave, scaleRates, scaleSpread, setAxis, shiftAxis, stretchBlocks,
+  orderWave, scaleRates, scaleSpread, setAxis, setTurnWay, shiftAxis, stretchBlocks, turnBlocks,
   type BatchContext, type Followers, type ShapeHandle,
 } from "./batch-ops";
+import type { RotaryAxisId } from "@/app/project/rotary-travel";
+import { turnAmountText, type RotaryTurnChange, type TurnWay } from "../rotary-turn-control";
 import type { BatchOp } from "./pose-edit-store";
 import {
   batchCount, mirrorPartners, orderShares, ringFromMiddle, stageShares, stageSides,
@@ -42,6 +44,8 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 export const percentLabel = (factor: number): string => `${Math.round(factor * 100)}%`;
 const liftLabel = (upMm: number): string => `${upMm > 0 ? "↑" : "↓"}${Math.abs(round1(upMm))}`;
 const signedLabel = (value: number): string => `${value > 0 ? "+" : "−"}${Math.abs(round1(value))}`;
+const turnLabel = (clockwise: number): string => `${clockwise > 0 ? "↻" : "↺"}${turnAmountText(clockwise)}`;
+const TURN_WAY_LABEL: Record<TurnWay, string> = { 0: "走短弧", 1: "顺时针转", [-1]: "逆时针转" };
 const laterLabel = (seconds: number): string => `${seconds < 0 ? "早" : "晚"} ${Math.abs(round1(seconds))} s`;
 
 const SWEEP_LABEL: Record<number, string> = { 0: "从左往右", 90: "从后往前", 180: "从右往左", 270: "从前往后" };
@@ -97,6 +101,18 @@ export const createPoseEditOps = ({ context, pointOf, rowKeyOf, mirrored, follow
       label: `${row.label}${signedLabel(delta)}`,
       sum: { id: row.key, amount: delta, label: (total) => `${row.label}${signedLabel(total)}` },
       run: (sequence, ids) => shiftAxis(sequence, inRow(sequence, ids, row), row.axis, delta, context),
+    }),
+    /** 转动轴多转、少转，俯视顺时针为正 */
+    turn: (row: Pick<AxisRow, "axis" | "key" | "label">, clockwise: number): BatchOp => ({
+      label: turnLabel(clockwise),
+      sum: { id: row.key, amount: clockwise, label: turnLabel },
+      run: (sequence, ids) => turnBlocks(sequence, inRow(sequence, ids, row), row.axis, clockwise, context),
+    }),
+    /** 往哪边转过来、多转几圈 */
+    turnWay: (row: Pick<AxisRow, "axis" | "key">, change: RotaryTurnChange): BatchOp => ({
+      label: change.moreTurns ? (change.moreTurns > 0 ? "多转一圈" : "少转一圈") : TURN_WAY_LABEL[change.way ?? 0],
+      run: (sequence, ids) =>
+        setTurnWay(sequence, inRow(sequence, ids, row), row.axis as RotaryAxisId, change, context),
     }),
     /** 设成同一个值 */
     set: (row: Pick<AxisRow, "axis" | "key" | "label" | "unit">, value: number): BatchOp => ({

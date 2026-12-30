@@ -6,7 +6,13 @@ import { TabBar } from "@/app/components/ics/tab-bar";
 import type { VirtualAxisId, VirtualAxisValues } from "@/app/project/project-document-types";
 import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
-import { goEntriesForObjectIds, isOfflineSnapshot, pendingGoEntries } from "../../../hooks/go-ready";
+import {
+  goEntriesForObjectIds,
+  isOfflineSnapshot,
+  pendingGoEntries,
+  turnBlockReason,
+  type GoReadyEntry,
+} from "../../../hooks/go-ready";
 import { useGoReady } from "../../../hooks/go-ready-provider";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { AXIS_MODE_TABS, virtualAxisLabel, type AxisEditMode } from "../../action-builder/virtual-axis-edit";
@@ -15,14 +21,18 @@ import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-p
 import { VirtualAxisRow } from "../../action-builder/virtual-axis-row";
 import { MoveRunStatus } from "../../move-run-status";
 import { RelativeAxisRow } from "../../relative-axis-row";
+import { RotaryTurnControl, type RotaryTurnChange } from "../../rotary-turn-control";
 import {
   axisInputRange,
   axisUnit,
   buildDimensionEntries,
   buildDimensionParticipants,
+  buildTurnEntries,
+  rotaryParticipants,
+  rotaryTurnItems,
   sharedAxisValue,
   unionAxes,
-  type DimensionWrite,
+  type PoseDimensionWrite,
 } from "./dimension-edit";
 
 type DimensionControlProps = {
@@ -39,7 +49,7 @@ type DimensionControlProps = {
    * 写到别处而不是设 GO 目标（动作页选着位姿：直接改位姿，影子跟着位姿动）；
    * 相对时加在位姿的值上
    */
-  onWrite?: (write: DimensionWrite) => void;
+  onWrite?: (write: PoseDimensionWrite) => void;
   /** 每根轴下面显示物体当前的实际位置（和输入框里的目标对照） */
   showCurrent?: boolean;
   /** 单轴取当前：只把这一根轴的实时位置写回（动作页选着位姿时） */
@@ -113,14 +123,20 @@ export const DimensionControl = ({
     });
     if (onWrite) {
       if (mode === "rel" && value === 0) return;
-      onWrite({ mode, axis, value });
+      onWrite({ mode: mode === "rel" && rotaryParticipants(participants, axis).length > 0 ? "turn" : mode, axis, value });
       return;
     }
-    const { entries, missingPosition } = buildDimensionEntries(
-      participants,
-      { mode, axis, value },
-      armedTargetsByObjectId,
-    );
+    const approaches = Object.fromEntries(state.entries.map((entry) => [entry.objectId, entry.approach]));
+    // 转动轴的相对加减以顺时针为正，各台数值往哪边增大不一样
+    const turning = mode === "rel" ? rotaryParticipants(participants, axis) : [];
+    const results = turning.length > 0
+      ? turning.map((item) =>
+          buildDimensionEntries([item], { mode, axis, value: value * item.rotary!.sign }, armedTargetsByObjectId, approaches))
+      : [buildDimensionEntries(participants, { mode, axis, value }, armedTargetsByObjectId, approaches)];
+    armEntries(results.flatMap((result) => result.entries), results.some((result) => result.missingPosition));
+  };
+
+  const armEntries = (entries: GoReadyEntry[], missingPosition: boolean) => {
     if (entries.length === 0) {
       if (missingPosition) toast.error("所选物体无虚轴位置数据，无法进入 GO 准备");
       return;
@@ -128,10 +144,17 @@ export const DimensionControl = ({
     arm(entries, mode);
   };
 
+  const pendingById = new Map(pendingGoEntries(state.entries).map((entry) => [entry.objectId, entry]));
+  const handleTurnChange = (axis: VirtualAxisId, change: RotaryTurnChange) => {
+    const { entries, missingPosition } = buildTurnEntries(participants, axis, change, pendingById);
+    armEntries(entries, missingPosition);
+  };
+
   const selectedEntries = goEntriesForObjectIds(state.entries, selectedObjectIds);
   const canGoSelected = pendingGoEntries(selectedEntries).length > 0;
   // 没连主控时 GO 是灰的，不另写提示
   const blockReason = goBlock(selectedObjectIds);
+  const turnProblem = turnBlockReason(pendingGoEntries(selectedEntries), getById);
   const offline = snapshots.some(isOfflineSnapshot);
   const hasResult = runs.some((run) => run.phase !== "moving" && selectedObjectIds.includes(run.objectId));
   const canCancelSelected = selectedEntries.length > 0 || hasResult || onClear !== undefined;
@@ -177,6 +200,8 @@ export const DimensionControl = ({
               // 当前实际位置：各物体一致时显示，不一致或没有数据时 --
               const current = showCurrent && !offline ? sharedAxisValue(participants, axis, {}) : undefined;
               const label = virtualAxisLabel(axis);
+              // 改位姿时方向和圈数在位姿面板里选
+              const turnItems = onWrite ? [] : rotaryTurnItems(participants, axis, pendingById);
               return (
                 <div key={axis} className="space-y-1">
                   {mode === "rel" ? (
@@ -185,6 +210,7 @@ export const DimensionControl = ({
                       axis={axis}
                       unit={unit}
                       disabled={disabled}
+                      turns={rotaryParticipants(participants, axis).length > 0}
                       onCommit={(next) => handleCommit(axis, next)}
                     />
                   ) : (
@@ -200,6 +226,15 @@ export const DimensionControl = ({
                       onCommit={(next) => handleCommit(axis, next)}
                     />
                   )}
+                  {mode === "abs" && turnItems.length > 0 ? (
+                    <RotaryTurnControl
+                      label={label}
+                      items={turnItems}
+                      disabled={disabled}
+                      onChange={(change) => handleTurnChange(axis, change)}
+                      className="pl-14"
+                    />
+                  ) : null}
                   {showCurrent ? (
                     <div className="flex min-h-7 items-center justify-between gap-2 pl-14 text-body-sm text-muted-foreground">
                       <span aria-label={`${label} 当前位置`} className="font-mono tabular-nums">
@@ -222,6 +257,7 @@ export const DimensionControl = ({
                 </div>
               );
             })}
+            {turnProblem ? <p className="text-body-sm text-warning">{turnProblem}</p> : null}
             <MoveRunStatus objectIds={selectedObjectIds} />
             <div className="flex gap-2">
               <button

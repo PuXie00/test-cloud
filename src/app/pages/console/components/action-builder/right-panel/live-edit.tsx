@@ -200,7 +200,7 @@ export const useLiveCapture = () => {
     /** 选着位姿时维度控制直接改位姿（影子跟着动，可撤销）；没选位姿时为 undefined（改的是手动目标） */
     writePoseAxis:
       live.kind === "poses"
-        ? (write: { mode: "abs" | "rel"; axis: VirtualAxisId; value: number }) =>
+        ? (write: { mode: "abs" | "rel" | "turn"; axis: VirtualAxisId; value: number }) =>
             handleApplyPoseAxisWrite(poseIds, write)
         : undefined,
     /** 选着位姿时单轴取当前：只把这一根轴的实时位置写进位姿 */

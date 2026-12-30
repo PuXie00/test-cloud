@@ -49,7 +49,7 @@ import type { ControlledObject, ShapePresetId } from "./config-wizard/config-wiz
 import { ControlTypeSelector } from "./property-forms/control-type-selector";
 import { ControlTypeChangeConfirmDialog } from "./property-forms/control-type-change-confirm-dialog";
 import { clampStroke, STROKE_LIMITS, strokeLimitsFor } from "@/app/project/stroke-limits";
-import { AXIS_RANGE_CONFIG } from "./property-forms/motion-axis-range";
+import { AXIS_RANGE_CONFIG, hasStrokeRange } from "./property-forms/motion-axis-range";
 import { MotionRangePreviewButton } from "./property-forms/motion-range-preview-button";
 import { MotionAxisSection } from "./property-forms/motion-axis-section";
 import { SceneArrangeSection } from "./scene-arrange-section";
@@ -532,7 +532,8 @@ export const MultiSelectSummaryPanel = ({ objectIds }: MultiSelectSummaryPanelPr
                 </p>
               ) : null}
 
-              {sharedMotionAxes.map((axis) => {
+              {sharedMotionAxes.filter((axis) =>
+                selectedObjects.every((object) => hasStrokeRange(object.controlType, axis))).map((axis) => {
                 const rangeConfig = AXIS_RANGE_CONFIG[axis];
                 const rangeFieldSpec = MOTION_AXIS_FIELD_DEFINITIONS[axis].find(
                   (field) => field.key === rangeConfig.specKey,

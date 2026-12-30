@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { clampNumeric } from "@/app/components/ics/numeric-input-utils";
 import { UnitAwareNumericInput } from "@/app/components/ics/unit-aware-numeric-input";
-import { isAxisSet } from "@/app/project/action-sequence/keyframe-pose";
+import { isAxisSet, wrapRotaryPose } from "@/app/project/action-sequence/keyframe-pose";
 import {
   boundaryTrapezoidOf,
   boundaryTrapezoidSpeedAt,
@@ -319,7 +319,7 @@ export const SegmentPanel = ({
     const label = `${axisName(axis)} ${END_LABEL[end]}`;
     const axisUnit = getVirtualAxisCanonicalUnit(axis, axisContext.controlType);
     if (fixedEndpoints || block?.kind !== "pose") {
-      const value = point?.pose[axis];
+      const value = point && wrapRotaryPose(point.pose, resolved.rotaryAxesByObject?.get(segment.objectId))[axis];
       return (
         <span
           aria-label={label}

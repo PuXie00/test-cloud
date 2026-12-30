@@ -176,14 +176,17 @@ describe("buildMoveTargetItem", () => {
     const item = buildMoveTargetItem({ objectId: "1", target: { v1: 250, v2: -5 }, current: {} });
     expect(item).toEqual({
       deviceId: 1,
+      hMoveDirection: 0,
       hTargetPosition: 250,
       hVelocity: 0,
       hAcceleration: 0,
       hDeceleration: 0,
+      pMoveDirection: 0,
       pTargetPosition: -5,
       pVelocity: 0,
       pAcceleration: 0,
       pDeceleration: 0,
+      yMoveDirection: 0,
       yTargetPosition: 0,
       yVelocity: 0,
       yAcceleration: 0,

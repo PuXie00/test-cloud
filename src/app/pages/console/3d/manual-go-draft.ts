@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
+import type { RotaryApproach } from "@/app/project/rotary-travel";
 import type { Viz3DEngine } from "@/app/viz3d";
 
-type DraftTargets = ReadonlyMap<string, VirtualAxisValues>;
+export type ManualGoDraftTarget = { target: VirtualAxisValues; approach?: RotaryApproach };
+type DraftTargets = ReadonlyMap<string, ManualGoDraftTarget>;
 
 const emptyTargets: DraftTargets = new Map();
 

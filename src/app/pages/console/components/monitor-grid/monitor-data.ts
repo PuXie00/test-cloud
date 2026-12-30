@@ -1,3 +1,5 @@
+import type { RotaryAxisId } from "@/app/project/rotary-travel";
+
 export type ControlledObjectStatus =
   | "ready"
   | "running"
@@ -25,6 +27,8 @@ export type ControlledObjectDescriptor = {
   type: ControlledObjectType;
   status: ControlledObjectStatus;
   dimensions: DimensionDescriptor[];
+  /** 没有行程尽头的转动轴：到位按 0–360° 的朝向判断 */
+  rotaryAxis?: RotaryAxisId;
 };
 
 export type MonitorPositions = { h?: number; p?: number; y?: number };

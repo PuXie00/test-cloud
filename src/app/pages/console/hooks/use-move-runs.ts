@@ -3,11 +3,11 @@ import { isCppAckOk } from "@shared/csocket/ack";
 import type { ControlledObjectSnapshot } from "../components/monitor-grid/monitor-data";
 import { isMovingModelStatus } from "../components/monitor-grid/monitor-status";
 import { executionGeneration, onAllStop } from "./all-stop-generation";
-import { GO_START_GRACE_MS, positionsToAxisValues } from "./go-ready";
+import { GO_START_GRACE_MS, isOfflineSnapshot, positionsToAxisValues } from "./go-ready";
 import { JOG_READY, type JogClearance } from "./jog-clearance";
 import { cancelWaitingJog, forgetJogCoast } from "./jog-start-throttle";
 import { buildStopItems } from "./manual-commands";
-import { MOVE_ARRIVED_SHOWN_MS, moveRunProgress, stepMoveRun, type MoveKind, type MoveRun } from "./move-run";
+import { MOVE_ARRIVED_SHOWN_MS, moveRunProgress, stepMoveRun, trackTurn, type MoveKind, type MoveRun } from "./move-run";
 
 type Lookup = (id: number) => ControlledObjectSnapshot | undefined;
 type Takeover = { kind: MoveKind; startedAt: number; stop: "sent" | "acked" | "failed" };
@@ -79,8 +79,11 @@ export const useMoveRuns = (snapshots: readonly ControlledObjectSnapshot[], getB
     let recheckAt = Number.POSITIVE_INFINITY;
     const since = new Map<string, { startedAt: number; since: number }>();
     let changed = false;
-    const next = runsRef.current.flatMap((run) => {
-      const snapshot = getById(Number(run.objectId));
+    const next = runsRef.current.flatMap((current) => {
+      const snapshot = getById(Number(current.objectId));
+      const run = snapshot && !isOfflineSnapshot(snapshot) && current.phase === "moving"
+        ? trackTurn(current, positionsToAxisValues(snapshot.positions)) : current;
+      if (run !== current) changed = true;
       if (!snapshot) {
         // 物体删了或换了工程
         changed = true;

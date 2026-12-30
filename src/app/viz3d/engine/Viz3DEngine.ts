@@ -138,7 +138,12 @@ import {
   resolveHoistLabelText,
   type HoistLabelMode,
 } from "../hoist-label-mode";
-import { PoseHandleController, type ActionIssueOutline, type PoseHandleHost } from "../pose-handles/PoseHandleController";
+import {
+  PoseHandleController,
+  type ActionIssueOutline,
+  type PoseHandleHost,
+  type TurnArc,
+} from "../pose-handles/PoseHandleController";
 import { PoseHandleOverlay } from "../pose-handles/PoseHandleOverlay";
 import type { MotionPathSample } from "../pose-handles/motion-path-types";
 import type {
@@ -228,6 +233,7 @@ export class Viz3DEngine implements Disposable {
   private poseHandleTargets: PoseHandleTarget[] = [];
   private sharedPoseHandle = false;
   private actionIssueOutlines: readonly ActionIssueOutline[] = [];
+  private turnArcs: readonly TurnArc[] = [];
   private setupMotionRangePreview: readonly SetupMotionRangePreview[] = [];
   /** 动作页成员标识：非成员 visibility 0.7；跨 unmount 保留，dispose 时清空 */
   private readonly dimmedObjects = new DimmedObjects();
@@ -1336,6 +1342,12 @@ export class Viz3DEngine implements Disposable {
     this.poseHandles?.setActionIssueOutlines(this.actionIssueOutlines);
   }
 
+  /** 转动轴这次往哪边转、转几圈：手动 GO 的目标、动作页选中的位姿 */
+  setTurnArcs(arcs: readonly TurnArc[]): void {
+    this.turnArcs = [...arcs];
+    this.poseHandles?.setTurnArcs(this.turnArcs);
+  }
+
   setSetupMotionRangePreview(ranges: readonly SetupMotionRangePreview[]): void {
     this.setupMotionRangePreview = [...ranges];
     this.setupMotionRangeController?.set(this.setupMotionRangePreview);
@@ -2105,6 +2117,7 @@ export class Viz3DEngine implements Disposable {
     );
     this.poseHandles.setTargets(this.poseHandleTargets, { shared: this.sharedPoseHandle });
     this.poseHandles.setActionIssueOutlines(this.actionIssueOutlines);
+    this.poseHandles.setTurnArcs(this.turnArcs);
     this.applyModeCursor();
 
     this.resize();

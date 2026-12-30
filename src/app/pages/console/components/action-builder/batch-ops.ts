@@ -11,7 +11,10 @@ import type {
 } from "@/app/project/action-sequence/types";
 import type { ProjectSetup, VirtualAxisId } from "@/app/project/project-document-types";
 import { roundProjectCoordinate } from "@/app/project/project-quantity";
+import type { RotaryAxisId } from "@/app/project/rotary-travel";
+import { applyTurnChange, type RotaryTurnChange } from "../rotary-turn-control";
 import { shiftMarkers } from "./marker-ops";
+import { shiftRotaryPoses } from "./rotary-edit";
 import { timelineConflict, type SequenceEditError } from "./sequence-ops";
 import { blockObjectIds } from "./timeline/timeline-snap";
 import { snapTimeMs, TIME_STEP_MS, VIRTUAL_AXIS_IDS } from "./timeline/timeline-data";
@@ -27,6 +30,8 @@ export type BatchContext = {
   liftSign: (objectId: number) => 1 | -1 | undefined;
   /** 虚轴 1 为 0 时离台多高（毫米） */
   baseHeight: (objectId: number) => number;
+  /** 转动轴数值增大时俯视的方向：1 顺时针，-1 逆时针；这根轴不是转动轴时没有 */
+  turnSign?: (objectId: number, axis: VirtualAxisId) => 1 | -1 | undefined;
 };
 
 export type BatchRefusal = SequenceEditError | "crosses-neighbor";
@@ -152,6 +157,39 @@ export const shiftAxis = (
   delta: number,
   context: BatchContext,
 ): BatchResult => writeAxis(sequence, blockIds, axis, context, (_block, value) => value + delta);
+
+const selectedPoses = (sequence: ActionSequenceConfig, blockIds: readonly string[]): PoseBlock[] =>
+  sequence.blocks.filter((block): block is PoseBlock => block.kind === "pose" && blockIds.includes(block.id));
+
+/** 转动轴多转、少转这么多度，俯视顺时针为正，方向逐台换算 */
+export const turnBlocks = (
+  sequence: ActionSequenceConfig,
+  blockIds: readonly string[],
+  axis: VirtualAxisId,
+  clockwise: number,
+  context: BatchContext,
+): BatchResult =>
+  done(shiftRotaryPoses(sequence, new Map(selectedPoses(sequence, blockIds).flatMap((block) => {
+    const sign = context.turnSign?.(block.objectId, axis);
+    return sign && block.pose[axis] !== undefined ? [[block.id, clockwise * sign] as const] : [];
+  }))));
+
+/** 选中的位姿往哪边转过来、多转几圈；角度不变 */
+export const setTurnWay = (
+  sequence: ActionSequenceConfig,
+  blockIds: readonly string[],
+  axis: RotaryAxisId,
+  change: RotaryTurnChange,
+  context: BatchContext,
+): BatchResult =>
+  done(mapSelected(sequence, blockIds, {
+    pose: (block) => {
+      const sign = context.turnSign?.(block.objectId, axis);
+      if (!sign || block.pose[axis] === undefined) return block;
+      const approach = applyTurnChange({ approach: block.approach?.[axis], sign }, change);
+      return { ...block, approach: { ...block.approach, [axis]: approach } };
+    },
+  }));
 
 /** 一根轴设成同一个值，原来不设定（经过）的也设上；预设不改 */
 export const setAxis = (
@@ -298,6 +336,7 @@ export const mirrorPoses = (
     sequence.blocks.flatMap((block) => (block.kind === "pose" ? [[block.id, block] as const] : [])),
   );
   const values = new Map<string, KeyframePose>();
+  const approaches = new Map<string, PoseBlock["approach"]>();
   for (const ids of moments) {
     const byObject = new Map(
       ids.flatMap((id) => {
@@ -307,11 +346,26 @@ export const mirrorPoses = (
     );
     for (const [objectId, pose] of byObject) {
       const partner = byObject.get(partners.get(objectId) ?? NaN);
-      if (partner && takes(objectId)) values.set(pose.id, mirrored(partner.pose, partner.objectId, objectId));
+      if (!partner || !takes(objectId)) continue;
+      values.set(pose.id, mirrored(partner.pose, partner.objectId, objectId));
+      if (partner.approach) approaches.set(pose.id, mirroredApproach(partner.approach));
     }
   }
-  return applyPoseValues(sequence, [...values.keys()], (block) => values.get(block.id), context);
+  const result = applyPoseValues(sequence, [...values.keys()], (block) => values.get(block.id), context);
+  if (!result.ok || approaches.size === 0) return result;
+  return {
+    ...result,
+    sequence: mapSelected(result.sequence, [...approaches.keys()], {
+      pose: (block) => (block.approach ? { ...block, approach: approaches.get(block.id) } : block),
+    }),
+  };
 };
+
+/** 照镜子：旋转照搬；偏转的角度照过去以后，转的方向也反过来，圈数不变 */
+const mirroredApproach = (approach: NonNullable<PoseBlock["approach"]>): PoseBlock["approach"] => ({
+  ...approach,
+  ...(approach.v3 ? { v3: { ...approach.v3, direction: (-approach.v3.direction || 0) as 0 | 1 | -1 } } : {}),
+});
 
 /** 单帧：走到位的速度和加减速度一起按比例改，到上限的停在上限 */
 export const scaleRates = (

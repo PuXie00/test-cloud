@@ -20,7 +20,7 @@ import { StatusControlBar } from "./status-control-bar";
 import { CouplePreviewDialog } from "./couple-preview-dialog";
 import { JogControl } from "./jog-control";
 import { DimensionControl } from "./dimension-control";
-import type { DimensionWrite } from "./dimension-edit";
+import type { PoseDimensionWrite } from "./dimension-edit";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
 import { QuickActions } from "./quick-actions";
 import { poseFromControlSnapshot, poseFromShadow } from "./pose-from-control-snapshot";
@@ -68,7 +68,7 @@ type ManualControlPanelProps = {
   /** 联机说明下面的一句提示 */
   liveHint?: string | null;
   /** 维度控制写到别处而不是设 GO 目标（动作页选着位姿：直接改位姿） */
-  onDimensionWrite?: (write: DimensionWrite) => void;
+  onDimensionWrite?: (write: PoseDimensionWrite) => void;
   /** 维度控制每根轴下面显示当前实际位置 */
   showCurrentValues?: boolean;
   /** 维度控制的单轴取当前 */

@@ -7,7 +7,6 @@ import { MOVE_OVERDUE_MS, moveRunProgress, startMoveRun, stepMoveRun, summarizeM
 // 虚轴1 默认 100 mm/s、100 mm/s²；虚轴2 默认 2 °/s、2 °/s²
 const info: GoObjectInfo = {
   axes: { v1: { defaultSpeed: 100, defaultAccel: 100 }, v2: { defaultSpeed: 2, defaultAccel: 2 } },
-  rotation: null,
 };
 const T0 = 1_000_000;
 const run = (overrides: Partial<Parameters<typeof startMoveRun>[0]> = {}): MoveRun =>
@@ -64,14 +63,14 @@ describe("GO、回原的进度", () => {
   });
 
   it("没配速度的轴照样有进度，但不编造剩余时间，也不判超时", () => {
-    const go = run({ info: { axes: { v1: {} }, rotation: null }, target: { v1: 400 }, current: { v1: 0 } });
+    const go = run({ info: { axes: { v1: {} } }, target: { v1: 400 }, current: { v1: 0 } });
     expect(go.plannedMs).toBeNull();
     expect(moveRunProgress(go, { v1: 100 })).toEqual({ ratio: 0.25, remainingMs: null });
     expect(summarizeMoveRuns([go], () => ({ v1: 100 }), T0 + 600_000)?.overdueMs).toBeNull();
   });
 
   it("无极旋转按短的那边算进度", () => {
-    const go = run({ info: { ...info, rotation: { period: 360 } }, target: { v1: 350 }, current: { v1: 10 } });
+    const go = run({ info: { ...info, rotaryAxis: "v1" }, target: { v1: 350 }, current: { v1: 10 } });
     expect(go.axes[0]?.travel).toBeCloseTo(20);
     expect(moveRunProgress(go, { v1: 0 }).ratio).toBeCloseTo(0.5);
   });

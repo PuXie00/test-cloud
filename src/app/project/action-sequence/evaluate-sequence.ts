@@ -1,5 +1,6 @@
 import type { VirtualAxisId } from "../project-document-types";
 import { axisMotionValueAt } from "./axis-motion";
+import { wrapRotaryPose } from "./keyframe-pose";
 import { evaluateMotionProfile } from "./motion-profile";
 import type { AxisMotionProfiles, ModelPose } from "./types";
 import {
@@ -51,6 +52,7 @@ const poseAtCursor = (
   return clonePose(poses[poses.length - 1]!.pose);
 };
 
+/** 某一刻各物体的位姿，转动轴是 0–360° */
 export const evaluateResolvedSequence = (
   resolved: ResolvedActionSequence,
   cursorMs: number,
@@ -67,7 +69,7 @@ export const evaluateResolvedSequence = (
   for (const objectId of resolved.posesByObject.keys()) {
     const poses = resolved.posesByObject.get(objectId) ?? [];
     const pose = poseAtCursor(poses, segmentsByObject.get(objectId) ?? [], cursorMs);
-    if (pose !== undefined) result.set(objectId, pose);
+    if (pose !== undefined) result.set(objectId, wrapRotaryPose(pose, resolved.rotaryAxesByObject?.get(objectId)));
   }
 
   return result;

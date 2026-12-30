@@ -876,12 +876,16 @@ describe("SequencePropertiesPanel multi-pose", () => {
 
   it("不同动作种类各占一行，只改这一行管的那几台", () => {
     builderState.current.getTimelineObject = (objectId?: number) =>
-      objectId === 7 ? { enabledAxes: ["v1"], liftSign: -1 } : { enabledAxes: ["v1"], controlType: "continuousRotation" };
-    renderPanel({ sequence: withOther, selection: pickBoth() });
+      objectId === 7
+        ? { enabledAxes: ["v1"], liftSign: -1 }
+        : { enabledAxes: ["v1"], controlType: "continuousRotation", rotary: { axis: "v1", sign: 1 } };
+    const blocks = withOther.blocks.map((block) =>
+      block.id === "other" ? { ...block, approach: { v1: { direction: 0 as const } } } : block) as typeof withOther.blocks;
+    renderPanel({ sequence: { ...withOther, blocks }, selection: pickBoth() });
     openRelative();
     applyRelativePreset("升降", "升降 升高 1");
     expect([editedPose("pose")!.v1, editedPose("other")!.v1]).toEqual([0, 4]);
-    applyRelativePreset("旋转", "+1");
+    applyRelativePreset("旋转", "旋转 顺时针 1");
     expect([editedPose("pose")!.v1, editedPose("other")!.v1]).toEqual([0, 5]);
   });
 

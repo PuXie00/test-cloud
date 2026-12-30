@@ -241,7 +241,10 @@ const toNonforcedStartPlan = (
       // 设备没有的轴：pos 填实时值，速度、加减速度填 0，C++ 不下发（算法内部为了核对给的是 0.1）
       const exists = object?.enabledVirtualAxes.includes(axis);
       const entryMove = exists
-        ? { pos: move.pos, vel: move.vel, accVel: move.accVel, decVel: move.decVel }
+        ? {
+            pos: move.pos, ...(move.dir === undefined ? {} : { dir: move.dir }),
+            vel: move.vel, accVel: move.accVel, decVel: move.decVel,
+          }
         : { pos: from[axis], vel: 0, accVel: 0, decVel: 0 };
       return [
         {
@@ -352,11 +355,13 @@ const checkRemainingMoves = (
         if (!(target >= -214748364.8 && target <= 214748364.7)) throw new Error(`${message}目标${target}超出协议范围`);
         const lower = model.min_position_HPY![i]!;
         const upper = model.max_position_HPY![i]!;
-        // 原曲线允许用连续角度跨零。按转台允许的姿态弧检查，保留帧表中的连续目标。
+        // 转动轴的目标是累计角度，没有行程可超
+        const rotary = (input.resolved.rotaryAxesByObject?.get(model.model_id) as readonly VirtualAxisId[] | undefined)?.includes(axis);
+        // 没标成转动轴的转台曲线也允许连续跨零，按 0–360° 的姿态检查
         const position = model.model_type === 4 && i === 0 && model.workingStroke
           ? lower + pythonMod(target - lower, model.workingStroke)
           : target;
-        if (position < lower - 1e-8 || position > upper + 1e-8) {
+        if (!rotary && (position < lower - 1e-8 || position > upper + 1e-8)) {
           throw new Error(`${message}目标${target}超出行程`);
         }
         const fields = [

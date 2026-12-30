@@ -360,6 +360,7 @@ curl -s http://127.0.0.1:17890/api/current-project/action-templates \
 | `loop` | 可选。多帧启用循环要求每个物体的起点、终点位姿闭合。单帧只运行一次 |
 | `blocks[]` | 块 ID 是序列内唯一的字符串。支持 `pose`、`instruction`、`static-preset`、`dynamic-preset`、`sequence-ref` |
 | `blocks[].pose` | 由 `v1`、`v2`、`v3` 中需要设定的轴组成。多帧中间点未设定的轴按前后设定值之间的曲线经过，全程未设定的轴不受该序列控制 |
+| `blocks[].approach` | 可选，只用于没有行程尽头的转动轴：无极旋转的 `v1`、多点摆偏转的 `v3`。`{direction, turns}` 说明怎么从上一个位姿转过来：`direction` 为 `0` 走短弧、`1` 角度增大、`-1` 角度减小，`turns` 是多转的整圈数。不写按短弧。这两根轴的 `pose` 只取 0–360°，超出的取余数，不会变成多转几圈 |
 | `blocks[].passSpeeds`、`passSpeedModes` | 多帧经过速度可以手填绝对值，`0` 表示停下。也可以用 `prev` 或 `next` 跟随前一段或后一段的匀速 |
 | `segments[]` | `fromRef` 和 `toRef` 关联运动端点。`settings.profiles` 按轴设置 `idle` 或 `trapezoid`，梯形曲线用 `params.accelMs` 和 `params.decelMs` 指定加减速时长。可传空数组使用默认设置 |
 | `transitionDefaultsByObject`、`blocks[].moveRates` | 单帧可按对象设置虚轴 1 的速度和加速度，多轴可在位姿块上按轴设置 `{speed, acceleration}`，未指定时使用搭建设定 |

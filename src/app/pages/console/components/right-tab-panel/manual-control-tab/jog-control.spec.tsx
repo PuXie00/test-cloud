@@ -148,13 +148,20 @@ describe("JogControl 虚轴并集", () => {
     expect(screen.getByText("单位不一致，按 mm 处理")).not.toBeNull();
   });
 
-  it.each([LIFT, ROTATOR])("升降和旋转的虚轴 1 均为左上右下（$controlType）", model => {
-    renderJog(select([model]));
-    const up = verticalButton("向上点动");
-    const down = verticalButton("向下点动");
-    expect(up.compareDocumentPosition(down) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(up.querySelector("svg.lucide-arrow-up")).toBeTruthy();
-    expect(down.querySelector("svg.lucide-arrow-down")).toBeTruthy();
+  it("升降的虚轴 1 左上右下，旋转的左逆时针右顺时针", () => {
+    const icons = (model: typeof LIFT | typeof ROTATOR) => {
+      const { unmount } = renderJog(select([model]));
+      const buttons = screen.getAllByRole("button", { name: /点动$/ });
+      const shown = buttons.map((button) => [button.getAttribute("aria-label"), button.querySelector("svg")!.getAttribute("class")]);
+      unmount();
+      return shown;
+    };
+    expect(icons(LIFT)).toEqual([
+      ["向上点动", expect.stringContaining("lucide-arrow-up")], ["向下点动", expect.stringContaining("lucide-arrow-down")],
+    ]);
+    expect(icons(ROTATOR)).toEqual([
+      ["逆时针点动", expect.stringContaining("lucide-rotate-ccw")], ["顺时针点动", expect.stringContaining("lucide-rotate-cw")],
+    ]);
   });
 });
 
@@ -551,8 +558,8 @@ describe("虚轴 1 上下方向键", () => {
 
   it("点动按钮失焦立即停止，重新聚焦后按键连发不能再次起动", () => {
     renderJog(select([ROTATOR]));
-    const up = verticalButton("向上点动");
-    const down = verticalButton("向下点动");
+    const up = verticalButton("逆时针点动");
+    const down = verticalButton("顺时针点动");
     up.focus();
     fireEvent.keyDown(up, { key: "ArrowUp" });
     expect(hookState.sendJogModel).toHaveBeenCalledWith([

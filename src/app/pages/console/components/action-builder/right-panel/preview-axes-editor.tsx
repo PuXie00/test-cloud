@@ -2,6 +2,7 @@ import { useState } from "react";
 import { TabBar } from "@/app/components/ics/tab-bar";
 import { useSessionDisplayLengthUnit } from "@/app/project/display-length-unit-provider";
 import type { VirtualAxisValues } from "@/app/project/project-document-types";
+import { wrapTurn } from "@/app/project/rotary-travel";
 import { RelativeAxisRow } from "../../relative-axis-row";
 import { resolveEnabledAxes } from "../motion-profile/motion-profile-status";
 import type { PoseAxisWrite } from "../sequence-ops";
@@ -37,7 +38,7 @@ export const PreviewAxesEditor = ({ values, getTimelineObject, onWrite }: {
       />
       {rows.map((row) => {
         const own = targets.filter(({ objectId }) => row.objectIds.includes(objectId));
-        const shown = own.map(({ axes }) => axes[row.axis]!);
+        const shown = own.map(({ axes }) => row.turns ? wrapTurn(axes[row.axis]!) : axes[row.axis]!);
         const first = shown[0]!;
         const mixed = shown.some((value) => value !== first);
         const label = axisRowLabel(row, rows);
@@ -50,8 +51,9 @@ export const PreviewAxesEditor = ({ values, getTimelineObject, onWrite }: {
               label={label}
               unit={row.unit}
               lifts={row.lifts}
+              turns={row.turns}
               resetOnCommit
-              onCommit={(value) => onWrite({ ...write, mode: row.lifts ? "lift" : "rel", value })}
+              onCommit={(value) => onWrite({ ...write, mode: row.lifts ? "lift" : row.turns ? "turn" : "rel", value })}
             />
           );
         }

@@ -55,7 +55,7 @@ import type { ControlledObject, ShapePresetId } from "../config-wizard/config-wi
 import { STROKE_LIMITS } from "@/app/project/stroke-limits";
 import { MotionAxisRangeField } from "./motion-axis-range-field";
 import { ObjectControlTypeField } from "./object-control-type-field";
-import { AXIS_RANGE_CONFIG } from "./motion-axis-range";
+import { AXIS_RANGE_CONFIG, hasStrokeRange } from "./motion-axis-range";
 import { MotionAxisSection } from "./motion-axis-section";
 import { MultiLevelSection } from "./multi-level-section";
 import { ObjectColorField } from "./object-color-field";
@@ -407,7 +407,7 @@ export const ControlledObjectForm = ({ objectId }: ControlledObjectFormProps) =>
           <CollapsePanel title="运动参数">
             <div className="space-y-2">
               
-              {motionAxes.map((axis) => {
+              {motionAxes.filter((axis) => hasStrokeRange(object.controlType, axis)).map((axis) => {
                 const axisValue = motionParams[motionAxisIdForKind(axis)] ?? MOTION_DEFAULTS[axis];
                 const swing = axis === "yawY"
                   ? motionParams[motionAxisIdForKind("swingX")] ?? MOTION_DEFAULTS.swingX

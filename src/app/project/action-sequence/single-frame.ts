@@ -1,10 +1,10 @@
 import { referencePlan } from "@/app/pages/console/components/action-builder/motion-profile/segment-presets";
 import { decodeControlType } from "../control-type-code";
 import type { ControlledObjectConfig, MotorConfig, VirtualAxisId } from "../project-document-types";
+import { isRotaryAxis, rotaryTravel, SHORTEST, TURN_DEGREES, wrapTurn, type RotaryApproach, type RotaryAxisId } from "../rotary-travel";
 import { motionAxisIdForVirtualAxis } from "../virtual-axis-mapping";
 import { defaultVadFor, maxVadFor } from "./algorithm-models";
-import type { AlgorithmModel, Hpy } from "./algorithm-params";
-import { axisDelta, axisPeriods } from "./entry-model";
+import type { Hpy } from "./algorithm-params";
 import { AXIS_EPSILON, isAngleAxis, singleFrameAxisNear as near } from "./initial-pose-gate";
 import type { NearestStartAxisMove, NearestStartMemberPlan, NearestStartPlan } from "./nearest-start";
 import { forcedAxisSeconds } from "./nearest-entry";
@@ -43,6 +43,8 @@ export type SingleFrameTarget = {
   departMs: number;
   /** 要走到的位置；缺的轴停在原位 */
   pose: KeyframePose;
+  /** 转动轴从实机位置往哪边转、多转几圈；没写走短弧 */
+  approach?: PoseBlock["approach"];
   rates?: PoseBlock["moveRates"];
 };
 
@@ -85,6 +87,7 @@ export const singleFrameTargets = (sequence: SequenceRates): SingleFrameTarget[]
       if (block.kind === "pose") {
         return [{
           blockId: block.id, objectId: block.objectId, departMs: block.atMs, pose: { ...block.pose },
+          ...(block.approach ? { approach: block.approach } : {}),
           ...ratesOf(block.objectId, block.moveRates),
         }];
       }
@@ -123,8 +126,6 @@ export type SingleFrameRun = {
   /** 最后一台到位的时刻 */
   totalMs: number;
   startPlan: NearestStartPlan;
-  /** 转台、偏转走短弧跨过行程端点时，非强制仍下发目标的原始角度 */
-  moveTargets: ReadonlyMap<number, KeyframePose>;
 };
 
 export type SingleFramePlan =
@@ -146,37 +147,15 @@ export type SingleFrameInput = {
 /** 起点是实机读数：角度保护按这个余量放宽，免得停在行程端点时读数差一点就准备不了 */
 export const MEASURED_ANGLE_SLACK_DEG = AXIS_EPSILON.v2;
 
-/** 模轴的算法模型类型：转台走 H 的周期，多点摆的偏转走 Y 的周期 */
-const MODULO_MODEL_TYPE: Partial<Record<ReturnType<typeof decodeControlType>, number>> = {
-  continuousRotation: 4,
-  multiPointSwing: 7,
-};
-
 const axisParams = (object: ControlledObjectConfig, axis: VirtualAxisId) =>
   object.motionParams[motionAxisIdForVirtualAxis(axis)];
 
-/** 各轴的周期，0 是直线轴。和就近算法用同一个规则 */
-const periodsOf = (object: ControlledObjectConfig, forced: boolean): Hpy => {
-  const modelType = MODULO_MODEL_TYPE[decodeControlType(object.controlType)];
-  if (modelType === undefined) return [0, 0, 0];
-  const bound = (key: "minAngle" | "maxAngle") => AXES.map((axis) => axisParams(object, axis)?.[key] ?? 0) as Hpy;
-  return axisPeriods({
-    model_id: object.id, model_type: modelType,
-    min_position_HPY: bound("minAngle"), max_position_HPY: bound("maxAngle"),
-  } as AlgorithmModel, forced);
-};
+const isRotary = (object: ControlledObjectConfig, axis: VirtualAxisId): boolean =>
+  isRotaryAxis(decodeControlType(object.controlType), axis);
 
-/** 读数带圈数时换成行程里的同一姿态；直线轴原样返回 */
-const inStroke = (
-  object: ControlledObjectConfig, axis: VirtualAxisId, value: number, period: number, keepInRange: boolean,
-): number => {
-  if (!(period > 0)) return value;
-  const params = axisParams(object, axis);
-  // 多帧的上下限是两个不同的角度，不能把实位 360° 折成 0°。
-  if (keepInRange && params && value >= params.minAngle && value <= params.maxAngle) return value;
-  const min = params?.minAngle ?? 0;
-  return min + (((value - min) % period) + period) % period;
-};
+/** 各轴的周期，0 是直线轴 */
+const periodsOf = (object: ControlledObjectConfig): Hpy =>
+  AXES.map((axis) => (isRotary(object, axis) ? TURN_DEGREES : 0)) as Hpy;
 
 /** 只用于准备时的提示，界面上的长度单位不在这里处理 */
 const formatPosition = (object: ControlledObjectConfig, axis: VirtualAxisId, value: number): string =>
@@ -186,7 +165,7 @@ type AxisTravel = {
   axis: VirtualAxisId;
   /** 起点：实机位置，略超行程端点时收回端点 */
   from: number;
-  /** 规划终点。独立单帧的模轴沿短弧展开，引用保留编排角度 */
+  /** 规划终点。转动轴按转法展开，可能小于 0 或超过 360° */
   to: number;
   /** 目标的原始值 */
   target: number;
@@ -195,27 +174,21 @@ type AxisTravel = {
 
 class SingleFrameError extends Error {}
 
-/** measured：实机位置，模轴已换进行程 */
+/** measured：实机位置，转动轴已换成 0–360° */
 const axisTravel = (
   object: ControlledObjectConfig, axis: VirtualAxisId, measured: number, target: number,
-  period: number, forced: boolean,
+  approach?: RotaryApproach,
 ): AxisTravel => {
+  if (isRotary(object, axis)) {
+    const to = measured + rotaryTravel(measured, target, approach);
+    return { axis, from: measured, to, target, moving: !near(object, axis, to - measured) };
+  }
   const params = axisParams(object, axis);
   const min = params?.minAngle ?? Number.NEGATIVE_INFINITY;
   const max = params?.maxAngle ?? Number.POSITIVE_INFINITY;
   const subject = `「${object.name}」`;
   if (target < min || target > max) {
     throw new SingleFrameError(`${subject}目标 ${formatPosition(object, axis, target)} 超出行程`);
-  }
-  if (period > 0) {
-    const from = measured;
-    const to = from + axisDelta(target - from, period);
-    const moving = !near(object, axis, to - from);
-    if (moving && forced && (to < min || to > max)) {
-      const edge = formatPosition(object, axis, to < min ? min : max);
-      throw new SingleFrameError(`${subject}要跨过 ${edge}，强制轨迹走不了，请关闭强制轨迹`);
-    }
-    return { axis, from, to, target, moving };
   }
   const from = Math.min(max, Math.max(min, measured));
   if (!near(object, axis, measured - from)) {
@@ -272,7 +245,7 @@ const holdMove = (
   const exists = object.enabledVirtualAxes.includes(axis);
   const { vad } = vadFor(object, motors, axis);
   const entryMove = exists
-    ? { pos: quantize(position), vel: quantize(vad[0]), accVel: quantize(vad[1]), decVel: quantize(vad[2]) }
+    ? { pos: isRotary(object, axis) ? wrapTurn(quantize(position)) : quantize(position), vel: quantize(vad[0]), accVel: quantize(vad[1]), decVel: quantize(vad[2]) }
     : { pos: position, vel: 0, accVel: 0, decVel: 0 };
   return {
     axis, from: position, to: position, durationSec: 0, joinVelocity: 0, entryMove,
@@ -310,7 +283,7 @@ const issueMessage = (issue: SequenceIssue, objects: readonly ControlledObjectCo
  */
 export const planSingleFrame = (
   input: SingleFrameInput,
-  /** 展开引用时按父动作的原角度计算。前段未设定的轴才读实位。 */
+  /** 展开引用时从父动作前段的结束位置出发，前段未设定的轴才读实位。 */
   reference?: { priorPoses: ReadonlyMap<number, KeyframePose> },
 ): SingleFramePlan => {
   const { sequence, objects, motors, livePoses, validation } = input;
@@ -321,7 +294,6 @@ export const planSingleFrame = (
   const segments: ActionSequenceConfig["segments"] = [];
   const departures: SingleFrameDeparture[] = [];
   const members: NearestStartMemberPlan[] = [];
-  const moveTargets = new Map<number, KeyframePose>();
   /** 校验用：没设定的轴也按实机位置算进去，角度保护要看真实的倾角 */
   const actualAxes = new Map<number, KeyframePose>();
   let prepareSec = 0;
@@ -332,20 +304,19 @@ export const planSingleFrame = (
       if (!object) throw new SingleFrameError(`找不到模型 ${target.objectId}`);
       const live = livePoses.get(target.objectId);
       const prior = reference?.priorPoses.get(target.objectId);
-      const periods = periodsOf(object, forced);
+      const periods = periodsOf(object);
       const measured = {} as Record<VirtualAxisId, number>;
       for (const axis of object.enabledVirtualAxes) {
-        const authored = prior?.[axis];
-        const value = authored ?? live?.[axis];
+        const value = prior?.[axis] ?? live?.[axis];
         if (value === undefined || !Number.isFinite(value)) {
           throw new SingleFrameError(`「${object.name}」没有实时位置，无法准备`);
         }
-        measured[axis] = authored ?? inStroke(object, axis, value, periods[AXES.indexOf(axis)]!, !!reference);
+        measured[axis] = isRotary(object, axis) ? wrapTurn(value) : value;
       }
       const travels = object.enabledVirtualAxes.flatMap((axis) => {
         const value = target.pose[axis];
-        const period = reference ? 0 : periods[AXES.indexOf(axis)]!;
-        return value === undefined ? [] : [axisTravel(object, axis, measured[axis], value, period, forced)];
+        if (value === undefined) return [];
+        return [axisTravel(object, axis, measured[axis], value, target.approach?.[axis as RotaryAxisId])];
       });
       const moving = travels.filter((travel) => travel.moving);
       const start: KeyframePose = Object.fromEntries(travels.map(({ axis, from }) => [axis, from]));
@@ -356,8 +327,11 @@ export const planSingleFrame = (
       };
 
       const ref = `${target.blockId}/${object.id}`;
-      const pose = (id: string, atMs: number, value: KeyframePose): PoseBlock =>
-        ({ id: `${ref}@${id}`, kind: "pose", objectId: object.id, atMs, pose: value });
+      const rotaryAxis = object.enabledVirtualAxes.find((axis) => isRotary(object, axis)) as RotaryAxisId | undefined;
+      const pose = (id: string, atMs: number, value: KeyframePose, approach = SHORTEST): PoseBlock => ({
+        id: `${ref}@${id}`, kind: "pose", objectId: object.id, atMs, pose: value,
+        ...(rotaryAxis && value[rotaryAxis] !== undefined ? { approach: { [rotaryAxis]: approach } } : {}),
+      });
       if (moving.length === 0) {
         blocks.push(pose("from", 0, start));
         departures.push({ ...departure, arriveMs: target.departMs, inPlace: true });
@@ -367,12 +341,14 @@ export const planSingleFrame = (
         if (target.departMs > 0) blocks.push(pose("hold", 0, start));
         blocks.push(
           pose("from", target.departMs, start),
-          pose("to", arriveMs, { ...start, ...Object.fromEntries(moving.map(({ axis, to }) => [axis, to])) }),
+          pose(
+            "to", arriveMs,
+            { ...start, ...Object.fromEntries(moving.map(({ axis, to }) => [axis, isRotary(object, axis) ? wrapTurn(to) : to])) },
+            moving.some(({ axis }) => axis === rotaryAxis) ? target.approach?.[rotaryAxis!] : undefined,
+          ),
         );
         segments.push({ fromRef: `${ref}@from`, toRef: `${ref}@to`, settings: { profiles } });
         departures.push({ ...departure, arriveMs, inPlace: false });
-        const wrapped = moving.filter(({ to, target: value }) => to !== value);
-        if (wrapped.length) moveTargets.set(object.id, Object.fromEntries(wrapped.map(({ axis, target: value }) => [axis, value])));
       }
 
       const at = (axis: VirtualAxisId): number => start[axis] ?? measured[axis] ?? 0;
@@ -397,7 +373,7 @@ export const planSingleFrame = (
       ...expanded,
       blocks: blocks.map((block) => ({ ...block, pose: { ...actualAxes.get(block.objectId), ...block.pose } })),
     };
-    const issue = validateActionSequence(pinned, singleFrameContext(validation, moveTargets))
+    const issue = validateActionSequence(pinned, singleFrameContext(validation))
       .find((entry) => entry.severity === "error");
     if (issue) return { status: "error", message: issueMessage(issue, objects) };
   }
@@ -414,31 +390,12 @@ export const planSingleFrame = (
         transitionSec: prepareSec, prepareTimeMs: Math.ceil(prepareSec * 1000),
         loopCount: 1, motorLimitScale: null, members,
       },
-      moveTargets,
     },
   };
 };
 
-/**
- * 展开后的动作用的校验条件：角度保护放宽一点读数误差；走短弧跨过行程端点的轴，
- * 目标的原始角度已经核对过行程，展开后的等价角度允许超出一个行程。
- */
-export const singleFrameContext = <T extends SequenceValidationContext>(
-  context: T,
-  moveTargets: SingleFrameRun["moveTargets"],
-): T => ({
+/** 展开后的动作用的校验条件：起点是实机读数，角度保护放宽一点误差 */
+export const singleFrameContext = <T extends SequenceValidationContext>(context: T): T => ({
   ...context,
   angleSlackDeg: MEASURED_ANGLE_SLACK_DEG,
-  objects: context.objects.map((object) => {
-    const wrapped = moveTargets.get(object.id);
-    if (!wrapped) return object;
-    const limits = { ...object.limits };
-    for (const axis of AXES) {
-      const limit = limits[axis];
-      if (wrapped[axis] === undefined || !limit) continue;
-      const span = limit.max - limit.min;
-      limits[axis] = { ...limit, min: limit.min - span, max: limit.max + span };
-    }
-    return { ...object, limits };
-  }),
 });

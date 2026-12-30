@@ -1,4 +1,5 @@
 import type { TrajectoryMode } from "@shared/action-sequence";
+import type { RotaryApproach, RotaryAxisId } from "../rotary-travel";
 
 export type { TrajectoryMode } from "@shared/action-sequence";
 
@@ -41,6 +42,11 @@ export type PoseBlock = {
   objectId: number;
   atMs: number;
   pose: KeyframePose;
+  /**
+   * 转动轴怎么从上一个位姿转到这里：往哪边、多转几圈。pose 里只写 0–360°。
+   * 工程里转动轴都有这一项（withRotaryApproaches 补上），解析时靠它认出转动轴。
+   */
+  approach?: Partial<Record<RotaryAxisId, RotaryApproach>>;
   /**
    * 手填的经过速度（单位/秒，绝对值）：缺省时自动取前后两段平均速度的调和平均，0 表示停在这一帧。
    */

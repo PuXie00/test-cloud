@@ -86,6 +86,8 @@ export type AlgorithmSettings = {
   entry_velocity_tolerance?: number;
   entry_position_tolerance?: number;
   entry_max_skip_ms?: number | null;
+  /** 转动轴的 Move 能走长弧、多圈，曲线可以超过 360°。控台一直打开；不写和 python 原算法一样，只走半圈以内 */
+  rotary_turns?: boolean;
   [key: string]: unknown;
 };
 
