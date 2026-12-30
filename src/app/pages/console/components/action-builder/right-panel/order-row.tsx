@@ -54,7 +54,7 @@ export const OrderRow = ({ sequence, blockIds, points, order, edit, departs }: {
     if (edit.commit(edit.ops.arrange(next), blockIds)) store.set({ order: { key: batchKey(blockIds), order: next } });
   };
   return (
-    <div className="mt-2">
+    <div>
       <div className="mb-1 flex items-center justify-between text-body-sm text-muted-foreground">
         <span>{departs ? "谁先走" : "谁先到"}</span>
         <span className="inline-flex items-center gap-1">

@@ -476,6 +476,7 @@ describe("SequencePropertiesPanel edits", () => {
     fireEvent.change(input, { target: { value: "2.8" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(edited.current!.blocks.find((block) => block.id === "later")).toMatchObject({ atMs: 2800 });
+    expect(screen.queryByRole("button", { name: /秒$/ })).toBeNull();
   });
 
   it("shows segment duration, ms phase fields, and 加速结束 slider", () => {

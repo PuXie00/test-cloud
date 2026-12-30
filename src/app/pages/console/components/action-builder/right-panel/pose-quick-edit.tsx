@@ -15,7 +15,6 @@ import { SPEED_LIMIT_TEXT } from "../batch-result-toast";
 import { percentLabel } from "../pose-edit-ops";
 import { batchKey, usePoseEdit, usePoseEditStore, type ValueTab } from "../pose-edit-store";
 import { detectOrder } from "../stage-points";
-import { formatTime } from "../timeline/timeline-data";
 import { blockObjectIds } from "../timeline/timeline-snap";
 import { useActionBuilder } from "../use-action-builder";
 import { useBatchEdit } from "../use-batch-edit";
@@ -38,7 +37,6 @@ const VALUE_TABS: readonly { id: ValueTab; label: string }[] = [
 ];
 
 const PERCENTS = [0.5, 0.7, 0.8, 0.9, 1.1, 1.25] as const;
-const LATER_SECONDS = [-1, -0.5, -0.1, 0.1, 0.5, 1] as const;
 
 type EditRow = AxisRow & {
   /** 选中的块在这根轴上的值；undefined 是不设定（经过） */
@@ -130,6 +128,7 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
   const order = onePerObject ? detectOrder(points, atMsOf, drawn?.key === key ? drawn.order : null) : null;
   const wave = blocks.length === 1 && blocks[0]!.kind === "dynamic-preset" && blocks[0]!.presetId === "dynamic-wave";
   const canOrder = points.length > 2 && ((onePerObject && poses.length === blocks.length) || wave);
+  const canAlign = onePerObject && blocks.length > 1;
   const canShape = poses.length === blocks.length && onePerObject && rows.some((row) => row.lifts);
   // 预设各台的值由参数算出来，设不成同一个
   const tabs = VALUE_TABS.filter(({ id }) =>
@@ -205,8 +204,6 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
     return [Math.min((moveRatesOf(sequence, pose.objectId, pose.moveRates).v1 ?? defaults).speed, limits.speed)];
   });
 
-  const starts = blocks.map(blockStartMs);
-
   return (
     <>
       <StageCard sequence={sequence} blocks={blocks} edit={edit} order={order} />
@@ -243,55 +240,48 @@ export const PoseQuickEdit = ({ sequence, resolved, blocks, axisAside }: {
           </div>
         </Card>
       ) : null}
-      <Card>
-        <div className="space-y-1">
-          <CardHead title="早 / 晚">
-            {lone ? (
-              <ReadoutInput
-                label={singleFrame ? "出发时间" : "到达时间"}
-                value={lone.atMs / 1000}
-                unit="s"
-                digits={1}
-                onCommit={(seconds) => commit(ops.move(Math.max(0, seconds) * 1000 - lone.atMs), blockIds)}
-              />
-            ) : (
-              <Readout>{rangeText(starts, formatTime)} s</Readout>
-            )}
+      {lone ? (
+        <Card>
+          <CardHead title={singleFrame ? "出发时间" : "时刻"}>
+            <ReadoutInput
+              label={singleFrame ? "出发时间" : "到达时间"}
+              value={lone.atMs / 1000}
+              unit="s"
+              digits={1}
+              onCommit={(seconds) => commit(ops.move(Math.max(0, seconds) * 1000 - lone.atMs), blockIds)}
+            />
           </CardHead>
-          <RelativeAdjustmentButtons
-            label="早晚"
-            deltas={LATER_SECONDS}
-            formatDelta={(seconds) => (seconds < 0 ? `← ${-seconds}` : `${seconds} →`)}
-            ariaLabelForDelta={(seconds) => (seconds < 0 ? `早 ${-seconds} 秒` : `晚 ${seconds} 秒`)}
-            onAdjust={(seconds) => commit(ops.move(seconds * 1000), blockIds)}
-          />
-        </div>
-        {canOrder ? (
-          <OrderRow sequence={sequence} blockIds={blockIds} points={points} order={order} edit={edit} departs={singleFrame} />
-        ) : null}
-        {onePerObject && blocks.length > 1 ? (
-          <div className="mt-2 flex items-center gap-1">
-            <span className="mr-1 shrink-0 text-body-sm text-muted-foreground">{singleFrame ? "一起走" : "一起到"}</span>
-            {(
-              [
-                ["最早", { at: "first" }],
-                ["最晚", { at: "last" }],
-                ["游标", { at: "cursor", atMs: cursorMs }],
-              ] as const
-            ).map(([label, target]) => (
-              <button
-                key={label}
-                type="button"
-                aria-label={`${singleFrame ? "一起走" : "一起到"}${label}`}
-                onClick={() => commit(ops.align(target), blockIds)}
-                className="h-7 flex-1 rounded-sm bg-input-background text-body-sm hover:bg-accent focus-visible:outline-ring any-pointer-coarse:h-10"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </Card>
+        </Card>
+      ) : null}
+      {canOrder || canAlign ? (
+        <Card>
+          {canOrder ? (
+            <OrderRow sequence={sequence} blockIds={blockIds} points={points} order={order} edit={edit} departs={singleFrame} />
+          ) : null}
+          {canAlign ? (
+            <div className={`flex items-center gap-1 ${canOrder ? "mt-2" : ""}`}>
+              <span className="mr-1 shrink-0 text-body-sm text-muted-foreground">{singleFrame ? "一起走" : "一起到"}</span>
+              {(
+                [
+                  ["最早", { at: "first" }],
+                  ["最晚", { at: "last" }],
+                  ["游标", { at: "cursor", atMs: cursorMs }],
+                ] as const
+              ).map(([label, target]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-label={`${singleFrame ? "一起走" : "一起到"}${label}`}
+                  onClick={() => commit(ops.align(target), blockIds)}
+                  className="h-7 flex-1 rounded-sm bg-input-background text-body-sm hover:bg-accent focus-visible:outline-ring any-pointer-coarse:h-10"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
     </>
   );
 };
