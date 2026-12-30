@@ -5,3 +5,6 @@
 import "@babylonjs/core/Culling/ray";
 // engine.createDynamicTexture：WebGL 下的 DynamicTexture（吊点标签）；WebGPU 引擎自带
 import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
+// 吊点配置的模型俯视图：Babylon 用一个单独的 WebGL 引擎把像素转成 PNG，要用 GLSL 的全屏顶点着色器。
+// 主引擎是 WebGPU 时只会加载 WGSL 那份，缺了就报 Cannot read properties of null (reading 'program')
+import "@babylonjs/core/Shaders/postprocess.vertex";
