@@ -90,7 +90,9 @@ export function registerPanelHandlers(
   trustedStopSender = trustedSender
   const publish = (channel: string, payload: unknown) => {
     try {
-      trustedContents()?.send(channel, payload)
+      // 渲染进程被系统终止后窗口仍在，send 会在 Electron 内部持续报错。
+      const contents = trustedContents()
+      if (contents && !contents.isCrashed()) contents.send(channel, payload)
     } catch {
       // 窗口重载期间继续下发实体总停，新窗口通过 getStatus 领取结果。
     }

@@ -6,11 +6,7 @@ import type {
 } from "@/app/project/action-sequence/resolve-sequence";
 import type { ModelPose } from "@/app/project/action-sequence/types";
 
-/** 一条轨迹最多取这么多个样（另加区间起止）：长序列按比例放宽，不低于 100 ms */
-const MAX_PATH_SAMPLES = 240;
-
-export const motionPathSampleStepMs = (totalMs: number): number =>
-  Math.max(100, Math.ceil(totalMs / MAX_PATH_SAMPLES / 100) * 100);
+export { motionPathSampleStepMs } from "@/app/project/action-sequence/path-sampling";
 
 const lerpPose = (from: ModelPose, to: ModelPose, t: number): ModelPose => ({
   v1: from.v1 + (to.v1 - from.v1) * t,

@@ -16,7 +16,7 @@ describe("SequencePreviewController", () => {
     engine?.dispose();
   });
 
-  it("draws an opaque screen-space path thicker than a hairline", () => {
+  const setup = () => {
     engine = new NullEngine();
     scene = new Scene(engine);
     const object = new SceneObject(
@@ -39,15 +39,19 @@ describe("SequencePreviewController", () => {
       scene,
       THEME_FALLBACK,
     );
+    let mounted = true;
     const controller = new SequencePreviewController(
       scene,
-      (id) => (id === object.id ? object : undefined),
+      (id) => (mounted && id === object.id ? object : undefined),
       THEME_FALLBACK,
     );
-    controller.set({
-      paths: [{ objectId: object.id, poses: [{ v1: 0 }, { v1: 1000 }] }],
-    });
+    const path = { objectId: object.id, poses: [{ v1: 0 }, { v1: 1000 }] };
+    controller.set({ paths: [path] });
+    return { controller, path, setMounted: (value: boolean) => { mounted = value; } };
+  };
 
+  it("draws an opaque screen-space path thicker than a hairline", () => {
+    const { controller } = setup();
     const mesh = scene.meshes.find((entry) => entry.name === "viz3d-seq-preview-path-co-path");
     expect(mesh).toBeInstanceOf(GreasedLineMesh);
     expect(mesh?.isPickable).toBe(false);
@@ -57,6 +61,22 @@ describe("SequencePreviewController", () => {
     expect(material.width).toBe(PREVIEW_PATH_LINE_WIDTH);
     expect(material.sizeAttenuation).toBe(true);
     expect(PREVIEW_PATH_LINE_WIDTH).toBeGreaterThan(3.5);
+    controller.dispose();
+  });
+
+  it("disposes stale geometry for a missing model or a path that no longer has two points", () => {
+    const { controller, path, setMounted } = setup();
+    const line = () => scene.getMeshByName("viz3d-seq-preview-path-co-path");
+    const first = line();
+    setMounted(false);
+    controller.set({ paths: [path] });
+    expect(first?.isDisposed()).toBe(true);
+    setMounted(true);
+    controller.set({ paths: [path] });
+    const rebuilt = line();
+    expect(rebuilt).toBeInstanceOf(GreasedLineMesh);
+    controller.set({ paths: [{ ...path, poses: [{ v1: 0 }] }] });
+    expect(rebuilt?.isDisposed()).toBe(true);
     controller.dispose();
   });
 });

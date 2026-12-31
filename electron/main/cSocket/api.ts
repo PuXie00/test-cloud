@@ -168,7 +168,10 @@ type ModelParamCount = {
 
 const broadcast = (channel: string, payload: unknown) => {
   for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send(channel, payload)
+    if (win.isDestroyed()) continue
+    const contents = win.webContents
+    if (contents.isDestroyed() || contents.isCrashed()) continue
+    contents.send(channel, payload)
   }
 }
 
