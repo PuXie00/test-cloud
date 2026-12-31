@@ -144,8 +144,12 @@ describe("展开成累计角度", () => {
   });
 
   it("多圈不算超行程，超速照样报", () => {
+    // 绑了电机才查速度
+    const bound = sequenceValidationContextFromSetup({
+      setup: { controlledObjects: objects, motors: [{ controlledObjectId: TABLE, params: { maxAxisVelocity: 500 } }] },
+    } as never);
     const issues = (durationMs: number) => validateActionSequence(
-      sequenceOf([turn("a", 0, 0), turn("b", durationMs, 0, { direction: 1, turns: 2 })]), validation,
+      sequenceOf([turn("a", 0, 0), turn("b", durationMs, 0, { direction: 1, turns: 2 })]), bound,
     ).filter((issue) => issue.severity === "error").map((issue) => issue.code);
     expect(issues(60_000)).toEqual([]);
     expect(issues(2000)).not.toEqual([]);

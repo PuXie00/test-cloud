@@ -13,7 +13,7 @@ import {
 import { isSequenceProgramItemRef, type ActionSequenceConfig, type ControlledObjectConfig, type MotorConfig, type ProjectDocument } from "./project-document-types";
 import { isRotaryAxis } from "./rotary-travel";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
-import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
+import { hasBoundMotor, resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
 
 export type MotionRepairIssue = {
   code: "empty-sequence" | "program-ref-empty";
@@ -31,6 +31,8 @@ const limitsFromObject = (
 ): SequenceValidationContext["objects"][number]["limits"] => {
   const limits: SequenceValidationContext["objects"][number]["limits"] = {};
   const resolved = resolveVirtualAxisMaxVelocity(object, motors);
+  // 没绑电机时不知道虚轴 1 能跑多快，不查速度和加减速度；绑上后按电机的最大速度查
+  if (resolved.v1 !== undefined && !hasBoundMotor(object.id, motors)) resolved.v1 = Number.POSITIVE_INFINITY;
   const controlType = decodeControlType(object.controlType);
   for (const axis of object.enabledVirtualAxes) {
     const params = object.motionParams[motionAxisIdForVirtualAxis(axis)];

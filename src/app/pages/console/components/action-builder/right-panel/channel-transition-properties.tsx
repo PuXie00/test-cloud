@@ -12,7 +12,7 @@ import { formatQuantity, formatQuantityValue } from "../motion-profile/quantity-
 import { formatDurationSeconds, msToSeconds, secondsToMs } from "../timeline/timeline-data";
 import { useActionBuilder } from "../use-action-builder";
 import { getVirtualAxisCanonicalUnit } from "../virtual-axis-display";
-import { transitionFastestPlan, transitionModelRows, type TransitionModelRow } from "./channel-transition-overview";
+import { hasMotorlessMotion, transitionFastestPlan, transitionModelRows, type TransitionModelRow } from "./channel-transition-overview";
 import { SegmentPanel } from "./segment-panel";
 import { uniformDurationWrites } from "./segment-retime";
 import { PropertiesShell } from "./sequence-properties-panel";
@@ -33,13 +33,15 @@ const entryName = (entry: ChannelTransitionDraft["entries"][number] | undefined)
 // 字号和文字颜色不要一起交给 cn：tailwind-merge 会把自定义的 text-body-sm 当成颜色类合并掉。
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4rem_6.5rem_1rem] items-center gap-1";
 
-const ReferenceButton = ({ label, ms, pressed, onClick }: {
-  label: string; ms: number; pressed: boolean; onClick: () => void;
+/** ms 为 null 时按钮留着、不能点，title 说原因 */
+const ReferenceButton = ({ label, ms, pressed = false, title, onClick }: {
+  label: string; ms: number | null; pressed?: boolean; title?: string; onClick?: () => void;
 }) => (
-  <button type="button" aria-pressed={pressed} aria-label={`${label} ${formatDurationSeconds(ms)}`} onClick={onClick}
+  <button type="button" aria-pressed={pressed} aria-label={`${label} ${ms === null ? "—" : formatDurationSeconds(ms)}`}
+    title={title} disabled={ms === null} onClick={onClick}
     className={`h-8 min-w-0 truncate rounded-md px-2 text-body-sm disabled:opacity-50 [@media(pointer:coarse)]:h-10 ${
-      pressed ? "bg-accent text-primary" : "bg-input-background text-foreground hover:bg-accent"}`}>
-    {label} <span className="font-mono tabular-nums">{formatDurationSeconds(ms)}</span>
+      pressed ? "bg-accent text-primary" : "bg-input-background text-foreground enabled:hover:bg-accent"}`}>
+    {label} <span className="font-mono tabular-nums">{ms === null ? "—" : formatDurationSeconds(ms)}</span>
   </button>
 );
 
@@ -68,6 +70,7 @@ export const ChannelTransitionProperties = ({
   );
   const rows = useMemo(() => transitionModelRows(resolved, objectIds, getTimelineObject), [resolved, objectIds, getTimelineObject]);
   const fastest = useMemo(() => transitionFastestPlan(resolved, getTimelineObject), [resolved, getTimelineObject]);
+  const motorless = useMemo(() => hasMotorlessMotion(resolved, getTimelineObject), [resolved, getTimelineObject]);
   // 与「恢复默认」一致（通道里也与按 C 运行时一致）：后一条设了默认过渡速度时用它，否则用搭建里的默认速度
   const defaultMs = useMemo(() => {
     if (!entries || index === undefined || !entries[index + 1]) return null;
@@ -140,12 +143,13 @@ export const ChannelTransitionProperties = ({
               {durationMs > 0 ? "全部同时到位" : "首尾同位，不运动"}
             </span>
           </div>
-          {durationMs > 0 && (fastest || defaultMs !== null) && (
+          {durationMs > 0 && (fastest || motorless || defaultMs !== null) && (
             <div role="group" aria-label="参考时长" className="mt-2 grid grid-cols-2 gap-2">
               {fastest && (
                 <ReferenceButton label="最快" ms={fastest.durationMs} pressed={fastest.durationMs === durationMs}
                   onClick={() => handleRetimeSegmentCurves(fastest.writes)} />
               )}
+              {motorless && <ReferenceButton label="最快" ms={null} title="有模型没绑电机" />}
               {defaultMs !== null && (
                 <ReferenceButton label="默认" ms={defaultMs} pressed={!interval?.config} onClick={handleResetChannelTransition} />
               )}

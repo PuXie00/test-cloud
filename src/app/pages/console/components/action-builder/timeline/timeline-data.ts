@@ -4,6 +4,7 @@ import type {
   VirtualAxisId,
 } from "@/app/project/project-document-types";
 import type { RotaryAxisId } from "@/app/project/rotary-travel";
+import { UNBOUND_V1_MAX_VELOCITY } from "@/app/project/virtual-axis-max-velocity";
 import { reconcileChannelTransitions, type ChannelTransitionConfig, type ProgramEntryPlacement } from "@/app/project/program-channels";
 
 export const VIRTUAL_AXIS_IDS: VirtualAxisId[] = ["v1", "v2", "v3"];
@@ -25,7 +26,10 @@ export type ControlledObject = {
   enabled: boolean;
   enabledAxes?: VirtualAxisId[];
   rangeByAxis?: Partial<Record<VirtualAxisId, { min: number; max: number }>>;
+  /** 校验和显示用的速度上限；没绑电机时没有 v1，估算用 planningMaxSpeed */
   maxSpeedByAxis?: Partial<Record<VirtualAxisId, number>>;
+  /** 一台电机都没绑：不查虚轴 1 的速度和加减速度，也不能按「最快」走 */
+  motorless?: boolean;
   minAccelTimeByAxis?: Partial<Record<VirtualAxisId, number>>;
   /** 搭建里设的默认速度、加速度（运动参数 speed、acceleration）：区间的起步收尾档位和参考时长用 */
   defaultSpeedByAxis?: Partial<Record<VirtualAxisId, number>>;
@@ -36,6 +40,17 @@ export type ControlledObject = {
   /** 没有行程尽头的转动轴；sign 是数值增大时俯视的方向，1 顺时针，-1 逆时针 */
   rotary?: { axis: RotaryAxisId; sign: 1 | -1 };
 };
+
+/** 虚轴 1 没绑电机，不查速度和加减速度 */
+export const isSpeedUnchecked = (object: ControlledObject | undefined, axis: VirtualAxisId): boolean =>
+  axis === "v1" && object?.motorless === true;
+
+/** 过渡时长、预设动作这些估算用的速度上限：没绑电机的虚轴 1 按 UNBOUND_V1_MAX_VELOCITY */
+export const planningMaxSpeed = (
+  object: ControlledObject | undefined,
+  axis: VirtualAxisId,
+): number | undefined =>
+  isSpeedUnchecked(object, axis) ? UNBOUND_V1_MAX_VELOCITY : object?.maxSpeedByAxis?.[axis];
 
 export type ProgramNode = (
   | ({ type: "sequence" } & ProgramEntryPlacement)

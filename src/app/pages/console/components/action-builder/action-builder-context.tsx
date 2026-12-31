@@ -199,6 +199,7 @@ import {
   TIMELINE_PX_PER_SECOND_DEFAULT,
   VIRTUAL_AXIS_IDS,
   formatTime,
+  planningMaxSpeed,
   snapTimeMs,
   type ControlledObject as TimelineControlledObject,
   type ProgramNode,
@@ -2598,7 +2599,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
           return {
             id: objectId,
             rangeByAxis: object?.rangeByAxis,
-            maxSpeedByAxis: object?.maxSpeedByAxis,
+            maxSpeedByAxis: { v1: planningMaxSpeed(object, "v1") },
             minAccelTimeByAxis: object?.minAccelTimeByAxis,
           };
         }),
@@ -2643,7 +2644,7 @@ export const ActionBuilderProvider = ({ children }: { children: ReactNode }) => 
         return {
           id: objectId,
           rangeByAxis: object?.rangeByAxis,
-          maxSpeedByAxis: object?.maxSpeedByAxis,
+          maxSpeedByAxis: { v1: planningMaxSpeed(object, "v1") },
           minAccelTimeByAxis: object?.minAccelTimeByAxis,
         };
       });

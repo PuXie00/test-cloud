@@ -246,9 +246,10 @@ export const MultiSegmentEditor = ({ segments }: { segments: ResolvedMotionSegme
   let slowest: { durationMs: number; objectId: number } | null = null;
   let unlimited = 0;
   for (const segment of segments) {
-    const ramps = segmentRampAxes(segment, getTimelineObject(segment.objectId));
+    const object = getTimelineObject(segment.objectId);
+    const ramps = segmentRampAxes(segment, object);
     if (ramps.length === 0) continue;
-    const plan = referencePlan(ramps, "fastest");
+    const plan = object?.motorless ? null : referencePlan(ramps, "fastest");
     if (!plan) {
       unlimited += 1;
       continue;

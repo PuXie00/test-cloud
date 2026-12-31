@@ -9,7 +9,7 @@ import { isRotaryAxis, shortestTurn, wrapTurn } from "@/app/project/rotary-trave
 import { profileFromRates, trapezoidRatesOf } from "./motion-profile/phase-rates";
 import { referencePlan, referenceRates, type SegmentRampAxis } from "./motion-profile/segment-presets";
 import { objectRateLimits } from "./right-panel/segment-retime";
-import { TIME_STEP_MS, VIRTUAL_AXIS_IDS, type ControlledObject } from "./timeline/timeline-data";
+import { isSpeedUnchecked, TIME_STEP_MS, VIRTUAL_AXIS_IDS, type ControlledObject } from "./timeline/timeline-data";
 
 type TransitionObject = {
   objectId: number;
@@ -174,9 +174,10 @@ export const planChannelPoses = (input: PlanOptions & {
         object.durationByAxis[axis] = config.durationMs;
       }
       const rates = trapezoidRatesOf(profile, distance, config.durationMs);
+      const unchecked = isSpeedUnchecked(objectOf(object.objectId), axis);
       if (!rates || profile.params.accelMs + profile.params.decelMs >= config.durationMs ||
-          rates.cruiseSpeed > (limits.maxSpeed ?? 0) + 1e-8 ||
-          Math.max(rates.acceleration, rates.deceleration) > (limits.maxAccel ?? 0) + 1e-8) {
+          (!unchecked && (rates.cruiseSpeed > (limits.maxSpeed ?? 0) + 1e-8 ||
+            Math.max(rates.acceleration, rates.deceleration) > (limits.maxAccel ?? 0) + 1e-8))) {
         issues.push(`${subject}的过渡时长或速度超出可用范围`);
       }
     }

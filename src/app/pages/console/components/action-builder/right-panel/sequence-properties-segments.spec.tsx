@@ -237,6 +237,19 @@ describe("one segment in plain words", () => {
     ]);
   });
 
+  it("没绑电机时「最快」还在，但不能点，默认速度照常", () => {
+    const { v1: _speed, ...maxSpeedByAxis } = configured.maxSpeedByAxis;
+    builderState.current.getTimelineObject = () => ({ ...configured, maxSpeedByAxis, motorless: true });
+    renderPanel(oneSpan, segmentOf("a", "b"));
+    const references = within(screen.getByRole("group", { name: "参考时长" }));
+    const fastest = references.getByRole("button", { name: "最快 —" }) as HTMLButtonElement;
+    expect(fastest.disabled).toBe(true);
+    fireEvent.click(fastest);
+    expect(retimeWrites()).toEqual([]);
+    expect((references.getByRole("button", { name: "默认速度 5.0 s" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(screen.getByLabelText("V1 运动结果")).getByText("未配置")).toBeTruthy();
+  });
+
   it("offers no reference times when setup has no speed limits", () => {
     renderPanel(oneSpan, segmentOf("a", "b"));
     expect(screen.queryByRole("group", { name: "参考时长" })).toBeNull();

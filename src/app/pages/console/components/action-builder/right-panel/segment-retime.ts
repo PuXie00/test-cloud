@@ -10,7 +10,7 @@ import {
   type SegmentRampAxis,
 } from "../motion-profile/segment-presets";
 import type { SegmentRetimeWrite } from "../sequence-ops";
-import type { ControlledObject } from "../timeline/timeline-data";
+import { planningMaxSpeed, type ControlledObject } from "../timeline/timeline-data";
 import { segmentEditContext } from "./segment-editor";
 
 export type RampAxis = SegmentRampAxis & { axis: VirtualAxisId };
@@ -19,25 +19,26 @@ export type RampAxis = SegmentRampAxis & { axis: VirtualAxisId };
 export const axisRateLimits = (
   object: ControlledObject | undefined,
   axis: VirtualAxisId,
+  maxSpeed: number | undefined,
   maxAccel: number | undefined,
 ): AxisRateLimits => ({
   defaultSpeed: object?.defaultSpeedByAxis?.[axis],
   defaultAccel: object?.defaultAccelByAxis?.[axis],
-  maxSpeed: object?.maxSpeedByAxis?.[axis],
+  maxSpeed,
   maxAccel,
 });
 
-/** 一台物体各轴的默认值和上限（最大加减速度 = 最大速度 / 最短加速时间） */
+/** 排过渡用的各轴默认值和上限（最大加减速度 = 最大速度 / 最短加速时间）；没绑电机的虚轴 1 按估算上限 */
 export const objectRateLimits = (
   object: ControlledObject | undefined,
 ): Partial<Record<VirtualAxisId, AxisRateLimits>> => {
   const limits: Partial<Record<VirtualAxisId, AxisRateLimits>> = {};
   for (const axis of ["v1", "v2", "v3"] as const) {
-    const maxSpeed = object?.maxSpeedByAxis?.[axis];
+    const maxSpeed = planningMaxSpeed(object, axis);
     const minAccelTime = object?.minAccelTimeByAxis?.[axis];
     const maxAccel =
       maxSpeed !== undefined && minAccelTime !== undefined && minAccelTime > 0 ? maxSpeed / minAccelTime : undefined;
-    limits[axis] = axisRateLimits(object, axis, maxAccel);
+    limits[axis] = axisRateLimits(object, axis, maxSpeed, maxAccel);
   }
   return limits;
 };
@@ -61,7 +62,7 @@ export const segmentRampAxes = (
         distance,
         durationMs: motion.durationMs,
         boundary: { startSpeed: motion.startSpeed, endSpeed: motion.endSpeed },
-        limits: axisRateLimits(object, axis, maxAccelerationOf(axis, axisContext)),
+        limits: axisRateLimits(object, axis, object?.maxSpeedByAxis?.[axis], maxAccelerationOf(axis, axisContext)),
       },
     ];
   });

@@ -85,6 +85,30 @@ describe("通道临时区间", () => {
     expect(checked.error).toBeUndefined();
     expect(checked.configs?.map((item) => [item.fromEntryId, item.durationMs])).toEqual([["1", 5000], ["2", durationMs + 2000]]);
   });
+
+  it("没绑电机的模型，过渡改到超过估算用的 500 也能存；绑了照旧拦", () => {
+    const entries = [action(1, { 1: { v1: 0 } }), action(2, { 1: { v1: 3000 } })]
+      .map((source) => ({ source, reverse: false, entryId: String(source.id) }));
+    const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
+    document.setup.controlledObjects = [singlePointFixture()];
+    const check = (objects: typeof objectOf) => {
+      const draft = createChannelTransitionDraft(
+        { programId: "p", chapterId: "c", channelIndex: 0 },
+        { entries, chapter: { type: "chapter", id: "c", name: "C" }, saved: [] }, objects,
+      );
+      const { sequence } = draft.intervals[0]!;
+      const row = resolveActionSequence(sequence).segments[0]!;
+      const changed = retimeSegmentCurves(sequence, [{
+        objectId: 1, axis: "v1", fromRef: row.fromRef, toRef: row.toRef, durationMs: 4000,
+        profile: { kind: "trapezoid", params: { accelMs: 1000, decelMs: 1000 } },
+      }]);
+      if (!changed.ok) throw new Error(changed.reason);
+      // 3000 mm 走 4 s、变速各 1 s：匀速 1000 mm/s
+      return validateChannelIntervals(editChannelInterval(draft, changed.sequence), objects, sequenceValidationContextFromSetup(document));
+    };
+    expect(check((id) => ({ ...objectOf(id), maxSpeedByAxis: {}, motorless: true })).configs?.[0]?.durationMs).toBe(4000);
+    expect(check((id) => ({ ...objectOf(id), maxSpeedByAxis: { v1: 500 } })).error).toContain("超出可用范围");
+  });
 });
 
 describe("双选两条序列", () => {

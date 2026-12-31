@@ -83,6 +83,7 @@ export type VirtualAxisId = "v1" | "v2" | "v3";
 export type AxisLimit = {
   min: number;
   max: number;
+  /** 正无穷表示不查速度和加减速度（没绑电机的虚轴 1） */
   maxVelocity?: number;
   minAccelTime?: number;
 };
@@ -484,7 +485,8 @@ export const axisMotionIssues = (
 
   const maxVelocity = limit?.maxVelocity;
   const minAccelTime = limit?.minAccelTime;
-  if (!isPositiveFinite(maxVelocity) || !isPositiveFinite(minAccelTime)) {
+  const hasVelocityLimit = maxVelocity === Number.POSITIVE_INFINITY || isPositiveFinite(maxVelocity);
+  if (!hasVelocityLimit || !isPositiveFinite(minAccelTime)) {
     return [{ code: "missing-motion-limit" }];
   }
 

@@ -18,7 +18,7 @@ import {
   type AxisMotionIssue,
 } from "@/app/project/action-sequence/validate-sequence";
 import type { VirtualAxisId } from "@/app/project/project-document-types";
-import { VIRTUAL_AXIS_IDS, type ControlledObject } from "./timeline-data";
+import { isSpeedUnchecked, VIRTUAL_AXIS_IDS, type ControlledObject } from "./timeline-data";
 
 /**
  * 曲线视图的数据：一个物体一根轴一条曲线，取自 resolve 出来的轴运动
@@ -202,7 +202,7 @@ export const buildAxisCurves = ({
     const last = points[points.length - 1];
     if (!first || !last) return [];
     const limit = {
-      maxVelocity: object?.maxSpeedByAxis?.[axis],
+      maxVelocity: isSpeedUnchecked(object, axis) ? Number.POSITIVE_INFINITY : object?.maxSpeedByAxis?.[axis],
       minAccelTime: object?.minAccelTimeByAxis?.[axis],
     };
     const spans: CurveSpan[] = objectAxisMotions(segments.get(objectId) ?? [], axis)

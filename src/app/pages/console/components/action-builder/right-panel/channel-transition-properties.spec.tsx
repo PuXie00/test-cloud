@@ -51,6 +51,7 @@ const action = (id: number, poses: Record<number, KeyframePose>, times = [0, 100
 const setup = (
   sequence?: (draft: ChannelTransitionDraft) => ActionSequenceConfig,
   target: Record<number, KeyframePose> = { 7: { v1: 100 }, 8: { v1: 20 }, 9: { v1: 50 }, 10: { v1: 5 } },
+  getObject = objectOf,
 ) => {
   const entries = [
     action(1, { 7: { v1: 0 }, 8: { v1: 0 }, 9: { v1: 50 } }),
@@ -58,14 +59,14 @@ const setup = (
   ].map((source, index) => ({ source, reverse: false, entryId: `entry-${index}` }));
   const channel = createChannelTransitionDraft(
     { programId: "show", chapterId: "ch", channelIndex: 0 },
-    { entries, chapter: { id: "ch", name: "序章", type: "chapter" }, saved: [] }, objectOf,
+    { entries, chapter: { id: "ch", name: "序章", type: "chapter" }, saved: [] }, getObject,
   );
   const handlers = {
     handleRetimeSegmentCurves: vi.fn((_writes: readonly unknown[]) => true), handleResetChannelTransition: vi.fn(),
     handleSelectChannelTransition: vi.fn(), handleObjectsFollow: vi.fn(),
   };
   builderState.current = {
-    ...handlers, getTimelineObject: objectOf, channelTransitionDraft: channel, sequenceIssues: [],
+    ...handlers, getTimelineObject: getObject, channelTransitionDraft: channel, sequenceIssues: [],
     getLivePose: () => undefined, handleSetPassSpeedMode: vi.fn(), handlePhaseInputModeChange: vi.fn(),
   };
   const shown = sequence?.(channel) ?? channel.intervals[0]!.sequence;
@@ -118,6 +119,21 @@ describe("通道过渡属性", () => {
     expect(screen.queryByLabelText("时长")).toBeNull();
     expect(screen.getByLabelText("V1 起点").tagName).toBe("SPAN");
     expect(screen.getByLabelText("V1 运动结果")).toBeTruthy();
+  });
+
+  it("有在动的模型没绑电机时，整段的「最快」不能点；不动的没绑不影响", () => {
+    const motorless = (free: number) => (id: number): ControlledObject =>
+      id === free ? { ...objectOf(id), maxSpeedByAxis: {}, motorless: true } : objectOf(id);
+    const { handleRetimeSegmentCurves } = setup(undefined, undefined, motorless(8));
+    const fastest = screen.getByRole("button", { name: "最快 —" }) as HTMLButtonElement;
+    expect(fastest.disabled).toBe(true);
+    fireEvent.click(fastest);
+    expect(handleRetimeSegmentCurves).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /^默认/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /决定最短时长/ })).toBeNull();
+    cleanup();
+    setup(undefined, undefined, motorless(9));
+    expect((screen.getByRole("button", { name: "最快 1.5 s" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("改时长时所有模型一起改", () => {

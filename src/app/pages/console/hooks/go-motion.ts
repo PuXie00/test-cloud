@@ -1,3 +1,4 @@
+import { planningMaxSpeed } from "@/app/pages/console/components/action-builder/timeline/timeline-data";
 import { minimumMotionProfile } from "@/app/project/action-sequence/nearest-start-motion";
 import { decodeControlType } from "@/app/project/control-type-code";
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
@@ -284,7 +285,7 @@ export const goObjectInfoFromSetup = (
   const timeline = setupObjectToTimelineObject(object, motors);
   const axes: Partial<Record<VirtualAxisId, GoAxisLimits>> = {};
   for (const axis of timeline.enabledAxes ?? []) {
-    const maxSpeed = timeline.maxSpeedByAxis?.[axis];
+    const maxSpeed = planningMaxSpeed(timeline, axis);
     const minAccelTime = timeline.minAccelTimeByAxis?.[axis];
     axes[axis] = {
       defaultSpeed: timeline.defaultSpeedByAxis?.[axis],

@@ -67,6 +67,12 @@ export const withSwingAxisMaxVelocity = (
   return { ...motionParams, [id]: { ...params, defaultMaxVelocity: value } };
 };
 
+/** 物体绑没绑电机，绑一台就算。没绑的虚轴 1 没有真实上限，动作不查它的速度和加减速度 */
+export const hasBoundMotor = (
+  objectId: number,
+  motors: readonly Pick<MotorVelocitySource, "controlledObjectId">[],
+): boolean => motors.some((motor) => motor.controlledObjectId === objectId);
+
 /** 虚轴 1 最大速度：该物体绑定的驱动单元轴最大速度（maxAxisVelocity）取最小值；一个都没有时用 UNBOUND_V1_MAX_VELOCITY */
 const v1MaxFromMotors = (
   objectId: number,

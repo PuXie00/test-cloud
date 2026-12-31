@@ -12,12 +12,19 @@ import type { ContextType } from "react";
 import { singlePointFixture } from "@/app/project/action-sequence/nearest-start.fixture";
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
+import type { MotorConfig } from "@/app/project/project-document-types";
 import { ProjectContext } from "@/app/project/project-provider";
 import { createChannelTransitionDraft, createPairTransitionDraft, selectChannelInterval } from "../channel-transition-draft";
 import { channelTransitionTimeline, transitionMarkerId } from "../channel-transition-timeline";
 import { EditorDock } from "./editor-dock";
 import { TransitionFooter } from "./transition-footer";
 import { ActionWorkspace } from "../../triple-display/action-workspace";
+
+/** 绑在模型 1 上的电机：绑了才有速度上限可超 */
+const boundMotor: MotorConfig = {
+  id: 3, productModel: "M", plcId: 1, busNo: 0, axisType: 0, nodeAddress: null,
+  controlledObjectId: 1, axisKey: "0", params: { maxAxisVelocity: 500 },
+};
 
 const sequence: ActionSequenceConfig = {
   id: 1,
@@ -466,6 +473,7 @@ describe("editor dock sequence editor", () => {
   it("改过的区间按工程重新校验，超限时底栏和区间列表都标出待修复", () => {
     const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
     document.setup.controlledObjects = [singlePointFixture()];
+    document.setup.motors = [boundMotor];
     const motion = (id: number, start: number, end: number): ActionSequenceConfig => ({
       id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
       blocks: [
@@ -478,7 +486,7 @@ describe("editor dock sequence editor", () => {
     const draft = createChannelTransitionDraft(
       { programId: "p", chapterId: "c", channelIndex: 0 },
       { entries, chapter: { id: "c", name: "开场", type: "chapter" }, saved: [] },
-      (id) => setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!),
+      (id) => setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!, document.setup.motors),
     );
     // 编辑后的区间不再带规划时的问题，过渡压到 0.5 s 会超速
     const tooFast = {
@@ -530,6 +538,7 @@ describe("editor dock sequence editor", () => {
   it("双选两条序列复用过渡编辑器：来源只读、只有一段，底栏按生成时的校验标出问题", () => {
     const document = createEmptyDocument({ id: "p", name: "节目", author: "" });
     document.setup.controlledObjects = [singlePointFixture()];
+    document.setup.motors = [boundMotor];
     const motion = (id: number, start: number, end: number): ActionSequenceConfig => ({
       id, name: `动作 ${id}`, trajectoryMode: true, segments: [],
       blocks: [
@@ -539,7 +548,7 @@ describe("editor dock sequence editor", () => {
     });
     document.motion.actionSequences = [motion(3, 300, 100), motion(1, 500, 900)];
     const objectOf = (id: number) =>
-      setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!);
+      setupObjectToTimelineObject(document.setup.controlledObjects.find((item) => item.id === id)!, document.setup.motors);
     const draft = createPairTransitionDraft(document.motion.actionSequences[0]!, document.motion.actionSequences[1]!, objectOf);
     const handleGenerateTransition = vi.fn(() => false);
     const handleCancelTransition = vi.fn();

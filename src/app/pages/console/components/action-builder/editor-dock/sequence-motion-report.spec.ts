@@ -75,16 +75,27 @@ describe("buildSequenceMotionReport", () => {
       objectId: 2, location: { atMs: 100, sourceId: "2a->2b" },
     });
   });
-  it("keeps the limit and source of the greatest value while counting a different object's violation", () => {
+  it("shows an exceeded model before a greater value that is within its own limit", () => {
     const limits = objects.map(o => ({ ...o, maxSpeedByAxis: {}, rangeByAxis: { v1: { min: 0, max: o.id === 1 ? 50 : 500 } } }));
     const report = buildSequenceMotionReport(draft, resolved, limits, null);
     expect(report.overview[0]!.rows.find(row => row.key === "max")).toMatchObject({
-      objectId: 3, modelName: "3", value: 300, limit: 500, exceeded: false,
-      location: { objectId: 3, atMs: 1200, sourceId: "3-0->3-1200", metricLabel: "升降最大位置" },
+      objectId: 1, modelName: "1", value: 100, limit: 50, exceeded: true,
+      location: { objectId: 1, atMs: 1200, sourceId: "1-0->1-1200", metricLabel: "升降最大位置" },
     });
     expect(report.models.map(model => model.exceededCount)).toEqual([1, 0, 0]);
     expect(report.exceededCount).toBe(1);
     expect(report.incomplete).toBe(false);
+  });
+  it("picks the greatest value among exceeded models, and does not let a model without motors hide them", () => {
+    // 模型 3 没绑电机，速度最大但没有限值
+    const models = objects.map(({ maxSpeedByAxis, ...o }) => (o.id === 3 ? { ...o, motorless: true } : { ...o, maxSpeedByAxis }));
+    const report = buildSequenceMotionReport(draft, resolved, models, null);
+    const overview = report.overview[0]!.rows;
+    for (const key of ["speed", "accel", "decel"] as const) {
+      expect(overview.find(row => row.key === key)).toMatchObject({ objectId: 2, exceeded: true });
+      expect(report.models[2]!.axes[0]!.rows.find(row => row.key === key)).toMatchObject({ limit: null, exceeded: false });
+    }
+    expect(report.models[2]!.exceededCount).toBe(0);
   });
   it("uses the first instant of the first plateau for repeated peaks", () => {
     const repeated: ActionSequenceConfig = {

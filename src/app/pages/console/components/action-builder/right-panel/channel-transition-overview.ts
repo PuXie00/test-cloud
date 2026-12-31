@@ -26,7 +26,7 @@ export type TransitionModelRow = {
   maxVelocity?: number;
   acceleration?: number;
   maxAcceleration?: number;
-  /** 按「最快」（速度和加减速度取上限 95%）这一台最短要多久；没配速度上限或最短加速时间时为 null */
+  /** 按「最快」（速度和加减速度取上限 95%）这一台最短要多久；没绑电机、没配速度上限或最短加速时间时为 null */
   fastestMs: number | null;
   warning: boolean;
   /** 「最快」时长由它决定：这段过渡不能比它更短 */
@@ -41,7 +41,9 @@ const rowOf = (segment: ResolvedMotionSegment | undefined, objectId: number, obj
     .filter((axis) => Math.abs(axisContext.travel[axis] ?? 0) > 0);
   let row: TransitionModelRow = {
     objectId, movingAxes, distance: 0, bottleneck: false,
-    fastestMs: sharedReferencePlan(segmentRampAxes(segment, object), "fastest")?.durationMs ?? null,
+    fastestMs: object?.motorless
+      ? null
+      : (sharedReferencePlan(segmentRampAxes(segment, object), "fastest")?.durationMs ?? null),
     warning: movingAxes.some((axis) => axisHasWarning(axis, profiles, axisContext)),
   };
   let worst = Number.NEGATIVE_INFINITY;
@@ -61,7 +63,14 @@ const rowOf = (segment: ResolvedMotionSegment | undefined, objectId: number, obj
   return row;
 };
 
-/** 按模型编号排，同位的模型也列出；共用时长下「最快」最长的那台标为瓶颈。 */
+/** 这段过渡里有没绑电机的模型在动：不知道它最快能多快，整段不能按「最快」走 */
+export const hasMotorlessMotion = (resolved: ResolvedActionSequence, objectOf: ObjectOf): boolean =>
+  resolved.segments.some((segment) => {
+    const object = objectOf(segment.objectId);
+    return object?.motorless === true && segmentRampAxes(segment, object).length > 0;
+  });
+
+/** 按模型编号排，同位的模型也列出；共用时长下「最快」最长的那台标为瓶颈，有没绑电机的在动时不知道是谁，不标。 */
 export function transitionModelRows(
   resolved: ResolvedActionSequence,
   objectIds: readonly number[],
@@ -69,6 +78,7 @@ export function transitionModelRows(
 ): TransitionModelRow[] {
   const rows = [...new Set(objectIds)].sort((a, b) => a - b)
     .map((objectId) => rowOf(resolved.segments.find((segment) => segment.objectId === objectId), objectId, objectOf));
+  if (hasMotorlessMotion(resolved, objectOf)) return rows;
   const slowest = rows.reduce<TransitionModelRow | undefined>((best, row) =>
     row.fastestMs !== null && (!best || row.fastestMs > best.fastestMs!) ? row : best, undefined);
   return rows.map((row) => (row === slowest && rows.filter((item) => item.axis).length > 1 ? { ...row, bottleneck: true } : row));
@@ -76,12 +86,13 @@ export function transitionModelRows(
 
 /**
  * 「最快」作用于整段过渡：所有模型共用的最短时长（取各台最快里最长的），
- * 决定时长的那根轴按上限 95% 走，其它轴把各自的最快曲线等比放慢。有模型没配速度上限或最短加速时间时为 null。
+ * 决定时长的那根轴按上限 95% 走，其它轴把各自的最快曲线等比放慢。有模型没绑电机、没配速度上限或最短加速时间时为 null。
  */
 export function transitionFastestPlan(
   resolved: ResolvedActionSequence,
   objectOf: ObjectOf,
 ): { durationMs: number; writes: SegmentRetimeWrite[] } | null {
+  if (hasMotorlessMotion(resolved, objectOf)) return null;
   const axes = resolved.segments.flatMap((segment) =>
     segmentRampAxes(segment, objectOf(segment.objectId)).map((axis): RampAxis & { segment: ResolvedMotionSegment } =>
       ({ ...axis, segment })));

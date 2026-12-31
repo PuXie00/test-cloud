@@ -42,7 +42,7 @@ import {
 } from "../motion-profile/motion-profile-status";
 import { profileKindMeta } from "../motion-profile/profile-kind";
 import { formatQuantity, formatQuantityValue } from "../motion-profile/quantity-format";
-import { referencePlan, type ReferenceKind } from "../motion-profile/segment-presets";
+import { referencePlan, type ReferenceKind, type ReferencePlan } from "../motion-profile/segment-presets";
 import { TrapezoidProfileEditor, type FlatEnd } from "../motion-profile/trapezoid-profile-editor";
 import { VelocityChart } from "../motion-profile/velocity-chart";
 import type { SegmentRetimeWrite } from "../sequence-ops";
@@ -166,9 +166,11 @@ export const SegmentPanel = ({
 
   const plans = useMemo(
     () =>
-      REFERENCES.flatMap(({ kind, label }) => {
-        const plan = referencePlan(rampAxes, kind);
-        return plan ? [{ kind, label, plan }] : [];
+      REFERENCES.flatMap(({ kind, label }): Array<{ kind: ReferenceKind; label: string; plan: ReferencePlan | null }> => {
+        // 没绑电机不知道最快能多快：按钮留着，不能点
+        const unknown = kind === "fastest" && object?.motorless === true;
+        const plan = unknown ? null : referencePlan(rampAxes, kind);
+        return plan || (unknown && rampAxes.length > 0) ? [{ kind, label, plan }] : [];
       }),
     // rampAxes 由 segment 和物体的上限算出来，播放、拖游标时不重算
     [segment, object],
@@ -291,7 +293,7 @@ export const SegmentPanel = ({
     ? `${axisName(currentAxis)} 在区间端点经过，曲线是 ${formatTime(currentMotion.startMs)}–${formatDurationSeconds(currentMotion.endMs)} 整段的，改动作用于整段`
     : null;
   // 「最快」按两头都停、速度和加减速度取上限 95% 来算，只在两头都停的段上提示比它短；超没超上限看校验
-  const fastest = plans.find((item) => item.kind === "fastest")?.plan.durationMs;
+  const fastest = plans.find((item) => item.kind === "fastest")?.plan?.durationMs;
   const stopsAtBothEnds = rampAxes.every(
     (axis) => !(axis.boundary?.startSpeed ?? 0) && !(axis.boundary?.endSpeed ?? 0),
   );
@@ -391,21 +393,23 @@ export const SegmentPanel = ({
         {plans.length > 0 ? (
           <div role="group" aria-label="参考时长" className="mt-2 flex gap-2">
             {plans.map(({ kind, label, plan }) => {
-              const pressed = plan.durationMs === segment.durationMs;
+              const pressed = plan?.durationMs === segment.durationMs;
+              const duration = plan ? formatDurationSeconds(plan.durationMs) : "—";
               const referenceLabel = fixedEndpoints && kind === "default" ? "搭建默认" : label;
               return (
                 <button
                   key={kind}
                   type="button"
                   aria-pressed={pressed}
-                  aria-label={`${referenceLabel} ${formatDurationSeconds(plan.durationMs)}`}
-                  disabled={readOnly}
-                  onClick={() => applyReference(plan)}
+                  aria-label={`${referenceLabel} ${duration}`}
+                  title={plan ? undefined : "没绑电机"}
+                  disabled={readOnly || !plan}
+                  onClick={plan ? () => applyReference(plan) : undefined}
                   className={`h-8 min-w-0 flex-1 truncate rounded-md px-2 text-body-sm disabled:opacity-50 ${touchHeight} ${
-                    pressed ? "bg-accent text-primary" : "bg-input-background text-foreground hover:bg-accent"
+                    pressed ? "bg-accent text-primary" : "bg-input-background text-foreground enabled:hover:bg-accent"
                   }`}
                 >
-                  {referenceLabel} <span className="font-mono tabular-nums">{formatDurationSeconds(plan.durationMs)}</span>
+                  {referenceLabel} <span className="font-mono tabular-nums">{duration}</span>
                 </button>
               );
             })}

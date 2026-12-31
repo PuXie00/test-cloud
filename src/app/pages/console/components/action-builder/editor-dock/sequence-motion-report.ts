@@ -82,6 +82,8 @@ function reportAxis(extrema: AxisExtrema, object: ControlledObject, axis: Virtua
 function overviewRow(best: ReportRow, candidate: ReportRow): ReportRow {
   if (candidate.value === null) return best;
   if (best.value === null) return candidate;
+  // 没绑电机的数值再大也没有限值可比，不能盖住别的模型超限
+  if (candidate.exceeded !== best.exceeded) return candidate.exceeded ? candidate : best;
   const order = compareMotionValues(candidate.value, best.value);
   if (order === 0) {
     return (candidate.location?.atMs ?? Infinity) < (best.location?.atMs ?? Infinity) ? candidate : best;

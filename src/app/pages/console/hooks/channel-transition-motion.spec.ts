@@ -121,6 +121,11 @@ describe("通道相邻动作过渡", () => {
 
   it("来源位姿变化后拒绝超限区间，不能自动降级成另一组参数", () => {
     const input = { ...setup(), config };
+    // 绑了电机才有速度上限可超
+    input.document.setup.motors = [{
+      id: 3, productModel: "M", plcId: 1, busNo: 0, axisType: 0, nodeAddress: null,
+      controlledObjectId: 1, axisKey: "0", params: { maxAxisVelocity: 500 },
+    }];
     input.to.blocks = [{ kind: "pose", objectId: 1, id: "next", atMs: 0, pose: { v1: 5000 } }];
     expect(planChannelTransition(input).issues[0]).toMatch(/超出/);
     expect(() => buildChannelMove(input)).toThrow(/超出/);

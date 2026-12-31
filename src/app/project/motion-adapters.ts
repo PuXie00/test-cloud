@@ -15,7 +15,7 @@ import type { MotionAxisKind } from "./configuration-types";
 import { decodeControlType } from "./control-type-code";
 import { clockwiseSign, isRotaryAxis, ROTARY_AXES } from "./rotary-travel";
 import { motionAxisIdForVirtualAxis } from "./virtual-axis-mapping";
-import { resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
+import { hasBoundMotor, resolveVirtualAxisMaxVelocity } from "./virtual-axis-max-velocity";
 
 export const motionToProgramNodes = (motion: ProjectMotion): ProgramNode[] => {
   const seqById = new Map(motion.actionSequences.map((s) => [s.id, s]));
@@ -59,6 +59,8 @@ export const setupObjectToTimelineObject = (
   motors: readonly MotorConfig[] = [],
 ): TimelineControlledObject => {
   const maxSpeedByAxis = resolveVirtualAxisMaxVelocity(object, motors);
+  const motorless = object.enabledVirtualAxes.includes("v1") && !hasBoundMotor(object.id, motors);
+  if (motorless) delete maxSpeedByAxis.v1;
   const minAccelTimeByAxis: Partial<Record<VirtualAxisId, number>> = {};
   const defaultSpeedByAxis: Partial<Record<VirtualAxisId, number>> = {};
   const defaultAccelByAxis: Partial<Record<VirtualAxisId, number>> = {};
@@ -90,6 +92,7 @@ export const setupObjectToTimelineObject = (
     enabledAxes: [...object.enabledVirtualAxes],
     rangeByAxis,
     maxSpeedByAxis,
+    ...(motorless ? { motorless } : {}),
     minAccelTimeByAxis,
     defaultSpeedByAxis,
     defaultAccelByAxis,

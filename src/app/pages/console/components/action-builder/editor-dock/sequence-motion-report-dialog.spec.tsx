@@ -57,8 +57,10 @@ describe("motion report dialog", () => {
     const nav = within(screen.getByRole("navigation", { name: "校验视图" }));
     const maxRow = () => screen.getByText("最大位置").closest("tr")!;
     expect(screen.getByRole("columnheader", { name: /来源/ })).toBeTruthy();
-    expect(within(maxRow()).getByText("吊杆")).toBeTruthy();
-    expect(maxRow().textContent).toMatch(/350/);
+    // 吊杆 350 更大但没超，先显示超限的升降台
+    expect(within(maxRow()).getByText("升降台")).toBeTruthy();
+    expect(maxRow().textContent).toMatch(/100/);
+    expect(maxRow().textContent).toContain("超限");
     expect(screen.getByText(/异常数量/).textContent).toMatch(/异常数量\s*[：:]?\s*1\b/);
 
     fireEvent.click(nav.getByRole("button", { name: /升降台/ }));
@@ -72,7 +74,7 @@ describe("motion report dialog", () => {
 
     fireEvent.click(nav.getByRole("button", { name: /总览/ }));
     fireEvent.click(within(maxRow()).getByRole("button"));
-    expect(props.onLocate).toHaveBeenCalledWith(expect.objectContaining({ objectId: 2, atMs: 0, sourceId: "d" }));
+    expect(props.onLocate).toHaveBeenCalledWith(expect.objectContaining({ objectId: 1, atMs: 7800 }));
   });
   it("pages through the same views as the sidebar and returns to the overview when scope changes", () => {
     render(<SequenceMotionReportDialog {...twoModelProps} selectedIds={[1]} />);
