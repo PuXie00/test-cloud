@@ -14,7 +14,6 @@ import { PoseMarker } from "./pose-marker";
 import { PresetProjection } from "./preset-projection";
 import { isHolding, SegmentBand } from "./segment-band";
 import { SequenceRefBar } from "./sequence-ref-bar";
-import type { ControlledObject } from "./timeline-data";
 
 export type TimelineTrackPose = {
   id: string;
@@ -30,8 +29,6 @@ export type TimelineTrackProps = {
   objectId: number;
   objectName: string;
   objectColor?: string;
-  /** 没有行程尽头的转动轴 */
-  rotary?: ControlledObject["rotary"];
   poses: TimelineTrackPose[];
   commands: InstructionBlock[];
   staticPresets: StaticPresetBlock[];
@@ -81,17 +78,10 @@ const presetInitialPoseAtMs = (
   blockId: string,
 ): number | undefined => (initial?.sourceBlockId === blockId ? initial.atMs : undefined);
 
-/** 这一段转动轴转多少，俯视顺时针为正 */
-const segmentTurn = (segment: ResolvedMotionSegment, { axis, sign }: NonNullable<ControlledObject["rotary"]>): number => {
-  const travel = segment.toPose[axis] - segment.fromPose[axis];
-  return Math.abs(travel) < 0.05 ? 0 : travel * sign;
-};
-
 export const TimelineTrack = ({
   objectId,
   objectName,
   objectColor,
-  rotary,
   poses,
   commands,
   staticPresets,
@@ -136,7 +126,6 @@ export const TimelineTrack = ({
           selected={selectedSegmentKeys.has(segment.key)}
           color={objectColor}
           holding={isHolding(segment)}
-          turn={rotary ? segmentTurn(segment, rotary) : 0}
           invalid={invalidTargets?.segmentKeys.has(segment.key) ?? false}
           invalidMessage={invalidTargets?.segmentMessage.get(segment.key)}
           viewStartMs={viewStartMs}

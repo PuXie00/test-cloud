@@ -1929,7 +1929,6 @@ export const TimelineEditor = ({
                         objectId={row.objectId}
                         objectName={row.objectName}
                         objectColor={objectsById.get(row.objectId)?.color}
-                        rotary={objectsById.get(row.objectId)?.rotary}
                         poses={row.poses}
                         commands={row.commands}
                         staticPresets={row.staticPresets}

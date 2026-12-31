@@ -1,9 +1,7 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { targetWindow } from "@/app/display/target-window";
 import { useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { RotateCcw, RotateCw } from "lucide-react";
 import { cn } from "@/app/components/ui/utils";
-import { turnAmountText } from "../../rotary-turn-control";
 import { formatTime, msToPx, VIRTUAL_AXIS_IDS } from "./timeline-data";
 import { viewPxFromMs } from "./timeline-view-extent";
 import { dragThresholdOf, isAdditiveClick, useDragClickGuard } from "./suppress-click";
@@ -30,10 +28,6 @@ export const segmentTint = (color: string | undefined, holding: boolean): CSSPro
     ? { backgroundColor: `color-mix(in srgb, ${color} ${holding ? HOLDING_PERCENT : MOVING_PERCENT}%, transparent)` }
     : {};
 
-/** 图标加两边留白、每个字大约多宽，放不下就不写 */
-const TURN_ICON_PX = 34;
-const TURN_CHAR_PX = 8;
-
 export type SegmentBandProps = {
   objectId: number;
   fromRef: string;
@@ -45,8 +39,6 @@ export type SegmentBandProps = {
   color?: string;
   /** 这一段停着不动，画淡 */
   holding?: boolean;
-  /** 转动轴这一段转多少，俯视顺时针为正；放得下才写 */
-  turn?: number;
   invalid?: boolean;
   invalidMessage?: string;
   viewStartMs: number;
@@ -67,7 +59,6 @@ export const SegmentBand = ({
   selected,
   color,
   holding = false,
-  turn = 0,
   invalid = false,
   invalidMessage,
   viewStartMs,
@@ -77,9 +68,6 @@ export const SegmentBand = ({
   onMoveEnd,
 }: SegmentBandProps) => {
   const durationMs = endMs - startMs;
-  const turnText = turn === 0 ? "" : turnAmountText(turn);
-  const showTurn = turnText !== "" && msToPx(durationMs, pxPerSecond) >= TURN_ICON_PX + turnText.length * TURN_CHAR_PX;
-  const TurnIcon = turn > 0 ? RotateCw : RotateCcw;
   // 拖动时标签显示区间起点实际所在的时刻
   const [dragging, setDragging] = useState(false);
   const dragClick = useDragClickGuard();
@@ -159,15 +147,6 @@ export const SegmentBand = ({
         ...(invalid ? { backgroundImage: INVALID_STRIPES } : selected ? {} : segmentTint(color, holding)),
       }}
     >
-      {showTurn && (
-        <span
-          data-testid="segment-turn"
-          className="pointer-events-none flex items-center gap-0.5 text-mono-sm font-semibold tabular-nums text-foreground"
-        >
-          <TurnIcon className="size-3 shrink-0" aria-hidden />
-          {turnText}
-        </span>
-      )}
       {dragging && (
         <span className="pointer-events-none absolute -top-5 left-0 z-40 rounded-sm bg-card px-1.5 py-0.5 font-mono text-mono-sm tabular-nums text-foreground">
           {formatTime(startMs)}
