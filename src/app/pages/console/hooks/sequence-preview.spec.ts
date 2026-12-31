@@ -22,6 +22,40 @@ const moving: ActionSequenceConfig = {
 };
 
 describe("sampleSequencePaths", () => {
+  it("16 台错峰 666:42.5 的预览只稀疏绘制路径，保留起止和逐帧精确位姿", () => {
+    const duration = 40_001_000;
+    const starts = [0, 800, 1000, 1500];
+    const sequence: ActionSequenceConfig = {
+      id: 15, name: "错峰", trajectoryMode: true, blocks: [], segments: [],
+    };
+    for (let i = 0; i < 16; i++) {
+      const atMs = starts[i % starts.length];
+      sequence.blocks.push(
+        { id: "a" + i, kind: "pose", objectId: i + 1, atMs, pose: { v1: 0, v2: 0, v3: 0 } },
+        { id: "b" + i, kind: "pose", objectId: i + 1, atMs: atMs + duration, pose: { v1: 4000, v2: 0, v3: 0 } },
+      );
+      sequence.segments.push({
+        fromRef: "a" + i, toRef: "b" + i, settings: { profiles: createDefaultAxisProfiles(duration) },
+      });
+    }
+    const resolved = resolveActionSequence(sequence);
+    const paths = sampleSequencePaths(resolved);
+    expect(paths.size).toBe(16);
+    const times = paths.get(1)!.map(sample => sample.atMs);
+    expect(times.length).toBeLessThanOrEqual(241 + 8);
+    expect(times).toContain(40_002_500);
+    for (const path of paths.values()) {
+      expect(path.map(sample => sample.atMs)).toEqual(times);
+      expect(path.at(-1)!.pose.v1).toBe(4000);
+    }
+    for (const start of starts) {
+      expect(times).toContain(start);
+      expect(times).toContain(start + duration);
+    }
+    expect(resolved.totalMs).toBe(40_002_500);
+    expect(previewPosesAt(resolved, duration / 2).get(1)!.v1).toBeCloseTo(2000);
+  });
+
   it("samples every 100ms plus segment boundaries, sorted and unique", () => {
     const resolved = resolveActionSequence(moving);
     const samples = sampleSequencePaths(resolved).get(7)!;

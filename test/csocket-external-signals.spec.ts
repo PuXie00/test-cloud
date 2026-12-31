@@ -6,9 +6,11 @@ import type { SignalRuleSet } from '../shared/external-signals'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 const renderer = new EventEmitter()
+const otherWindows: unknown[] = []
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => '' },
-  BrowserWindow: { getAllWindows: () => [{ webContents: {
+  BrowserWindow: { getAllWindows: () => [...otherWindows, { isDestroyed: () => false, webContents: {
+    isDestroyed: () => false, isCrashed: () => false,
     send: (channel: string, value: unknown) => renderer.emit(channel, {}, value),
   } }] },
   ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
@@ -50,12 +52,32 @@ const set: SignalRuleSet = {
 
 beforeEach(async () => { await client.connect('ws://test') })
 afterEach(async () => {
+  otherWindows.length = 0
   renderer.removeAllListeners()
   await client.disconnect()
   vi.restoreAllMocks()
 })
 
 describe('外部信号 WebSocket 与渲染端 IPC', () => {
+  it('跳过已关闭、销毁和崩溃的窗口，其他窗口持续接收，恢复后只收到新消息', () => {
+    const send = vi.fn()
+    let crashed = true
+    const read = vi.fn()
+    api.onTimecode(read)
+    otherWindows.push(
+      { isDestroyed: () => true },
+      { isDestroyed: () => false, webContents: { isDestroyed: () => true, send } },
+      { isDestroyed: () => false, webContents: { isDestroyed: () => false, isCrashed: () => crashed, send } },
+    )
+    socket.push('Info|timecode', [frame])
+    expect(send).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledWith(frame)
+    crashed = false
+    socket.push('Info|timecode', [frame])
+    expect(send).toHaveBeenCalledOnce()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
   it('全量设置和清空都等待同批次 ACK，保留传输失败原因', async () => {
     for (const rules of [set, { ruleSetId: 'empty', rules: [] }]) {
       const pending = api.setSignalRules(rules)

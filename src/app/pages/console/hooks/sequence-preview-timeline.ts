@@ -1,4 +1,5 @@
 import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate-sequence";
+import { pathSampleTimes } from "@/app/project/action-sequence/path-sampling";
 import { remainingProgramMs } from "@/app/project/action-sequence/initial-pose-gate";
 import {
   nearestStartPosesAt,
@@ -93,9 +94,8 @@ export const transitionPathSamples = (
   stepMs = TRANSITION_PATH_STEP_MS,
 ): Map<number, ModelPose[]> => {
   const durationMs = plan.transitionSec * 1000;
-  const times: number[] = [];
-  for (let t = 0; t < durationMs; t += stepMs) times.push(t);
-  times.push(durationMs);
+  const arrivals = plan.members.flatMap(member => member.axes.map(axis => axis.durationSec * 1000));
+  const times = pathSampleTimes(durationMs, stepMs, arrivals);
   const paths = new Map<number, ModelPose[]>();
   for (const member of plan.members) {
     if (member.axes.length === 0) continue;

@@ -51,7 +51,7 @@ it.each([
   const view = render(panel([1]));
   const input = screen.getByRole("textbox");
   expect(input.matches(":disabled")).toBe(true);
-  expect(screen.getByText(/耦合/)).toBeTruthy();
+  expect(screen.getByText(/耦合/).classList.contains("text-warning")).toBe(true);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "关闭属性" }).disabled).toBe(false);
   globalLock = true;
   view.rerender(panel([]));

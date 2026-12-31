@@ -46,12 +46,7 @@ export class SequencePreviewController {
 
   private syncPaths(paths: SequencePreviewPath[]): void {
     const keyOf = (path: SequencePreviewPath) => path.key ?? path.objectId;
-    const nextIds = new Set(paths.map(keyOf));
-    for (const id of [...this.paths.keys()]) {
-      if (nextIds.has(id)) continue;
-      this.paths.get(id)?.dispose(false, true);
-      this.paths.delete(id);
-    }
+    const nextIds = new Set<string>();
     const posesByTone = new Map<string, Map<string, VirtualAxisValues[]>>();
     for (const path of paths) {
       const tone = path.tone ?? "program";
@@ -70,6 +65,7 @@ export class SequencePreviewController {
       ).map((point) => new Vector3(point.x, point.y, point.z));
       if (points.length < 2) continue;
       const key = keyOf(path);
+      nextIds.add(key);
       const name = `viz3d-seq-preview-path-${key}`;
       const existing = this.paths.get(key);
       if (existing) {
@@ -92,6 +88,12 @@ export class SequencePreviewController {
       line.isPickable = false;
       line.renderingGroupId = 1;
       this.paths.set(key, line);
+    }
+    // 模型删除或路径退化为单点时，同一 key 也不能留下旧轨迹。
+    for (const [id, line] of this.paths) {
+      if (nextIds.has(id)) continue;
+      line.dispose(false, true);
+      this.paths.delete(id);
     }
   }
 

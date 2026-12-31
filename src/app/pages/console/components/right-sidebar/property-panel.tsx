@@ -220,7 +220,7 @@ export const PropertySection = ({ className }: PropertySectionProps) => {
         }
       />
       {readOnly && hasContent ? (
-        <p className="shrink-0 bg-muted/60 px-3 py-1.5 text-body-sm text-muted-foreground">
+        <p className="shrink-0 bg-muted/60 px-3 py-1.5 text-body-sm text-warning">
           {readOnlyReason}
         </p>
       ) : null}

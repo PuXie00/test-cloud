@@ -1,20 +1,11 @@
 import { evaluateResolvedSequence } from "@/app/project/action-sequence/evaluate-sequence";
+import { pathSampleTimes } from "@/app/project/action-sequence/path-sampling";
 import type { ResolvedActionSequence } from "@/app/project/action-sequence/resolve-sequence";
 import type { ModelPose } from "@/app/project/action-sequence/types";
 
 export const PREVIEW_SAMPLE_STEP_MS = 100;
 
 export type PreviewSample = { atMs: number; pose: ModelPose };
-
-const sampleTimes = (resolved: ResolvedActionSequence, stepMs: number): number[] => {
-  const times = new Set<number>([0, resolved.totalMs]);
-  for (let t = 0; t < resolved.totalMs; t += stepMs) times.add(t);
-  for (const segment of resolved.segments) {
-    times.add(segment.startMs);
-    times.add(segment.endMs);
-  }
-  return [...times].sort((a, b) => a - b);
-};
 
 export const memberObjectIds = (resolved: ResolvedActionSequence): number[] =>
   [...resolved.posesByObject.keys()];
@@ -25,7 +16,8 @@ export const sampleSequencePaths = (
 ): Map<number, PreviewSample[]> => {
   const result = new Map<number, PreviewSample[]>();
   for (const id of memberObjectIds(resolved)) result.set(id, []);
-  for (const atMs of sampleTimes(resolved, stepMs)) {
+  const boundaries = resolved.segments.flatMap(s => [s.startMs, s.endMs]);
+  for (const atMs of pathSampleTimes(resolved.totalMs, stepMs, boundaries)) {
     const poses = evaluateResolvedSequence(resolved, atMs);
     for (const [objectId, pose] of poses) result.get(objectId)?.push({ atMs, pose });
   }
