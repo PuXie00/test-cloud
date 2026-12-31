@@ -41,7 +41,7 @@ it('主进程按当前窗口、权限、工程主控和轴状态决定升级，�
   const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() })
   electron.fork.mockReturnValue(child)
   const url = 'http://127.0.0.1:58923/'
-  const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, send: vi.fn() }
+  const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, isCrashed: () => false, send: vi.fn() }
   const event = { sender: contents, senderFrame: contents.mainFrame }
   const { registerPanelHandlers, panelMotionFence, beginSoftwareUpdate, cancelSoftwareUpdate } = await import('../electron/main/panel')
   const manager = registerPanelHandlers(() => ({ isDestroyed: () => false, webContents: contents }) as never, () => url, () => ({}))
@@ -98,7 +98,7 @@ it('仅由主控台页面收发事件，灯光输入须通过本机 IPC 类型/�
   const child = Object.assign(new EventEmitter(), { postMessage: vi.fn(), kill: vi.fn() })
   electron.fork.mockReturnValue(child)
   let url = 'http://127.0.0.1:58923/'
-  const contents = { getURL: () => url, isDestroyed: () => false, mainFrame: {}, send: vi.fn() }
+  const contents = { getURL: () => url, isDestroyed: () => false, isCrashed: () => false, mainFrame: {}, send: vi.fn() }
   const window = { webContents: contents, isDestroyed: () => false }
   const { registerPanelHandlers } = await import('../electron/main/panel')
   const manager = registerPanelHandlers(() => window as never, () => 'http://127.0.0.1:58923/', () => ({ ...process.env }))
@@ -131,7 +131,7 @@ async function setupStopPanel(enabled = true) {
   electron.fork.mockReturnValue(child)
   allStopPlc.mockResolvedValue({ success: true })
   const url = 'http://127.0.0.1:58923/'
-  const contents = { mainFrame: {}, getURL: () => url, send: vi.fn(), isDestroyed: () => false }
+  const contents = { mainFrame: {}, getURL: () => url, send: vi.fn(), isDestroyed: () => false, isCrashed: () => false }
   const win = { webContents: contents, isDestroyed: () => false }
   const event = { sender: contents, senderFrame: contents.mainFrame }
   let mounted = true
@@ -161,6 +161,27 @@ async function setupStopPanel(enabled = true) {
 }
 
 const drainReplies = () => vi.advanceTimersByTimeAsync(0)
+
+it('界面进程被杀后不再投递按键和运动帧，实体总停仍生效，界面恢复后接收新帧', async () => {
+  const panel = await setupStopPanel()
+  const { child, session, consoleId, contents } = panel
+  panel.open('A', 'a', [7])
+  await drainReplies()
+  const motion = (seq: number) => child.emit('message', { type: 'motion', frame: { session, consoleId, seq } })
+  contents.send.mockClear()
+  contents.isCrashed = () => true
+  panel.resetPanelRenderer()
+  motion(1)
+  motion(2)
+  panel.key(true)
+  await drainReplies()
+  expect(allStopPlc).toHaveBeenCalledWith([{ deviceId: 7 }])
+  expect(contents.send).not.toHaveBeenCalled()
+  contents.isCrashed = () => false
+  motion(3)
+  expect(contents.send).toHaveBeenCalledOnce()
+  expect(contents.send).toHaveBeenCalledWith(PANEL_CHANNELS.motion, expect.objectContaining({ seq: 3 }))
+})
 
 it('退出时先清灯，硬件服务退出前拦截重复退出和迟到的点灯请求，只恢复一次退出', async () => {
   const { child, session, event, channel, resetPanelRenderer } = await setupStopPanel()

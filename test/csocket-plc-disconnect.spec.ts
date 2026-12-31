@@ -6,7 +6,9 @@ import type { BuildEnvelopeInput, CppAckResult, CppEnvelope, CsocketResult } fro
 const { windowSend } = vi.hoisted(() => ({ windowSend: vi.fn() }))
 vi.mock('electron', () => ({
   app: { isPackaged: false, getPath: () => '' },
-  BrowserWindow: { getAllWindows: () => [{ webContents: { send: windowSend } }] },
+  BrowserWindow: { getAllWindows: () => [{ isDestroyed: () => false, webContents: {
+    isDestroyed: () => false, isCrashed: () => false, send: windowSend,
+  } }] },
   ipcMain: { handle: vi.fn() },
 }))
 

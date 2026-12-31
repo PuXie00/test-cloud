@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConsoleNav } from "../hooks/use-console-nav";
+import { useProjectStore } from "../hooks/use-project-store";
 import { useSequencePreview } from "../hooks/use-sequence-preview";
 import { sampleSequencePaths } from "../hooks/sequence-preview";
 import { previewPosesAtCursor, transitionPathSamples } from "../hooks/sequence-preview-timeline";
@@ -7,21 +8,29 @@ import { useControlledObjects } from "../hooks/use-controlled-objects";
 import type { SequencePreviewPath } from "@/app/viz3d/state/SequencePreviewController";
 import { livePoseSources, resolveLivePoses } from "./resolve-live-poses";
 import { useSceneCoupling } from "./use-scene-coupling";
+import { useViz3DReadyVersion } from "./use-viz3d-ready-version";
 import { useViz3DContext } from "./Viz3DProvider";
 
 export const Viz3DSequencePreviewSync = () => {
   const engine = useViz3DContext();
+  const engineReadyVersion = useViz3DReadyVersion(engine);
+  const { objects } = useProjectStore();
   const { snapshots } = useControlledObjects();
   const { activeNav } = useConsoleNav();
   const { sequenceId, cursorMs, resolved, timeline } = useSequencePreview();
-  const transitionPlan = timeline?.plan ?? null;
-  const paths = useMemo<SequencePreviewPath[] | null>(() => {
-    if (!resolved) return null;
-    if (activeNav !== "control") return [];
-    const program = [...sampleSequencePaths(resolved)].map(([objectId, samples]) => ({
+  const previewing =
+    (activeNav === "control" || activeNav === "sequences") &&
+    sequenceId !== null && resolved !== null && timeline !== null;
+  const programSequence = previewing && activeNav === "control" ? resolved : null;
+  const program = useMemo<SequencePreviewPath[]>(() => {
+    if (!programSequence) return [];
+    return [...sampleSequencePaths(programSequence)].map(([objectId, samples]) => ({
       objectId: String(objectId),
       poses: samples.map((sample) => sample.pose),
     }));
+  }, [programSequence]);
+  const transitionPlan = programSequence ? timeline?.plan : null;
+  const paths = useMemo<SequencePreviewPath[]>(() => {
     if (!transitionPlan) return program;
     const transition = [...transitionPathSamples(transitionPlan)].map(([objectId, poses]) => ({
       key: `${objectId}:transition`,
@@ -30,7 +39,7 @@ export const Viz3DSequencePreviewSync = () => {
       tone: "transition" as const,
     }));
     return [...program, ...transition];
-  }, [activeNav, resolved, transitionPlan]);
+  }, [program, transitionPlan]);
   const previewedIdsRef = useRef<number[]>([]);
   const snapshotsRef = useRef(snapshots);
   snapshotsRef.current = snapshots;
@@ -52,20 +61,31 @@ export const Viz3DSequencePreviewSync = () => {
     [engine],
   );
 
+  // 异步模型加载会让 Viz3DObjectSync 重建物体，暂停时也要重放当前预览。
+  const [modelVersion, setModelVersion] = useState(0);
   useEffect(() => {
-    const previewing =
-      (activeNav === "control" || activeNav === "sequences") &&
-      sequenceId !== null &&
-      resolved !== null &&
-      timeline !== null &&
-      paths !== null;
-    if (!previewing || !resolved || !timeline || !paths) {
-      engine.clearSequencePreview();
+    if (!previewing) return;
+    const handleLoaded = ({ ok, id }: { ok: boolean; id: string }) => {
+      if (ok && objects.some((object) => object.modelId === id)) {
+        setModelVersion((version) => version + 1);
+      }
+    };
+    engine.events.on("modelLoaded", handleLoaded);
+    return () => engine.events.off("modelLoaded", handleLoaded);
+  }, [engine, previewing, objects]);
+
+  // setSequencePreview 会重建整条线的顶点缓冲。播放、拖动进度时只推当前姿态。
+  useEffect(() => {
+    if (previewing) engine.setSequencePreview({ paths });
+    else engine.clearSequencePreview();
+  }, [engine, previewing, paths, objects, engineReadyVersion, modelVersion]);
+
+  useEffect(() => {
+    if (!previewing || !resolved || !timeline) {
       restoreLivePoses(previewedIdsRef.current);
       previewedIdsRef.current = [];
       return;
     }
-    engine.setSequencePreview({ paths });
     const poses = previewPosesAtCursor(resolved, timeline, cursorMs);
     const nextIds = [...poses.keys()];
     const dropped = previewedIdsRef.current.filter((id) => !poses.has(id));
@@ -74,7 +94,7 @@ export const Viz3DSequencePreviewSync = () => {
       engine.applyVirtualAxisPose(String(objectId), pose);
     }
     previewedIdsRef.current = nextIds;
-  }, [engine, activeNav, sequenceId, resolved, timeline, paths, cursorMs, restoreLivePoses]);
+  }, [engine, previewing, activeNav, resolved, timeline, cursorMs, restoreLivePoses, objects, engineReadyVersion, modelVersion]);
 
   useEffect(
     () => () => {

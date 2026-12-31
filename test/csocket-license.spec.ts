@@ -14,7 +14,10 @@ vi.mock('electron', () => ({
     getPath: () => '',
   },
   BrowserWindow: {
-    getAllWindows: () => [{ webContents: { send: (channel: string, payload: unknown) => electron.pushed.push([channel, payload]) } }],
+    getAllWindows: () => [{ isDestroyed: () => false, webContents: {
+      isDestroyed: () => false, isCrashed: () => false,
+      send: (channel: string, payload: unknown) => electron.pushed.push([channel, payload]),
+    } }],
   },
   ipcMain: { handle: vi.fn() },
 }))
