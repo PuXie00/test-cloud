@@ -97,6 +97,17 @@ describe("previewPosesAtCursor", () => {
 });
 
 describe("transitionPathSamples", () => {
+  it("超长过渡只生成有限轨迹点，不修改原时长和游标计算", () => {
+    const plan = { ...planFor(true, false), transitionSec: 40_002.5 };
+    const paths = transitionPathSamples(plan);
+    expect(paths.size).toBeGreaterThan(0);
+    const upperBound = 241 + plan.members.reduce((sum, member) => sum + member.axes.length, 0);
+    for (const path of paths.values()) expect(path.length).toBeLessThanOrEqual(upperBound);
+    const timeline = buildPreviewTimeline(resolved.totalMs, plan, false);
+    expect(timeline.transitionMs).toBe(40_002_500);
+    expect(previewPhaseAt(timeline, 40_002_499)).toEqual({phase: "transition", elapsedMs: 40_002_499});
+  });
+
   it("samples each moving member from its current pose to the target", () => {
     const plan = planFor(false, false);
     const paths = transitionPathSamples(plan);

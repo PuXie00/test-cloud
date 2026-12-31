@@ -58,7 +58,7 @@ it('只直转当前在线会话的合法帧，锁定、诊断、切换会话或�
   vi.stubEnv('APP_ROOT', 'test')
   const { registerPanelHandlers } = await import('../electron/main/panel')
   const url = 'http://127.0.0.1:58923/'
-  const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, send: vi.fn() }
+  const contents = { mainFrame: {}, getURL: () => url, isDestroyed: () => false, isCrashed: () => false, send: vi.fn() }
   const event = { sender: contents, senderFrame: contents.mainFrame }
   const manager = registerPanelHandlers(() => ({ isDestroyed: () => false, webContents: contents }) as never, () => url, () => ({}))
   const diagnostic = ipc.on.mock.calls.find(([key]) => key === PANEL_CHANNELS.diagnostic)![1]
