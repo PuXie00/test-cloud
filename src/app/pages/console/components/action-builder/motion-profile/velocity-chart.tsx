@@ -236,7 +236,8 @@ export const VelocityChart = ({
     };
     apply(event.clientX);
     const onMove = (moveEvent: globalThis.PointerEvent) => apply(moveEvent.clientX);
-    followDragPointer(view, event.pointerId, onMove);
+    // 按下就已经改了值：手势被滚动接管时改回去
+    followDragPointer(view, event.pointerId, onMove, undefined, () => onProfileChange(profile));
   };
 
   const handleKeyDown = (event: KeyboardEvent<SVGGElement>) => {

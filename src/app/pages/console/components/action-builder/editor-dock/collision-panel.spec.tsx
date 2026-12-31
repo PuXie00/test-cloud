@@ -11,6 +11,9 @@ import { CollisionMenuProvider, usePublishCollisionMenu } from "./collision-menu
 
 const engine = new Viz3DEngine();
 vi.mock("../../../3d/Viz3DProvider", () => ({ useViz3DContext: () => engine }));
+// 缩放滑块要用
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
 afterEach(cleanup);
 
 const report: CollisionReport = {

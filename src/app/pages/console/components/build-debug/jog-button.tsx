@@ -68,6 +68,7 @@ export const JogButton = ({
   return (
     <button
       data-guide={dataGuide}
+      data-hold-to-move
       type="button"
       aria-label={ariaLabel}
       aria-keyshortcuts={direction === 1 ? "ArrowUp" : "ArrowDown"}

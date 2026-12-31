@@ -124,6 +124,19 @@ describe("VelocityChart", () => {
     expect(next.params.decelMs).toBe(1000);
   });
 
+  it("拖动被滚动接管时改回按下前的曲线", () => {
+    const profile = defaultProfile();
+    const onProfileChange = vi.fn();
+    render(<VelocityChart profile={profile} durationMs={5000} onProfileChange={onProfileChange} />);
+    const chart = screen.getByRole("img", { name: "速度-时间曲线" }) as unknown as SVGSVGElement;
+    mockPlotRect(chart);
+    const finger = { pointerType: "touch", pointerId: 3, isPrimary: true, button: 0 };
+    fireEvent.pointerDown(screen.getByRole("slider", { name: "加速结束" }), { ...finger, clientX: 40 });
+    expect(onProfileChange).toHaveBeenCalled();
+    fireEvent.pointerCancel(window, finger);
+    expect(onProfileChange).toHaveBeenLastCalledWith(profile);
+  });
+
   it("does not render sliders when disabled", () => {
     render(
       <VelocityChart

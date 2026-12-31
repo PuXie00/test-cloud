@@ -1,5 +1,6 @@
 import { followDragPointer } from "./follow-drag-pointer";
 import { useDisplayDocument } from "@/app/display/display-document";
+import { scrollWithFingers, twoFingerAxis, twoFingerCenter } from "@/app/display/two-finger-scroll";
 import { TOUCH_AVAILABLE_QUERY, useMediaQuery } from "@/app/display/use-media-query";
 import { panel } from "@/app/panel/panel-events";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -1092,16 +1093,16 @@ export const TimelineEditor = ({
     return () => scrollEl.removeEventListener("wheel", onWheel);
   }, [setViewStart]);
 
-  // 双指在编辑区平移时间；第二指接触时结束第一指可能启动的块、游标或框选拖动。
+  // 双指在编辑区左右挪时间、上下翻行，先往哪边动就锁定哪边；第二指接触时结束第一指可能启动的块、游标或框选拖动。
   useEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
     let primary: PointerEvent | null = null;
-    let lastCenter: number | null = null;
+    let last: { x: number; y: number } | null = null;
+    let axis: "x" | "y" | null = null;
     const remember = (event: PointerEvent) => {
       if (event.pointerType === "touch" && event.isPrimary) primary = event;
     };
-    const center = (event: TouchEvent) => (event.touches[0].clientX + event.touches[1].clientX) / 2;
     const start = (event: TouchEvent) => {
       if (event.touches.length !== 2 || !primary || !event.cancelable) return;
       for (const touch of Array.from(event.touches)) {
@@ -1111,17 +1112,23 @@ export const TimelineEditor = ({
         pointerId: primary.pointerId, pointerType: "touch", bubbles: true, isPrimary: true,
       }));
       primary = null;
-      lastCenter = center(event);
+      last = twoFingerCenter(event);
+      axis = null;
       event.preventDefault();
     };
     const move = (event: TouchEvent) => {
-      if (lastCenter === null || event.touches.length !== 2) return;
+      if (!last || event.touches.length !== 2) return;
       event.preventDefault();
-      const next = center(event);
-      setViewStart(panViewStartMs(viewStartRef.current, next - lastCenter, pxPerSecondRef.current));
-      lastCenter = next;
+      const next = twoFingerCenter(event);
+      const dx = next.x - last.x;
+      const dy = next.y - last.y;
+      axis ??= twoFingerAxis(dx, dy);
+      if (!axis) return;
+      last = next;
+      if (axis === "y") last.y -= scrollWithFingers(scroll, dy);
+      else setViewStart(panViewStartMs(viewStartRef.current, dx, pxPerSecondRef.current));
     };
-    const end = () => { lastCenter = null; primary = null; };
+    const end = () => { last = null; primary = null; };
     scroll.addEventListener("pointerdown", remember, true);
     scroll.addEventListener("touchstart", start, { capture: true, passive: false });
     scroll.addEventListener("touchmove", move, { capture: true, passive: false });

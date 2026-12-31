@@ -135,8 +135,8 @@ describe("timeline toolbar zoom", () => {
     render(<TimelineToolbar canDelete pxPerSecond={20} onPxPerSecondChange={onPxPerSecondChange} />);
     expect(screen.queryByTitle("自适应主刻度（秒）")).toBeNull();
     const slider = screen.getByRole("slider", { name: "时间轴缩放" });
-    expect((slider as HTMLInputElement).value).toBe(String(ZOOM_SLIDER_STEPS / 2));
-    fireEvent.change(slider, { target: { value: String(ZOOM_SLIDER_STEPS) } });
+    expect(slider.getAttribute("aria-valuenow")).toBe(String(ZOOM_SLIDER_STEPS / 2));
+    fireEvent.keyDown(slider, { key: "End" });
     expect(onPxPerSecondChange).toHaveBeenLastCalledWith(200);
     fireEvent.click(screen.getByRole("button", { name: "放大时间轴" }));
     expect(onPxPerSecondChange).toHaveBeenLastCalledWith(25);
@@ -158,6 +158,28 @@ it("pans from a pose with two fingers without also dragging the pose", () => {
   fireEvent.touchEnd(pose);
   fireEvent.pointerUp(window, finger);
   expect(playheadLeft()).toBe(`${TIMELINE_PAD_LEFT - 50}px`);
+  expect(props.onPoseMove).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["上下滑只翻行", { dx: 12, dy: -60 }, { scrollTop: 160, left: TIMELINE_PAD_LEFT }],
+  ["左右滑只挪时间", { dx: -60, dy: 12 }, { scrollTop: 100, left: TIMELINE_PAD_LEFT - 60 }],
+] as const)("双指%s", (_, { dx, dy }, expected) => {
+  const props = createTimelineProps(sequence);
+  render(<TimelineEditor {...props} />);
+  const scroll = screen.getByTestId("timeline-scroll");
+  scroll.scrollTop = 100;
+  const pose = screen.getByRole("button", { name: /位姿 a2/ });
+  const finger = { pointerId: 7, pointerType: "touch", isPrimary: true };
+  fireEvent.pointerDown(pose, { ...finger, clientX: 200, button: 0 });
+  const touches = (x: number, y: number) => [x, x + 40].map(clientX => ({ target: pose, clientX, clientY: y }));
+  fireEvent.touchStart(pose, { touches: touches(200, 100) });
+  // 分两步走，方向在第一步就锁定
+  fireEvent.touchMove(pose, { touches: touches(200 + dx / 2, 100 + dy / 2) });
+  fireEvent.touchMove(pose, { touches: touches(200 + dx, 100 + dy) });
+  fireEvent.touchEnd(pose);
+  expect(scroll.scrollTop).toBe(expected.scrollTop);
+  expect(playheadLeft()).toBe(`${expected.left}px`);
   expect(props.onPoseMove).not.toHaveBeenCalled();
 });
 

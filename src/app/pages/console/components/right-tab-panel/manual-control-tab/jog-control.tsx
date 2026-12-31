@@ -140,6 +140,7 @@ const JogButtons = ({ dimKey, turns, disabled, onJogStart, onJogStop }: JogButto
       {buttons.map(({ label, Icon, dir, shortcut }) => (
         <button
           key={label}
+          data-hold-to-move
           type="button"
           aria-label={label}
           title={turns ? label : undefined}

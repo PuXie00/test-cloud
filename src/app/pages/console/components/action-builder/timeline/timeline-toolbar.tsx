@@ -39,6 +39,7 @@ import {
 } from "@/app/components/ui/dropdown-menu";
 import { SingleFrameBadge } from "../../single-frame-badge";
 import { useCollisionMenu } from "../editor-dock/collision-menu-context";
+import { Slider } from "@/app/components/ui/slider";
 import { Switch } from "@/app/components/ui/switch";
 import { cn } from "@/app/components/ui/utils";
 import type { TimelineMarker } from "@/app/project/action-sequence/types";
@@ -571,17 +572,19 @@ export const TimelineToolbar = ({
           onClick={() => onPxPerSecondChange?.(clampTimelinePxPerSecond(pxPerSecond / TIMELINE_ZOOM_FACTOR))}
           disabled={!onPxPerSecondChange || pxPerSecond <= TIMELINE_PX_PER_SECOND_MIN}
         />
-        <input
-          type="range"
+        <Slider
           aria-label="时间轴缩放"
           title="拖动缩放时间轴，以游标为准"
           min={0}
           max={ZOOM_SLIDER_STEPS}
           step={1}
-          value={zoomSliderValue(pxPerSecond)}
+          value={[zoomSliderValue(pxPerSecond)]}
           disabled={!onPxPerSecondChange}
-          onChange={(event) => onPxPerSecondChange?.(pxPerSecondFromZoomSlider(Number(event.target.value)))}
-          className={cn("h-1 w-24 cursor-pointer accent-primary disabled:cursor-default disabled:opacity-40", zoomSliderClass)}
+          onValueChange={([value]) => onPxPerSecondChange?.(pxPerSecondFromZoomSlider(value!))}
+          className={cn(
+            "h-full w-24 cursor-pointer data-[disabled]:cursor-default [&_[data-slot=slider-track]]:h-2 [&_[data-slot=slider-track]]:bg-border [&_[data-slot=slider-thumb]]:size-5",
+            zoomSliderClass,
+          )}
         />
         <ToolbarIcon
           icon={Plus}

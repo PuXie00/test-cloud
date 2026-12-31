@@ -1,4 +1,5 @@
 import { isolateSelectPicker } from "./select-picker";
+import { enableTwoFingerScroll } from "./two-finger-scroll";
 
 /** A child owns only presentation. No scripts, second router or project provider are loaded. */
 export function prepareDisplayView(view: Window, title: string) {
@@ -39,6 +40,7 @@ export function prepareDisplayView(view: Window, title: string) {
   syncTheme();
   syncStyles();
   const restoreSelectPicker = isolateSelectPicker(view);
+  const stopTwoFingerScroll = enableTwoFingerScroll(view);
   const themeObserver = new MutationObserver(syncTheme);
   themeObserver.observe(document.documentElement, { attributes: true });
   const styleObserver = new MutationObserver(syncStyles);
@@ -54,6 +56,7 @@ export function prepareDisplayView(view: Window, title: string) {
       themeObserver.disconnect();
       styleObserver.disconnect();
       restoreSelectPicker();
+      stopTwoFingerScroll();
       root.remove();
       base.remove();
       for (const clone of styles.values()) clone.remove();

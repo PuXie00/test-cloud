@@ -151,6 +151,9 @@ const mockBuilder = (overrides: Record<string, unknown> = {}) => {
   };
 };
 
+// 缩放滑块要用
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+
 afterEach(() => {
   cleanup();
   capturedEditor.current = null;

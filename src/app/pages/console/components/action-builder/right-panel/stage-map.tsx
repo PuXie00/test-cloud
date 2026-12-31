@@ -443,7 +443,8 @@ export const StageMap = ({
         data-stage-view={view}
         onPointerDown={handlePointerDown}
         style={{ height }}
-        className="block w-full touch-none select-none rounded-sm bg-input-background"
+        // 单指归小图，双指留给面板滚动
+        className="block w-full touch-pinch-zoom select-none rounded-sm bg-input-background"
       >
         {view === "top" && headTop > 0
           ? grid.columns.map((ids, column) => (
