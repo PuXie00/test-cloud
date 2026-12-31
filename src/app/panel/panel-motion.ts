@@ -386,12 +386,13 @@ export function usePanelMotionTarget(target: PanelMotionTarget | null, reason?: 
   }, [target, reason])
 }
 
-export function usePanelMotionInput(windows: readonly Window[], available: boolean, session: symbol | null,
+/** online 是有能用的主控。所选设备的主控断过、切过仿真由目标的 key 体现，别的主控变化不打断按住的点动。 */
+export function usePanelMotionInput(windows: readonly Window[], available: boolean, online: boolean,
   scope: string) {
   useLayoutEffect(() => {
     const api = window.panelApi
     if (!api?.onMotion) return
-    const controller = new MotionInput(windows, available, !!session)
+    const controller = new MotionInput(windows, available, online)
     input = controller
     refreshTarget()
     const off = api.onMotion(controller.frame)
@@ -412,5 +413,5 @@ export function usePanelMotionInput(windows: readonly Window[], available: boole
       input = undefined
       controller.reset()
     }
-  }, [windows, available, session, scope])
+  }, [windows, available, online, scope])
 }

@@ -1,6 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getMotionItemRepairIssue } from "@/app/project/project-motion-readiness";
+import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { hasStaggeredRefs } from "@/app/project/action-sequence/single-frame-references";
 import { PROGRAM_CHANNEL_COUNT } from "@/app/project/program-channels";
 import { useProject } from "@/app/project/use-project";
@@ -9,6 +10,7 @@ import { useProgram } from "../../../hooks/use-program";
 import { useExecutorSlots } from "../../../hooks/use-executor-slots";
 import { useExecCards } from "../../../hooks/use-exec-cards";
 import { blocksChannelNavigation } from "../../../hooks/exec-card-run-status";
+import { slotAbsence, type MemberProblems } from "../../../hooks/member-problems";
 import { faderToSpeedPercent, speedPercentToFader } from "../../../hooks/speed-cap";
 import { useSequencePreview } from "../../../hooks/use-sequence-preview";
 import { useActionBuilder } from "../../action-builder/use-action-builder";
@@ -23,6 +25,8 @@ const FADER_BANK_SIZE = 4;
 const FADER_BANKS = Array.from({ length: PROGRAM_CHANNEL_COUNT / FADER_BANK_SIZE }, (_, bank) => bank * FADER_BANK_SIZE);
 
 type ExecutorsProps = {
+  /** 离线、报错的模型；内容不变时引用不变 */
+  problems: MemberProblems;
   transfer?: ChannelTransfer;
   hardwareOnline?: boolean;
   onTriggerSequence: (slotIndex: number, sequenceId: number) => void;
@@ -34,7 +38,7 @@ type ExecutorsProps = {
 };
 
 /** ExecArea 跟着任务卡每帧重渲染；推子槽只随自己的数据变化 */
-export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack, hardwareOnline, transfer }: ExecutorsProps) => {
+export const Executors = memo(({ problems, onTriggerSequence, onCancelReady, onNavigateChannel, onContinue, onReverseBack, hardwareOnline, transfer }: ExecutorsProps) => {
   const { faderSlots, setFaderValue, setSlotRunOptions, slotForProgramItem } = useExecutorSlots();
   const { currentChapterId, moveItemToChannel } = useProgram();
   const { cards, setSpeed, stop, close } = useExecCards();
@@ -134,6 +138,8 @@ export const Executors = memo(({ onTriggerSequence, onCancelReady, onNavigateCha
                         setFaderValue(slot.itemKey, speedPercentToFader(percent, maxPercent));
                       } : undefined}
                       repairMessage={repairMessage}
+                      absent={authored && problems.size + (slot.members || task ? 1 : 0) > 0
+                        ? slotAbsence(sequenceObjectIds(authored), problems, slot, task) : undefined}
                       unsaved={slot.sequence ? draftSequenceIds.has(slot.sequence.id) : false}
                       isPreviewing={previewSequenceId === slot.sequence?.id}
                       onPreviewToggle={() =>

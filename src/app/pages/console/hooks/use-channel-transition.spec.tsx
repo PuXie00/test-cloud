@@ -6,6 +6,7 @@ import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { createEmptyDocument } from "@/app/project/project-document-empty";
 import { beginAllStop } from "./all-stop-generation";
 import { useChannelTransition } from "./use-channel-transition";
+import { toast } from "sonner";
 import type { FaderSlotState } from "./use-executor-slots";
 
 const doc = createEmptyDocument({ id: "p", name: "节目", author: "" });
@@ -16,9 +17,11 @@ let live = snapshot(100);
 const moveTargetModel = vi.fn();
 const stopModel = vi.fn();
 const actionGo = vi.fn();
-const session = Symbol();
+/** 离线、报错的模型 */
+const away = new Set<number>();
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { id: "p", document: doc } }) }));
-vi.mock("./use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots: [live] }) }));
+let others: ReturnType<typeof snapshot>[] = [];
+vi.mock("./use-controlled-objects", () => ({ useControlledObjects: () => ({ snapshots: [live, ...others] }) }));
 vi.mock("@/app/panel/panel-events", () => ({
   panel: { isHardwareEnabled: () => true, getStatus: () => ({ stopBlocked: false }) },
 }));
@@ -29,13 +32,13 @@ const fixture = () => {
     chapterId: "chapter", index: 0, itemKey: String(id), entryId: String(id),
     queuePosition: id - 1, sequence: { id }, runOptions: { nearest: true, reverse: false },
   }) as FaderSlotState;
+  const [source, target] = doc.motion.actionSequences;
   const request = {
-    from: slot(1), to: slot(2), previous: { reverse: false }, isCurrent: vi.fn(() => true),
+    from: slot(1), to: slot(2), source: source!, target: target!, previous: { reverse: false }, isCurrent: vi.fn(() => true),
+    isAway: (id: number) => away.has(id), awayReason: vi.fn((): string | null => null),
     beforeMove: vi.fn(async () => true), confirmReplan: vi.fn(async () => true),
   };
-  const { result, rerender, unmount } = renderHook(
-    ({ physicalSession }) => useChannelTransition({ physicalSession }), { initialProps: { physicalSession: session } },
-  );
+  const { result, rerender, unmount } = renderHook(() => useChannelTransition());
   const run = async () => {
     let done!: Promise<boolean>;
     await act(async () => {
@@ -57,6 +60,7 @@ beforeEach(() => {
   doc.setup.controlledObjects = [singlePointFixture()];
   doc.motion.actionSequences = [pose(1, 100), pose(2, 500)];
   live = snapshot(100);
+  away.clear();
   vi.stubGlobal("csocketApi", { moveTargetModel, stopModel, actionGo });
   moveTargetModel.mockResolvedValue({ success: true });
   stopModel.mockResolvedValue({ success: true });
@@ -76,11 +80,11 @@ describe("推子下一条独立过渡", () => {
     expect(await (await run()).done).toBe(false);
     expect(moveTargetModel).toHaveBeenCalledTimes(1);
     live = snapshot(500, 17);
-    rerender({ physicalSession: session });
+    rerender();
     await act(() => vi.advanceTimersByTimeAsync(1500));
     expect(result.current.active?.phase).toBe("moving");
     live = snapshot(500);
-    rerender({ physicalSession: session });
+    rerender();
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(await done).toBe(true);
     expect(result.current.active).toBeNull();
@@ -97,17 +101,17 @@ describe("推子下一条独立过渡", () => {
   it("偏离终点取消后不撤销原准备也不运动，撤销准备期间位置变化不擅自移动", async () => {
     const { run, request, rerender } = fixture();
     live = snapshot(200);
-    rerender({ physicalSession: session });
+    rerender();
     request.confirmReplan.mockResolvedValue(false);
     expect(await (await run()).done).toBe(false);
     expect(request.beforeMove).not.toHaveBeenCalled();
     live = snapshot(100);
-    rerender({ physicalSession: session });
+    rerender();
     let released!: (ok: boolean) => void;
     request.beforeMove.mockReturnValue(new Promise((resolve) => { released = resolve; }));
     const { done } = await run();
     live = snapshot(205);
-    rerender({ physicalSession: session });
+    rerender();
     await act(async () => { released(true); });
     expect(await done).toBe(false);
     expect(moveTargetModel).not.toHaveBeenCalled();
@@ -115,12 +119,12 @@ describe("推子下一条独立过渡", () => {
 
   it.each(["停止", "总停", "主控切换", "未到位超时", "指令失败", "卸载"])("%s 时不会准备下一条", async (reason) => {
     if (reason === "指令失败") moveTargetModel.mockResolvedValue({ success: false });
-    const { run, result, rerender, unmount } = fixture();
+    const { run, request, result, unmount } = fixture();
     const { done } = await run();
     await act(async () => {
       if (reason === "停止") result.current.stop();
       if (reason === "总停") beginAllStop()();
-      if (reason === "主控切换") rerender({ physicalSession: Symbol() });
+      if (reason === "主控切换") request.isCurrent.mockReturnValue(false);
       if (reason === "卸载") unmount();
       await vi.advanceTimersByTimeAsync(16000);
     });
@@ -134,7 +138,7 @@ describe("推子下一条独立过渡", () => {
     const { run, result, rerender } = fixture();
     const { done } = await run();
     live = snapshot(200, 17);
-    rerender({ physicalSession: session });
+    rerender();
     await act(async () => {
       result.current.stop();
       await vi.advanceTimersByTimeAsync(2000);
@@ -142,9 +146,52 @@ describe("推子下一条独立过渡", () => {
     expect(result.current.active?.phase).toBe("stopping");
     expect(await (await run()).done).toBe(false);
     live = snapshot(250);
-    rerender({ physicalSession: session });
+    rerender();
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(await done).toBe(false);
     expect(result.current.active).toBeNull();
+  });
+
+  describe("过渡中有一台离线、报错", () => {
+    const second = (h: number, state: { live?: boolean; modelStatus?: number } = {}) =>
+      ({ ...snapshot(h), descriptor: { id: 2, status: "ready" }, ...state });
+    beforeEach(() => {
+      doc.setup.controlledObjects = [singlePointFixture(), { ...singlePointFixture(), id: 2, name: "景片 B" }];
+      doc.motion.actionSequences = doc.motion.actionSequences.map((sequence) => ({
+        ...sequence, blocks: [...sequence.blocks, { ...sequence.blocks[0]!, id: "q", objectId: 2 } as never],
+      }));
+      others = [second(100)];
+    });
+    afterEach(() => { others = []; });
+
+    it("不等它到位，其余到位就算过渡完成", async () => {
+      const { run, rerender } = fixture();
+      const { done } = await run();
+      expect(moveTargetModel).toHaveBeenCalledWith([
+        expect.objectContaining({ deviceId: 1 }), expect.objectContaining({ deviceId: 2 }),
+      ]);
+      away.add(2);
+      others = [second(300, { live: false })];
+      live = snapshot(500);
+      rerender();
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(await done).toBe(true);
+      expect(stopModel).not.toHaveBeenCalled();
+    });
+
+    it("安全组开着就中止，停下已经发出去的并写明是哪台；报错的等不到静止也不占着通道", async () => {
+      const { run, request, result, rerender } = fixture();
+      const { done } = await run();
+      away.add(2);
+      others = [second(300, { modelStatus: 160 })];
+      request.isCurrent.mockReturnValue(false);
+      request.awayReason.mockReturnValue("安全组开着，景片 B 报警");
+      rerender();
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(await done).toBe(false);
+      expect(toast.error).toHaveBeenCalledWith("安全组开着，景片 B 报警，已中止过渡");
+      expect(stopModel).toHaveBeenCalledWith([{ deviceId: 1 }, { deviceId: 2 }]);
+      expect(result.current.active).toBeNull();
+    });
   });
 });

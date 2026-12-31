@@ -21,6 +21,7 @@ import { ForcedTrajectoryBadge, isForcedTrajectory } from "../../forced-trajecto
 import { LoopBadge } from "../../loop-badge";
 import { NearestBadge, ReverseBadge } from "../../run-option-badges";
 import { SingleFrameBadge } from "../../single-frame-badge";
+import type { AbsentMember } from "../../../hooks/member-problems";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 import { isExecCardInTransition } from "../../../hooks/exec-card-run-status";
 import { loopText } from "../exec-cards/exec-card";
@@ -33,6 +34,8 @@ type FaderSlotProps = {
   transfer?: ChannelTransfer;
   slot: FaderSlotState;
   repairMessage?: string | null;
+  /** 这次不参加的模型：离线、报错，或准备时没带上 */
+  absent?: readonly AbsentMember[];
   /** 动作页里有没保存的修改；提示优先于待修复，不拦 Ready / GO（运行上次保存的版本） */
   unsaved?: boolean;
   isPreviewing: boolean;
@@ -62,6 +65,7 @@ export const FaderSlot = ({
   transfer,
   slot,
   repairMessage,
+  absent = [],
   unsaved = false,
   isPreviewing,
   onPreviewToggle,
@@ -121,7 +125,10 @@ export const FaderSlot = ({
   const upcomingText = upcoming && !upcoming.unavailable ? ` · ${describeChannelTransition(upcoming, objectName)}` : "";
   // 单帧：没有推子，列出谁几秒走。准备前只有编排的出发时刻，准备后换成按实机位置算出的出发表
   const singleFrame = slot.sequence?.singleFrame === true;
-  const departures = !singleFrame ? undefined : task?.departures ?? slot.schedule?.departures ?? slot.sequence?.departures ?? [];
+  const schedule = !singleFrame ? undefined : task?.departures ?? slot.schedule?.departures ?? slot.sequence?.departures ?? [];
+  // 安全组开着时缺一台整条都不走，留着它显示异常
+  const departures = safetyGroupOn ? schedule
+    : schedule?.filter(({ objectId }) => !absent.some((member) => member.id === objectId));
   const lastDepartMs = slot.sequence?.durationMs ?? 0;
   const time = slot.sequence?.staggeredRefs
     ? task ? { durationMs: task.totalMs ?? Number.NaN }
@@ -271,6 +278,14 @@ export const FaderSlot = ({
   const speed = task?.speedPercent ?? slot.speedPercent;
   const maxSpeed = speedTopPercent(task ? task.maxSpeedPercent : slot.maxSpeedPercent);
   const nextName = slot.nextSequence?.name;
+  // 安全组开着又缺模型时不能准备、不能执行，盾牌变黄
+  const safetyGroup = <>
+    {safetyGroupOn && <span title="安全组开启">
+      <Shield className={cn("size-3.5", absent.length > 0 ? "text-warning" : "text-show")} aria-hidden />
+    </span>}
+    <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+  </>;
+  const absence = absent.length > 0 && <span className="channel-absence font-sans">缺 {absent.length} 台</span>;
   const keyTitle = (key: keyof typeof buttons, label: string) => hardwareOnline
     ? `${key}${slot.index + 1} · ${label}`
     : label;
@@ -294,6 +309,7 @@ export const FaderSlot = ({
         time={time}
         departures={departures}
         objectName={objectName}
+        absent={absent}
       />
       <div className={cn("channel-strip-cues", slot.queue && !task && "channel-queue-cues")}>
         <div className="channel-cue-meta channel-current-row">
@@ -331,8 +347,8 @@ export const FaderSlot = ({
         <div className="channel-flags">
           <SingleFrameBadge />
           {isForced && <ForcedTrajectoryBadge />}
-          {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
-          <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+          {safetyGroup}
+          {absence}
         </div>
         <ChannelDepartures departures={departures ?? []} task={task} objectName={objectName} />
       </div> : <div className="channel-strip-instrument">
@@ -344,12 +360,12 @@ export const FaderSlot = ({
           {task && <span aria-label="循环次数" className="channel-loop"><Repeat2 size={12} aria-hidden />{loopText(task)}</span>}
           <div className="channel-flags">
             {isForced && <ForcedTrajectoryBadge />}
-            {safetyGroupOn && <span title="安全组开启"><Shield className="size-3.5 text-show" aria-hidden /></span>}
-            <span className="sr-only">{safetyGroupOn ? "安全组开启" : "安全组关闭"}</span>
+            {safetyGroup}
             {nearestOn && <NearestBadge />}
             {reverseOn && <ReverseBadge />}
             {slot.sequence?.loop && <LoopBadge />}
           </div>
+          {absence}
         </div>
       </div>}
       <div className="channel-strip-action">

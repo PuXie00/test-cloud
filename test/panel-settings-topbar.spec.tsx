@@ -13,6 +13,7 @@ import { panel } from '@/app/panel/panel-events'
 import { panelLampColor } from '@/app/panel/panel-lights'
 
 const operator = vi.hoisted(() => ({ authenticated: true, locked: false }))
+const noSessions = vi.hoisted(() => ({ online: false, keyOf: () => null }))
 vi.mock('@/app/auth/use-auth', () => ({ useAuth: () => ({ isAuthenticated: operator.authenticated }) }))
 vi.mock('@/app/pages/console/hooks/use-console-mode', () => ({
   useConsoleMode: () => ({ mode: 'rehearsal', isLocked: operator.locked }),
@@ -31,9 +32,11 @@ vi.mock('@/app/pages/console/hooks/go-ready-provider', () => ({
   useGoReady: () => ({ state: { phase: 'idle', entries: [] }, plan: {}, goBlock: () => null }),
 }))
 vi.mock('@/app/pages/console/hooks/plc-runtime-provider', () => ({
-  usePlcRuntime: () => ({ systemStatus: { kind: 'normal' } }), usePhysicalPlcSession: () => null,
+  usePlcRuntime: () => ({ summary: { plcs: [] }, sessions: noSessions }), usePlcSessions: () => noSessions,
 }))
-vi.mock('@/app/pages/console/hooks/axis-motion', () => ({ useAxisMotionLocks: () => ({ setup: null }) }))
+vi.mock('@/app/pages/console/hooks/axis-motion', () => ({
+  useSetupMotionLock: () => null, useAxisMotion: () => ({ movingAxisIds: [] }),
+}))
 vi.mock('@/app/pages/console/components/action-builder/use-action-builder', () => ({ useActionBuilder: () => ({}) }))
 vi.mock('@/app/pages/console/hooks/use-save-project', () => ({ useSaveProject: () => vi.fn() }))
 vi.mock('@/app/pages/console/hooks/project-leave-guard-provider', () => ({ useConfirmProjectLeave: () => vi.fn() }))

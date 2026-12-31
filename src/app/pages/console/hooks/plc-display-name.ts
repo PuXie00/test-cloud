@@ -9,9 +9,11 @@ export const getPlcDisplayIndex = (
   return index < 0 ? 0 : index;
 };
 
+/** 简称：PLC-{两位序号}，放不下全名的地方用 */
+export const formatPlcShortLabel = (index: number): string => `PLC-${String(index + 1).padStart(2, "0")}`;
+
 /** PLC 显示名（不入库）：主控PLC-{两位序号} */
-export const formatPlcLabel = (index: number): string =>
-  `主控PLC-${String(index + 1).padStart(2, "0")}`;
+export const formatPlcLabel = (index: number): string => `主控${formatPlcShortLabel(index)}`;
 
 /** 按工程 PLC 列表计算显示名 */
 export const formatPlcDisplayName = (

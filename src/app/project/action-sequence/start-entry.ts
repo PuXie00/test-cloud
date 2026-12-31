@@ -1,4 +1,4 @@
-import { resolveActionSequence } from "./resolve-sequence";
+import { resolveParticipants } from "./resolve-sequence";
 import {
   evaluateStartGate,
   remainingProgramMs,
@@ -105,7 +105,7 @@ export const evaluateStartEntry = (
 /** 时间轴与指定位置用的帧范围；算不出来（数据有误）时为 null */
 export const startEntryFrames = (input: StartEntryInput): (EntryFrames & { totalMs: number }) | null => {
   try {
-    const resolved = resolveActionSequence(input.sequence);
+    const resolved = resolveParticipants(input.sequence);
     return { ...entryFramesOf({ ...input, resolved }), totalMs: Math.max(0, resolved.totalMs) };
   } catch {
     return null;

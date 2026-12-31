@@ -52,6 +52,11 @@ export type SyncMoveStartPlan = {
 
 export type SyncMovePrepareSource = {
   actionId: number
+  /**
+   * 推子槽的安全组开关：1 开启，0 关闭，和 0x1016 的同名字段一样。
+   * 开启时，运行中有模型离线或报错由 C++ 停整条，控台不发停止。
+   */
+  safeGroup: number
   modelList: ActionDataSaveItem['modelList'] | unknown[]
   IOBlockList: ActionDataSaveItem['IOBlockList'] | unknown[]
   startPlan?: ActionStartPlan
@@ -97,6 +102,7 @@ export const toSyncMovePrepareItems = <T extends SyncMovePrepareSource>(items: r
   items.map((item) => {
     const prepared = {
       actionId: item.actionId,
+      safeGroup: item.safeGroup,
       modelList: item.modelList,
       IOBlockList: item.IOBlockList,
     }

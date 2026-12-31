@@ -21,6 +21,8 @@ import {
 } from "@/app/project/program-item-run-options";
 import type { ActionSequence } from "../components/program-panel/program-data";
 import { executionGeneration } from "./all-stop-generation";
+import type { MemberProblems } from "./member-problems";
+import { isPreparationStale, type PlcSessions } from "./plc-sessions";
 import { faderToSpeedPercent } from "./speed-cap";
 
 export { DEFAULT_SLOT_RUN_OPTIONS, type SlotRunOptions } from "@/app/project/program-item-run-options";
@@ -69,6 +71,8 @@ export type FaderSlotState = {
   phase: FaderSlotPhase;
   /** 设备端仍有本项的准备，包含浏览离开后等待重新准备的条目。 */
   hasHeldPreparation?: boolean;
+  /** 设备端留着准备的模型，取消和换条时按它撤掉 */
+  heldMembers?: readonly number[];
   isBusy: boolean;
   runOptions: SlotRunOptions;
   startPlan: NearestStartPlan | null;
@@ -76,11 +80,14 @@ export type FaderSlotState = {
   schedule?: SingleFrameSchedule;
   referenceMotion?: ReferenceMotion;
   preparedPoses: PreparedPoses | null;
+  /** 本次准备带上、现在还能执行的模型；只在已准备时有。准备好以后不会变多 */
+  members?: readonly number[];
   /** 调速范围给出的推子上限（百分比）；准备后到运行中有效，null 为不限 */
   maxSpeedPercent: number | null;
   /** 准备时下发的速度（百分比）：强制轨迹的 1006 在准备时就按它发了，GO 沿用它；只在已准备时有 */
   readySpeedPercent: number | null;
-  readyPhysicalSession?: symbol;
+  /** 准备时各主控的会话。别的主控上线、掉线不影响本次准备 */
+  readySessions?: PlcSessions;
   /** 只在 PLC 确认准备后生成。总停前或准备完成前的信号不能启动本次准备。 */
   readyConfirmation?: { at: number; stopGeneration: number };
 };
@@ -94,10 +101,37 @@ type SlotReadyRecord = {
   startPlan: NearestStartPlan | null;
   schedule?: SingleFrameSchedule;
   referenceMotion?: ReferenceMotion;
+  /** 键就是本次准备带上的模型 */
   preparedPoses: PreparedPoses;
   speedPercent: number | null;
-  physicalSession?: symbol;
+  sessions?: PlcSessions;
   confirmation?: FaderSlotState["readyConfirmation"];
+  /** 准备时的安全组开关；准备期间选项锁住，不会变 */
+  safeGroup?: boolean;
+  /**
+   * 强制轨迹准备好以后报过错、掉过耦合的模型：曲线和准备存在主控里，这时已经没了，
+   * 恢复后也要重新准备才能带上。只是掉线又连上的不算，还耦合着就说明主控没有重启。
+   * 非强制的帧表在 C++ 里，恢复后照样会发给它，不能算在里面。
+   */
+  lost?: readonly number[];
+};
+
+/** 准备时除了起点、位置和速度还要记下的 */
+export type SlotPreparation = Pick<SlotReadyRecord, "sessions" | "schedule" | "referenceMotion" | "safeGroup">;
+
+const preparedIds = ({ preparedPoses }: SlotReadyRecord): number[] => Object.keys(preparedPoses).map(Number);
+
+/** 本次准备还能带上的模型 */
+const membersOf = (ready: SlotReadyRecord): number[] => preparedIds(ready).filter((id) => !ready.lost?.includes(id));
+
+/** 准备好以后有模型离线或报错：安全组开着，这次准备作废；关着，准备留着，执行时不带它 */
+const withMemberProblems = (ready: SlotReadyRecord, problems: MemberProblems): SlotReadyRecord => {
+  if (ready.needsReprepare) return ready;
+  const hit = membersOf(ready).filter((id) => problems.has(id));
+  if (hit.length === 0) return ready;
+  if (ready.safeGroup) return { ...ready, needsReprepare: true };
+  const lost = ready.startPlan?.forced ? hit.filter((id) => problems.get(id)!.kind !== "offline") : [];
+  return lost.length > 0 ? { ...ready, lost: [...ready.lost ?? [], ...lost] } : ready;
 };
 
 /** 准备时算出的调速上限；GO 后准备记录清掉了，运行中仍按它封顶 */
@@ -126,17 +160,18 @@ type ExecutorSlotsValue = {
     preparedPoses: PreparedPoses,
     maxSpeedPercent?: number | null,
     readySpeedPercent?: number | null,
-    physicalSession?: symbol,
-    schedule?: SingleFrameSchedule,
-    referenceMotion?: ReferenceMotion,
+    preparation?: SlotPreparation,
   ) => void;
   clearSlotReady: (itemKey: string) => void;
-  clearStalePhysicalPreparations: (session: symbol | null) => void;
+  /** 去掉切过仿真、总停过或 C++ 重连过的准备，以及没有主控确认的 */
+  clearStalePreparations: (sessions: PlcSessions) => void;
 };
 
 type ExecutorSlotActions = {
   /** 总停止后全部推子槽回到未准备 */
   resetAllSlots: () => void;
+  /** 模型离线、报错时处理已准备的节目项。所有章节的都要看，不只当前页，离开控制页时也要看 */
+  trackMemberProblems: (problems: MemberProblems) => void;
 };
 
 const ExecutorSlotsContext = createContext<ExecutorSlotsValue | null>(null);
@@ -205,6 +240,7 @@ export const ExecutorSlotsProvider = ({
   const [busySlots, setBusySlots] = useState<ReadonlySet<string>>(EMPTY_KEYS);
   const busySlotsRef = useRef(busySlots);
   const [readyBySlot, setReadyBySlot] = useState<Record<string, SlotReadyRecord>>({});
+  const problemsRef = useRef<MemberProblems>(new Map());
   // Entries can be removed or their direction/entry options edited from another view while prepared.
   useEffect(() => {
     if (!entrySettings) return;
@@ -259,6 +295,7 @@ export const ExecutorSlotsProvider = ({
     const maxSpeedPercent =
       phase !== "idle" && cap && cap.sequenceId === sequence?.id ? cap.maxPercent : null;
     const faderValue = faderValues[itemKey] ?? 100;
+    const held = Boolean(ready && ready.sequenceId === sequence?.id && ready.fingerprint === fingerprint);
     return {
       index,
       label: `F${index + 1}`,
@@ -281,7 +318,8 @@ export const ExecutorSlotsProvider = ({
       faderValue,
       speedPercent: faderToSpeedPercent(faderValue, maxSpeedPercent),
       phase,
-      hasHeldPreparation: Boolean(ready && ready.sequenceId === sequence?.id && ready.fingerprint === fingerprint),
+      hasHeldPreparation: held,
+      heldMembers: held && ready ? preparedIds(ready) : undefined,
       isBusy: queue.some(entry => busySlots.has(entry.key)),
       runOptions: resolveSlotRunOptions(entry?.item.runOptions),
       startPlan: phase === "ready" && ready ? ready.startPlan : null,
@@ -290,7 +328,8 @@ export const ExecutorSlotsProvider = ({
       preparedPoses: phase === "ready" && ready ? ready.preparedPoses : null,
       maxSpeedPercent,
       readySpeedPercent: phase === "ready" && ready ? ready.speedPercent : null,
-      readyPhysicalSession: ready?.physicalSession,
+      members: phase === "ready" && ready ? membersOf(ready) : undefined,
+      readySessions: ready?.sessions,
       readyConfirmation: phase === "ready" ? ready?.confirmation : undefined,
     };
   }, [queues, chapterId, pageItems.channelNotes, pageItems.channelTransitions, sequenceFingerprints, entrySettings, faderValues, runningSlots,
@@ -388,16 +427,17 @@ export const ExecutorSlotsProvider = ({
       preparedPoses: PreparedPoses,
       maxSpeedPercent: number | null = null,
       readySpeedPercent: number | null = null,
-      physicalSession?: symbol,
-      schedule?: SingleFrameSchedule,
-      referenceMotion?: ReferenceMotion,
+      preparation: SlotPreparation = {},
     ) => {
       const stopGeneration = executionGeneration();
-      const confirmation = physicalSession && stopGeneration !== null ? { at: Date.now(), stopGeneration } : undefined;
-      setReadyBySlot((current) => ({
-        ...current,
-        [itemKey]: { sequenceId, fingerprint, startPlan, schedule, referenceMotion, preparedPoses, speedPercent: readySpeedPercent, physicalSession, confirmation, settings: entrySettings?.get(itemKey) },
-      }));
+      const confirmation = preparation.sessions && stopGeneration !== null ? { at: Date.now(), stopGeneration } : undefined;
+      const record: SlotReadyRecord = {
+        ...preparation,
+        sequenceId, fingerprint, startPlan, preparedPoses, speedPercent: readySpeedPercent, confirmation,
+        settings: entrySettings?.get(itemKey),
+      };
+      // 等准备回执期间可能已经有模型出问题
+      setReadyBySlot((current) => ({ ...current, [itemKey]: withMemberProblems(record, problemsRef.current) }));
       setSpeedCapBySlot((current) => ({
         ...current,
         [itemKey]: { sequenceId, maxPercent: maxSpeedPercent },
@@ -421,9 +461,12 @@ export const ExecutorSlotsProvider = ({
     setSpeedCapBySlot({});
   }, [commitRunningSlots]);
 
-  const clearStalePhysicalPreparations = useCallback((session: symbol | null) => {
+  const clearStalePreparations = useCallback((now: PlcSessions) => {
     setReadyBySlot(current => {
-      const stale = Object.keys(current).filter(key => !session || current[key].physicalSession !== session);
+      const stale = Object.keys(current).filter(key => {
+        const { sessions } = current[key];
+        return !sessions || isPreparationStale(sessions, now);
+      });
       if (!stale.length) return current;
       const next = { ...current };
       for (const key of stale) delete next[key];
@@ -431,7 +474,23 @@ export const ExecutorSlotsProvider = ({
     });
   }, []);
 
-  const actions = useMemo<ExecutorSlotActions>(() => ({ resetAllSlots }), [resetAllSlots]);
+  const trackMemberProblems = useCallback((problems: MemberProblems) => {
+    problemsRef.current = problems;
+    if (problems.size === 0) return;
+    setReadyBySlot((current) => {
+      let next = current;
+      for (const [key, ready] of Object.entries(current)) {
+        const tracked = withMemberProblems(ready, problems);
+        if (tracked !== ready) next = { ...next, [key]: tracked };
+      }
+      return next;
+    });
+  }, []);
+
+  const actions = useMemo<ExecutorSlotActions>(
+    () => ({ resetAllSlots, trackMemberProblems }),
+    [resetAllSlots, trackMemberProblems],
+  );
 
   const value = useMemo(
     () => ({
@@ -444,7 +503,7 @@ export const ExecutorSlotsProvider = ({
       setSlotRunOptions,
       markSlotReady,
       clearSlotReady,
-      clearStalePhysicalPreparations,
+      clearStalePreparations,
     }),
     [
       faderSlots,
@@ -456,7 +515,7 @@ export const ExecutorSlotsProvider = ({
       setSlotRunOptions,
       markSlotReady,
       clearSlotReady,
-      clearStalePhysicalPreparations,
+      clearStalePreparations,
     ],
   );
 

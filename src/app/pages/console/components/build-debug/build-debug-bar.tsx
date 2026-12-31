@@ -20,7 +20,7 @@ import { Select } from "@/app/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/app/components/ui/toggle-group";
 import { cn } from "@/app/components/ui/utils";
 import { useDebugJogControls } from "./debug-jog-controls";
-import { usePhysicalPlcSession } from "../../hooks/plc-runtime-provider";
+import { usePlcSessions } from "../../hooks/plc-runtime-provider";
 import { panel } from "@/app/panel/panel-events";
 import { useProject } from "@/app/project/use-project";
 import { preloadMotorModelConfigs } from "@/app/pages/console/hooks/motor-config";
@@ -572,7 +572,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   // 设原点改的是电机的位置基准，要「零点与标定」
   const { can } = usePermissions();
   const canCalibrate = can("build.calibrate");
-  const plcSession = usePhysicalPlcSession();
+  const plc = usePlcSessions();
   const projectId = useProject().currentProject?.id;
   const panelStatus = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
   const { stopGeneration } = panelStatus;
@@ -613,7 +613,7 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   const inFlight = useRef<MotorPanelCommand | null>(null);
   const [sendingCommand, setSendingCommand] = useState<MotorPanelCommand | null>(null);
   const [resetRequest, setResetRequest] = useState<{
-    motorIds: number[]; session: symbol | null; projectId: typeof projectId; stopGeneration?: number;
+    motorIds: number[]; session: string | null; projectId: typeof projectId; stopGeneration?: number;
   } | null>(null);
   const pendingCommand = resetRequest ? "Reset" : sendingCommand;
   const [moveMode, setMoveMode] = useState<"absolute" | "relative">("absolute");
@@ -657,6 +657,10 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
     .map((motor) => motor.id);
   const onlineMotorKey = [...onlineMotorIds].sort((a, b) => a - b).join(",");
   const batchDisabled = batchIds.length === 0;
+  const setPositionTargetIds = !panelLayout && batchDisabled && primaryMotorId && singleOnline
+    ? [primaryMotorId] : batchIds;
+  // 只看这几台电机的主控，别的主控上线、掉线不打断
+  const plcSession = plc.keyOf(setPositionTargetIds);
   const opsDisabled = panelLayout ? batchDisabled : !singleOnline;
   const canReset = can("build.debug") && !batchDisabled;
   const matchesResetTargets = (generation: number | undefined) => !!resetRequest && canReset &&
@@ -671,8 +675,6 @@ export const BuildDebugBar = ({ className, layout = "bar", mainActions }: BuildD
   const hasMotorAlarm = motorStates.some(({ status, values }) => status === "error" || Boolean(values.driveAlarmCode));
   const motorsPowered = motorStates.length > 0 &&
     motorStates.every(({ status }) => status === "idle" || status === "moving");
-  const setPositionTargetIds = !panelLayout && batchDisabled && primaryMotorId && singleOnline
-    ? [primaryMotorId] : batchIds;
   const setPositionDisabled = setPositionTargetIds.length === 0;
   const feedbackKey = [projectId, selectedIds.join(","), batchIds.join(",")].join("/");
   moveTargetRef.current = `${feedbackKey}/${stopGeneration ?? ""}`;

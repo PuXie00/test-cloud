@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AXIS_DETAIL_POLL_INTERVAL_MS } from "@shared/csocket/axis-detail";
 import { getCachedCatalog, loadDeviceCatalog } from "../../../hooks/motor-config";
-import { useTelemetryListening } from "../../../hooks/plc-runtime-provider";
+import { useOfflineDeviceIds, useTelemetryListening } from "../../../hooks/plc-runtime-provider";
 import { getLastOpenProjectAck, subscribeLastOpenProjectAck } from "../../../hooks/project-verify";
 import { AxisDetailSeries } from "./axis-detail-series";
 
@@ -12,6 +12,9 @@ let diagnosticsInFlight = false;
 
 export function useAxisDetailSamples(axes: readonly AxisModel[]) {
   const listening = useTelemetryListening();
+  const offline = useOfflineDeviceIds();
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
   const [catalog, setCatalog] = useState(getCachedCatalog);
   // Reopening the same project also resets the main process subscriptions.
   const openAck = useSyncExternalStore(subscribeLastOpenProjectAck, getLastOpenProjectAck);
@@ -39,7 +42,10 @@ export function useAxisDetailSamples(axes: readonly AxisModel[]) {
     const api = window.csocketApi;
     if (!active || !api?.onAxisDetailFrame || !api.setAxisDetailSelection) return;
     const off = api.onAxisDetailFrame(frame => {
-      if (frame.source === "base") series.ingest(frame);
+      if (frame.source !== "base") return;
+      // 空帧表示全场清空，去掉离线主控的电机后变空的不算
+      const data = frame.data.filter(axis => !offlineRef.current.has(axis.deviceId));
+      if (data.length || !frame.data.length) series.ingest({ ...frame, data });
     });
     return () => {
       off();
@@ -54,6 +60,13 @@ export function useAxisDetailSamples(axes: readonly AxisModel[]) {
       series.ingest({ source: "diagnostic", receivedAt, data: [] });
     }
   }, [listening, series]);
+
+  // 所在主控不能用了：曲线到此断开
+  useEffect(() => {
+    const now = Date.now();
+    series.interrupt(offline, "base", now);
+    series.interrupt(offline, "diagnostic", now);
+  }, [offline, series]);
 
   useEffect(() => {
     series.select(ids);
@@ -70,14 +83,16 @@ export function useAxisDetailSamples(axes: readonly AxisModel[]) {
     if (!active || !diagnosticIds.length || !api?.readAxisDiagnosticsPolling) return;
     let current = true;
     const requested = new Set(diagnosticIds);
-    const items = diagnosticIds.map(deviceId => ({ deviceId }));
     const timer = window.setInterval(async () => {
       if (diagnosticsInFlight) return;
+      // 整批只有一个应答，带上离线主控的电机会让别的也读不到
+      const items = diagnosticIds.filter(id => !offlineRef.current.has(id)).map(deviceId => ({ deviceId }));
+      if (items.length === 0) return;
       diagnosticsInFlight = true;
       try {
         const ack = await api.readAxisDiagnosticsPolling(items);
         if (!current || !ack.success || !Array.isArray(ack.data)) return;
-        const data = ack.data.filter(axis => requested.has(axis.deviceId));
+        const data = ack.data.filter(axis => requested.has(axis.deviceId) && !offlineRef.current.has(axis.deviceId));
         if (data.length) series.ingest({ source: "diagnostic", receivedAt: Date.now(), data });
       } catch {
         // A missed batch leaves prior samples to expire individually. Retry at the next tick.

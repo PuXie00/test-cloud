@@ -26,11 +26,17 @@ export class AxisDetailSeries {
     }
   }
 
+  /** 这些电机的读数到 at 为止 */
+  interrupt(ids: Iterable<number>, source: AxisDetailFrame["source"], at: number) {
+    for (const id of ids) {
+      const samples = this.byId.get(id);
+      if (samples?.length) this.insert(samples, { at, source, values: {}, reset: true });
+    }
+  }
+
   ingest({ receivedAt: at, source, data }: AxisDetailFrame) {
     if (data.length === 0) {
-      for (const samples of this.byId.values()) {
-        if (samples.length) this.insert(samples, { at, source, values: {}, reset: true });
-      }
+      this.interrupt(this.byId.keys(), source, at);
       return;
     }
     for (const { deviceId, ...values } of data) {

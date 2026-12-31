@@ -22,7 +22,8 @@ import {
 } from "@/app/project/project-history-shortcuts";
 import { useProject } from "@/app/project/use-project";
 import { isCppAckFailed } from "@shared/csocket/ack";
-import { useAxisMotionLocks } from "../hooks/axis-motion";
+import { downloadBlockedByMotionMessage } from "@shared/csocket/axis-info";
+import { useAxisMotion, useSetupMotionLock } from "../hooks/axis-motion";
 import { useConsoleMode } from "../hooks/use-console-mode";
 import { useConsoleNav } from "../hooks/use-console-nav";
 import { useActionBuilder } from "./action-builder/use-action-builder";
@@ -30,7 +31,6 @@ import { transitionEditPermission } from "./action-builder/channel-transition-dr
 import { usePlcRuntime } from "../hooks/plc-runtime-provider";
 import { useProgram } from "../hooks/use-program";
 import { useConfirmProjectLeave } from "../hooks/project-leave-guard-provider";
-import { useProjectStore } from "../hooks/use-project-store";
 import { useSaveProject } from "../hooks/use-save-project";
 import { writeConfigOperationLog } from "../hooks/write-operation-log";
 import { ShowModeConfirmDialog } from "./show-mode-confirm/show-mode-confirm-dialog";
@@ -103,12 +103,13 @@ export const TopBar = ({
     undoProjectConfiguration,
     redoProjectConfiguration,
   } = useProject();
-  const { plcs } = useProjectStore();
-  const { shouldShowMismatchDialog, markMismatchDialogConsumed, systemStatus } =
-    usePlcRuntime();
+  const { shouldShowMismatchDialog, markMismatchDialogConsumed, summary, sessions } = usePlcRuntime();
+  // 下载只发给工程不匹配的主控，别的主控照常在跑
+  const downloadTargets = summary.plcs.filter((plc) => plc.projectMismatch).map((plc) => plc.plcId);
   const downloadPlcInFlightRef = useRef(false);
   // 轴运动中：搭建不能撤销重做；下载按下时提示（主进程发送前还会再查一次 Info|axis）
-  const motionLocks = useAxisMotionLocks();
+  const { movingAxisIds } = useAxisMotion();
+  const setupMotionLock = useSetupMotionLock();
 
   useEffect(() => {
     if (!alignmentDialogOpen) setAlignmentGateMessage(null);
@@ -131,7 +132,7 @@ export const TopBar = ({
   // 撤销 / 重做跟着页面的编辑权限：动作页看动作编辑，其他页面的记录只有工程配置和规则
   const undoPermitted = isActionEditor
     ? can(transitionEditPermission(channelTransitionDraft))
-    : canAny("build.edit", "build.rules") && motionLocks.setup === null;
+    : canAny("build.edit", "build.rules") && setupMotionLock === null;
   const undoEnabled = undoPermitted && (isActionEditor ? canUndoEdit : !isShow && canUndo);
   const redoEnabled = undoPermitted && (isActionEditor ? canRedoEdit : !isShow && canRedo);
   const undoShortcutHint = formatProjectHistoryShortcutHint("undo");
@@ -217,15 +218,25 @@ export const TopBar = ({
 
   const handleDownloadPlcProject = async () => {
     if (downloadPlcInFlightRef.current || !can("build.plc")) return;
-    if (motionLocks.download) {
-      toast.warning(motionLocks.download);
+    if (downloadTargets.length === 0) {
+      markMismatchDialogConsumed();
+      toast.warning("主控离线，连上后再下载");
+      return;
+    }
+    // 不在工程里的轴也算：可能是要下载的主控里原来那个工程的
+    const moving = movingAxisIds.filter((id) => {
+      const plcId = sessions.plcOf(id);
+      return plcId === undefined || downloadTargets.includes(plcId);
+    });
+    if (moving.length > 0) {
+      toast.warning(downloadBlockedByMotionMessage(moving.length));
       return;
     }
     downloadPlcInFlightRef.current = true;
     markMismatchDialogConsumed();
     try {
       const result = await window.csocketApi.downloadPlcProject(
-        plcs.map((plc) => ({ deviceId: plc.id })),
+        downloadTargets.map((deviceId) => ({ deviceId })),
       );
       if (isCppAckFailed(result)) {
         toast.error(result.message ?? "下载失败");
@@ -417,7 +428,7 @@ export const TopBar = ({
               calibrationOpen={settingsSection === "calibration"}
               canUndo={undoEnabled} canRedo={redoEnabled} canSave={can("project.save") && !!currentProject} saving={isSaving}
               onUndo={handleUndo} onRedo={handleRedo} onSave={() => void handleSaveProject()} />}
-            {systemStatus.kind === "projectMismatch" && can("build.plc") ? (
+            {downloadTargets.length > 0 && can("build.plc") ? (
               <button
                 data-guide="console-download-configuration"
                 type="button"

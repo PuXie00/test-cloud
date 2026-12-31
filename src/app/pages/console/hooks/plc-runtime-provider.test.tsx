@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { toast } from "sonner";
+import { DISCONNECTED_MASTER_STATUS } from "@shared/csocket/plc-master-status";
 import type { CppAckResult } from "@shared/csocket/types";
 import { ProjectProvider } from "@/app/project/project-provider";
 import {
@@ -17,6 +18,7 @@ import { useProject } from "@/app/project/use-project";
 import { panel } from "@/app/panel/panel-events";
 import type { PanelStatus } from "@shared/panel/types";
 import { PlcRuntimeProvider, usePlcRuntime } from "./plc-runtime-provider";
+import { isPreparationStale } from "./plc-sessions";
 import { useMasterScan } from "./use-master-scan";
 import { ProjectStoreProvider } from "./use-project-store";
 
@@ -109,7 +111,7 @@ describe("PlcRuntimeProvider master status", () => {
     expect(result.current.plc.scan).toMatchObject({ error: null, masters: [], scanning: false });
   });
 
-  it("keeps physical Ready whatever the desk does while the PLC remains live, and invalidates it after a physical stop or a simulation switch", async () => {
+  it("按键板连不连都不影响主控会话；实体总停、切仿真后换新的，准备要重做", async () => {
     let publish!: (status: PanelStatus) => void;
     const setStopTargets = vi.fn();
     const desk: PanelStatus = { state: "offline", session: 7, consoleId: "desk" };
@@ -129,26 +131,26 @@ describe("PlcRuntimeProvider master status", () => {
         deviceId: plcId, plcModel: 1, masterStatus: 1, simulationStatus: simulating(plcId) ? 1 : 0, busStatus: 0,
       })),
     }));
+    const now = () => result.current.plc.sessions.current;
     await applyMasters(() => true);
-    const simulated = result.current.plc.physicalSession;
-    expect(typeof simulated).toBe("symbol");
+    const simulated = now();
+    expect([...simulated.keys()].sort()).toEqual([1, 14]);
+    // 只有 1 号切回实机：只换它的会话
     await applyMasters((plcId) => plcId === 14);
-    const partlySimulated = result.current.plc.physicalSession;
-    expect(typeof partlySimulated).toBe("symbol");
-    expect(partlySimulated).not.toBe(simulated);
+    const partly = now();
+    expect(partly.get(14)).toBe(simulated.get(14));
+    expect(isPreparationStale(simulated, partly)).toBe(true);
     await applyMasters(() => false);
-    const token = result.current.plc.physicalSession;
-    expect(token).not.toBe(partlySimulated);
-    expect(typeof token).toBe("symbol");
+    const live = now();
     act(() => publish({ ...desk, state: "online", session: 8 }));
-    expect(result.current.plc.physicalSession).toBe(token);
+    expect(now()).toBe(live);
     act(() => publish({ ...desk, state: "unverified", session: 9 }));
-    expect(result.current.plc.physicalSession).toBe(token);
-    act(() => publish({ ...desk, state: "online", session: 9, stopBlocked: true }));
-    expect(result.current.plc.physicalSession).toBeNull();
-    act(() => publish({ ...desk, state: "online", session: 9, stopBlocked: false }));
-    expect(typeof result.current.plc.physicalSession).toBe("symbol");
-    expect(result.current.plc.physicalSession).not.toBe(token);
+    expect(now()).toBe(live);
+    act(() => publish({ ...desk, state: "online", session: 9, stopGeneration: 1, stopBlocked: true }));
+    expect(result.current.plc.sessions.online).toBe(false);
+    act(() => publish({ ...desk, state: "online", session: 9, stopGeneration: 1, stopBlocked: false }));
+    expect(result.current.plc.sessions.online).toBe(true);
+    expect(isPreparationStale(live, now())).toBe(true);
     expect(setStopTargets).toHaveBeenLastCalledWith(GZ_2025_RECORD.name, [14, 1]);
     await act(async () => { await result.current.project.openProject(SH_BALLET_RECORD.folderName); });
     expect(setStopTargets).toHaveBeenLastCalledWith(SH_BALLET_RECORD.name, []);
@@ -156,6 +158,45 @@ describe("PlcRuntimeProvider master status", () => {
     act(() => publish({ ...desk, state: "disabled" }));
     delete window.panelApi;
   });
+
+  it("一台主控离线：只有它的模型和电机按离线，仿真只切连着的；重连后准备还能用，C++ 重连过就不能", async () => {
+    const plc = installMasterStatusMocks();
+    const setDeviceOwners = vi.fn(async () => undefined);
+    const simulationSwitchPlc = vi.fn(async () => ({ success: true }));
+    Object.assign(window.csocketApi!, { setDeviceOwners, simulationSwitchPlc });
+    const { result } = renderHook(() => ({ plc: usePlcRuntime(), project: useProject() }), { wrapper });
+    await waitFor(() => expect(result.current.project.loading).toBe(false));
+    await act(async () => { await result.current.project.openProject(GZ_2025_RECORD.folderName); });
+    const { motors } = result.current.project.currentProject!.document!.setup;
+    const devicesOn = (plcId: number) => new Set(motors.filter((motor) => motor.plcId === plcId)
+      .flatMap((motor) => motor.controlledObjectId === null ? [motor.id] : [motor.id, motor.controlledObjectId]));
+    const owners = new Map((setDeviceOwners.mock.lastCall as unknown as [[number, number][]])[0]);
+    expect([...devicesOn(1)].every((id) => owners.get(id) === 1)).toBe(true);
+
+    const masters = (status14: number) => act(async () => plc.applyPolling({
+      success: true, data: [[1, 1], [14, status14]].map(([deviceId, masterStatus]) => ({
+        deviceId, plcModel: 1, masterStatus, simulationStatus: 0, busStatus: 0,
+      })),
+    }));
+    await masters(1);
+    expect(result.current.plc.offlineDeviceIds.size).toBe(0);
+    const prepared = result.current.plc.sessions.current;
+    const onPlc1 = [...devicesOn(1)];
+    const key = result.current.plc.sessions.keyOf(onPlc1);
+    await masters(DISCONNECTED_MASTER_STATUS);
+    expect(result.current.plc.offlineDeviceIds).toEqual(devicesOn(14));
+    expect(result.current.plc.summary).toMatchObject({ label: "PLC-01 离线", tone: "warning" });
+    expect(result.current.plc.sessions.keyOf(onPlc1)).toBe(key);
+    await act(async () => { await result.current.plc.setSimulationAll(true); });
+    expect(simulationSwitchPlc).toHaveBeenCalledWith([{ deviceId: 1, switchFlag: 1 }]);
+
+    await masters(1);
+    expect(isPreparationStale(prepared, result.current.plc.sessions.current)).toBe(false);
+    await act(async () => plc.applyPolling({ success: true, data: [] }));
+    await masters(1);
+    expect(isPreparationStale(prepared, result.current.plc.sessions.current)).toBe(true);
+  });
+
   it("subscribes then requests snapshot", async () => {
     const getMasterStatusSnapshot = vi.fn(async () => ({ success: true, data: [] }));
     const onReadMasterStatusPolling = vi.fn(() => () => {});

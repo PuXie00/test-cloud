@@ -32,9 +32,10 @@ export const HaStatusSync = () => {
     }
     const deviceIds = new Set<number>(holds);
     for (const id of sequenceIds) {
-      for (const objectId of sequenceObjectIds(sequences?.find((sequence) => sequence.id === id))) {
-        deviceIds.add(objectId);
-      }
+      // 有任务卡的按卡上带的算，没参加的不占用
+      const members = cards.find((card) => card.sequenceId === id && ACTIVE_CARD_STATUSES.has(card.status))?.sequenceHandle?.deviceId ??
+        sequenceObjectIds(sequences?.find((sequence) => sequence.id === id));
+      for (const objectId of members) deviceIds.add(objectId);
     }
     if (goState.phase !== "idle") {
       for (const entry of goState.entries) {

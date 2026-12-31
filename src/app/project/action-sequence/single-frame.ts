@@ -288,6 +288,7 @@ export const planSingleFrame = (
 ): SingleFramePlan => {
   const { sequence, objects, motors, livePoses, validation } = input;
   const forced = sequence.trajectoryMode === true;
+  const absent = new Set(sequence.absentObjectIds);
   if (!isSingleFrame(sequence)) return { status: "error", message: "不是单帧动作" };
 
   const blocks: PoseBlock[] = [];
@@ -300,6 +301,10 @@ export const planSingleFrame = (
 
   try {
     for (const target of singleFrameTargets(sequence)) {
+      // 这次不参加：直接执行时不带它。展开引用时还要留着它的端点，没有前段位置就当作停在目标上，
+      // 它的读数不可信，也不能因为它算不出来就挡住别的模型
+      const away = absent.has(target.objectId);
+      if (away && !reference) continue;
       const object = objects.find((item) => item.id === target.objectId);
       if (!object) throw new SingleFrameError(`找不到模型 ${target.objectId}`);
       const live = livePoses.get(target.objectId);
@@ -307,7 +312,7 @@ export const planSingleFrame = (
       const periods = periodsOf(object);
       const measured = {} as Record<VirtualAxisId, number>;
       for (const axis of object.enabledVirtualAxes) {
-        const value = prior?.[axis] ?? live?.[axis];
+        const value = prior?.[axis] ?? (away ? target.pose[axis] ?? 0 : live?.[axis]);
         if (value === undefined || !Number.isFinite(value)) {
           throw new SingleFrameError(`「${object.name}」没有实时位置，无法准备`);
         }
@@ -364,6 +369,7 @@ export const planSingleFrame = (
     return { status: "error", message: error instanceof SingleFrameError ? error.message : "单帧动作无法计算，请检查设备参数" };
   }
 
+  if (departures.length === 0) return { status: "error", message: "没有可以参加的模型，无法准备" };
   if (departures.every((departure) => departure.inPlace)) return { status: "in-place", departures };
 
   const { transitionDefaultsByObject: _defaults, markers: _markers, ...rest } = sequence;

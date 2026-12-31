@@ -19,6 +19,8 @@ import { GoReadyProvider, useGoReady } from '../src/app/pages/console/hooks/go-r
 import { ControlLayoutProvider, useControlLayout, type ControlRightTabId } from '../src/app/pages/console/hooks/use-control-layout'
 import { forgetJogCoast } from '../src/app/pages/console/hooks/jog-start-throttle'
 import { readViewportJogTarget } from '../src/app/pages/console/hooks/viewport-jog-keys'
+import type { DeviceSessions } from '../src/app/pages/console/hooks/plc-sessions'
+import { testSessions } from '../src/app/pages/console/hooks/plc-sessions.fixture'
 
 const app = vi.hoisted(() => ({
   events: new EventTarget(),
@@ -33,6 +35,7 @@ const app = vi.hoisted(() => ({
   capture: vi.fn(),
   couple: vi.fn(),
   toast: { info: vi.fn(), warning: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
+  plc: null as unknown as DeviceSessions,
 }))
 
 vi.mock('sonner', () => ({ toast: app.toast }))
@@ -51,7 +54,7 @@ vi.mock('../src/app/pages/console/hooks/use-edit-sequence', () => ({ useEditSequ
 vi.mock('../src/app/project/use-project-document', () => ({ useProjectDocument: () => undefined }))
 vi.mock('../src/app/pages/console/hooks/use-console-nav', () => ({ useConsoleNav: () => ({ activeNav: 'control' }) }))
 vi.mock('../src/app/pages/console/hooks/use-console-mode', () => ({ useConsoleMode: () => ({ mode: app.mode }) }))
-vi.mock('../src/app/pages/console/hooks/plc-runtime-provider', () => ({ usePhysicalPlcSession: () => session }))
+vi.mock('../src/app/pages/console/hooks/plc-runtime-provider', () => ({ usePlcSessions: () => app.plc }))
 vi.mock('../src/app/pages/console/hooks/use-selection', () => ({ useSelection: () => ({
   selectedId: app.selectedIds[0] ?? null, multiSelectedIds: app.selectedIds,
 }) }))
@@ -74,7 +77,6 @@ vi.mock('../src/app/pages/console/components/program-panel/program-panel', () =>
 vi.mock('../src/app/pages/console/components/right-tab-panel/log-tab/log-tab', () => ({ LogTab: () => <p>日志列表</p> }))
 vi.mock('../src/app/pages/console/components/right-tab-panel/detail-tab/detail-tab', () => ({ DetailTab: () => <p>详情页</p> }))
 
-const session = Symbol('plc')
 const windows = [window]
 const axis = (speed: number) => ({ speed, accelTime: 2, minAngle: -20, maxAngle: 1000, defaultMaxVelocity: 60 })
 const objects = [1, 2].map(id => ({
@@ -101,7 +103,7 @@ const resetModel = vi.fn(async () => ({ success: true }))
 function Panel({ plcOnline = true }: { plcOnline?: boolean }) {
   layout = useControlLayout()
   go = useGoReady()
-  usePanelMotionInput(windows, app.mode !== 'show' && !app.status.stopBlocked, session, 'control')
+  usePanelMotionInput(windows, app.mode !== 'show' && !app.status.stopBlocked, app.plc.online, 'control')
   usePanelFunctionKeys(windows, { available: true, plcOnline, status: app.status, calibrationOpen: false, commands: {} })
   return <RightTabPanel collapsed={!layout.rightPanelVisible} />
 }
@@ -143,6 +145,7 @@ beforeEach(() => {
   vi.spyOn(performance, 'now').mockImplementation(() => time)
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   app.status = { state: 'online', session: 1, consoleId: 'desk', stopGeneration: 4 }
+  app.plc = testSessions({ 1: [1], 2: [2] }, { 1: {}, 2: {} })
   app.selectedIds = [1]
   app.snapshots = new Map([1, 2].map(id => [id, snapshot(id)]))
   app.previewId = null

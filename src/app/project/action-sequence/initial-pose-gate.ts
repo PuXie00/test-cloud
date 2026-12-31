@@ -10,7 +10,7 @@ import type { ActionSequenceConfig, ModelPose } from "./types";
 import { isSequenceLooping } from "./sequence-loop";
 import { entryFramesOf, planNearestStart, type NearestStartPlan } from "./nearest-start";
 import type { HpyPose } from "./nearest-start-motion";
-import { resolveActionSequence, type ResolvedActionSequence } from "./resolve-sequence";
+import { resolveParticipants, type ResolvedActionSequence } from "./resolve-sequence";
 
 export type { HpyPose } from "./nearest-start-motion";
 
@@ -226,7 +226,7 @@ const startsMidCurve = (
 export const evaluateStartGate = (input: StartGateInput): StartGateResult => {
   let resolved: ResolvedActionSequence;
   try {
-    resolved = resolveActionSequence(input.sequence);
+    resolved = resolveParticipants(input.sequence);
   } catch (error) {
     return { status: "error", message: errorMessage(error, "动作序列无法解析") };
   }

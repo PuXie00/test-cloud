@@ -43,9 +43,10 @@ vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
   usePlcRuntime: () => ({
     shouldShowMismatchDialog: false,
     markMismatchDialogConsumed: vi.fn(),
-    systemStatus: { kind: "normal" },
+    summary: { plcs: [] },
   }),
-  useSystemStatusNormal: () => true,
+  useTelemetryListening: () => true,
+  useOfflineDeviceIds: () => new Set(),
 }));
 vi.mock(
   "@/app/pages/console/components/drive-debug/alignment-checklist/alignment-checklist-provider",

@@ -1,5 +1,6 @@
 import type { AiStatusKind } from '../../shared/ai-bridge/types'
 import { ACTION_RUN_STATE } from '../../shared/csocket/action-run'
+import { DISCONNECTED_MASTER_STATUS, type PlcMasterStatus } from '../../shared/csocket/plc-master-status'
 import {
   axisStatusLabel,
   classifyAxisStatus,
@@ -108,9 +109,24 @@ const joinById = <Live, Out>(
   return out
 }
 
+/** 断开的主控上的设备没有实时数据，留着的是断开前的旧值 */
+const withoutDisconnected = <Live>(live: ReadonlyMap<number, Live>, gone: ReadonlySet<number>): ReadonlyMap<number, Live> =>
+  gone.size === 0 ? live : new Map([...live].filter(([id]) => !gone.has(id)))
+
+const disconnectedDevices = (motors: readonly Entity[], plcs: ReadonlyMap<number, PlcMasterStatus>): Set<number> => {
+  const gone = new Set<number>()
+  for (const motor of motors) {
+    if (typeof motor.plcId !== 'number' || plcs.get(motor.plcId)?.masterStatus !== DISCONNECTED_MASTER_STATUS) continue
+    gone.add(motor.id)
+    if (typeof motor.controlledObjectId === 'number') gone.add(motor.controlledObjectId)
+  }
+  return gone
+}
+
 export const buildStatusBody = (store: AiBridgeStore, query: StatusQuery) => {
   const { live } = store
   const setup: Record<string, unknown> = store.config?.document.setup ?? {}
+  const gone = disconnectedDevices(readEntities(setup.motors), live.plcs)
   const names = store.config?.names
   const nameOf = (
     table: Record<string, string> | undefined,
@@ -138,7 +154,7 @@ export const buildStatusBody = (store: AiBridgeStore, query: StatusQuery) => {
   if (wants('objects')) {
     body.objects = joinById(
       readEntities(setup.controlledObjects),
-      live.objects,
+      withoutDisconnected(live.objects, gone),
       query.ids.objects,
       (id, entity, item) => {
         const code = item?.modelStatus
@@ -156,7 +172,7 @@ export const buildStatusBody = (store: AiBridgeStore, query: StatusQuery) => {
   }
 
   if (wants('motors')) {
-    body.motors = joinById(readEntities(setup.motors), live.motors, query.ids.motors, (id, entity, item) => {
+    body.motors = joinById(readEntities(setup.motors), withoutDisconnected(live.motors, gone), query.ids.motors, (id, entity, item) => {
       const code = item?.axisStatus
       return {
         id,

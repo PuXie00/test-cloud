@@ -10,7 +10,7 @@ import {
 import type { HpyPose } from "@/app/project/action-sequence/initial-pose-gate";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import { toActionDataSaveItems } from "@/app/project/action-sequence/plc-action-payload";
-import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { resolveActionSequence, resolveParticipants } from "@/app/project/action-sequence/resolve-sequence";
 import { uncertainRotaryMotion } from "@/app/project/action-sequence/rotary-dispatch";
 import { sequenceObjectIds } from "@/app/project/action-sequence/sequence-object-ids";
 import { isSequenceLooping } from "@/app/project/action-sequence/sequence-loop";
@@ -201,7 +201,7 @@ export const resolveSequenceSpeedCap = (
   if (!sequence) return { ok: true, maxPercent: null };
   try {
     const range = evaluateSequenceSpeedRange({
-      resolved: resolveActionSequence(sequence),
+      resolved: resolveParticipants(sequence),
       objects: document.setup.controlledObjects,
       motors: document.setup.motors,
       telemetryByObjectId,
@@ -549,14 +549,6 @@ export type ReferenceMotion = {
   totalMs: number;
 };
 
-export const withReferenceMotion = (document: ProjectDocument, motion: ReferenceMotion): ProjectDocument => ({
-  ...document,
-  motion: {
-    ...document.motion,
-    actionSequences: document.motion.actionSequences.map(item => item.id === motion.sequence.id ? motion.sequence : item),
-  },
-});
-
 export const sequenceExecutionContextFromDocument = (
   document: ProjectDocument,
 ): SequenceExecutionContext => {
@@ -581,7 +573,7 @@ const lookupAuthoredSequence = (
 /** 解析不了的留给后面的校验报 */
 const rotaryDispatchProblem = (sequence: ActionSequenceConfig, { setup }: ProjectDocument): string | null => {
   try {
-    return uncertainRotaryMotion(resolveActionSequence(sequence), sequence.trajectoryMode === true, (id) =>
+    return uncertainRotaryMotion(resolveParticipants(sequence), sequence.trajectoryMode === true, (id) =>
       setup.controlledObjects.find((object) => object.id === id)?.name ?? String(id));
   } catch {
     return null;

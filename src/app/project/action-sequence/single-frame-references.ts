@@ -39,7 +39,9 @@ const remember = (positions: Positions, block: TimelineBlock) => {
 /** 把原来的一个位姿端点拆成入口、出口。前段接到起点，后段从整条引用的末帧出发。 */
 const materialize = (input: SingleFrameInput, ref: SequenceRefBlock, positions: Positions): Expanded => {
   const source = refContentAsSequence(ref.content, ref.sequenceId);
-  const sequence = { ...source, trajectoryMode: input.sequence.trajectoryMode };
+  const sequence: ActionSequenceConfig = {
+    ...source, trajectoryMode: input.sequence.trajectoryMode, absentObjectIds: input.sequence.absentObjectIds,
+  };
   const plan = planSingleFrame({ ...input, sequence }, { priorPoses: positions });
   if (plan.status === "error") throw new Error(`「${source.name}」${plan.message}`);
   const run = plan.status === "ready" ? plan.run : undefined;

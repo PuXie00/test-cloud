@@ -15,24 +15,26 @@ import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useOptionalGoReady } from "../../hooks/go-ready-provider";
 import { useExecCards } from "../../hooks/use-exec-cards";
 import { useExecutorSlots, type FaderSlotState } from "../../hooks/use-executor-slots";
+import { splitMembers, useMemberProblems } from "../../hooks/member-problems";
+import { usePlcSessions } from "../../hooks/plc-runtime-provider";
+import { isPreparationStale } from "../../hooks/plc-sessions";
 import { faderToSpeedPercent, speedPercentToFader } from "../../hooks/speed-cap";
 import { execCardActionId } from "../../hooks/exec-card-run-status";
 import { resolveChannelCardOwners } from "./channel-card-owners";
 import { channelControls, type ChannelTransfer } from "./executors/channel-controls";
-import { useBuildDebug } from "../build-debug/build-debug-context";
 import { channelFeedback, CHANNEL_BUTTONS, pickupFader, type ChannelControl, type PickupState } from "./panel-channel";
 
 const backlights: PanelLamp[] = Array.from({ length: 12 }, (_, index) =>
   CHANNEL_BUTTONS.map((prefix): PanelLamp => ({ control: prefix + (index + 1), rgb: panelLampColor("unavailable") })),
 ).flat();
 
-export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onContinue, poseValid, transfer }: {
-  physicalSession: symbol | null;
+export function PanelExecutors({ onTrigger, onNavigate, onContinue, poseValid, transfer }: {
   transfer?: ChannelTransfer;
   onTrigger: (slotIndex: number, sequenceId: number) => void;
   onNavigate: (slotIndex: number, direction: -1 | 1) => void;
   onContinue: (cardId: string) => void;
-  poseValid: (slot: FaderSlotState) => boolean;
+  /** 这几台还停在准备时的位置 */
+  poseValid: (slot: FaderSlotState, members: readonly number[]) => boolean;
 }) {
   const status = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
   const windows = usePanelWindows();
@@ -44,19 +46,31 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
   const manualGoActive = !!manual && manual.state.phase !== "idle";
   const { currentProject } = useProject();
   const doc = currentProject?.document;
-  const { coupledObjectIds } = useBuildDebug();
+  const problems = useMemberProblems();
+  const plc = usePlcSessions();
   const { snapshot } = useHaProjectSync();
   const occupied = useMemo(() => new Set(buildBusyEntries(snapshot.peerHolders, doc?.setup ?? null).map((item) => item.id)), [doc?.setup, snapshot.peerHolders]);
   const availability = useMemo(() => {
-    const allowed = (id: number | undefined) => {
+    const allowed = (id: number | undefined, options: Parameters<typeof splitMembers>[2]) => {
       const seq = doc?.motion.actionSequences.find((source) => source.id === id);
       if (!doc || !seq || (!hasStaggeredRefs(seq) && resolveMotionLaunchBlock(doc, "sequence", seq.id))) return null;
+      const { going, blocked } = splitMembers(sequenceObjectIds(seq), problems, options);
       return {
-        canMove: [...sequenceObjectIds(seq)].every(object => !occupied.has(object) && coupledObjectIds.has(object)),
+        going,
+        // 离线、报错的已经去掉，剩下还有问题的是未耦合
+        canMove: !blocked && plc.keyOf(going) !== null && !plc.isMixedSimulation(going) &&
+          going.every(object => !occupied.has(object) && !problems.has(object)),
       };
     };
-    return faderSlots.map((slot) => ({ current: allowed(slot.sequence?.id), next: allowed(slot.nextSequence?.id) }));
-  }, [doc, faderSlots, occupied, coupledObjectIds]);
+    return faderSlots.map((slot) => ({
+      current: allowed(slot.sequence?.id, {
+        safeGroup: slot.runOptions.safeGroup, joined: slot.members, prepared: slot.phase === "ready",
+      }),
+      next: allowed(slot.nextSequence?.id, {
+        safeGroup: slot.queue?.[slot.queuePosition + 1]?.item.runOptions?.safeGroup === true,
+      }),
+    }));
+  }, [doc, faderSlots, occupied, problems, plc]);
   const owners = resolveChannelCardOwners(cards, faderSlots, slotForProgramItem);
   const rows = faderSlots.map((slot, index) => {
     const channel = owners.filter((entry) => entry.slot?.chapterId === slot.chapterId && entry.slot?.index === slot.index);
@@ -64,6 +78,7 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
     const controls = channelControls(slot, task, channel.map(entry => entry.card), canRun && !isLocked, transfer);
     const { movingTask } = controls;
     const sequenceId = slot.sequence?.id;
+    const { current, next } = availability[index]!;
     const conflicting = channel.length > 1 || (movingTask && movingTask !== task) || (sequenceId !== undefined && (
       occupiedSlotForSequence(sequenceId, slot.itemKey, preparedSlotForChannel(slot)?.itemKey) ||
       cards.some((card) => card !== channel[0]?.card && execCardActionId(card) === sequenceId)
@@ -73,10 +88,10 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
       // 已绑定的任务采用任务卡和热备现有停机规则，独立于新运动的许可及其他主控的在线状态。
       stopTransition: controls.transitionPhase ? transfer?.stop : undefined,
       mayStop: !isLocked && (!!controls.transitionPhase || (!!movingTask?.sequenceHandle && movingTask.sequenceHandle.actionId === movingTask.sequenceId)),
-      prepareAllowed: availability[index].current !== null,
-      transitionAllowed: canRun && !isLocked && !!physicalSession && !!availability[index].next?.canMove && !conflicting,
-      motionAllowed: canRun && !isLocked && !!physicalSession && !!availability[index].current?.canMove && !conflicting && (slot.phase !== "ready" ||
-          (slot.readyPhysicalSession === physicalSession && poseValid(slot))),
+      prepareAllowed: current !== null,
+      transitionAllowed: canRun && !isLocked && !!next?.canMove && !conflicting,
+      motionAllowed: canRun && !isLocked && !!current?.canMove && !conflicting && (slot.phase !== "ready" ||
+          (!!slot.readySessions && !isPreparationStale(slot.readySessions, plc.current) && poseValid(slot, current.going))),
     };
   });
   const current = useRef({ rows, onTrigger, onNavigate, onContinue, stop, close, setSpeed, setFaderValue, manualGoActive });
@@ -205,6 +220,6 @@ export function PanelExecutors({ physicalSession, onTrigger, onNavigate, onConti
       unsubscribeFocus();
       clearLights();
     };
-  }, [status.state, status.consoleId, status.session, physicalSession, windows]);
+  }, [status.state, status.consoleId, status.session, windows]);
   return null;
 }

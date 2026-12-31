@@ -4,7 +4,8 @@ import { cn } from "@/app/components/ui/utils";
 
 type JogButtonProps = {
   direction: 1 | -1;
-  session?: symbol | null;
+  /** 目标所在主控的会话，变了就停下 */
+  session?: string | null;
   onHoldStart: (direction: 1 | -1) => boolean | void;
   onHoldEnd: () => void;
   disabled?: boolean;

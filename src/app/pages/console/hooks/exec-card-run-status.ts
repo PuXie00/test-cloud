@@ -35,7 +35,6 @@ export type ActionCardSeed = {
   singleFrame?: boolean;
   departures?: readonly SingleFrameDeparture[];
   referenceMotion?: ReferenceMotion;
-  safeGroup?: boolean;
 };
 
 export const fallbackActionCardSeed = (actionId: number): ActionCardSeed => ({
@@ -118,7 +117,6 @@ const cardFromSeed = (actionId: number, seed: ActionCardSeed, run: ExecCardRun):
   ...(seed.singleFrame ? { singleFrame: true } : {}),
   ...(seed.departures ? { departures: seed.departures } : {}),
   ...(seed.referenceMotion ? { referenceMotion: seed.referenceMotion } : {}),
-  ...(seed.safeGroup !== undefined ? { safeGroup: seed.safeGroup } : {}),
 });
 
 /**
@@ -236,12 +234,12 @@ const silentRunStatus = (card: ExecCard, listeningSince: number): "completed" | 
 };
 
 /**
- * PLC 不再上报的任务卡停下来：
+ * PLC 不再上报的任务卡停下来。restingObjectIds 是已静止的模型，加上离线、报错等不到静止的：
  * 运行中的按 silentRunStatus 分正常结束 / 已停止；停止中的视为已真正停下（从未上报过的，按停止请求后的静默时间算）。
  * 总停止后待清掉的（dismissWhenSettled）停下来就直接移除。
  */
 export const settleSilentCards = (
-  cards: ExecCard[], now: number, listeningSince = 0, idleObjectIds?: ReadonlySet<number>,
+  cards: ExecCard[], now: number, listeningSince = 0, restingObjectIds?: ReadonlySet<number>,
   getById?: ReadModelFeedback,
 ): ExecCard[] | null => {
   let changed = false;
@@ -254,8 +252,8 @@ export const settleSilentCards = (
     if (!wasActive && !stopSettled) return [card];
     // 动作上报先消失时，等相关模型也确认静止。总停仍由自己的清理流程处理。
     if ((stopSettled || runSettled) && !card.dismissWhenSettled && !card.emergencyStopped &&
-        card.source.kind === "fader" && idleObjectIds &&
-        card.sequenceHandle?.deviceId?.some(id => !idleObjectIds.has(id))) return [card];
+        card.source.kind === "fader" && restingObjectIds &&
+        card.sequenceHandle?.deviceId?.some(id => !restingObjectIds.has(id))) return [card];
     changed = true;
     if (card.dismissWhenSettled) return [];
     const status = runSettled ? silentRunStatus(card, listeningSince) : stopSettled ? "stopped" : card.status;
@@ -267,9 +265,10 @@ export const settleSilentCards = (
         const due = row.inPlace || (run && row.departMs <= run.runTimeMs);
         return [row.objectId, due ? singleFrameArrival(row, getById?.(row.objectId)) : "unknown"] as const;
       }));
-      const confirmed = arrivalAtStop.size > 0 &&
-        [...arrivalAtStop.values()].every(state => state === "arrived") &&
-        !card.sequenceHandle?.deviceId?.some(id => !arrivalAtStop.has(id));
+      // 离线、报错的不等它到位，其余到位就算走完。一台都没有到位的不算
+      const expected = [...arrivalAtStop].filter(([id, state]) => state !== "fault" && !card.dropped?.has(id));
+      const confirmed = expected.length > 0 && expected.every(([, state]) => state === "arrived") &&
+        !card.sequenceHandle?.deviceId?.some(id => !arrivalAtStop.has(id) && !card.dropped?.has(id));
       if (!confirmed) return [{ ...card, status: "stopped", plcActive: false, arrivalAtStop }];
     }
     return [{ ...card, plcActive: false, status }];

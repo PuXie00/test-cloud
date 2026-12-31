@@ -106,6 +106,17 @@ describe('CsocketApiService.actionReady (forced trajectory)', () => {
   })
 })
 
+describe('CsocketApiService.actionReady (non-forced)', () => {
+  it.each([1, 0])('安全组开关 %s 随 syncMovePrepare 发给 C++，和 actionId 并列', async (safeGroup) => {
+    const { api, sent } = createApi()
+    await api.actionReady([{ ...forcedItem, trajectoryMode: false, safeGroup }])
+    expect(sent).toEqual([{
+      OptCmd: 'Opera|syncMovePrepare',
+      params: [{ actionId: 5, safeGroup, modelList: forcedItem.modelList, IOBlockList: [] }],
+    }])
+  })
+})
+
 describe('CsocketApiService.actionGo (forced trajectory)', () => {
   it('only releases with actionSyncRelease; actionSyncPrepare already went out at Ready', async () => {
     const { api, sent } = createApi()

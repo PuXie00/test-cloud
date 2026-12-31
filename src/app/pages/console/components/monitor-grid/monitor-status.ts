@@ -98,10 +98,16 @@ const DECOUPLED_MODEL_STATUS = new Set([0, 1, 2, 170, 255]);
 export const isCoupledModelStatus = (modelStatus: number | null | undefined): boolean =>
   modelStatus != null && !DECOUPLED_MODEL_STATUS.has(modelStatus);
 
+export const isUncoupledModelStatus = (modelStatus: number): boolean => DECOUPLED_MODEL_STATUS.has(modelStatus);
+
+/** 过载、限位、刹车反馈等保护 */
+export const isProtectedModelStatus = (modelStatus: number): boolean =>
+  modelStatus >= MODEL_PROT_RANGE.start && modelStatus <= MODEL_PROT_RANGE.end;
+
 /** 电机还分着：在线，并且明确报了未耦合（含未初始化、超速解耦、禁用）。离线或没报状态码时不下结论。 */
 export const isUncoupledSnapshot = (
   snapshot: Pick<ControlledObjectSnapshot, "live" | "modelStatus">,
-): boolean => snapshot.live && snapshot.modelStatus !== null && DECOUPLED_MODEL_STATUS.has(snapshot.modelStatus);
+): boolean => snapshot.live && snapshot.modelStatus !== null && isUncoupledModelStatus(snapshot.modelStatus);
 
 /** 物体静止，允许从调试栏下发解耦 */
 export const IDLE_MODEL_STATUS = 16;
@@ -112,19 +118,6 @@ export const isIdleModelStatus = (modelStatus: number | null | undefined): boole
 /** 17 运动，18、19 不可打断的运行和停止中 */
 export const isMovingModelStatus = (modelStatus: number | null | undefined): boolean =>
   modelStatus != null && classifyModelStatus(modelStatus) === "running";
-
-/**
- * 模型出了什么问题、不能照常跑动作：报警、保护（过载、限位等）、断使能、解耦或单独掉线。
- * 静止和运动是正常状态，返回 null；没有状态码时不下结论。
- */
-export const modelFault = (
-  { live, modelStatus, descriptor: { name } }: Pick<ControlledObjectSnapshot, "live" | "modelStatus" | "descriptor">,
-): string | null => {
-  if (!live) return `${name} 离线`;
-  if (modelStatus === null || isIdleModelStatus(modelStatus) || isMovingModelStatus(modelStatus)) return null;
-  const label = modelStatusLabel(modelStatus);
-  return classifyModelStatus(modelStatus) === "alarm" ? `${name} 报警（${label}）` : `${name} ${label}`;
-};
 
 export const formatMotorAxisStatus = (params: {
   live: boolean;

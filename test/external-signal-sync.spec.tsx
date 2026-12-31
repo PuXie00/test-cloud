@@ -9,12 +9,13 @@ import type { ProjectDocument } from "@/app/project/project-document-types";
 import { beginAllStop, executionGeneration } from "@/app/pages/console/hooks/all-stop-generation";
 import { allocateSignalRuleId, useExternalSignals, useSignalExecutor } from "@/app/pages/console/hooks/external-signals";
 import { ExternalSignalsProvider } from "@/app/pages/console/hooks/external-signals-provider";
+import { testSessions } from "@/app/pages/console/hooks/plc-sessions.fixture";
 
 const target = { programId: "p", chapterId: "c", entryId: "e2", sequenceId: 7 };
 const rule: ExternalSignalRule = {
   type: "timecode", condition: { timecode: "01:57:00:03", fps: 24 }, ruleId: 1, enabled: true, target,
 };
-const session = Symbol("PLC");
+const plc = testSessions({ 1: [1] }, { 1: {} });
 let doc: ProjectDocument;
 let controllerOpen: Promise<unknown>;
 const openAck = (projectId = "show", ruleSetId = "file-1") => ({
@@ -43,11 +44,11 @@ vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProjec
 vi.mock("@/app/pages/console/components/login-overlay/console-login-context", () => ({ useConsoleLogin: () => ({ switchUserOpen: false }) }));
 vi.mock("@/app/pages/console/hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: "rehearsal", isLocked: locked }) }));
 vi.mock("@/app/pages/console/hooks/use-program", () => ({ useProgram: () => ({ program: { id: "p" }, currentChapterId: "c" }) }));
-vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({ usePhysicalPlcSession: () => session }));
+vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({ usePlcSessions: () => plc }));
 vi.mock("@/app/pages/console/hooks/use-executor-slots", () => ({
   useExecutorSlots: () => ({ faderSlots: [{
     chapterId: "c", entryId: "e2", sequence: { id: 7 }, phase: "ready",
-    readyPhysicalSession: session, readyConfirmation: { stopGeneration: executionGeneration() },
+    members: [1], readySessions: plc.current, readyConfirmation: { stopGeneration: executionGeneration() },
   }] }),
 }));
 

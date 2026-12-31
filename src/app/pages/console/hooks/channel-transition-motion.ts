@@ -1,5 +1,5 @@
 import { AXIS_EPSILON } from "@/app/project/action-sequence/initial-pose-gate";
-import { resolveActionSequence } from "@/app/project/action-sequence/resolve-sequence";
+import { resolveParticipants } from "@/app/project/action-sequence/resolve-sequence";
 import { sequenceShape } from "@/app/project/action-sequence/sequence-shape";
 import type { ActionSequenceConfig, KeyframePose } from "@/app/project/action-sequence/types";
 import { setupObjectToTimelineObject } from "@/app/project/motion-adapters";
@@ -58,6 +58,7 @@ export const channelMoveArrived = (
 /** 只下发独立的目标位置运动，不下发下一条的时间轴或指令。 */
 export const buildChannelMove = (input: {
   document: ProjectDocument;
+  /** 前后两条，已标好这次不参加的模型：不看它们的位置，也不带它们过渡 */
   from: ActionSequenceConfig;
   to: ActionSequenceConfig;
   fromReverse: boolean;
@@ -67,8 +68,8 @@ export const buildChannelMove = (input: {
 }): ChannelMove => {
   const { document, from, to, snapshots } = input;
   const { controlledObjects, motors } = document.setup;
-  const resolvedTo = resolveActionSequence(to);
-  const previous = sequenceShape(resolveActionSequence(from), input.fromReverse ? "start" : "end");
+  const resolvedTo = resolveParticipants(to);
+  const previous = sequenceShape(resolveParticipants(from), input.fromReverse ? "start" : "end");
   const target = sequenceShape(resolvedTo, input.toReverse ? "end" : "start");
   const live = new Map<number, KeyframePose>();
   const start = new Map<number, KeyframePose>();

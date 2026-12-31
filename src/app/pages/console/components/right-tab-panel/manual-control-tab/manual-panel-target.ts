@@ -6,7 +6,7 @@ import { roundProjectCoordinate } from "@/app/project/project-quantity";
 import { motionAxisIdForVirtualAxis } from "@/app/project/virtual-axis-mapping";
 import { virtualAxisMaxVelocityOf, type MotorVelocitySource } from "@/app/project/virtual-axis-max-velocity";
 import { panelJogSpeedLimit, v1JogSign, type ModelRunDirections, type PanelJogDeviceParams } from "@shared/panel/jog";
-import { isOfflineSnapshot, shadowBaseValues, type GoReadyEntry } from "../../../hooks/go-ready";
+import { isOfflineSnapshot, offlineReason, shadowBaseValues, type GoReadyEntry } from "../../../hooks/go-ready";
 import { jogRefusalReason, modelJogClearance, type JogClearance } from "../../../hooks/jog-clearance";
 import { readJogCoast } from "../../../hooks/jog-start-throttle";
 import type { ControlledObjectSnapshot, DimensionDescriptor } from "../../monitor-grid/monitor-data";
@@ -17,6 +17,8 @@ import { dimensionAxis } from "./shared-dimensions";
 
 type ManualPanelInput = {
   projectId: string | number;
+  /** 所选物体所在主控的会话，见 DeviceSessions.keyOf */
+  session?: string | null;
   selectedIds: readonly number[];
   snapshots: readonly ControlledObjectSnapshot[];
   objects: readonly Pick<ControlledObject, "id" | "controlType" | "motionParams" | "modelRunDirection">[];
@@ -88,6 +90,7 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
   if (!selectedIds.length || selectedIds.length !== snapshots.length || selectedIds.length !== objects.length) return null;
   if (snapshots.some((item, i) => item.descriptor.id !== selectedIds[i] || objects[i].id !== selectedIds[i])) return null;
   const offline = snapshots.some(isOfflineSnapshot);
+  const offlineRefusal = `${offlineReason(snapshots, "所选物体离线")}，连上后才能点动`;
   // 有遥测但状态码不认识，不清楚设备能不能动，也不给影子
   if (!offline && snapshots.some(item => !item.live || item.descriptor.status === "offline")) return null;
 
@@ -123,7 +126,7 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
     });
     const axisIndex = VIRTUAL_AXES.indexOf(axis);
     const states = group.map(({ snapshot: { descriptor: { id, name }, modelStatus } }) => ({ id, name, modelStatus }));
-    const refusal = offline ? "所选物体离线，连上后才能点动" : jogRefusalReason(states, axisIndex);
+    const refusal = offline ? offlineRefusal : jogRefusalReason(states, axisIndex);
     // 默认档每台按各自的速度走，说最快的那台
     const fastest = Math.max(...(deviceParams ? Object.values(deviceParams).map(params => params.maxSpeed) : [maxSpeed]));
     const preview = (delta: number) => {
@@ -172,6 +175,7 @@ export function manualPanelTarget(input: ManualPanelInput): PanelMotionTarget | 
     };
   });
   const mode = editingPose ? "pose" : "manual";
-  // 联机、离线切换时换目标，按住的手势不跨过去
-  return { kind: "model", key: `model/${input.projectId}/${selectedIds.join(",")}/${mode}${offline ? "/offline" : ""}`, axes };
+  // 联机、离线切换，或所在主控断过、切过仿真时换目标，按住的手势不跨过去
+  const link = offline ? "offline" : input.session ?? "";
+  return { kind: "model", key: `model/${input.projectId}/${selectedIds.join(",")}/${mode}/${link}`, axes };
 }

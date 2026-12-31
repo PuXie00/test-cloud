@@ -10,6 +10,7 @@ import type {
 } from '../../../shared/csocket/operation-log'
 import { CSOCKET_CHANNELS } from '../../../shared/csocket/channels'
 import { isSafetyGroupWrite } from '../../../shared/csocket/safety-group'
+import { isDeviceOwners } from '../../../shared/csocket/device-owners'
 import type { LicenseActivateItem } from '../../../shared/csocket/license'
 import type {
   CppAckResult,
@@ -102,7 +103,7 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
     api.openProject(items as Parameters<CsocketApiService['openProject']>[0], opts),
   )
   handleItems(CSOCKET_CHANNELS.downloadPlcProject, (items, opts) =>
-    api.downloadPlcProject(items, opts),
+    api.downloadPlcProject(items as { deviceId: number }[], opts),
   )
   handleItems(CSOCKET_CHANNELS.addDevicePlc, (items, opts) =>
     api.addDevicePlc(items as Parameters<CsocketApiService['addDevicePlc']>[0], opts),
@@ -365,6 +366,10 @@ export const registerCppSocketIpc = (api: CsocketApiService, observeStop?: Obser
   )
   ipcMain.handle(CSOCKET_CHANNELS.getModelInfoSnapshot, () => api.getModelInfoSnapshot())
   ipcMain.handle(CSOCKET_CHANNELS.getAxisInfoSnapshot, () => api.getAxisInfoSnapshot())
+  ipcMain.handle(CSOCKET_CHANNELS.setDeviceOwners, (_e, owners: unknown) => {
+    if (!isDeviceOwners(owners)) throw new TypeError('设备归属应为 [设备 id, 主控 id] 列表')
+    api.setDeviceOwners(owners)
+  })
 
   const watched = new WeakSet<Electron.WebContents>()
   ipcMain.handle(CSOCKET_CHANNELS.setAxisDetailSelection, ({ sender }, ids: number[]) => {

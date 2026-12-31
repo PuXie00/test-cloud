@@ -10,7 +10,8 @@ import { useConsoleMode } from "./use-console-mode";
 import { useProgram } from "./use-program";
 import { useExecutorSlots, type FaderSlotState } from "./use-executor-slots";
 import { executionGeneration } from "./all-stop-generation";
-import { usePhysicalPlcSession } from "./plc-runtime-provider";
+import { usePlcSessions } from "./plc-runtime-provider";
+import { isPreparationStale, type DeviceSessions } from "./plc-sessions";
 import {
   SignalExecutorContext, SignalsContext, sameSignalTarget, type SignalExecutor, type SignalTargetOption,
 } from "./external-signals";
@@ -40,21 +41,24 @@ function validBinding(options: SignalTargetOption[], target: SignalTarget) {
   return options.some(option => option.state !== "待修复" && sameSignalTarget(option.target, target));
 }
 
-function slotState(target: SignalTarget, slots: FaderSlotState[], session: symbol | null): SignalTargetOption["state"] {
+function slotState(target: SignalTarget, slots: FaderSlotState[], plc: DeviceSessions): SignalTargetOption["state"] {
   const slot = slots.find(item => item.chapterId === target.chapterId &&
     item.entryId === target.entryId && item.sequence?.id === target.sequenceId);
   if (!slot) return "非当前项";
   if (slot.isBusy) return "忙碌";
   if (slot.phase === "running") return "运行中";
-  return slot.phase === "ready" && session && slot.readyPhysicalSession === session &&
-    slot.readyConfirmation?.stopGeneration === executionGeneration() ? "已准备" : "未准备";
+  // 带上的里面有一台能走就能触发；没有主控确认的准备不能由外部信号启动
+  const startable = slot.members?.some(id => plc.keyOf([id]) !== null) && !!slot.readySessions &&
+    !isPreparationStale(slot.readySessions, plc.current);
+  return slot.phase === "ready" && startable && slot.readyConfirmation?.stopGeneration === executionGeneration()
+    ? "已准备" : "未准备";
 }
 
 export function ExternalSignalsProvider({ children }: { children: ReactNode }) {
   const { currentProject, controllerOpen, runTrackedDocumentUpdate } = useProject();
   const { program, currentChapterId } = useProgram();
   const { faderSlots } = useExecutorSlots();
-  const session = usePhysicalPlcSession();
+  const plc = usePlcSessions();
   const { isAuthenticated, user } = useAuth();
   const { switchUserOpen } = useConsoleLogin();
   const { isLocked, mode } = useConsoleMode();
@@ -77,8 +81,8 @@ export function ExternalSignalsProvider({ children }: { children: ReactNode }) {
   const targets = useMemo(() => !open ? options : options.map(option =>
     option.state === "待修复" || option.target.programId !== program.id || option.target.chapterId !== currentChapterId
       ? option
-      : { ...option, state: slotState(option.target, faderSlots, session) }
-  ), [options, open, program.id, currentChapterId, faderSlots, session]);
+      : { ...option, state: slotState(option.target, faderSlots, plc) }
+  ), [options, open, program.id, currentChapterId, faderSlots, plc]);
 
   // 绑定失效即停用。推子、准备状态、动作改名等变化不重置 C++ 的边沿判断。
   const invalid = useMemo(() => rules.filter(rule => rule.enabled && !validBinding(options, rule.target))

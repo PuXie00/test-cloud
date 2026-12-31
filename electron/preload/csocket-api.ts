@@ -6,6 +6,7 @@ import { CSOCKET_CHANNELS } from '../../shared/csocket/channels'
 import { getObservedStopGeneration } from './panel-api'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
+import type { DeviceOwner } from '../../shared/csocket/device-owners'
 import type { LogExportResult } from '../../shared/csocket/operation-log'
 import type { SignalRuleSet, SignalTrigger, TimecodeFrame } from '../../shared/external-signals'
 import type {
@@ -132,6 +133,8 @@ export const createCsocketApi = () => ({
     ipcRenderer.invoke(CSOCKET_CHANNELS.getModelInfoSnapshot) as Promise<CppAckResult>,
   getAxisInfoSnapshot: () =>
     ipcRenderer.invoke(CSOCKET_CHANNELS.getAxisInfoSnapshot) as Promise<CppAckResult>,
+  setDeviceOwners: (owners: DeviceOwner[]): Promise<void> =>
+    ipcRenderer.invoke(CSOCKET_CHANNELS.setDeviceOwners, owners),
   setAxisDetailSelection: (deviceIds: number[]): Promise<void> =>
     ipcRenderer.invoke(CSOCKET_CHANNELS.setAxisDetailSelection, deviceIds),
   onAxisDetailFrame: (cb: (frame: AxisDetailFrame) => void) => onChannel(CSOCKET_CHANNELS.axisDetailFrame, cb),

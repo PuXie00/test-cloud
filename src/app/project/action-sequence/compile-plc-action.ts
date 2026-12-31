@@ -15,7 +15,7 @@ import { axisMoveCommands, moveRunsOf, type AxisMoveCommand } from "./move-comma
 import {
   objectAxisMotions,
   pinUncontrolledAxes,
-  resolveActionSequence,
+  resolveParticipants,
   type ResolvedActionSequence,
   type ResolvedAxisMotion,
   uncontrolledAxesOf,
@@ -186,7 +186,8 @@ export const compilePlcAction = (
     throw new Error("sequence has blocking validation issues");
   }
 
-  const resolved = resolveActionSequence(sequence);
+  // 校验看整条编排，下发只有这次参加的模型
+  const resolved = resolveParticipants(sequence);
   const objectById = new Map(context.objects.map((object) => [object.id, object]));
 
   const timelines = sortTimelines(

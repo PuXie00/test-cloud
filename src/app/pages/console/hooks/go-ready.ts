@@ -63,12 +63,21 @@ export const goTargetSummary = (entries: readonly GoReadyEntry[]): string => {
   return [...counts].map(([label, count]) => `${label} · ${count} 台`).join("，");
 };
 
-export const GO_OFFLINE_NOTICE = "未连接主控，不能 GO";
 export const GO_NO_POSITION_NOTICE = "还没收到实际位置，不能 GO";
 
 /** 没有遥测：没连主控、主控没就绪，或这台物体没上报 */
 export const isOfflineSnapshot = (snapshot: Pick<ControlledObjectSnapshot, "live"> | undefined): boolean =>
   snapshot?.live === false;
+
+/** 一组里离线的是哪几台：「升降灯架-03 离线」「升降灯架-03 等 2 台离线」；整组都离线时说 all，没有离线的为 null */
+export const offlineReason = (
+  snapshots: readonly (Pick<ControlledObjectSnapshot, "descriptor" | "live"> | undefined)[], all: string,
+): string | null => {
+  const offline = snapshots.flatMap((snapshot) => snapshot && isOfflineSnapshot(snapshot) ? [snapshot.descriptor.name] : []);
+  if (offline.length === 0) return null;
+  if (offline.length === snapshots.length) return all;
+  return offline.length > 1 ? `${offline[0]} 等 ${offline.length} 台离线` : `${offline[0]} 离线`;
+};
 
 /** 这些还没下发的目标现在为什么不能 GO；null 表示可以。有一台不满足就整组不发，避免只动一部分 */
 export const goBlockReason = (
@@ -77,7 +86,8 @@ export const goBlockReason = (
     Pick<ControlledObjectSnapshot, "descriptor" | "live" | "modelStatus" | "positions"> | undefined,
 ): string | null => {
   const snapshots = pending.flatMap((entry) => getById(Number(entry.objectId)) ?? []);
-  if (snapshots.some(isOfflineSnapshot)) return GO_OFFLINE_NOTICE;
+  const offline = offlineReason(snapshots, "未连接主控");
+  if (offline) return `${offline}，不能 GO`;
   const [first, ...others] = snapshots.filter(isUncoupledSnapshot);
   if (first) {
     const { name } = first.descriptor;

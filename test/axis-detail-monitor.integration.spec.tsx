@@ -44,7 +44,9 @@ vi.mock("@/app/pages/console/hooks/motor-config", () => ({
   getCachedMotorModelConfig: (id: string) => catalog.motors.find(motor => motor.id === id),
   getExtendedStateAttrs: () => [], preloadMotorModelConfigs: async () => {},
 }));
-vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({ useTelemetryListening: () => true }));
+vi.mock("@/app/pages/console/hooks/plc-runtime-provider", () => ({
+  useTelemetryListening: () => true, useOfflineDeviceIds: () => new Set(),
+}));
 vi.mock("@/app/auth/permissions", () => ({ usePermissions: () => ({ can: () => false, canAny: () => false }) }));
 vi.mock("@/app/pages/console/hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: "rehearsal" }) }));
 vi.mock("@/app/pages/console/components/program-panel/program-panel", () => ({ ProgramPanel: () => null }));

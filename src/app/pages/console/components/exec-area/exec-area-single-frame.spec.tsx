@@ -13,7 +13,7 @@ import { ExecCardsProvider, useExecCards } from "../../hooks/use-exec-cards";
 import { ExecutorSlotsProvider } from "../../hooks/use-executor-slots";
 import { sequenceReadyFingerprint } from "../../hooks/sequence-execution";
 import type { PageItems } from "../../hooks/program-context";
-import { modelFault } from "../monitor-grid/monitor-status";
+import { memberProblems } from "../../hooks/member-problems";
 import { motionProgramToProgram } from "../program-panel/resolve-program-motion";
 
 type Live = Record<number, { h: number; status?: number }>;
@@ -29,7 +29,6 @@ const { toasts, project, selectEntry, live, transition } = vi.hoisted(() => ({
 vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { id: "p", document: project.document } }) }));
 vi.mock("../../hooks/use-channel-transition", () => ({ useChannelTransition: () => transition }));
-vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set([1, 2, 3]) }) }));
 vi.mock("../../hooks/use-edit-sequence", () => ({ useEditSequence: () => null }));
 vi.mock("../action-builder/use-action-builder", () => ({ useActionBuilder: () => ({ draftSequenceIds: new Set() }) }));
 vi.mock("../../hooks/use-sequence-preview", () => ({
@@ -114,15 +113,12 @@ const Stage = ({ initial }: { initial: Live }) => {
     chapterId: "ch", startIndex: 0, sequences: motionProgramToProgram(document.motion)!.chapters[0]!.items, selectedEntries: selected,
   }), [document, selected]);
   const fingerprints = useMemo(() => Object.fromEntries(document.motion.actionSequences.map((item) => [item.id, sequenceReadyFingerprint(item)])), [document]);
-  const faults = useMemo(() => new Map(snapshots.flatMap((item) => {
-    const fault = modelFault(item as never);
-    return fault ? [[item.descriptor.id, fault] as const] : [];
-  })), [snapshots]);
+  const problems = useMemo(() => memberProblems(snapshots as never, [], []), [snapshots]);
   return (
     <ConsoleModeProvider>
       <ExecCardsProvider idleObjectIds={new Set(snapshots.filter((item) => item.modelStatus === 16).map((item) => item.descriptor.id))}
         getById={id => snapshots.find(item => item.descriptor.id === id)}
-        faultByObjectId={faults} resolveActionSeed={(actionId) => buildActionCardSeed(actionId, document, [])}>
+        problems={problems} resolveActionSeed={(actionId) => buildActionCardSeed(actionId, document, [])}>
         <ExecutorSlotsProvider pageItems={pageItems} sequenceFingerprints={fingerprints}>
           <ExecArea />
           <CardsProbe />
@@ -440,25 +436,15 @@ describe("等待出发的模型算占用", () => {
   });
 });
 
-describe("成员报警时看安全组开关", () => {
-  it.each([[true, 1], [false, 0]])("安全组 %s：下发停止 %s 次", async (safeGroup, times) => {
-    setup({}, safeGroup);
+describe("成员报警时停不停整条由 C++ 按安全组开关处理", () => {
+  it.each([[false, true], [false, false], [true, true]])("强制 %s、安全组 %s：开关随准备发下去，控台不发停止", async (forced, safeGroup) => {
+    setup({ trajectoryMode: forced }, safeGroup);
     await start();
-    reports.push(20_000);
-    act(() => setLive({ ...START, 1: { h: 1000, status: 161 } }));
-    reports.push(20_100);
-    act(() => setLive({ ...START, 1: { h: 1001, status: 161 } }));
-    reports.push(20_200);
-    expect(api.actionStop).toHaveBeenCalledTimes(times);
-    if (safeGroup) expect(toasts.error).toHaveBeenCalledWith("模型 1 报警（实轴errorstop），正在停止「景片就位」");
-  });
-
-  it("强制轨迹由 PLC 处理，控台不重复发停止", async () => {
-    setup({ trajectoryMode: true }, true);
-    await start();
+    expect(readyItem().safeGroup).toBe(safeGroup ? 1 : 0);
     reports.push(20_000);
     act(() => setLive({ ...START, 1: { h: 1000, status: 161 } }));
     reports.push(20_100);
     expect(api.actionStop).not.toHaveBeenCalled();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 });

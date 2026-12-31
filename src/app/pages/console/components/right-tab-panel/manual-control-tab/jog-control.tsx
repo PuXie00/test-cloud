@@ -23,6 +23,7 @@ import { useSelection } from "../../../hooks/use-selection";
 import { useControlledObjects } from "../../../hooks/use-controlled-objects";
 import { useProjectStore } from "../../../hooks/use-project-store";
 import { useOptionalGoReady } from "../../../hooks/go-ready-provider";
+import { usePlcSessions } from "../../../hooks/plc-runtime-provider";
 import { buildJogModelItems, sendJogModel, type JogModelItem } from "../../../hooks/manual-commands";
 import { JOG_READY, jogRefusalReason } from "../../../hooks/jog-clearance";
 import {
@@ -235,8 +236,9 @@ export const JogControl = ({
 
   // 实体点动需要明确的满行程速度，默认档从对应虚轴的模型参数读取。
   const goReady = useOptionalGoReady();
+  const session = usePlcSessions().keyOf(selectedIds);
   usePanelMotionTarget(panelDisabled || !currentProject || !goReady ? null : manualPanelTarget({
-    projectId: currentProject.id, selectedIds, snapshots, objects: selectedObjects, motors,
+    projectId: currentProject.id, session, selectedIds, snapshots, objects: selectedObjects, motors,
     dimensions, editingPose, entries: goReady.state.entries, arm: goReady.arm, cancel: goReady.cancel,
     clearForJog: goReady.clearForJog, isYielding: goReady.isYielding,
     customParams: useDefaultSpeed ? null : customParams,

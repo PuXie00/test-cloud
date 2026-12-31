@@ -15,7 +15,10 @@ import { moveRunProgress, startMoveRun, trackTurn, turnPending, type MoveRun } f
 /** 带方向和圈数的目标位置运动：手动 GO 发什么，转多圈时怎么算到位 */
 
 const { live } = vi.hoisted(() => ({ live: { snapshots: [] as ControlledObjectSnapshot[] } }));
-vi.mock("./plc-runtime-provider", () => ({ usePhysicalPlcSession: () => null }));
+vi.mock("./plc-runtime-provider", async () => {
+  const { NO_DEVICE_SESSIONS } = await import("./plc-sessions");
+  return { usePlcSessions: () => NO_DEVICE_SESSIONS };
+});
 vi.mock("./use-controlled-objects", () => ({
   useControlledObjects: () => ({
     snapshots: live.snapshots,

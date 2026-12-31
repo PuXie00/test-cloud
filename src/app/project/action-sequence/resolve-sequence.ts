@@ -987,6 +987,28 @@ export const resolveActionSequence = (authored: ActionSequenceConfig): ResolvedA
   };
 };
 
+/**
+ * 执行时的轨迹：只留这次参加的模型。先按全员解析，预设的队形和引用的端点才不变；
+ * 总时长也不变，别的模型按原来的时刻走。
+ */
+export const resolveParticipants = (sequence: ActionSequenceConfig): ResolvedActionSequence => {
+  const resolved = resolveActionSequence(sequence);
+  if (!sequence.absentObjectIds?.length) return resolved;
+  const absent = new Set(sequence.absentObjectIds);
+  const only = <T extends { objectId: number }>(rows: readonly T[]): T[] => rows.filter((row) => !absent.has(row.objectId));
+  const without = <T>(map: ReadonlyMap<number, T>): Map<number, T> => new Map([...map].filter(([id]) => !absent.has(id)));
+  return {
+    ...resolved,
+    initialPoseByObject: without(resolved.initialPoseByObject),
+    poses: only(resolved.poses),
+    posesByObject: without(resolved.posesByObject),
+    segments: only(resolved.segments),
+    commands: only(resolved.commands),
+    ...(resolved.uncontrolledAxesByObject ? { uncontrolledAxesByObject: without(resolved.uncontrolledAxesByObject) } : {}),
+    ...(resolved.rotaryAxesByObject ? { rotaryAxesByObject: without(resolved.rotaryAxesByObject) } : {}),
+  };
+};
+
 export const uncontrolledAxesOf = (
   resolved: Pick<ResolvedActionSequence, "uncontrolledAxesByObject">,
   objectId: number,

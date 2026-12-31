@@ -14,7 +14,8 @@ import { motorAxisDirection, motorSpeedLimit, type MotorJogParams } from "./debu
 type Options = {
   ids: number[];
   selection: string;
-  plcSession: symbol | null;
+  /** 所选实轴所在主控的会话，见 DeviceSessions.keyOf */
+  plcSession: string | null;
   panelSession: number;
   rangeProtect: boolean;
   available: boolean;
@@ -106,7 +107,7 @@ export function useDebugPanelMotion({
   const custom = !!customParams;
   const request = useMemo(() => ready ? {
     ids: deviceKey.split(",").map(Number),
-    key: `motor/${selection}/${panelSession}/${axisType}/${deviceKey}/${custom}`,
+    key: `motor/${selection}/${panelSession}/${plcSession}/${axisType}/${deviceKey}/${custom}`,
   } : null, [ready, selection, panelSession, plcSession, axisType, deviceKey, custom]);
   const speeds = useDefaultSpeeds(custom ? null : request, running);
 

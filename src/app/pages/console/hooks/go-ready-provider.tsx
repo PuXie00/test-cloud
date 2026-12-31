@@ -29,6 +29,7 @@ import {
   goPhaseFromEntries,
   isOfflineSnapshot,
   markGoDispatched,
+  offlineReason,
   pendingGoEntries,
   positionsToAxisValues,
   releaseGoEntries,
@@ -49,7 +50,7 @@ import { startMoveRun, turnPending, type MoveRun } from "./move-run";
 import { useMoveRuns } from "./use-move-runs";
 import { useOccupancyOf, useOccupiedMembers } from "./use-exec-cards";
 import { panel } from "@/app/panel/panel-events";
-import { usePhysicalPlcSession } from "./plc-runtime-provider";
+import { usePlcSessions } from "./plc-runtime-provider";
 
 const IDLE_STATE: GoReadyState = { phase: "idle", mode: "abs", entries: [] };
 
@@ -152,16 +153,21 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
     setState(IDLE_STATE);
   }, []);
 
-  const physicalSession = usePhysicalPlcSession();
-  const sessionRef = useRef(physicalSession);
+  const plc = usePlcSessions();
+  const plcRef = useRef(plc);
   useLayoutEffect(() => {
-    // 联机时设的目标不带进新会话。离线影子留着，连上后可以直接 GO
-    if (panel.isHardwareEnabled() && sessionRef.current !== physicalSession) {
-      bindingsRef.current = NO_BINDINGS;
-      setState((current) => stateFromEntries(current, current.entries.filter((entry) => entry.offline)));
+    const before = plcRef.current;
+    plcRef.current = plc;
+    if (!panel.isHardwareEnabled() || before === plc) return;
+    // 联机时设的目标不带进新会话，只清所在主控断过、切过仿真的那几台。离线影子留着，连上后可以直接 GO
+    const renewed = (objectId: string) => before.keyOf([Number(objectId)]) !== plc.keyOf([Number(objectId)]);
+    const stale = (entry: GoReadyEntry) => !entry.offline && renewed(entry.objectId);
+    if ([...bindingsRef.current.keys()].some(renewed)) {
+      bindingsRef.current = new Map([...bindingsRef.current].filter(([objectId]) => !renewed(objectId)));
     }
-    sessionRef.current = physicalSession;
-  }, [physicalSession]);
+    setState((current) => current.entries.some(stale)
+      ? stateFromEntries(current, current.entries.filter((entry) => !stale(entry))) : current);
+  }, [plc]);
 
   // 设好目标后断了线，或离线时绑到位姿上：记下来，连上后 GO 从实际位置出发（维度控制设的在 arm 里记）
   useEffect(() => {
@@ -245,7 +251,7 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
   }, [clear, dismissRuns]);
 
   const go = useCallback(async (objectIds?: readonly string[]) => {
-    if (panel.isHardwareEnabled() && (executionGeneration() === null || !sessionRef.current)) return;
+    if (panel.isHardwareEnabled() && (executionGeneration() === null || !plcRef.current.online)) return;
     if (objectIds && objectIds.length === 0) return;
     const api = window.csocketApi;
     const pool = objectIds
@@ -310,8 +316,9 @@ export const GoReadyProvider = ({ children }: GoReadyProviderProps) => {
 
   const home = useCallback(async (objectIds: readonly string[]) => {
     const latest = latestRef.current;
-    if (objectIds.some((objectId) => isOfflineSnapshot(latest.getById(Number(objectId))))) {
-      toast.warning("未连接主控，不能回原");
+    const offline = offlineReason(objectIds.map((objectId) => latest.getById(Number(objectId))), "未连接主控");
+    if (offline) {
+      toast.warning(`${offline}，不能回原`);
       return;
     }
     const occupied = occupiedIssue(objectIds.map(Number));

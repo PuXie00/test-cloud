@@ -2,23 +2,32 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { isCppAckOk } from "@shared/csocket/ack";
 import { panel } from "@/app/panel/panel-events";
+import type { ActionSequenceConfig } from "@/app/project/action-sequence/types";
 import { useProject } from "@/app/project/use-project";
 import { isIdleModelStatus } from "../components/monitor-grid/monitor-status";
 import { executionGeneration, onAllStop } from "./all-stop-generation";
 import { buildChannelMove, channelMoveArrived } from "./channel-transition-motion";
 import { GO_START_GRACE_MS } from "./go-ready";
+import { usePlcSessions } from "./plc-runtime-provider";
+import type { DeviceSessions } from "./plc-sessions";
 import { useControlledObjects } from "./use-controlled-objects";
 import type { FaderSlotState } from "./use-executor-slots";
-import type { ReferenceMotion } from "./sequence-execution";
 
 type RunRequest = {
   from: FaderSlotState;
   to: FaderSlotState;
-  previous: { reverse?: boolean; referenceMotion?: ReferenceMotion };
-  referenceMotion?: ReferenceMotion;
+  /** 刚走完的和下一条要跑的动作：引用已展开，标好了这次不参加的模型 */
+  source: ActionSequenceConfig;
+  target: ActionSequenceConfig;
+  previous: { reverse?: boolean };
   confirmReplan: () => Promise<boolean>;
   beforeMove: () => Promise<boolean>;
+  /** 条目、占用、总停和仿真都没变；变了就中止过渡 */
   isCurrent: () => boolean;
+  /** 离线、报错的，不等它到位和停稳 */
+  isAway: (objectId: number) => boolean;
+  /** 中止时说明是哪台出的问题；不是因为模型时为 null */
+  awayReason: () => string | null;
 };
 
 type ActiveTransition = {
@@ -34,11 +43,12 @@ type Pending = {
   stopping?: Promise<void>;
 };
 
-const halt = (job: Pending) => {
+const halt = (job: Pending, plc: DeviceSessions) => {
   if (!job.sent.length || job.stopping) return;
+  const targets = plc.reachable(job.sent.map(({ deviceId }) => deviceId)).map((deviceId) => ({ deviceId }));
   job.stopping = (async () => {
     try {
-      const ack = await window.csocketApi?.stopModel(job.sent);
+      const ack = await window.csocketApi?.stopModel(targets);
       if (!isCppAckOk(ack)) toast.error("通道过渡停止未确认，请检查设备状态");
     } catch {
       toast.error("通道过渡停止失败，请检查设备状态");
@@ -47,11 +57,12 @@ const halt = (job: Pending) => {
 };
 
 /** 过渡单独下发目标位置，绝不启动正片。只有目标到位后才允许调用方准备下一条。 */
-export const useChannelTransition = ({ physicalSession }: { physicalSession: symbol | null }) => {
+export const useChannelTransition = () => {
   const { currentProject } = useProject();
   const { snapshots } = useControlledObjects();
-  const latest = useRef({ currentProject, physicalSession, snapshots });
-  latest.current = { currentProject, physicalSession, snapshots };
+  const plc = usePlcSessions();
+  const latest = useRef({ currentProject, snapshots, plc });
+  latest.current = { currentProject, snapshots, plc };
   const pending = useRef<Pending | null>(null);
   const [active, setActive] = useState<ActiveTransition | null>(null);
   const stop = useCallback(() => {
@@ -59,7 +70,7 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
     if (!job) return;
     setActive((state) => state && { ...state, phase: "stopping" });
     job.controller.abort();
-    halt(job);
+    halt(job, latest.current.plc);
   }, []);
 
   useLayoutEffect(() => {
@@ -69,21 +80,19 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
       const job = pending.current;
       if (!job) return;
       job.controller.abort();
-      halt(job);
+      halt(job, latest.current.plc);
       pending.current = null;
     };
   }, []);
 
   const run = useCallback(async (request: RunRequest): Promise<boolean> => {
-    const { from, to, previous, isCurrent } = request;
+    const { from, to, source, target, previous, isCurrent } = request;
     const generation = executionGeneration();
-    const { currentProject: project, physicalSession: session } = latest.current;
+    const { currentProject: project } = latest.current;
     const document = project?.document;
     if (pending.current || !document || generation === null || !isCurrent()) return false;
-    const source = document.motion.actionSequences.find((item) => item.id === from.sequence?.id);
-    const target = document.motion.actionSequences.find((item) => item.id === to.sequence?.id);
-    if (!source || !target || from.chapterId !== to.chapterId || from.index !== to.index ||
-      !from.entryId || !to.entryId || from.entryId === to.entryId || to.queuePosition !== from.queuePosition + 1) {
+    if (from.chapterId !== to.chapterId || from.index !== to.index || !from.entryId || !to.entryId ||
+      from.entryId === to.entryId || to.queuePosition !== from.queuePosition + 1) {
       return false;
     }
     const job: Pending = { controller: new AbortController(), sent: [], sentAt: 0 };
@@ -96,16 +105,13 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
       latest.current.currentProject?.id === project.id &&
       latest.current.currentProject.document?.motion === document.motion &&
       latest.current.currentProject.document?.setup === document.setup &&
-      (!panel.isHardwareEnabled() || (!!session && latest.current.physicalSession === session && !panel.getStatus().stopBlocked));
-    if (!valid()) {
-      toast.warning("通道过渡需要主控全部在线");
-      return false;
-    }
+      (!panel.isHardwareEnabled() || !panel.getStatus().stopBlocked);
+    if (!valid()) return false;
     pending.current = job;
     setActive({ itemKey: from.itemKey, toItemKey: to.itemKey, phase: "moving" });
     const config = from.nextTransition;
     const plan = () => buildChannelMove({
-      document, from: previous.referenceMotion?.sequence ?? source, to: request.referenceMotion?.sequence ?? target,
+      document, from: source, to: target,
       fromReverse: previous.reverse ?? from.runOptions.reverse, toReverse: to.runOptions.reverse,
       config: config && config.fromEntryId === from.entryId && config.toEntryId === to.entryId &&
         config.channelIndex === from.index ? config : undefined,
@@ -130,8 +136,9 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
         const check = () => {
           if (signal.aborted) return;
           try {
-            if (!valid()) throw new Error("通道或主控状态已变化，已中止过渡");
-            if (channelMoveArrived(move.destinations, latest.current.snapshots) && confirmed) resolve(true);
+            if (!valid()) throw new Error(`${request.awayReason() ?? "通道或主控状态已变化"}，已中止过渡`);
+            const waiting = move.destinations.filter(({ objectId }) => !request.isAway(objectId));
+            if (channelMoveArrived(waiting, latest.current.snapshots) && confirmed) resolve(true);
             else if (Date.now() > deadline) throw new Error("通道过渡未在预计时间内到位，请检查设备状态");
           } catch (error) {
             reject(error);
@@ -156,10 +163,11 @@ export const useChannelTransition = ({ physicalSession }: { physicalSession: sym
       // 停止指令是减速停止。应答只说明指令已收到，保留占用及 D 键重试直到遥测证实已停。
       if (signal.aborted && job.sent.length) {
         while (pending.current === job && generation === executionGeneration() &&
-            latest.current.currentProject?.id === project.id && latest.current.physicalSession === session) {
+            latest.current.currentProject?.id === project.id) {
+          // 离线、报错的等不到静止，不能一直占着通道
           const settled = Date.now() - job.sentAt >= GO_START_GRACE_MS && job.sent.every(({ deviceId }) => {
             const state = latest.current.snapshots.find((item) => item.descriptor.id === deviceId);
-            return state?.live && isIdleModelStatus(state.modelStatus);
+            return request.isAway(deviceId) || (state?.live && isIdleModelStatus(state.modelStatus));
           });
           if (settled && !job.stopping) break;
           await new Promise((resolve) => setTimeout(resolve, 100));

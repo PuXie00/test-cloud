@@ -87,7 +87,7 @@ vi.mock("@/app/pages/console/components/right-sidebar/property-panel", () => ({
 }));
 vi.mock("@/app/pages/console/hooks/use-save-project", () => ({ useSaveProject: () => edit.save }));
 vi.mock("@/app/pages/console/hooks/axis-motion", () => ({
-  useAxisMotionLocks: () => ({ setup: motionLock }),
+  useSetupMotionLock: () => motionLock,
   useSetupEditState: () => ({ readOnly: false }),
 }));
 vi.mock("@/app/pages/console/components/right-sidebar/config-wizard/config-wizard-panel", () => ({

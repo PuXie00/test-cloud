@@ -147,6 +147,7 @@ describe("toSyncMovePrepareItems", () => {
     const items = toSyncMovePrepareItems([
       {
         actionId: 4,
+        safeGroup: 1,
         modelList,
         IOBlockList,
         startPlan: {
@@ -176,11 +177,12 @@ describe("toSyncMovePrepareItems", () => {
           ],
         },
       },
-      { actionId: 5, modelList, IOBlockList },
+      { actionId: 5, safeGroup: 0, modelList, IOBlockList },
     ]);
 
     expect(items[0]).toEqual({
       actionId: 4,
+      safeGroup: 1,
       modelList,
       IOBlockList,
       startPlan: {
@@ -200,7 +202,7 @@ describe("toSyncMovePrepareItems", () => {
         ],
       },
     });
-    expect(items[1]).toEqual({ actionId: 5, modelList, IOBlockList });
+    expect(items[1]).toEqual({ actionId: 5, safeGroup: 0, modelList, IOBlockList });
     expect(items[1]).not.toHaveProperty("startPlan");
   });
 
@@ -208,6 +210,7 @@ describe("toSyncMovePrepareItems", () => {
     const [item] = toSyncMovePrepareItems([
       {
         actionId: 6,
+        safeGroup: 1,
         modelList: [],
         IOBlockList: [],
         startPlan: {

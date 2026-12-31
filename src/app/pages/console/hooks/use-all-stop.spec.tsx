@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { useAllStop } from "./use-all-stop";
 
-const { emergencyStopAll, clearAll, resetAllSlots, allStopAll } = vi.hoisted(() => ({
+const { emergencyStopAll, clearAll, resetAllSlots, allStopAll, plcs } = vi.hoisted(() => ({
+  plcs: { current: [] as { name: string; tone: string }[] },
   emergencyStopAll: vi.fn(),
   clearAll: vi.fn(),
   resetAllSlots: vi.fn(),
@@ -13,8 +14,8 @@ const { emergencyStopAll, clearAll, resetAllSlots, allStopAll } = vi.hoisted(() 
 
 vi.mock("./use-exec-cards", () => ({ useExecCardActions: () => ({ emergencyStopAll, clearAll }) }));
 vi.mock("./use-executor-slots", () => ({ useExecutorSlotActions: () => ({ resetAllSlots }) }));
-vi.mock("./plc-runtime-provider", () => ({ usePlcRuntime: () => ({ allStopAll }) }));
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("./plc-runtime-provider", () => ({ usePlcRuntime: () => ({ allStopAll, summary: { plcs: plcs.current } }) }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), warning: vi.fn() } }));
 
 afterEach(() => vi.clearAllMocks());
 
@@ -57,6 +58,20 @@ describe("useAllStop", () => {
     expect(allStopAll).toHaveBeenCalledTimes(1);
     expect(clearAll).toHaveBeenCalledTimes(1);
     expect(resetAllSlots).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [["PLC-02"], "PLC-02 离线，没有确认停止"],
+    [["PLC-02", "PLC-05"], "PLC-02、PLC-05 离线，没有确认停止"],
+    [["PLC-02", "PLC-03", "PLC-04", "PLC-05"], "PLC-02 等 4 台主控离线，没有确认停止"],
+  ])("连着的都确认停止就算成功，离线的 %s 另外提示", async (offline, notice) => {
+    plcs.current = [{ name: "PLC-01", tone: "normal" }, { name: "PLC-09", tone: "warning" },
+      ...offline.map((name) => ({ name, tone: "offline" }))];
+    allStopAll.mockResolvedValue(true);
+    await pressAllStop();
+    expect(clearAll).toHaveBeenCalledOnce();
+    expect(vi.mocked(toast.warning).mock.calls).toEqual([[notice]]);
+    plcs.current = [];
   });
 
   it("keeps the cards and slots when the all-stop fails", async () => {

@@ -27,6 +27,7 @@ import {
 } from '../../../shared/csocket/plc-master-status'
 import { AxisInfoStore, axisMotionDownloadBlock, type AxisInfo } from '../../../shared/csocket/axis-info'
 import { ModelInfoStore, type ModelInfo } from '../../../shared/csocket/model-info'
+import type { DeviceOwner } from '../../../shared/csocket/device-owners'
 import { AXIS_DETAIL_ACK_TIMEOUT_MS, AXIS_DETAIL_ADDRESS, AXIS_DETAIL_QUERY, readAxisDiagnosticRows, selectedAxisIds, type AxisDetailFrame } from '../../../shared/csocket/axis-detail'
 import { AxisDetailBaseSubscriptions } from './axis-detail-base-subscriptions'
 import {
@@ -189,6 +190,8 @@ export class CsocketApiService {
   private ctx: CsocketConfigureContext = {}
   private wired = false
   private readonly plcMasterStatus = new PlcMasterStatusStore()
+  /** 模型、电机 id → 所在主控，由界面按当前工程给 */
+  private owners: ReadonlyMap<number, number> = new Map()
   private readonly broadcast: (channel: string, payload: unknown) => void = broadcast
   private statusSink: CsocketStatusSink | null = null
   private readonly axisDetailBase = new AxisDetailBaseSubscriptions()
@@ -237,6 +240,32 @@ export class CsocketApiService {
     this.axisInfo.clear()
     this.statusSink?.clear('objects')
     this.statusSink?.clear('motors')
+  }
+
+  /** 设备在断开的主控上。不知道归属的不算 */
+  private readonly isOnDisconnectedPlc = (deviceId: number): boolean => {
+    const plcId = this.owners.get(deviceId)
+    return plcId !== undefined && this.plcMasterStatus.isDisconnected(plcId)
+  }
+
+  /** 其它主控还在上报，全场的超时不会触发，断开的那台要单独作废 */
+  private forgetDisconnected(): void {
+    this.modelInfo.forget(this.isOnDisconnectedPlc)
+    this.axisInfo.forget(this.isOnDisconnectedPlc)
+  }
+
+  /** 去掉断开的主控的读数：C++ 可能还带着断开前的旧值。整帧都是它的就没有可用的，返回 null */
+  private fromConnected(msg: CppAckResult | undefined): CppAckResult | undefined | null {
+    if (!isCppAckOk(msg) || !Array.isArray(msg.data) || !msg.data.length) return msg
+    const data = msg.data.filter((item: unknown) =>
+      !this.isOnDisconnectedPlc((item as { deviceId?: number } | null)?.deviceId ?? 0))
+    if (data.length === msg.data.length) return msg
+    return data.length ? { ...msg, data } : null
+  }
+
+  setDeviceOwners(owners: readonly DeviceOwner[]): void {
+    this.owners = new Map(owners)
+    this.forgetDisconnected()
   }
 
   setHaHooks(hooks: CsocketHaHooks | null): void {
@@ -317,29 +346,39 @@ export class CsocketApiService {
       if (optCmd === 'Info|plc') {
         // console.log('Info|plc', JSON.stringify(msg));
         const next = this.plcMasterStatus.ingestPlc(msg)
-        if (next) this.broadcastMasterStatus(next)
+        if (next) {
+          this.forgetDisconnected()
+          this.broadcastMasterStatus(next)
+        }
       }
       if (optCmd === 'INfO|tcpConn') {
         console.log('INFO|tcpConn', JSON.stringify(msg));
         const next = this.plcMasterStatus.ingestTcpConn(msg)
-        if (next) this.broadcastMasterStatus(next)
+        if (next) {
+          this.forgetDisconnected()
+          this.broadcastMasterStatus(next)
+        }
       }
       if (optCmd === 'Info|model') {
         // console.log('Info|model', JSON.stringify(msg));
-        const models = this.modelInfo.ingest(msg)
+        const frame = this.fromConnected(msg)
+        if (frame === null) return
+        const models = this.modelInfo.ingest(frame)
         if (models) {
           // console.log('Info|model ingest>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>');
-          this.broadcast(CSOCKET_CHANNELS.readModelInfoPolling, msg)
+          this.broadcast(CSOCKET_CHANNELS.readModelInfoPolling, frame)
           this.statusSink?.models(models)
         }
       }
       if (optCmd === 'Info|axis') {
         if (Number(envelope.addr) === Number(AXIS_DETAIL_ADDRESS)) return
           // console.log('Info|axis', JSON.stringify(msg));
-        this.axisDetailBase.ingest(msg)
-        const axes = this.axisInfo.ingest(msg)
+        const frame = this.fromConnected(msg)
+        if (frame === null) return
+        this.axisDetailBase.ingest(frame)
+        const axes = this.axisInfo.ingest(frame)
         if (axes) {
-          this.broadcast(CSOCKET_CHANNELS.readAxisInfoPolling, msg)
+          this.broadcast(CSOCKET_CHANNELS.readAxisInfoPolling, frame)
           this.statusSink?.axes(axes)
         }
       }
@@ -673,9 +712,14 @@ export class CsocketApiService {
     return {success: false,code: 'SCAN_FAILED',message: 'SCAN_FAILED'}
     // return {success: false,data:[{ ip: '192.168.1.30', plcModel: 4, axis: [{ busNo: 0, slaveNo: 0, gourdNo: 253 },{ busNo: 0, slaveNo: 1, gourdNo: 253 },{ busNo: 1, slaveNo: 2, gourdNo: 253 },{ busNo: 1, slaveNo: 3, gourdNo: 253 }] }]}
   }
-  // plc下载工程：主控里有轴在运动就不下发（按 Info|axis 缓存判断）
-  downloadPlcProject(items: unknown[], opts?: CsocketSendOpts): Promise<SendData> {
-    const blocked = axisMotionDownloadBlock(this.axisInfo.snapshot())
+  // plc下载工程：要下载的主控里有轴在运动就不下发（按 Info|axis 缓存判断）
+  downloadPlcProject(items: { deviceId: number }[], opts?: CsocketSendOpts): Promise<SendData> {
+    const targets = new Set(items.map((item) => item.deviceId))
+    // 别的主控照常在跑，不影响。不知道归属的轴也算：可能是要下载的主控里原来那个工程的
+    const blocked = axisMotionDownloadBlock(this.axisInfo.snapshot().filter(({ deviceId }) => {
+      const plcId = this.owners.get(deviceId)
+      return plcId === undefined || targets.has(plcId)
+    }))
     if (blocked) {
       return Promise.resolve({ success: false, code: 'AXIS_MOVING', message: blocked })
     }
@@ -695,6 +739,7 @@ export class CsocketApiService {
       } else {
       isNotTMaped.push({
         actionId: item.actionId,
+        safeGroup: item.safeGroup,
         modelList: item.modelList,
         IOBlockList: item.IOBlockList,
         ...(item.startPlan ? { startPlan: item.startPlan } : {}),
@@ -1335,8 +1380,14 @@ export class CsocketApiService {
     return this.sendBuilt('Opera|simulationSwitch', '0x1001', items, opts)
   }
   // 全场停止 plc主控id
+  // 有主控断开时分两条发：断开的收不到也不会应答，不能耽误连着的，也不能让连着的算成失败。结果只看连着的
   allStopPlc(items: { deviceId: number }[], opts?: CsocketSendOpts) {
-    return this.sendBuilt('Opera|AllStop', '0x1002', items ?? [], opts)
+    const gone = (items ?? []).filter((item) => this.plcMasterStatus.isDisconnected(item.deviceId))
+    const connected = (items ?? []).filter((item) => !gone.includes(item))
+    if (!gone.length || !connected.length) return this.sendBuilt('Opera|AllStop', '0x1002', items ?? [], opts)
+    const stopped = this.sendBuilt('Opera|AllStop', '0x1002', connected, opts)
+    void this.sendBuilt('Opera|AllStop', '0x1002', gone, opts)
+    return stopped
   }
   // 总线复位
   busResetPlc(items: { deviceId: number, busNo: number }[], opts?: CsocketSendOpts) {

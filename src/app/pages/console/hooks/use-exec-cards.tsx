@@ -27,6 +27,8 @@ import {
   type ActionCardSeed,
 } from "./exec-card-run-status";
 import { memberOccupancy, occupiedMembers, type MemberOccupancy } from "./member-occupancy";
+import { dropsOut, NO_PROBLEMS, type MemberProblems } from "./member-problems";
+import { NO_DEVICE_SESSIONS, type DeviceSessions } from "./plc-sessions";
 import {
   getSequenceTransport,
   stopSequence,
@@ -97,8 +99,8 @@ export type ExecCard = {
   referenceMotion?: ReferenceMotion;
   /** 到末帧却未确认全部到位，保留当次停点判定供操作员查看。 */
   arrivalAtStop?: ReadonlyMap<number, SingleFrameArrival>;
-  /** GO 时执行槽的安全组开关 */
-  safeGroup?: boolean;
+  /** 运行中离线、报过错的成员和当时的原因。恢复后也不再加入，不等它到位 */
+  dropped?: ReadonlyMap<number, string>;
   /** PLC 还没上报过时为 undefined */
   run?: ExecCardRun;
   /** PLC 仍在上报这个动作 */
@@ -142,7 +144,6 @@ type ExecCardsContextValue = TaskState & {
     singleFrame?: boolean;
     departures?: readonly SingleFrameDeparture[];
     referenceMotion?: ReferenceMotion;
-    safeGroup?: boolean;
     /** 发 GO 前旧任务已有的停止记录，避免把这次 GO 之后的停止一并清除。 */
     previousStopRequestedAt?: number;
   }) => string;
@@ -168,12 +169,14 @@ type ExecCardsProviderProps = {
   children: ReactNode;
   /** PLC 上报了没有任务卡的动作时，从序列 / 执行槽取补建任务卡的信息 */
   resolveActionSeed?: (actionId: number) => ActionCardSeed;
-  /** false 时不处理 Info|act（聚合状态不正常） */
+  /** false 时不处理 Info|act（没有能用的主控） */
   listenActionReports?: boolean;
   idleObjectIds?: ReadonlySet<number>;
   getById?: ReadModelFeedback;
-  /** 报警或单独掉线的物体 → 提示用的说明，如「模型 2 报警」 */
-  faultByObjectId?: ReadonlyMap<number, string>;
+  /** 离线、报错的物体 */
+  problems?: MemberProblems;
+  /** 去掉断开的主控上的物体，见 DeviceSessions.reachable */
+  reachable?: DeviceSessions["reachable"];
 };
 
 const RUN_SETTLE_CHECK_MS = 100;
@@ -191,7 +194,8 @@ export const ExecCardsProvider = ({
   listenActionReports = true,
   idleObjectIds,
   getById,
-  faultByObjectId,
+  problems = NO_PROBLEMS,
+  reachable = NO_DEVICE_SESSIONS.reachable,
 }: ExecCardsProviderProps) => {
   const [state, setState] = useState<TaskState>(() => ({ cards: [], completedByItem: new Map() }));
   const { cards } = state;
@@ -220,8 +224,8 @@ export const ExecCardsProvider = ({
   const recordCompletion = useCallback((itemKey: string, completion: FaderCompletion) => {
     setState(current => ({ ...current, completedByItem: new Map(current.completedByItem).set(itemKey, completion) }));
   }, []);
-  const feedbackRef = useRef({ idleObjectIds, getById });
-  feedbackRef.current = { idleObjectIds, getById };
+  const feedbackRef = useRef({ idleObjectIds, getById, problems, reachable });
+  feedbackRef.current = { idleObjectIds, getById, problems, reachable };
   const cardsRef = useRef(cards);
   cardsRef.current = cards;
   const resolveActionSeedRef = useRef(resolveActionSeed);
@@ -253,7 +257,7 @@ export const ExecCardsProvider = ({
       return;
     }
     if (!hasUnsettledCard) return;
-    // 全场异常时订阅会暂停，不能用没有监听到的时间判定一条任务已停。恢复后先等一轮真实遥测。
+    // 没有能用的主控时订阅会暂停，不能用没有监听到的时间判定一条任务已停。恢复后先等一轮真实遥测。
     const listeningSince = missedReports.current ? Date.now() : 0;
     const settleAfter = missedReports.current ? listeningSince + ACTION_RUN_STALE_MS : 0;
     missedReports.current = false;
@@ -261,8 +265,9 @@ export const ExecCardsProvider = ({
       const now = Date.now();
       if (now < settleAfter) return;
       const feedback = feedbackRef.current;
+      const resting = feedback.idleObjectIds && new Set([...feedback.idleObjectIds, ...feedback.problems.keys()]);
       setState(current => {
-        const settled = settleSilentCards(current.cards, now, listeningSince, feedback.idleObjectIds, feedback.getById);
+        const settled = settleSilentCards(current.cards, now, listeningSince, resting, feedback.getById);
         if (!settled) return current;
         // 同一次提交释放任务占用并留下过渡来源，避免 C 短暂变成普通切条。
         const completedByItem = new Map(current.completedByItem);
@@ -270,7 +275,8 @@ export const ExecCardsProvider = ({
           if (card.source.kind !== "fader" || card.status !== "completed" || card.plcActive) return true;
           if (card.sequenceId !== undefined && card.sequenceHandle?.actionId === card.sequenceId) {
             completedByItem.set(card.source.itemKey, {
-              sequenceId: card.sequenceId, reverse: card.reverse, deviceIds: card.sequenceHandle.deviceId ?? [],
+              sequenceId: card.sequenceId, reverse: card.reverse,
+              deviceIds: (card.sequenceHandle.deviceId ?? []).filter(id => !card.dropped?.has(id)),
               ...(card.referenceMotion ? { referenceMotion: card.referenceMotion } : {}),
             });
           }
@@ -341,7 +347,6 @@ export const ExecCardsProvider = ({
       singleFrame,
       departures,
       referenceMotion,
-      safeGroup,
       previousStopRequestedAt,
     }) => {
       const launched: ExecCard = {
@@ -365,7 +370,6 @@ export const ExecCardsProvider = ({
         ...(singleFrame ? { singleFrame } : {}),
         ...(departures ? { departures } : {}),
         ...(referenceMotion ? { referenceMotion } : {}),
-        ...(safeGroup !== undefined ? { safeGroup } : {}),
       };
       const actionId = execCardActionId(launched);
       const existing =
@@ -394,7 +398,7 @@ export const ExecCardsProvider = ({
         {
           actionId: card.sequenceHandle.actionId,
           trajectoryMode: card.trajectoryMode === true,
-          deviceId: card.sequenceHandle.deviceId ?? [],
+          deviceId: feedbackRef.current.reachable(card.sequenceHandle.deviceId ?? []),
         },
         getSequenceTransport(),
       ).catch((error: unknown) => {
@@ -417,23 +421,21 @@ export const ExecCardsProvider = ({
     );
   }, [setCards]);
 
-  // 单帧非强制的准备报文里没有安全组：成员报警或掉线时由控台停整条，没出发的也一起取消。
-  // 强制轨迹的安全组随 0x1016 下发，由 PLC 处理。每次运行只自动停一次，没停下来由操作员按 D。
-  const safetyStopped = useRef(new Set<string>());
+  // 运行中离线、报错的成员记下来，不等它到位，恢复后也不再加入。要不要停整条由 C++ 按安全组开关处理
   useEffect(() => {
-    if (!faultByObjectId?.size) return;
+    if (problems.size === 0) return;
+    const dropouts = new Map<string, ReadonlyMap<number, string>>();
     for (const card of cards) {
-      if (!card.singleFrame || !card.safeGroup || card.trajectoryMode === true || card.status !== "running" ||
-          card.emergencyStopped) continue;
-      const fault = card.sequenceHandle?.deviceId?.map((id) => faultByObjectId.get(id)).find((text) => text !== undefined);
-      const runKey = `${card.id}:${card.startedAt}`;
-      if (fault === undefined || safetyStopped.current.has(runKey)) continue;
-      safetyStopped.current.add(runKey);
-      // 指令刚发出，还没确认停下；没停下来时 stop 会另报
-      toast.error(`${fault}，正在停止「${card.name}」`);
-      stop(card.id);
+      if (card.status !== "running" || card.emergencyStopped) continue;
+      const hit = (card.sequenceHandle?.deviceId ?? []).filter((id) =>
+        !card.dropped?.has(id) && dropsOut(problems.get(id), card.singleFrame === true));
+      if (hit.length === 0) continue;
+      dropouts.set(card.id, new Map([...card.dropped ?? [], ...hit.map((id) => [id, problems.get(id)!.label] as const)]));
     }
-  }, [cards, faultByObjectId, stop]);
+    if (dropouts.size > 0) {
+      setCards((current) => current.map((card) => dropouts.has(card.id) ? { ...card, dropped: dropouts.get(card.id)! } : card));
+    }
+  }, [cards, problems, setCards]);
 
   const skipNext = useCallback(() => {}, []);
 
@@ -446,7 +448,12 @@ export const ExecCardsProvider = ({
     const speedPercent = capSpeedPercent(percent, card.maxSpeedPercent);
     if (speedPercent === card.speedPercent) return;
     // PLC 还在执行（暂停只是本地状态）时才下发新倍率
-    if (card.status === "running" || card.status === "paused") sendSpeedRef.current(card, speedPercent);
+    if (card.status === "running" || card.status === "paused") {
+      const { sequenceHandle } = card;
+      sendSpeedRef.current(sequenceHandle?.deviceId
+        ? { ...card, sequenceHandle: { ...sequenceHandle, deviceId: feedbackRef.current.reachable(sequenceHandle.deviceId) } }
+        : card, speedPercent);
+    }
     setCards((current) =>
       current.map((entry) => (entry.id === id ? { ...entry, speedPercent } : entry)),
     );

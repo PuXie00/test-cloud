@@ -176,4 +176,6 @@ export type ActionSequenceConfig = {
   markers?: TimelineMarker[];
   /** 按物体保存，随起始位姿和引用内容传递，不覆盖父序列的接入参数。 */
   transitionDefaultsByObject?: Record<number, TransitionDefaults>;
+  /** 只在执行时用，不写进工程：这次不参加的模型（离线或报错），见 withParticipants */
+  absentObjectIds?: readonly number[];
 };

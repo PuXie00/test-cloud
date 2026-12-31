@@ -41,6 +41,7 @@ import type { SafetyGroupWriteItem } from '../../shared/csocket/safety-group'
 import type { AxisDetailFrame } from '../../shared/csocket/axis-detail'
 import type { SignalRuleSet, SignalTrigger, TimecodeFrame } from '../../shared/external-signals'
 import type { AxisInfo } from '../../shared/csocket/axis-info'
+import type { DeviceOwner } from '../../shared/csocket/device-owners'
 import type { AssetWriteCommand } from '../../shared/asset/commands'
 import type { LicenseAck, LicenseActivateItem } from '../../shared/csocket/license'
 import type {
@@ -238,6 +239,8 @@ export type CsocketAPI = {
   getMasterStatusSnapshot: () => Promise<CppAckResult>
   getModelInfoSnapshot: () => Promise<CppAckResult>
   getAxisInfoSnapshot: () => Promise<CppAckResult>
+  /** 模型、电机各在哪台主控上。主控断开时主进程据此作废它的读数，下载前据此只查要下载的主控 */
+  setDeviceOwners: (owners: DeviceOwner[]) => Promise<void>
 
   onReadMasterStatusPolling: (cb: (msg: CppAckResult) => void) => () => void
   onReadModelInfoPolling: (cb: (msg: CppAckResult) => void) => () => void

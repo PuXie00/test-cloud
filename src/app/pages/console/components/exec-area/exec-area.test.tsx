@@ -34,6 +34,7 @@ import {
 import { ConsoleModeProvider, useConsoleMode } from "../../hooks/use-console-mode";
 import { SignalExecutorContext, type SignalExecutor } from "../../hooks/external-signals";
 import * as plcRuntime from "../../hooks/plc-runtime-provider";
+import { testSessions } from "../../hooks/plc-sessions.fixture";
 import type { ExecCard } from "../../hooks/use-exec-cards";
 import type { useChannelTransition } from "../../hooks/use-channel-transition";
 import type { PageItems } from "../../hooks/program-context";
@@ -239,8 +240,7 @@ vi.mock("sonner", () => ({
 vi.mock("../../hooks/use-channel-transition", async (importActual) => {
   const actual = await importActual<typeof import("../../hooks/use-channel-transition")>();
   return {
-    useChannelTransition: (input: Parameters<typeof useChannelTransition>[0]) =>
-      transitionMock.useReal ? actual.useChannelTransition(input) : transitionMock,
+    useChannelTransition: () => transitionMock.useReal ? actual.useChannelTransition() : transitionMock,
   };
 });
 
@@ -302,12 +302,6 @@ vi.mock("../../hooks/use-executor-slots", async () => {
           },
   };
 });
-
-vi.mock("../build-debug/build-debug-context", () => ({
-  useBuildDebug: () => ({
-    coupledObjectIds: coupledObjectIdsRef.current,
-  }),
-}));
 
 vi.mock("../../hooks/use-program", () => ({
   useProgram: () => ({
@@ -423,7 +417,9 @@ vi.mock("../../hooks/use-sequence-preview", () => ({
 vi.mock("../../hooks/use-controlled-objects", () => ({
   useOptionalControlledObjects: () => null,
   useControlledObjects: () => ({
-    snapshots: snapshotsRef.current.map(row => ({ live: true, modelStatus: 16, ...row })),
+    snapshots: snapshotsRef.current.map(row => ({
+      live: true, modelStatus: coupledObjectIdsRef.current.has(row.descriptor.id) ? 16 : 2, ...row,
+    })),
     getById: () => undefined,
     motorSnapshots: [],
   }),
@@ -1229,7 +1225,7 @@ describe("FaderSlot sequence preview", () => {
 });
 
 describe("外部信号 GO", () => {
-  const session = Symbol("主控会话");
+  const sessions = testSessions({ 1: [1, 2] }, { 1: {} });
   const executor = { current: null as SignalExecutor | null };
   const consoleView = (children: ReactNode = <ExecArea />) =>
     withMode(<SignalExecutorContext.Provider value={executor}>{children}</SignalExecutorContext.Provider>);
@@ -1238,18 +1234,18 @@ describe("外部信号 GO", () => {
     executor.current!({ ...target, ...patch }, { messageId: "event-1", ruleId: 1, ruleSetId: "set", timestamp });
 
   beforeEach(() => {
-    vi.spyOn(plcRuntime, "usePhysicalPlcSession").mockReturnValue(session);
+    vi.spyOn(plcRuntime, "usePlcSessions").mockReturnValue(sessions);
     documentRef.current = makeDocument();
     faderSlotsRef.current = [makeFaderSlot({ index: 0 }), makeFaderSlot({
       index: 1, sequence: okSequenceItem.sequence, phase: "ready",
-      readyPhysicalSession: session,
+      readySessions: sessions.current, members: [1],
       readyConfirmation: { at: Date.now(), stopGeneration: executionGeneration()! },
       preparedPoses: { 1: { h: 10, p: 0, y: 0 } },
     })];
   });
 
   afterEach(() => {
-    vi.mocked(plcRuntime.usePhysicalPlcSession).mockRestore();
+    vi.mocked(plcRuntime.usePlcSessions).mockRestore();
     setManualHold("test-signal", null);
   });
 
@@ -1292,7 +1288,7 @@ describe("外部信号 GO", () => {
     expect(goSequenceMock).not.toHaveBeenCalled();
   });
 
-  it("准备前命中、手动占用、设备位置变化、断线重连和总停后均跳过，不弹窗不补跑", async () => {
+  it("准备前命中、手动占用、设备位置变化、主控掉线、切过仿真和总停后均跳过，不弹窗不补跑", async () => {
     const view = render(consoleView());
     expect((await hit({}, 1)).status).toBe("skipped");
     setManualHold("test-signal", [1]);
@@ -1304,10 +1300,12 @@ describe("外部信号 GO", () => {
     expect((await hit()).status).toBe("skipped");
     expect(screen.queryByRole("button", { name: "重新准备" })).toBeNull();
     snapshotsRef.current = original;
-    vi.mocked(plcRuntime.usePhysicalPlcSession).mockReturnValue(Symbol("重连"));
-    view.rerender(consoleView());
-    expect((await hit()).status).toBe("skipped");
-    vi.mocked(plcRuntime.usePhysicalPlcSession).mockReturnValue(session);
+    for (const usable of [{}, { 1: { basis: "切过仿真" } }]) {
+      vi.mocked(plcRuntime.usePlcSessions).mockReturnValue(testSessions({ 1: [1, 2] }, usable));
+      view.rerender(consoleView());
+      expect((await hit()).status).toBe("skipped");
+    }
+    vi.mocked(plcRuntime.usePlcSessions).mockReturnValue(sessions);
     view.rerender(consoleView());
     beginAllStop()();
     expect((await hit()).status).toBe("skipped");
@@ -1355,7 +1353,7 @@ describe("外部信号 GO", () => {
     coupledObjectIdsRef.current.add(2);
     for (const [index, id, member] of [[2, 16, 1], [3, 17, 2]]) {
       faderSlotsRef.current.push(makeFaderSlot({
-        index, sequence: { ...okSequenceItem.sequence, id }, phase: "ready", readyPhysicalSession: session,
+        index, sequence: { ...okSequenceItem.sequence, id }, phase: "ready", readySessions: sessions.current, members: [member],
         readyConfirmation: { at: Date.now(), stopGeneration: executionGeneration()! },
         preparedPoses: { [member]: { h: 10, p: 0, y: 0 } },
       }));
@@ -1475,6 +1473,7 @@ describe("ExecArea launch guard", () => {
       { 1: { h: 10, p: 0, y: 0 } },
       null,
       100,
+      { safeGroup: false },
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
 
@@ -1524,12 +1523,12 @@ describe("ExecArea launch guard", () => {
     coupledObjectIdsRef.current = new Set();
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "F2 准备" }));
-    expect(toastWarning).toHaveBeenCalledWith("未耦合");
+    expect(toastWarning).toHaveBeenCalledWith("O1 未耦合，无法准备");
     expect(readySequenceMock).not.toHaveBeenCalled();
     expect(markSlotReadyMock).not.toHaveBeenCalled();
   });
 
-  it("多模型动作只允许全部在线且静止时准备，未停稳时按钮仍能按并提示具体模型", async () => {
+  it("有模型没停稳、没耦合时不能准备，按钮仍能按并提示具体模型", async () => {
     const doc = makeDocument();
     doc.setup.controlledObjects.push({ ...fixtureObject(), id: 2, name: "升降台 B" });
     doc.motion.actionSequences[1]!.blocks.push({
@@ -1540,13 +1539,13 @@ describe("ExecArea launch guard", () => {
     const first = snapshotsRef.current[0]!;
     const view = render(withMode(<ExecArea />));
     const prepare = () => screen.getByRole<HTMLButtonElement>("button", { name: "F2 准备" });
-    for (const state of [{ modelStatus: 17 }, { modelStatus: 18 }, { modelStatus: 19 }, { modelStatus: 50 },
-      { modelStatus: null }, { live: false }]) {
-      snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 0 }, ...state }];
+    for (const [modelStatus, reason] of [[17, "未静止"], [18, "未静止"], [19, "未静止"], [3, "未静止"],
+      [2, "未耦合"], [255, "禁用"], [null, "未耦合"]] as const) {
+      snapshotsRef.current = [first, { descriptor: { id: 2 }, positions: { h: 0 }, modelStatus }];
       view.rerender(withMode(<ExecArea />));
       expect(prepare().disabled).toBe(false);
       fireEvent.click(prepare());
-      expect(toastWarning).toHaveBeenLastCalledWith("升降台 B 未静止，无法准备");
+      expect(toastWarning).toHaveBeenLastCalledWith(`升降台 B ${reason}，无法准备`);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(readySequenceMock).not.toHaveBeenCalled();
     }
@@ -1583,7 +1582,7 @@ describe("ExecArea launch guard", () => {
     );
     render(withMode(<ExecArea />));
     fireEvent.click(screen.getByRole("button", { name: "F2 GO" }));
-    expect(toastWarning).toHaveBeenCalledWith("未耦合");
+    expect(toastWarning).toHaveBeenCalledWith("O1 未耦合，不能执行");
     expect(goSequenceMock).not.toHaveBeenCalled();
     expect(launchMock).not.toHaveBeenCalled();
   });
@@ -1653,7 +1652,7 @@ describe("ExecArea launch guard", () => {
     expect(resolveSequenceSpeedCapMock.mock.invocationCallOrder[0]).toBeLessThan(
       readySequenceMock.mock.invocationCallOrder[0]!,
     );
-    expect(markSlotReadyMock.mock.calls[0]?.slice(5)).toEqual([70, 70]);
+    expect(markSlotReadyMock.mock.calls[0]?.slice(5, 7)).toEqual([70, 70]);
   });
 
   it("forced GO keeps the speed sent at Ready even after the fader moved; non-forced follows the fader", async () => {
@@ -2096,7 +2095,7 @@ describe("ExecArea launch guard", () => {
     coupledObjectIdsRef.current.clear();
     const view = render(withMode(<ExecArea />));
     transitionNext();
-    expect(toastWarning).toHaveBeenCalledWith("未耦合");
+    expect(toastWarning).toHaveBeenCalledWith("O1 未耦合，无法准备");
     coupledObjectIdsRef.current.add(1);
     faderSlotsRef.current[1]!.phase = "ready";
     view.rerender(withMode(<ExecArea />));

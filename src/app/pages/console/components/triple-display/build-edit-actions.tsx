@@ -2,7 +2,7 @@ import { toast } from "sonner";
 import { usePermissions } from "@/app/auth/permissions";
 import { useProject } from "@/app/project/use-project";
 import { useSceneObjectClipboard } from "../../3d/use-scene-object-edit-actions";
-import { useAxisMotionLocks } from "../../hooks/axis-motion";
+import { useSetupMotionLock } from "../../hooks/axis-motion";
 import { useConsoleMode } from "../../hooks/use-console-mode";
 import { useSaveProject } from "../../hooks/use-save-project";
 import { EditActionRow } from "./edit-action-row";
@@ -12,7 +12,7 @@ export const BuildEditActions = () => {
   const { currentProject, isSaving, canUndo, canRedo, undoProjectConfiguration, redoProjectConfiguration } = useProject();
   const { can, canAny } = usePermissions();
   const { mode } = useConsoleMode();
-  const { setup } = useAxisMotionLocks();
+  const setup = useSetupMotionLock();
   const save = useSaveProject();
   const { copySelection, pasteClipboard, canCopy, canPaste } = useSceneObjectClipboard();
   const historyAllowed = canAny("build.edit", "build.rules");

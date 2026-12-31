@@ -70,7 +70,7 @@ export const withoutWholeModelOperations = (
 
 const formatStatusReason = (status: ControlledObjectStatus, names: readonly string[]): string => {
   const label = OBJECT_STATUS_LABEL[status];
-  if (names.length > 1) return `${names.length} 个物体${label}`;
+  if (names.length > 1) return `${names[0]} 等 ${names.length} 台${label}`;
   return `${names[0]} ${label}`;
 };
 

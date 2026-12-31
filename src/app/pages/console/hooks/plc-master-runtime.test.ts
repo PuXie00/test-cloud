@@ -8,7 +8,6 @@ import {
   replaceMasterStatusMap,
   resolveSimulationSwitchState,
   shouldApplyMasterStatusSnapshot,
-  SIMULATION_SWITCH_CONNECT_TITLE,
   SIMULATION_SWITCH_PERMISSION_TITLE,
 } from "./plc-master-runtime";
 
@@ -133,25 +132,12 @@ describe("resolveSimulationSwitchState", () => {
     ).toBe(false);
   });
 
-  it("blocks turning on when any PLC is disconnected", () => {
-    const off = [
-      runtime({ plcId: 1, simulation: false, connection: "disconnected" }),
-      runtime({ plcId: 2, simulation: false }),
-    ];
-    const state = resolveSimulationSwitchState(off, false);
-    expect(state.checked).toBe(false);
-    expect(state.disabled).toBe(true);
-    expect(state.title).toBe(SIMULATION_SWITCH_CONNECT_TITLE);
-  });
-
-  it("allows turning off while a PLC is disconnected", () => {
-    const on = [
-      runtime({ plcId: 1, simulation: true, connection: "disconnected" }),
-      runtime({ plcId: 2, simulation: true }),
-    ];
-    const state = resolveSimulationSwitchState(on, false);
-    expect(state.checked).toBe(true);
-    expect(state.disabled).toBe(false);
+  it("只看连着的主控：有离线的照样能开能关，离线那台最后的状态不算", () => {
+    const offline = runtime({ plcId: 1, simulation: false, connection: "disconnected", lifecycle: "suspended" });
+    expect(resolveSimulationSwitchState([offline, runtime({ plcId: 2 })], false)).toEqual({ checked: false, disabled: false });
+    expect(resolveSimulationSwitchState([offline, runtime({ plcId: 2, simulation: true })], false))
+      .toEqual({ checked: true, disabled: false });
+    expect(resolveSimulationSwitchState([offline], false)).toEqual({ checked: false, disabled: true });
   });
 
   it("disables while busy or in-flight", () => {

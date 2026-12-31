@@ -7,13 +7,14 @@ import type { PermissionId } from "@shared/auth/permissions";
 
 const { setSetupEditLock, status } = vi.hoisted(() => ({
   setSetupEditLock: vi.fn(),
-  status: { normal: true },
+  status: { listening: true, offline: new Set<number>() },
 }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ setSetupEditLock }) }));
-vi.mock("./plc-runtime-provider", () => ({ useSystemStatusNormal: () => status.normal }));
+vi.mock("./plc-runtime-provider", () => ({
+  useTelemetryListening: () => status.listening, useOfflineDeviceIds: () => status.offline,
+}));
 
 import {
-  axisMotionLocks,
   AxisMotionEditLockSync,
   AxisMotionProvider,
   ingestAxisStatusFrame,
@@ -116,27 +117,23 @@ describe("AxisMotionProvider", () => {
   });
 });
 
-describe("axisMotionLocks", () => {
-  it("locks setup only while the system status is normal, the download check always", () => {
-    expect(axisMotionLocks(2, true)).toEqual({
-      setup: "2 个轴运动中，搭建暂时只读",
-      download: "2 个轴运动中，全部停止后再下载",
-    });
-    expect(axisMotionLocks(2, false)).toEqual({
-      setup: null,
-      download: "2 个轴运动中，全部停止后再下载",
-    });
-    expect(axisMotionLocks(0, true)).toEqual({ setup: null, download: null });
-  });
-});
-
 describe("AxisMotionEditLockSync", () => {
-  it("does not lock setup when the system status is not normal", () => {
-    status.normal = false;
+  it("does not lock setup when no master is usable", () => {
+    status.listening = false;
     render(createElement(AxisMotionProvider, null, createElement(AxisMotionEditLockSync)));
     act(() => emitAxis(frame([{ deviceId: 1, axisStatus: 3 }])));
     expect(setSetupEditLock).not.toHaveBeenCalledWith(expect.any(String));
-    status.normal = true;
+    status.listening = true;
+  });
+
+  it("离线主控上的轴断开前在动，不锁搭建，也不算进台数", () => {
+    status.offline = new Set([2]);
+    render(createElement(AxisMotionProvider, null, createElement(AxisMotionEditLockSync)));
+    act(() => emitAxis(frame([{ deviceId: 2, axisStatus: 3 }])));
+    expect(setSetupEditLock).toHaveBeenLastCalledWith(null);
+    act(() => emitAxis(frame([{ deviceId: 1, axisStatus: 3 }])));
+    expect(setSetupEditLock).toHaveBeenLastCalledWith("1 个轴运动中，搭建暂时只读");
+    status.offline = new Set();
   });
 
   it("locks setup while axes move and releases it after", async () => {

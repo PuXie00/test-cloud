@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { setRunningSequenceIds, status } = vi.hoisted(() => ({
   setRunningSequenceIds: vi.fn(),
-  status: { normal: true },
+  status: { listening: true },
 }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ setRunningSequenceIds }) }));
-vi.mock("./plc-runtime-provider", () => ({ useSystemStatusNormal: () => status.normal }));
+vi.mock("./plc-runtime-provider", () => ({ useTelemetryListening: () => status.listening }));
 
 import {
   ActionRunEditLockSync,
@@ -117,14 +117,14 @@ describe("ActionRunProvider", () => {
     expect(renders).toBe(settled);
   });
 
-  it("counts running actions only while the system status is normal", () => {
+  it("counts running actions only while a master is usable", () => {
     const { result, rerender } = renderHook(() => useRunningActionIds(), { wrapper });
     act(() => emitAct(report(5)));
     expect([...result.current]).toEqual([5]);
-    status.normal = false;
+    status.listening = false;
     rerender();
     expect(result.current.size).toBe(0);
-    status.normal = true;
+    status.listening = true;
     rerender();
     expect([...result.current]).toEqual([5]);
   });

@@ -83,6 +83,11 @@ describe("buildActionCardSeed", () => {
     });
   });
 
+  it("GO 回执前先有上报时，只算这次准备带上的模型", () => {
+    const members = deviceId.slice(1);
+    expect(buildActionCardSeed(sequence.id, document, [slot({ phase: "ready", members })]).sequenceHandle.deviceId).toEqual(members);
+  });
+
   it("marks the action external when no slot holds the sequence", () => {
     const seed = buildActionCardSeed(sequence.id, document, [slot({ sequence: null })]);
     expect(seed.source).toEqual({ kind: "external" });

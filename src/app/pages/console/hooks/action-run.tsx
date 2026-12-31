@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { peerRunningSequenceIds } from "@/app/hot-standby/ha-busy";
 import { useHaProjectSync } from "@/app/hot-standby/ha-project-sync-provider";
 import { useProject } from "@/app/project/use-project";
-import { useSystemStatusNormal } from "./plc-runtime-provider";
+import { useTelemetryListening } from "./plc-runtime-provider";
 import { ACTION_RUN_STALE_MS, parseActionRunReports } from "./exec-card-run-status";
 
 /** 有动作在运行时多久查一次是否已停（PLC 不通知停止，只是不再上报） */
@@ -34,7 +34,7 @@ const ActionRunContext = createContext<ReadonlySet<number>>(NO_RUNNING);
 
 /**
  * 正在执行的动作（回轨迹中或运行中），actionId 即序列 id。
- * 和轴运动一样单独订阅，不跟监控的聚合状态走；只在运行集合变化时更新。
+ * 和轴运动一样单独订阅，不跟监控走；只在运行集合变化时更新。
  * 有动作在运行时才开一个定时器检查停止，没有时不留定时器。
  */
 export const ActionRunProvider = ({ children }: { children: ReactNode }) => {
@@ -68,10 +68,10 @@ export const ActionRunProvider = ({ children }: { children: ReactNode }) => {
   return <ActionRunContext.Provider value={running}>{children}</ActionRunContext.Provider>;
 };
 
-/** 正在运行的动作；只在聚合状态「正常」时算数，其它状态下动作照常可以保存 */
+/** 正在运行的动作；一台主控都不能用时不算数，动作照常可以保存 */
 export const useRunningActionIds = (): ReadonlySet<number> => {
   const running = useContext(ActionRunContext);
-  return useSystemStatusNormal() ? running : NO_RUNNING;
+  return useTelemetryListening() ? running : NO_RUNNING;
 };
 
 /**

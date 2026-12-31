@@ -13,7 +13,7 @@ import {
 } from "../../hooks/viewport-jog-keys";
 
 const runtime = vi.hoisted(() => ({
-  permission: true, calibrate: false, projectId: "A", session: Symbol() as symbol | null, selection: [11, 12, 13], online: [11, 12],
+  permission: true, calibrate: false, projectId: "A", session: "1:1" as string | null, selection: [11, 12, 13], online: [11, 12],
   reverse: [] as number[], rotary: [] as number[],
 }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { id: runtime.projectId } }) }));
@@ -22,7 +22,7 @@ vi.mock("@/app/auth/permissions", () => ({
     (permission === "build.debug" && runtime.permission) || (permission === "build.calibrate" && runtime.calibrate) }),
 }));
 vi.mock("../../hooks/plc-runtime-provider", () => ({
-  usePhysicalPlcSession: () => runtime.session,
+  usePlcSessions: () => ({ keyOf: () => runtime.session }),
 }));
 
 vi.mock("@/app/pages/console/hooks/use-project-store", () => {
@@ -63,7 +63,7 @@ beforeEach(() => {
   vi.spyOn(performance, "now").mockImplementation(() => now);
   runtime.reverse = [];
   runtime.rotary = [];
-  Object.assign(runtime, { permission: true, calibrate: false, projectId: "A", session: Symbol(), selection: [11, 12, 13], online: [11, 12] });
+  Object.assign(runtime, { permission: true, calibrate: false, projectId: "A", session: "1:1", selection: [11, 12, 13], online: [11, 12] });
   moveAbsMotor.mockClear();
   vi.stubGlobal("csocketApi", { moveAbsMotor });
 });
@@ -141,7 +141,7 @@ describe("搭建调试实体功能键", () => {
     } else if (change === "电机离线") runtime.online = [12];
     else if (change === "权限撤销") runtime.permission = false;
     else if (change === "切换工程") runtime.projectId = "B";
-    else runtime.session = Symbol();
+    else runtime.session = "1:2";
     view.rerender(bar());
     expect(screen.queryByRole("alertdialog")).toBeNull();
     runtime.selection = [11, 12, 13];

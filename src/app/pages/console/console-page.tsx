@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionBuilderProvider } from "./components/action-builder/action-builder-context";
 import { ActionBuilderRightSidebar } from "./components/action-builder/action-builder-right-sidebar";
 import { SequenceCollisionBridge } from "./components/action-builder/editor-dock/sequence-collision-control";
@@ -13,11 +13,9 @@ import { BuildDebugLifecycle } from "./components/build-debug/build-debug-lifecy
 import { BuildDebugProvider } from "./components/build-debug/build-debug-provider";
 import { ConsoleModeProvider, useConsoleMode } from "./hooks/use-console-mode";
 import { ConsoleNavProvider, type ConsoleNavOptions } from "./hooks/use-console-nav";
-import { ControlledObjectsProvider, useControlledObjects } from "./hooks/use-controlled-objects";
-import { isIdleModelStatus, modelFault } from "./components/monitor-grid/monitor-status";
+import { ControlledObjectsProvider } from "./hooks/use-controlled-objects";
 import { LogStreamProvider } from "./hooks/use-log-stream";
-import { useActionCardSeed } from "./hooks/action-card-seed";
-import { ExecCardsProvider } from "./hooks/use-exec-cards";
+import { ProjectExecCardsProvider } from "./project-exec-cards-provider";
 import { useAllStop } from "./hooks/use-all-stop";
 import { ProgramProvider } from "./hooks/use-program";
 import { ProgramScopedProviders } from "./program-scoped-providers";
@@ -60,7 +58,7 @@ import { LockScreen } from "./components/lock-screen/lock-screen";
 import { ConsoleLoginProvider } from "./components/login-overlay/console-login-context";
 import { LoginOverlay } from "./components/login-overlay/login-overlay";
 import { ProjectStoreProvider } from "./hooks/use-project-store";
-import { PlcRuntimeProvider, useTelemetryListening } from "./hooks/plc-runtime-provider";
+import { PlcRuntimeProvider } from "./hooks/plc-runtime-provider";
 import { AxisMotionEditLockSync, AxisMotionProvider } from "./hooks/axis-motion";
 import { ActionRunEditLockSync, ActionRunProvider } from "./hooks/action-run";
 import { RulesProvider } from "./hooks/use-rules";
@@ -71,30 +69,6 @@ import { ControlLayoutProvider, useControlLayout } from "./hooks/use-control-lay
 import { useEmptyProjectWizardEntry } from "./hooks/use-empty-project-wizard-entry";
 import { useConsoleDisplays } from "@/app/display/console-displays";
 import { TripleConsoleContent } from "./components/triple-display/triple-console-content";
-
-/**
- * 任务卡里 PLC 没上报的信息（名称、时长、方向等）从当前工程的序列和执行槽取；
- * 聚合状态不正常时不处理 Info|act
- */
-const ProjectExecCardsProvider = ({ children }: { children: ReactNode }) => {
-  const resolveActionSeed = useActionCardSeed();
-  const listening = useTelemetryListening();
-  const { snapshots, getById } = useControlledObjects();
-  const idleObjectIds = useMemo(() => new Set(snapshots
-    .filter(snapshot => snapshot.live && isIdleModelStatus(snapshot.modelStatus))
-    .map(snapshot => snapshot.descriptor.id)), [snapshots]);
-  // 全场异常时遥测整个清空，不能当成每台都掉线
-  const faultByObjectId = useMemo(() => new Map(listening ? snapshots.flatMap((snapshot) => {
-    const fault = modelFault(snapshot);
-    return fault ? [[snapshot.descriptor.id, fault] as const] : [];
-  }) : []), [snapshots, listening]);
-  return (
-    <ExecCardsProvider resolveActionSeed={resolveActionSeed} listenActionReports={listening} idleObjectIds={idleObjectIds}
-      getById={getById} faultByObjectId={faultByObjectId}>
-      {children}
-    </ExecCardsProvider>
-  );
-};
 
 type DevicesRightPanelProps = {
   activeTab: RightPanelTab;

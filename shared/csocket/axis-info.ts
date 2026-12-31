@@ -42,6 +42,13 @@ export class AxisInfoStore {
     this.lastByDeviceId.clear();
   }
 
+  /** 主控断开时丢掉它的设备：读数已经作废，重连后的第一帧要当成新数据转发 */
+  forget(isGone: (deviceId: number) => boolean): void {
+    for (const id of [...this.lastByDeviceId.keys()]) {
+      if (isGone(id)) this.lastByDeviceId.delete(id);
+    }
+  }
+
   snapshot(): AxisInfo[] {
     return [...this.lastByDeviceId.values()];
   }

@@ -220,6 +220,7 @@ button.channel-strip-heading:hover, button.channel-strip-heading[data-state="ope
 .channel-loop { display: flex; gap: 3px; align-items: baseline; white-space: nowrap; }
 .channel-loop > svg { flex-shrink: 0; align-self: flex-start; }
 .channel-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.channel-absence { color: var(--warning); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .channel-loop { margin-top: 2px; }
 .channel-fader {
   position: relative;

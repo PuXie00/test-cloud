@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { NearestStartPlan } from "@/app/project/action-sequence/nearest-start";
 import { compactSlotRunOptions } from "@/app/project/program-item-run-options";
 import { faderToSpeedPercent, SPEED_CEILING_PERCENT } from "./speed-cap";
+import type { MemberProblems } from "./member-problems";
+import { testSessions } from "./plc-sessions.fixture";
 import type { PageItems } from "./program-context";
 import {
   deriveFaderSlotPhase,
@@ -76,27 +78,103 @@ const pageItemsFor = (
 });
 
 describe("ExecutorSlotsProvider", () => {
-  it("drops a disconnected PLC session's preparation even in a hidden chapter", () => {
+  it("切过仿真、总停过的准备连别的章节一起作废，没有主控确认的也去掉；只是掉线重连的留着", () => {
     let pageItems = pageItemsFor([15]);
-    const previous = Symbol("previous PLC session");
-    const current = Symbol("current PLC session");
+    const before = testSessions({ 1: [1] }, { 1: {} }).current;
+    const after = testSessions({ 1: [1] }, { 1: { id: 9, basis: "切过仿真" } }).current;
     const wrapper = ({ children }: { children: ReactNode }) =>
       createElement(ExecutorSlotsProvider, { pageItems, sequenceFingerprints: { 15: "fp" } }, children);
     const { result, rerender } = renderHook(() => useExecutorSlots(), { wrapper });
     const first = result.current.faderSlots[0].itemKey;
-    act(() => result.current.markSlotReady(first, 15, "fp", null, {}, null, null, previous));
+    act(() => result.current.markSlotReady(first, 15, "fp", null, {}, null, null, { sessions: before }));
+    // 掉线、重连：没有这台的会话，或只是换了 id
+    act(() => result.current.clearStalePreparations(new Map()));
+    act(() => result.current.clearStalePreparations(testSessions({ 1: [1] }, { 1: { id: 5 } }).current));
+    expect(result.current.faderSlots[0].phase).toBe("ready");
+
     pageItems = pageItemsFor([15], "second");
     rerender();
     const second = result.current.faderSlots[0].itemKey;
     expect(result.current.occupiedSlotForSequence(15, second)).toBe(true);
     act(() => {
-      result.current.markSlotReady(second, 15, "fp", null, {}, null, null, current);
-      result.current.clearStalePhysicalPreparations(current);
+      result.current.markSlotReady(second, 15, "fp", null, {}, null, null, { sessions: after });
+      result.current.clearStalePreparations(after);
     });
     expect(result.current.occupiedSlotForSequence(15, second)).toBe(false);
-    expect(result.current.faderSlots[0].readyPhysicalSession).toBe(current);
-    act(() => result.current.clearStalePhysicalPreparations(null));
+    expect(result.current.faderSlots[0].readySessions).toBe(after);
+    act(() => {
+      result.current.markSlotReady(second, 15, "fp", null, {});
+      result.current.clearStalePreparations(after);
+    });
     expect(result.current.faderSlots[0].phase).toBe("idle");
+  });
+
+  describe("准备好以后有模型离线、报错", () => {
+    const poses = { 1: { h: 0, p: 0, y: 0 }, 2: { h: 0, p: 0, y: 0 }, 3: { h: 0, p: 0, y: 0 } };
+    const plan = (forced: boolean) => ({
+      forced, nearest: false, direction: 1, startMode: "at-start", targetFrameMs: 0, transitionSec: 0, prepareTimeMs: 0,
+      loopCount: 1, motorLimitScale: 1, members: [],
+    }) as NearestStartPlan;
+    const offline = (id: number): MemberProblems => new Map([[id, { kind: "offline", label: "离线" }]]);
+    const fault = (id: number): MemberProblems => new Map([[id, { kind: "fault", label: "报警" }]]);
+    const setup = (safeGroup: boolean, forced = false) => {
+      let pageItems = pageItemsFor([15]);
+      const { result, rerender } = renderHook(() => ({ slots: useExecutorSlots(), actions: useExecutorSlotActions() }), {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(ExecutorSlotsProvider, { pageItems, sequenceFingerprints: { 15: "fp" } }, children),
+      });
+      const slot = () => result.current.slots.faderSlots[0]!;
+      const { itemKey } = slot();
+      const track = (problems: MemberProblems) => act(() => result.current.actions.trackMemberProblems(problems));
+      const prepare = () => act(() => result.current.slots.markSlotReady(itemKey, 15, "fp", plan(forced), poses, null, null, { safeGroup }));
+      const chapter = (id: string) => {
+        pageItems = { ...pageItems, chapterId: id };
+        rerender();
+      };
+      prepare();
+      return { slot, track, prepare, chapter };
+    };
+
+    it("安全组关着：准备留着，不用重新准备；恢复后跟着走", () => {
+      const { slot, track } = setup(false);
+      track(offline(2));
+      expect(slot()).toMatchObject({ phase: "ready", members: [1, 2, 3], heldMembers: [1, 2, 3] });
+      track(fault(3));
+      track(new Map());
+      expect(slot()).toMatchObject({ phase: "ready", members: [1, 2, 3] });
+    });
+
+    it("强制轨迹的准备存在主控里：报过错的恢复后也不带，只是掉线的照带", () => {
+      const { slot, track, prepare } = setup(false, true);
+      track(offline(1));
+      track(fault(2));
+      track(new Map());
+      expect(slot()).toMatchObject({ phase: "ready", members: [1, 3], heldMembers: [1, 2, 3] });
+      prepare();
+      expect(slot().members).toEqual([1, 2, 3]);
+    });
+
+    it("安全组开着：准备作废，设备端的准备还留着等取消；不在当前章节的也一样", () => {
+      const { slot, track, chapter } = setup(true);
+      chapter("别的章节");
+      track(offline(2));
+      chapter("ch-1");
+      expect(slot()).toMatchObject({ phase: "idle", hasHeldPreparation: true, heldMembers: [1, 2, 3], members: undefined });
+      track(new Map());
+      expect(slot().phase).toBe("idle");
+    });
+
+    it("等准备回执时已经出了问题，回执到了也按规则处理；不在名单里的模型不影响", () => {
+      const { slot, track, prepare } = setup(true);
+      track(offline(9));
+      expect(slot().phase).toBe("ready");
+      track(offline(3));
+      prepare();
+      expect(slot().phase).toBe("idle");
+      track(new Map());
+      prepare();
+      expect(slot().phase).toBe("ready");
+    });
   });
 
   it("invalidates ready when the slot sequence or fingerprint changes, not when the fader moves", () => {

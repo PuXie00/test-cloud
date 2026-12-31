@@ -20,6 +20,7 @@ import {
   hasMasterScanTriggerChange,
   replaceMasterStatusMap,
   shouldApplyMasterStatusSnapshot,
+  simulationTargets,
 } from "./plc-master-runtime";
 import { reconcilePlcOnline, type PlcOnline } from "./plc-online";
 import {
@@ -29,7 +30,15 @@ import {
   type ScannedMaster,
 } from "./plc-runtime-types";
 import { useProject } from "@/app/project/use-project";
-import { aggregateSystemStatus, type AggregatedSystemStatus } from "./system-status-aggregate";
+import { isPlcUsable, summarizePlcs, type PlcSummary } from "./plc-status";
+import {
+  deviceOwnersOf,
+  deviceSessions,
+  nextPlcSessions,
+  NO_DEVICE_SESSIONS,
+  NO_PLC_SESSIONS,
+  type DeviceSessions,
+} from "./plc-sessions";
 import { useProjectStore } from "./use-project-store";
 import {
   getLastOpenProjectAck,
@@ -46,9 +55,12 @@ type PlcRuntimeContextValue = {
   getPlcRuntime: (plcId: number) => PlcRuntimeState;
   /** 当前工程主控对应的 runtime 列表（顺序与 plcs 一致） */
   runtimes: PlcRuntimeState[];
-  systemStatus: AggregatedSystemStatus;
-  /** 主控全部在线时有值；主控重连、仿真与实机切换或换工程时换代，之前准备的节目项不能用于本次执行。 */
-  physicalSession: symbol | null;
+  /** 头部显示用：一句话加每台主控的状态 */
+  summary: PlcSummary;
+  /** 按模型、电机查它所在主控的会话。各主控互不影响 */
+  sessions: DeviceSessions;
+  /** 所在主控现在不能用的模型和电机，都按离线处理 */
+  offlineDeviceIds: ReadonlySet<number>;
   /** 最近一次扫描主控；工程结构的「在线」只看它 */
   scan: MasterScanState;
   /** 按扫描结果对出来的主控 / 电机在线情况 */
@@ -67,6 +79,8 @@ type PlcRuntimeContextValue = {
 };
 
 const PlcRuntimeContext = createContext<PlcRuntimeContextValue | null>(null);
+
+const NO_DEVICES: ReadonlySet<number> = new Set();
 
 class MasterScanTimeout extends Error {}
 
@@ -100,8 +114,9 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       mountedRef.current = false;
     };
   }, []);
-  const [masterById, setMasterById] = useState<Map<number, PlcMasterStatus>>(
-    () => new Map(),
+  // link 在 C++ 断开清空主控状态后加一：C++ 可能重启过，之前交给它的准备不能再用
+  const [{ masterById, link }, setMasters] = useState<{ masterById: Map<number, PlcMasterStatus>; link: number }>(
+    () => ({ masterById: new Map(), link: 0 }),
   );
   const [simulationSwitchPending, setSimulationSwitchPending] = useState(false);
   const [verifyByPlcId, setVerifyByPlcId] = useState<Map<number, PlcVerifyRecord>>(
@@ -165,7 +180,10 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       const next = replaceMasterStatusMap(msg);
       if (!next) return;
       received = true;
-      setMasterById(next);
+      setMasters((prev) => ({
+        masterById: next,
+        link: next.size === 0 && prev.masterById.size > 0 ? prev.link + 1 : prev.link,
+      }));
     };
     const off = api.onReadMasterStatusPolling(apply);
     void (async () => {
@@ -199,7 +217,7 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
     [plcs, getPlcRuntime],
   );
 
-  const systemStatus = useMemo(() => aggregateSystemStatus(runtimes), [runtimes]);
+  const summary = useMemo(() => summarizePlcs(runtimes), [runtimes]);
   const board = useSyncExternalStore(panel.subscribeStatus, panel.getStatus);
   const hardwareEnabled = board.state !== "disabled";
   const projectName = currentProject?.name ?? "";
@@ -210,11 +228,35 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       window.panelApi?.setStopTargets?.(projectName, projectPlcs.map((plc) => plc.id));
     }
   }, [hardwareEnabled, projectName, projectPlcs]);
-  const physicalOnline = !board.stopBlocked && systemStatus.kind === "normal" &&
-    !simulationSwitchPending && runtimes.length > 0 && runtimes.every((plc) => plc.connection === "connected");
-  const simulationKey = runtimes.map((plc) => (plc.simulation ? "1" : "0")).join("");
-  const physicalSession = useMemo(() => physicalOnline ? Symbol("主控会话") : null,
-    [physicalOnline, projectId, simulationKey]);
+
+  const owners = useMemo(() => deviceOwnersOf(motors), [motors]);
+  useEffect(() => {
+    void window.csocketApi?.setDeviceOwners?.([...owners]);
+  }, [owners]);
+  // 主控状态每帧都可能是新对象，能用的主控没变就不重算
+  const usableKey = runtimes.flatMap((plc) => isPlcUsable(plc) ? [`${plc.plcId}:${plc.simulation ? 1 : 0}`] : []).join(",");
+  const usablePlcs = useMemo(() => usableKey === "" ? [] : usableKey.split(",").map((item) => {
+    const [plcId, simulation] = item.split(":");
+    return { plcId: Number(plcId), simulation: simulation === "1" };
+  }), [usableKey]);
+  // 总停、切仿真的指令在途时都不能起动运动，结束后算新的会话
+  const motionBlocked = board.stopBlocked === true || simulationSwitchPending;
+  const sessionBasis = `${projectId ?? ""}/${link}/${board.stopGeneration ?? 0}`;
+  const plcSessionsRef = useRef(NO_PLC_SESSIONS);
+  const plcSessions = useMemo(() => {
+    plcSessionsRef.current = nextPlcSessions(plcSessionsRef.current, motionBlocked ? [] : usablePlcs, sessionBasis);
+    return plcSessionsRef.current;
+  }, [usablePlcs, motionBlocked, sessionBasis]);
+  const disconnectedKey = runtimes.flatMap((plc) => plc.connection === "connected" ? [] : [plc.plcId]).join(",");
+  const sessions = useMemo(
+    () => deviceSessions(plcSessions, owners, new Set(disconnectedKey === "" ? [] : disconnectedKey.split(",").map(Number))),
+    [plcSessions, owners, disconnectedKey],
+  );
+  const offlineDeviceIds = useMemo(() => {
+    const usable = new Set(usablePlcs.map(({ plcId }) => plcId));
+    const ids = [...owners].flatMap(([deviceId, plcId]) => usable.has(plcId) ? [] : [deviceId]);
+    return ids.length > 0 ? new Set(ids) : NO_DEVICES;
+  }, [owners, usablePlcs]);
 
   const shouldShowMismatchDialog = useMemo(
     () => shouldShowProjectMismatchDialog(runtimes, mismatchDialogConsumed),
@@ -291,12 +333,13 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
   const setSimulationAll = useCallback(async (enabled: boolean) => {
     const send = window.csocketApi?.simulationSwitchPlc;
     if (!send || !canOperateMasterRef.current) return;
-    if (plcs.length === 0) return;
+    const targets = simulationTargets(runtimes);
+    if (targets.length === 0) return;
     setSimulationSwitchPending(true);
     try {
       const result = await send(
-        plcs.map((plc) => ({
-          deviceId: plc.id,
+        targets.map(({ plcId }) => ({
+          deviceId: plcId,
           switchFlag: enabled ? 1 : 0,
         })),
       );
@@ -306,7 +349,7 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
     } finally {
       setSimulationSwitchPending(false);
     }
-  }, [plcs]);
+  }, [runtimes]);
 
   const setSimulation = useCallback(
     async (_plcId: number, enabled: boolean) => {
@@ -331,8 +374,9 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       getPlcRuntime,
       runtimes,
-      systemStatus,
-      physicalSession,
+      summary,
+      sessions,
+      offlineDeviceIds,
       scan,
       getPlcOnline,
       scanAll,
@@ -355,8 +399,9 @@ export const PlcRuntimeProvider = ({ children }: { children: ReactNode }) => {
       setSimulationAll,
       allStopAll,
       simulationSwitchPending,
-      systemStatus,
-      physicalSession,
+      summary,
+      sessions,
+      offlineDeviceIds,
       shouldShowMismatchDialog,
       markMismatchDialogConsumed,
     ],
@@ -373,21 +418,18 @@ export const usePlcRuntime = () => {
   return context;
 };
 
-export const useSystemStatus = (): AggregatedSystemStatus => {
-  const { systemStatus } = usePlcRuntime();
-  return systemStatus;
-};
-
-export const usePhysicalPlcSession = (): symbol | null => useContext(PlcRuntimeContext)?.physicalSession ?? null;
-
-/** 聚合状态是否「正常」；不在 PlcRuntimeProvider 里（只渲染局部的单元测试）时按正常 */
-export const useSystemStatusNormal = (): boolean => {
-  const context = useContext(PlcRuntimeContext);
-  return context ? context.systemStatus.kind === "normal" : true;
-};
+/** 按模型、电机查所在主控的会话；不在 PlcRuntimeProvider 里时都查不到 */
+export const usePlcSessions = (): DeviceSessions => useContext(PlcRuntimeContext)?.sessions ?? NO_DEVICE_SESSIONS;
 
 /**
- * 聚合状态「正常」时监控才处理 Info|model / Info|axis / Info|act；
- * 工程不匹配、挂起、初始化等都不处理，物体和电机按离线显示。
+ * 有一台主控能用就处理 Info|model / Info|axis / Info|act，不能用的那几台由 useOfflineDeviceIds 单独按离线算；
+ * 一台都不能用时不处理。不在 PlcRuntimeProvider 里（只渲染局部的单元测试）时按能用。
  */
-export const useTelemetryListening = (): boolean => useSystemStatusNormal();
+export const useTelemetryListening = (): boolean => {
+  const context = useContext(PlcRuntimeContext);
+  return context ? context.runtimes.some(isPlcUsable) : true;
+};
+
+/** 所在主控不能用（离线、挂起、工程不匹配等）的模型和电机；成员不变时引用不变 */
+export const useOfflineDeviceIds = (): ReadonlySet<number> =>
+  useContext(PlcRuntimeContext)?.offlineDeviceIds ?? NO_DEVICES;

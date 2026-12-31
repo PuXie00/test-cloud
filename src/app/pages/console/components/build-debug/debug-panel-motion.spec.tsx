@@ -10,7 +10,7 @@ import { fetchDebugPanelSpeeds } from "./build-debug-native";
 import { useDebugPanelMotion } from "./debug-panel-motion";
 
 const runtime = vi.hoisted(() => ({
-  target: vi.fn(), selection: [11, 12], permission: true, plc: Symbol() as symbol | null,
+  target: vi.fn(), selection: [11, 12], permission: true, plc: "1:1" as string | null,
   status: "idle", alarm: 0, rotary: false, armed: true, coupled: false,
   params: {} as Record<number, Record<string, number | string>>,
 }));
@@ -22,7 +22,7 @@ vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProjec
 vi.mock("@/app/auth/permissions", () => ({
   usePermissions: () => ({ can: (key: string) => key === "build.debug" && runtime.permission }),
 }));
-vi.mock("../../hooks/plc-runtime-provider", () => ({ usePhysicalPlcSession: () => runtime.plc }));
+vi.mock("../../hooks/plc-runtime-provider", () => ({ usePlcSessions: () => ({ keyOf: () => runtime.plc }) }));
 vi.mock("../../hooks/use-project-store", () => ({
   useProjectStore: () => {
     const motors = [11, 12].map(id => ({
@@ -64,7 +64,7 @@ const row = (deviceId: number, defaultVelocity: number) => ({
 });
 
 beforeEach(() => {
-  Object.assign(runtime, { selection: [11, 12], permission: true, plc: Symbol(), status: "idle", alarm: 0,
+  Object.assign(runtime, { selection: [11, 12], permission: true, plc: "1:1", status: "idle", alarm: 0,
     rotary: false, armed: true, coupled: false, params: {} });
   runtime.target.mockClear();
   vi.spyOn(panel, "getStatus").mockReturnValue({ state: "online", consoleId: "desk", session: 8 });

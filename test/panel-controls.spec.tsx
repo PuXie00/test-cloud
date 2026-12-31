@@ -7,6 +7,8 @@ import type { PanelStatus } from '../shared/panel/types'
 import { KeySnapshots } from '../shared/panel/mapping'
 import { panel } from '../src/app/panel/panel-events'
 import { panelLampColor } from '../src/app/panel/panel-lights'
+import type { DeviceSessions } from '../src/app/pages/console/hooks/plc-sessions'
+import { testSessions } from '../src/app/pages/console/hooks/plc-sessions.fixture'
 
 const context = vi.hoisted(() => ({
   status:{ state:'online', session:1, consoleId:'desk', keyLocked:false } as PanelStatus,
@@ -14,6 +16,7 @@ const context = vi.hoisted(() => ({
   activeNav:'control', toggleMonitorPanel:vi.fn(),
   views:null as {workspace:{view:Window},panel:{view:Window}} | null,
   manual:true, permitted:true, switchUser:false, logoutInPlace:vi.fn(async () => {}),
+  plc:null as unknown as DeviceSessions,
 }))
 const events = new EventTarget()
 vi.mock('../src/app/panel/panel-events', () => ({panel:{
@@ -38,7 +41,7 @@ vi.mock('@/app/pages/console/hooks/use-program',()=>({useProgram:()=>({
 vi.mock('@/app/pages/console/hooks/go-ready-provider',()=>({useGoReady:()=>({
   state:{phase:context.manual?'armed':'idle',entries:context.manual?[{objectId:'5',dispatched:false}]:[]},plan:{},go:context.go,goBlock:()=>null,
 })}))
-vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePhysicalPlcSession:()=>1}))
+vi.mock('@/app/pages/console/hooks/plc-runtime-provider',()=>({usePlcSessions:()=>context.plc}))
 vi.mock('@/app/pages/console/components/login-overlay/console-login-context',()=>({useConsoleLogin:()=>({
   switchUserOpen:context.switchUser, logoutInPlace:context.logoutInPlace,
 })}))
@@ -55,6 +58,7 @@ beforeEach(()=>{
   vi.clearAllMocks()
   context.status={state:'online',session:1,consoleId:'desk',keyLocked:false}
   context.activeNav='control'
+  context.plc=testSessions({1:[5],2:[6]},{1:{},2:{}})
   context.manual=true; context.permitted=true; context.switchUser=false; context.views=null; context.chapter='1'
   vi.spyOn(document,'hasFocus').mockReturnValue(true)
 })

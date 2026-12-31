@@ -10,9 +10,7 @@ import {
   type PlcLifecycle,
   type PlcRuntimeState,
 } from "./plc-runtime-types";
-import { isLifecycleBusy } from "./system-status-aggregate";
 
-export const SIMULATION_SWITCH_CONNECT_TITLE = "需全部主控已连接后才能开启仿真";
 export const SIMULATION_SWITCH_PERMISSION_TITLE = "需要「主控操作」权限才能切换仿真";
 
 export type PlcMasterRuntimeFields = {
@@ -131,24 +129,21 @@ export const composePlcRuntime = (
     : base;
 };
 
+/** 仿真开关管得到的主控：连着的。离线的那台回来后和别的不一致时，头部写「部分仿真」 */
+export const simulationTargets = (runtimes: readonly PlcRuntimeState[]): PlcRuntimeState[] =>
+  runtimes.filter((row) => row.connection === "connected");
+
 export const resolveSimulationSwitchState = (
   runtimes: readonly PlcRuntimeState[],
   inFlight: boolean,
   /** 当前用户有「主控操作」权限；没有时开关只读，照样显示是否在仿真 */
   allowed = true,
 ): SimulationSwitchState => {
-  const total = runtimes.length;
-  const checked = total > 0 && runtimes.every((row) => row.simulation);
+  const targets = simulationTargets(runtimes);
+  const checked = targets.length > 0 && targets.every((row) => row.simulation);
   if (!allowed) {
     return { checked, disabled: true, title: SIMULATION_SWITCH_PERMISSION_TITLE };
   }
-  const busy = runtimes.some((row) => isLifecycleBusy(row.lifecycle));
-  const allConnected = total > 0 && runtimes.every((row) => row.connection === "connected");
-  if (total === 0 || inFlight || busy) {
-    return { checked, disabled: true };
-  }
-  if (!checked && !allConnected) {
-    return { checked, disabled: true, title: SIMULATION_SWITCH_CONNECT_TITLE };
-  }
-  return { checked, disabled: false };
+  const busy = targets.some((row) => row.lifecycle === "configuring" || row.lifecycle === "initializing");
+  return { checked, disabled: targets.length === 0 || inFlight || busy };
 };

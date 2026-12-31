@@ -33,11 +33,11 @@ describe("resolveManualControlAvailability", () => {
     expect(MANUAL_OPERATIONS.filter((operation) => availability.allowed(operation))).toEqual(["dimension", "savePose"]);
   });
 
-  it("shows only the count when more than one object is offline", () => {
+  it("几台离线时写出第一台和台数", () => {
     const availability = resolveManualControlAvailability(
       ["A", "B", "C", "D"].map((name) => ({ name, status: "offline" as const })),
     );
-    expect(availability.notice).toBe("4 个物体离线，只能调影子、存位姿");
+    expect(availability.notice).toBe("A 等 4 台离线，只能调影子、存位姿");
   });
 
   it("disables everything with a preview notice while an action is being previewed", () => {

@@ -99,6 +99,12 @@ export class PlcMasterStatusStore {
     return out;
   }
 
+  /** 断开的主控；重新连上后要等到它的 Info|plc 才算恢复 */
+  isDisconnected(deviceId: number): boolean {
+    return this.disconnected.has(deviceId) ||
+      this.lastByDeviceId.get(deviceId)?.masterStatus === DISCONNECTED_MASTER_STATUS;
+  }
+
   clear(): void {
     this.projectPlcIds.clear();
     this.lastByDeviceId.clear();

@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -21,7 +22,7 @@ import {
   type AxisInfoPollingItem,
   type ModelInfoPollingItem,
 } from "./monitor-polling";
-import { useTelemetryListening } from "./plc-runtime-provider";
+import { useOfflineDeviceIds, useTelemetryListening } from "./plc-runtime-provider";
 import { useProjectStore } from "./use-project-store";
 
 type ControlledObjectsContextValue = {
@@ -34,6 +35,10 @@ const ControlledObjectsContext = createContext<ControlledObjectsContextValue | n
 
 type ControlledObjectsProviderProps = { children: ReactNode };
 
+/** 去掉主控不能用的设备。连着但挂起、工程不匹配的主控还在上报，那些读数也不能算 */
+const withoutOffline = <T,>(live: ReadonlyMap<number, T>, offline: ReadonlySet<number>): ReadonlyMap<number, T> =>
+  offline.size === 0 ? live : new Map([...live].filter(([id]) => !offline.has(id)));
+
 export const ControlledObjectsProvider = ({ children }: ControlledObjectsProviderProps) => {
   const { objects, motors } = useProjectStore();
 
@@ -44,12 +49,41 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
   if (modelLastRef.current.projectId !== projectId) modelLastRef.current = { projectId, byId: new Map() };
   const axisLiveRef = useRef(new Map<number, AxisInfoPollingItem>());
   const [tick, setTick] = useState(0);
+  const bump = useCallback(() => setTick((value) => value + 1), []);
   const listening = useTelemetryListening();
+  const offline = useOfflineDeviceIds();
+
+  const setModelLive = useCallback((next: Map<number, ModelInfoPollingItem>) => {
+    modelLiveRef.current = next;
+    for (const [id, item] of next) modelLastRef.current.byId.set(id, item);
+  }, []);
+
+  /** 主进程只在数值变化时转发，静止的设备一帧都收不到，从它的缓存补当前值 */
+  const fillFromMain = useCallback(async (isCurrent: () => boolean) => {
+    const api = window.csocketApi;
+    const [modelSnapshot, axisSnapshot] = await Promise.all([
+      api?.getModelInfoSnapshot?.(),
+      api?.getAxisInfoSnapshot?.(),
+    ]);
+    if (!isCurrent()) return;
+    if (modelSnapshot) {
+      setModelLive(mergePollingSnapshot(
+        modelLiveRef.current,
+        modelSnapshot as CppAckResult<ModelInfoPollingItem>,
+      ));
+    }
+    if (axisSnapshot) {
+      axisLiveRef.current = mergePollingSnapshot(
+        axisLiveRef.current,
+        axisSnapshot as CppAckResult<AxisInfoPollingItem>,
+      );
+    }
+    bump();
+  }, [bump, setModelLive]);
 
   useEffect(() => {
-    const bump = () => setTick((value) => value + 1);
     if (!listening) {
-      // 聚合状态不正常时不监听，已收到的值也清掉：物体、电机都按离线显示
+      // 一台主控都不能用时不监听，已收到的值也清掉：物体、电机都按离线显示
       if (modelLiveRef.current.size > 0 || axisLiveRef.current.size > 0) {
         modelLiveRef.current = new Map();
         axisLiveRef.current = new Map();
@@ -60,10 +94,6 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
     const api = window.csocketApi;
     if (!api?.onReadModelInfoPolling || !api?.onReadAxisInfoPolling) return;
     let cancelled = false;
-    const setModelLive = (next: Map<number, ModelInfoPollingItem>) => {
-      modelLiveRef.current = next;
-      for (const [id, item] of next) modelLastRef.current.byId.set(id, item);
-    };
     const offModel = api.onReadModelInfoPolling((msg) => {
       setModelLive(ingestPollingFrame(
         modelLiveRef.current,
@@ -78,41 +108,36 @@ export const ControlledObjectsProvider = ({ children }: ControlledObjectsProvide
       );
       bump();
     });
-    // 主进程只在数值变化时转发；打开工程时物体静止就一帧都收不到，先补一次主进程缓存
-    void (async () => {
-      const [modelSnapshot, axisSnapshot] = await Promise.all([
-        api.getModelInfoSnapshot?.(),
-        api.getAxisInfoSnapshot?.(),
-      ]);
-      if (cancelled) return;
-      if (modelSnapshot) {
-        setModelLive(mergePollingSnapshot(
-          modelLiveRef.current,
-          modelSnapshot as CppAckResult<ModelInfoPollingItem>,
-        ));
-      }
-      if (axisSnapshot) {
-        axisLiveRef.current = mergePollingSnapshot(
-          axisLiveRef.current,
-          axisSnapshot as CppAckResult<AxisInfoPollingItem>,
-        );
-      }
-      bump();
-    })();
+    void fillFromMain(() => !cancelled);
     return () => {
       cancelled = true;
       offModel();
       offAxis();
     };
-  }, [listening]);
+  }, [listening, bump, setModelLive, fillFromMain]);
+
+  // 一台主控不能用了，它的设备手上的读数作废；恢复后也不用原来的，从主进程补。断开过的，主进程要等它重新上报才有
+  const knownOffline = useRef(offline);
+  useEffect(() => {
+    const before = knownOffline.current;
+    knownOffline.current = offline;
+    if (before === offline) return;
+    const outdated = new Set([...before, ...offline]);
+    modelLiveRef.current = new Map(withoutOffline(modelLiveRef.current, outdated));
+    axisLiveRef.current = new Map(withoutOffline(axisLiveRef.current, outdated));
+    if (![...before].some((id) => !offline.has(id))) return;
+    let cancelled = false;
+    void fillFromMain(() => !cancelled);
+    return () => { cancelled = true; };
+  }, [offline, fillFromMain]);
 
   const snapshots = useMemo(
-    () => buildObjectSnapshots(objects, modelLiveRef.current, modelLastRef.current.byId),
-    [objects, tick],
+    () => buildObjectSnapshots(objects, withoutOffline(modelLiveRef.current, offline), modelLastRef.current.byId),
+    [objects, tick, offline],
   );
   const motorSnapshots = useMemo(
-    () => buildMotorSnapshots(motors, axisLiveRef.current),
-    [motors, tick],
+    () => buildMotorSnapshots(motors, withoutOffline(axisLiveRef.current, offline)),
+    [motors, tick, offline],
   );
 
   const value = useMemo<ControlledObjectsContextValue>(

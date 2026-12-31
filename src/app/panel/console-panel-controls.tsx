@@ -10,7 +10,7 @@ import { useControlLayout } from '@/app/pages/console/hooks/use-control-layout'
 import { useProgram } from '@/app/pages/console/hooks/use-program'
 import { useGoReady } from '@/app/pages/console/hooks/go-ready-provider'
 import { goTargetSummary, pendingGoEntries } from '@/app/pages/console/hooks/go-ready'
-import { usePhysicalPlcSession } from '@/app/pages/console/hooks/plc-runtime-provider'
+import { usePlcSessions } from '@/app/pages/console/hooks/plc-runtime-provider'
 import { useConsoleLogin } from '@/app/pages/console/components/login-overlay/console-login-context'
 import { panel } from './panel-events'
 import { trackPanelSelectFocus, usePanelWindows } from './panel-focus'
@@ -49,7 +49,7 @@ function ActivePanelControls({
   const { activeNav, navigate } = useConsoleNav()
   const { monitorPanelVisible, toggleMonitorPanel } = useControlLayout()
   const { state: manual, plan, go, goBlock } = useGoReady()
-  const physicalSession = usePhysicalPlcSession()
+  const plc = usePlcSessions()
   const manualPending = pendingGoEntries(manual.entries)
   const manualSending = useRef(false)
   const [sending, setSending] = useState(false)
@@ -61,7 +61,7 @@ function ActivePanelControls({
     return bindPanelLockLogout(panel, windows, logoutInPlace)
   }, [available, calibrationOpen, status.state, status.consoleId, status.session, session?.user.id, session?.loggedInAt, windows, logoutInPlace])
   usePanelMotionInput(windows, available && !calibrationOpen && mode !== 'show' && status.state === 'online' &&
-    !status.stopBlocked, physicalSession, [currentProject?.id, mode, activeNav, status.session, status.stopGeneration].join('/'))
+    !status.stopBlocked, plc.online, [currentProject?.id, mode, activeNav, status.session, status.stopGeneration].join('/'))
   useEffect(() => {
     if (available) return trackPanelSelectFocus(windows, focused => panel.setSelectInputFocused(focused))
   }, [available, windows])
@@ -90,8 +90,8 @@ function ActivePanelControls({
     }).catch(() => {})
     return () => { active = false }
   }, [status.pendingStop, status.stopGeneration, status.session, projectName, receiveStop])
-  const manualReady = available && mode !== 'show' && !!physicalSession && can('control.manual') &&
-    !plan.error && manualPending.length > 0 && !goBlock() &&
+  const manualReady = available && mode !== 'show' && can('control.manual') && !plan.error && !goBlock() &&
+    plc.keyOf(manualPending.map(entry => Number(entry.objectId))) !== null &&
     status.state === 'online' && !status.keyLocked && !status.stopBlocked
   const manualTarget = manualReady ? goTargetSummary(manualPending) : ''
 
@@ -111,7 +111,7 @@ function ActivePanelControls({
       setSending(false)
     })
   }
-  usePanelFunctionKeys(windows, { available, plcOnline: !!physicalSession, status, calibrationOpen, commands: {
+  usePanelFunctionKeys(windows, { available, plcOnline: plc.online, status, calibrationOpen, commands: {
     // 有手动目标时独占 GO。目标不可执行时仍需保留灯位，防止误指向通道。
     Go: manual.phase === 'idle' ? undefined : sending ? { state: 'pending' } : manualReady ? { state: 'active', run: sendManual } : {},
     Info: activeNav === 'control' ? { run: toggleMonitorPanel, state: monitorPanelVisible ? 'active' : undefined } : undefined,

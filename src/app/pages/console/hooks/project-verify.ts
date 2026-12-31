@@ -108,10 +108,3 @@ export const shouldShowProjectMismatchDialog = (
   if (reported.some(runtimeVersionMismatch)) return false;
   return reported.some(runtimeProjectMismatch);
 };
-
-export const plcVerifyStatusLabel = (runtime: PlcRuntimeState): string | undefined => {
-  if (runtime.protocolVersion === undefined) return undefined;
-  if (runtimeVersionMismatch(runtime)) return "版本不一致";
-  if (runtimeProjectMismatch(runtime)) return "工程不匹配";
-  return undefined;
-};

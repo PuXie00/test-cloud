@@ -9,9 +9,13 @@ import { ExecCardsProvider, useExecCards } from "./use-exec-cards";
 import { toast } from "sonner";
 import { panel } from "@/app/panel/panel-events";
 import { beginAllStop } from "./all-stop-generation";
+import type { DeviceSessions } from "./plc-sessions";
+import { testSessions } from "./plc-sessions.fixture";
 
-const physical = vi.hoisted(() => ({ session: Symbol("PLC") as symbol | null }));
-vi.mock("./plc-runtime-provider", () => ({ usePhysicalPlcSession: () => physical.session }));
+/** 物体 1 在 1 号主控，物体 2 在 2 号主控 */
+const DEVICES = { 1: [1], 2: [2] };
+const plc = vi.hoisted(() => ({ sessions: null as unknown as DeviceSessions }));
+vi.mock("./plc-runtime-provider", () => ({ usePlcSessions: () => plc.sessions }));
 
 const { live } = vi.hoisted(() => ({
   live: { snapshots: [] as ControlledObjectSnapshot[] },
@@ -60,6 +64,7 @@ const FRAME_MS = 430;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  plc.sessions = testSessions(DEVICES, { 1: {}, 2: {} });
   live.snapshots = [snapshotOf(1, 100)];
   moveTargetModel.mockClear();
   vi.stubGlobal("csocketApi", { moveTargetModel });
@@ -144,13 +149,55 @@ it("clears real manual targets on total stop and before reusing a new hardware s
     expect(result.current.state.phase).toBe("idle");
     act(() => { end?.(); end = undefined; });
     act(arm);
-    physical.session = Symbol("new panel");
+    plc.sessions = testSessions(DEVICES, { 1: { id: 9 }, 2: {} });
     rerender();
     expect(result.current.state.phase).toBe("idle");
   } finally {
     end?.();
     mode.mockRestore();
   }
+});
+
+describe("几台主控各管各的", () => {
+  const both = [
+    { objectId: "1", target: { v1: 300 }, current: { v1: 100 } }, { objectId: "2", target: { v1: 50 }, current: { v1: 0 } },
+  ];
+
+  it("一台主控断过或切过仿真，只清它那台的目标，另一台的留着照样 GO", async () => {
+    const mode = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
+    live.snapshots = [frameOf(1, 100, IDLE), frameOf(2, 0, IDLE)];
+    try {
+      const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
+      act(() => result.current.arm(both, "abs"));
+      plc.sessions = testSessions(DEVICES, { 1: {}, 2: { id: 9, basis: "切过仿真" } });
+      rerender();
+      expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
+      // 2 号主控掉线
+      plc.sessions = testSessions(DEVICES, { 1: {} });
+      live.snapshots = [frameOf(1, 100, IDLE), offlineOf(2)];
+      rerender();
+      await act(async () => { await result.current.go(); });
+      expect(moveTargetModel).toHaveBeenCalledOnce();
+      expect(targetsOf(result.current.state)).toEqual([["1", 300, true]]);
+    } finally {
+      mode.mockRestore();
+    }
+  });
+
+  it("一起选中的里面有离线的，GO 和回原都整组不动，写明是哪台", async () => {
+    const homeModel = vi.fn(async () => ({ success: true }));
+    Object.assign(window.csocketApi!, { homeModel });
+    const warn = vi.mocked(toast.warning).mockClear();
+    live.snapshots = [frameOf(1, 100, IDLE), offlineOf(2)];
+    const { result } = renderHook(() => useGoReady(), { wrapper });
+    act(() => result.current.arm(both, "abs"));
+    expect(result.current.goBlock()).toBe("obj2 离线，不能 GO");
+    expect(result.current.goBlock(["1"])).toBeNull();
+    await act(async () => { await result.current.go(); await result.current.home(["1", "2"]); });
+    expect(warn.mock.calls).toEqual([["obj2 离线，不能 GO"], ["obj2 离线，不能回原"]]);
+    expect(moveTargetModel).not.toHaveBeenCalled();
+    expect(homeModel).not.toHaveBeenCalled();
+  });
 });
 
 describe("GO bound to selected poses", () => {
@@ -380,18 +427,17 @@ describe("离线时设的影子", () => {
 
   it("硬件版换主控会话时，联机目标清掉，离线影子留下，可以直接 GO", () => {
     const mode = vi.spyOn(panel, "isHardwareEnabled").mockReturnValue(true);
-    physical.session = null;
+    plc.sessions = testSessions(DEVICES, {});
     live.snapshots = [offlineOf(1), frameOf(2, 0, IDLE)];
     try {
       const { result, rerender } = renderHook(() => useGoReady(), { wrapper });
       act(() => result.current.arm([...targetAt(300), { objectId: "2", target: { v1: 50 }, current: { v1: 0 } }], "abs"));
-      physical.session = Symbol("reconnected");
+      plc.sessions = testSessions(DEVICES, { 1: { id: 8 }, 2: { id: 9 } });
       live.snapshots = [frameOf(1, 0, IDLE), frameOf(2, 0, IDLE)];
       rerender();
       expect(targetsOf(result.current.state)).toEqual([["1", 300, false]]);
       expect(result.current.goBlock()).toBeNull();
     } finally {
-      physical.session = Symbol("PLC");
       mode.mockRestore();
     }
   });

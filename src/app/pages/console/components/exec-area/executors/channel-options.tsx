@@ -6,6 +6,7 @@ import type { FaderSlotState, SlotRunOptions } from "../../../hooks/use-executor
 import { speedTopPercent } from "../../../hooks/speed-cap";
 import { ChannelCueTime } from "./channel-cue-time";
 import { ChannelDepartures, type ChannelDeparture } from "./channel-departures";
+import { problemText, type AbsentMember } from "../../../hooks/member-problems";
 import type { ExecCard } from "../../../hooks/use-exec-cards";
 
 type ChannelOptionsProps = {
@@ -27,6 +28,8 @@ type ChannelOptionsProps = {
   /** 单帧的出发表；有它时没有就近、反向和调速 */
   departures?: readonly ChannelDeparture[];
   objectName?: (objectId: number) => string | undefined;
+  /** 这次不参加的模型和原因 */
+  absent?: readonly AbsentMember[];
 };
 
 const options = [
@@ -35,7 +38,7 @@ const options = [
   { key: "reverse", name: "反向" },
 ] as const;
 
-export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onEdit, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo, time, departures, objectName}: ChannelOptionsProps) {
+export function ChannelOptions({slot, task, status, canChangeOptions, speedDisabled, taskMenu, onChange, onCancelReady, onEdit, onSpeedChange, notice, hardwareGoTarget, canSelectHardwareGo, time, departures, objectName, absent = []}: ChannelOptionsProps) {
   const [open, setOpen] = useState(false);
   const singleFrame = slot.sequence?.singleFrame === true;
   return (
@@ -67,6 +70,16 @@ export function ChannelOptions({slot, task, status, canChangeOptions, speedDisab
           {slot.nextSequence && <div className="mt-1 break-words text-body-sm text-muted-foreground">下一条 · {slot.nextSequence.name}{slot.nextItemNote && ` · ${slot.nextItemNote}`}</div>}
           {notice && <div className="text-body-sm text-warning">{notice}</div>}
         </div>
+        {absent.length > 0 && (
+          <ul aria-label="这次不参加的模型" className="mb-2 max-h-40 overflow-y-auto rounded-sm bg-input-background px-2 py-1 text-body-sm">
+            {absent.map((member) => (
+              <li key={member.id} className="flex min-h-7 items-center justify-between gap-2">
+                <span className="min-w-0 truncate">{objectName?.(member.id) ?? `模型 ${member.id}`}</span>
+                <span className="shrink-0 text-warning">{problemText(member)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {departures && departures.length > 0 && (
           <div className="mb-2 rounded-sm bg-input-background">
             <ChannelDepartures detail departures={departures} task={task} objectName={objectName} />

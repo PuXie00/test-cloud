@@ -10,11 +10,13 @@ import { AXIS_DETAIL_STALE_MS } from "./axis-detail-series";
 import { useAxisDetailSamples } from "./use-axis-detail-samples";
 
 const { gate, catalog } = vi.hoisted(() => ({
-  gate: { listening: true },
+  gate: { listening: true, offline: new Set<number>() as ReadonlySet<number> },
   catalog: { motors: [{ id: "SV", supportsAxisDiagnostics: true }, { id: "basic" }] },
 }));
 vi.mock("../../../hooks/motor-config", () => ({ getCachedCatalog: () => catalog, loadDeviceCatalog: async () => catalog }));
-vi.mock("../../../hooks/plc-runtime-provider", () => ({ useTelemetryListening: () => gate.listening }));
+vi.mock("../../../hooks/plc-runtime-provider", () => ({
+  useTelemetryListening: () => gate.listening, useOfflineDeviceIds: () => gate.offline,
+}));
 
 const motors = [{ id: 3, productModel: "SV" }, { id: 9, productModel: "basic" }, { id: 4, productModel: "SV" }];
 const select = vi.fn(async (_ids: number[]) => {});
@@ -26,6 +28,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   setLastOpenProjectAck(null);
   gate.listening = true;
+  gate.offline = new Set();
   select.mockClear();
   read.mockReset().mockResolvedValue({ success: true, data: [] });
   window.csocketApi = {
@@ -142,6 +145,24 @@ describe("detail acquisition lifetime", () => {
     await advance(period * 2);
     expect(read).toHaveBeenCalledTimes(3);
     expect(second.result.current.samples.get(3)).toHaveLength(0);
+  });
+
+  it("一台主控离线只断开它自己电机的曲线，别的继续采样；恢复后接着采", async () => {
+    read.mockImplementation(async (items) => ack(...items.map(({ deviceId }: { deviceId: number }) => deviceId)));
+    const { result, rerender } = renderHook(({ axes }) => useAxisDetailSamples(axes), { initialProps: { axes: motors } });
+    act(base);
+    await advance(period);
+    expect(read).toHaveBeenLastCalledWith([{ deviceId: 3 }, { deviceId: 4 }]);
+    gate.offline = new Set([4]);
+    rerender({ axes: motors });
+    await advance(period);
+    expect(read).toHaveBeenLastCalledWith([{ deviceId: 3 }]);
+    expect(result.current.samples.get(4)?.some(sample => sample.reset)).toBe(true);
+    expect(result.current.samples.get(3)?.some(sample => sample.reset)).toBe(false);
+    gate.offline = new Set();
+    rerender({ axes: motors });
+    await advance(period);
+    expect(read).toHaveBeenLastCalledWith([{ deviceId: 3 }, { deviceId: 4 }]);
   });
 
   it("stops during PLC interruptions, keeps 30 seconds of history and resumes only the selected sources", async () => {

@@ -5,7 +5,6 @@ import {
   ingestProjectVerifyFrame,
   isFailedOpenProjectVerifyAck,
   parseProjectVerifyItem,
-  plcVerifyStatusLabel,
   runtimeProjectMismatch,
   runtimeVersionMismatch,
   shouldShowProjectMismatchDialog,
@@ -147,20 +146,5 @@ describe("shouldShowProjectMismatchDialog", () => {
     expect(
       shouldShowProjectMismatchDialog([reported(1, PROTOCOL_VERSION, 1)], true),
     ).toBe(false);
-  });
-});
-
-describe("plcVerifyStatusLabel", () => {
-  it("does not label a different protocol version as version mismatch", () => {
-    expect(plcVerifyStatusLabel(reported(1, 2, 1))).toBe("工程不匹配");
-  });
-
-  it("returns project mismatch when version matches", () => {
-    expect(plcVerifyStatusLabel(reported(1, PROTOCOL_VERSION, 1))).toBe("工程不匹配");
-  });
-
-  it("returns undefined when unreported or matched", () => {
-    expect(plcVerifyStatusLabel(createDisconnectedPlcRuntime(1))).toBeUndefined();
-    expect(plcVerifyStatusLabel(reported(1, PROTOCOL_VERSION, 0))).toBeUndefined();
   });
 });

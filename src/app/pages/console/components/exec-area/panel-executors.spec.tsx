@@ -11,14 +11,17 @@ import { ConsoleModeProvider } from "../../hooks/use-console-mode";
 import { TestPermissionsProvider } from "@/app/auth/permissions";
 import type { FaderSlotState } from "../../hooks/use-executor-slots";
 import type { ExecCard } from "../../hooks/use-exec-cards";
+import { testSessions } from "../../hooks/plc-sessions.fixture";
 
-const session = Symbol("PLC");
+const online = testSessions({ 1: [7] }, { 1: {} });
+const plc = { current: online };
 const slot = { chapterId: "ch", index: 0, sequence: { id: 91 }, itemKey: "ch#0#91", phase: "idle", faderValue: 100,
-  queuePosition: 1, queueLength: 3, isBusy: false } as FaderSlotState;
+  queuePosition: 1, queueLength: 3, isBusy: false, runOptions: { safeGroup: false } } as FaderSlotState;
 const queue = new Map<string, FaderSlotState>();
 const setFaderValue = vi.fn();
 const cards: ExecCard[] = [];
-const coupled = new Set<number>();
+/** 模型 7 的状态：2 未耦合，16 静止 */
+const model = { status: 2, live: true };
 const stop = vi.fn();
 const close = vi.fn();
 const setSpeed = vi.fn();
@@ -28,10 +31,15 @@ vi.mock("../../hooks/use-executor-slots", () => ({ useExecutorSlots: () => ({
 }) }));
 vi.mock("../../hooks/use-exec-cards", () => ({ useExecCards: () => ({ cards, stop, close, setSpeed }) }));
 vi.mock("@/app/project/use-project", () => ({ useProject: () => ({ currentProject: { document: {
-  motion: { actionSequences: [{ id: 91, blocks: [{ kind: "pose", objectId: 7 }] }, { id: 92, blocks: [] }] }, setup: { controlledObjects: [], motors: [] },
+  motion: { actionSequences: [
+    { id: 91, blocks: [{ kind: "pose", objectId: 7 }] }, { id: 92, blocks: [{ kind: "pose", objectId: 7 }] },
+  ] }, setup: { controlledObjects: [], motors: [] },
 } } }) }));
 vi.mock("@/app/project/project-motion-readiness", () => ({ resolveMotionLaunchBlock: () => null }));
-vi.mock("../build-debug/build-debug-context", () => ({ useBuildDebug: () => ({ coupledObjectIds: new Set(coupled) }) }));
+vi.mock("../../hooks/plc-runtime-provider", () => ({ usePlcSessions: () => plc.current }));
+vi.mock("../../hooks/use-controlled-objects", () => ({ useControlledObjects: () => ({
+  snapshots: [{ descriptor: { id: 7, name: "模型 7" }, live: model.live, modelStatus: model.status }], motorSnapshots: [],
+}) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -61,12 +69,14 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   const resume = vi.fn();
   const transfer: ChannelTransfer = { active: null, pending: false, stop: vi.fn() };
   const lamp = (control: string) => channelLights.mock.lastCall?.[0].find(lamp => lamp.control === control)?.rgb;
-  const view = (allowed: boolean, physical: symbol | null = session) => (
-    <ConsoleModeProvider><TestPermissionsProvider permissions={allowed ? ["control.run"] : []}>
-      <PanelExecutors physicalSession={physical} onTrigger={trigger} onNavigate={navigate} onContinue={resume}
+  const view = (allowed: boolean, sessions = online) => {
+    plc.current = sessions;
+    return <ConsoleModeProvider><TestPermissionsProvider permissions={allowed ? ["control.run"] : []}>
+      <PanelExecutors onTrigger={trigger} onNavigate={navigate} onContinue={resume}
         poseValid={() => true} transfer={transfer} />
-    </TestPermissionsProvider></ConsoleModeProvider>
-  );
+    </TestPermissionsProvider></ConsoleModeProvider>;
+  };
+  const offline = testSessions({ 1: [7] }, {});
   const { rerender, unmount } = render(view(true));
   const send = (type: PanelInput["type"], control: string, value = 1, epoch = 8) =>
     act(() => receive({ type, control, value, session: epoch, consoleId: "desk" }));
@@ -85,13 +95,14 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   send("keydown", "B1"); send("keydown", "B1");
   expect(trigger.mock.calls).toEqual([[0, 91]]);
   slot.phase = "ready";
-  slot.readyPhysicalSession = session;
+  slot.readySessions = online.current;
+  slot.members = [7];
   rerender(view(true));
   expect(lamp("B1")).toEqual(panelLampColor("unavailable"));
   send("keyup", "B1");
   send("keydown", "B1");
   expect(trigger).toHaveBeenCalledTimes(1);
-  coupled.add(7);
+  model.status = 16;
   rerender(view(true));
   send("keydown", "B1");
   expect(trigger).toHaveBeenCalledTimes(1);
@@ -108,7 +119,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   send("keydown", "B1"); send("keyup", "B1"); dialog.remove();
   send("keydown", "KeyboardLock"); send("keydown", "B1"); send("keyup", "KeyboardLock", 0);
   rerender(view(false)); send("keydown", "B1"); send("keyup", "B1");
-  rerender(view(true, Symbol("reconnected"))); send("keydown", "B1");
+  rerender(view(true, testSessions({ 1: [7] }, { 1: { basis: "切过仿真" } }))); send("keydown", "B1");
   expect(trigger).toHaveBeenCalledTimes(2);
   rerender(view(true));
   send("keydown", "Go"); send("keyup", "Go");
@@ -146,7 +157,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   send("keydown", "C1"); send("keyup", "C1");
   expect(navigate).toHaveBeenCalledTimes(3);
   // 第二台主控掉线，第一台主控的这列任务仍在运行；停止沿用软件的权限。
-  rerender(view(false, null));
+  rerender(view(false, offline));
   send("keyup", "B1"); send("keydown", "B1");
   send("faderchange", "Fader1", 124); send("faderchange", "Fader1", 129);
   send("keydown", "D2");
@@ -186,7 +197,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   cards.length = 0;
   transfer.completedByItem = new Map([[slot.itemKey, { sequenceId: 91, deviceIds: [1] }]]);
   slot.nextSequence = currentSlot.sequence;
-  rerender(view(true, null));
+  rerender(view(true, offline));
   send("keydown", "C1"); send("keyup", "C1");
   expect(navigate).toHaveBeenCalledTimes(3);
   rerender(view(true));
@@ -203,7 +214,7 @@ it("routes channel keys like the screen, suppressing held, stale, modal and lock
   expect(navigate).toHaveBeenCalledTimes(4);
   expect(transfer.stop).toHaveBeenCalledOnce();
   transfer.active.phase = "stopping";
-  rerender(view(true, null));
+  rerender(view(true, offline));
   send("keydown", "D1"); send("keyup", "D1");
   expect(transfer.stop).toHaveBeenCalledTimes(2);
   transfer.active = null;

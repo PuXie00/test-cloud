@@ -3,7 +3,7 @@ import type { PermissionId } from "@shared/auth/permissions";
 import { usePermissions } from "@/app/auth/permissions";
 import { ReadOnlyScope } from "@/app/components/ics/read-only-scope";
 import { TabBar } from "@/app/components/ics/tab-bar";
-import { useAxisMotionLocks } from "../hooks/axis-motion";
+import { useSetupMotionLock } from "../hooks/axis-motion";
 import { BuildDebugMotorList } from "./build-debug/build-debug-motor-list";
 import type { BuildDebugInspection } from "./build-debug/use-build-inspection";
 import { ConfigWizardPanel } from "./right-sidebar/config-wizard/config-wizard-panel";
@@ -54,7 +54,7 @@ export const RightSidebar = ({ activeTab, onTabChange, inspection }: RightSideba
   const expanded = !!inspection;
   const { can } = usePermissions();
   // 轴运动中搭建只读；调试页的点动、停止照常
-  const motionLock = useAxisMotionLocks().setup;
+  const motionLock = useSetupMotionLock();
   const showMotionLock = motionLock !== null && activeTab !== "debug";
   const tabs = useMemo(
     () => RIGHT_TABS.filter((tab) => can(tab.permission) && (!expanded || tab.id !== "structure")).map(({ id, label, guide }) => ({ id, label, guide })),

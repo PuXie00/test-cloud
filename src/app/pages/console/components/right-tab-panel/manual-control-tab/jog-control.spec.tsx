@@ -22,6 +22,7 @@ const { hookState } = vi.hoisted(() => ({
     snapshots: new Map<number, { descriptor: { id: number; dimensions: unknown[] } }>(),
     objects: [] as unknown[],
     sendJogModel: vi.fn(),
+    session: "1:1" as string | null,
   },
 }));
 
@@ -31,7 +32,7 @@ vi.mock("@/app/project/use-project", () => ({
 vi.mock("@/app/panel/panel-motion", () => ({ usePanelMotionTarget: vi.fn() }));
 vi.mock("../../../hooks/use-console-nav", () => ({ useConsoleNav: () => ({ activeNav: "control" }) }));
 vi.mock("../../../hooks/use-console-mode", () => ({ useConsoleMode: () => ({ mode: "edit" }) }));
-vi.mock("../../../hooks/plc-runtime-provider", () => ({ usePhysicalPlcSession: () => null }));
+vi.mock("../../../hooks/plc-runtime-provider", () => ({ usePlcSessions: () => ({ keyOf: () => hookState.session }) }));
 vi.mock("@/app/project/use-project-document", () => ({
   useProjectDocument: () => undefined,
 }));
